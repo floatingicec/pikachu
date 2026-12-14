@@ -10,6 +10,7 @@ import zipfile
 
 import pandas as pd
 import pytest
+import requests
 from sqlalchemy import create_engine, text
 
 from src.data.access.china_macro_ingest import (
@@ -198,7 +199,7 @@ def test_alfred_parse_csv_and_refresh_csv_fallback():
     assert row["available_at"] == datetime(2025, 2, 12, 13, 30, tzinfo=timezone.utc)
     assert row["vintage_id"] == "alfred_2025-02-12"
     assert row["eop_lag"] == compute_eop_lag_bdays(date(2025, 1, 1), vdate)
-    assert row["grading"] == PIT_GRADE_AUTHENTIC
+    assert row["grading"] == PIT_GRADE_LAG_PROXY
     assert row["source"] == "alfred"
     assert row["value"] == pytest.approx(319.082)
 
@@ -214,6 +215,7 @@ def test_alfred_parse_csv_and_refresh_csv_fallback():
     assert res.rows_written == 1
     pit = query_pit_as_of(engine, "free.fred", "CPIAUCSL", datetime(2025, 2, 13, 0, 0, tzinfo=timezone.utc))
     assert len(pit) == 1
+    assert int(pit.iloc[0]["grading"]) == PIT_GRADE_LAG_PROXY
     assert float(pit.iloc[0]["value"]) == pytest.approx(319.082)
 
 
@@ -239,6 +241,33 @@ def test_alfred_refresh_fail_closed_and_partial_degraded():
     )
     assert res_partial.status is DataStatus.DEGRADED
     assert res_partial.rows_written == 1
+
+
+def test_alfred_and_fred_redact_api_key_from_error_logs_and_messages(tmp_path: Path, caplog):
+    secret_msg = (
+        "400 Client Error for url: "
+        "https://api.stlouisfed.org/fred/series/observations?api_key=TOPSECRET123&series_id=PAYEMS"
+    )
+
+    def _raise_http(sid, s, e):
+        raise requests.HTTPError(secret_msg)
+
+    eng_alfred = create_engine("sqlite:///:memory:")
+    with caplog.at_level(logging.WARNING, logger="src.data.access.free_sources.alfred"):
+        res_alfred = refresh_alfred_vintages(eng_alfred, series_ids=("PAYEMS",), fetcher=_raise_http)
+    assert res_alfred.status is DataStatus.UNAVAILABLE
+    assert "TOPSECRET123" not in (res_alfred.message or "")
+    assert "TOPSECRET123" not in caplog.text
+    assert "REDACTED" in (res_alfred.message or "")
+
+    caplog.clear()
+    eng_fred = create_engine("sqlite:///:memory:")
+    with caplog.at_level(logging.WARNING, logger="src.data.access.free_sources.fred"):
+        res_fred = refresh_fred(eng_fred, symbols=("PAYEMS",), raw_root=tmp_path, fetcher=_raise_http)
+    assert res_fred.status == "UNAVAILABLE"
+    assert "TOPSECRET123" not in (res_fred.message or "")
+    assert "TOPSECRET123" not in caplog.text
+    assert "REDACTED" in (res_fred.message or "")
 
 
 # ---------------------------------------------------------------------------
@@ -614,6 +643,76 @@ def test_mariadb_store_audits_historical_price_revisions_into_pit_vintages(tmp_p
     assert len(pit_v2) == 1 and float(pit_v2.iloc[0]["value"]) == pytest.approx(6400.0)
 
 
+def test_mariadb_store_coalesce_partial_update_and_ohlc_revision_audit(tmp_path: Path):
+    store = _make_price_store_with_pit(tmp_path, create_pit=True)
+    req = HistoryRequest(
+        symbols=("SPX Index",),
+        fields=("close_price",),
+        start=date(2026, 7, 20),
+        end=date(2026, 7, 20),
+    )
+    t1 = datetime(2026, 7, 20, 21, 0, tzinfo=timezone.utc)
+    t2 = datetime(2026, 7, 21, 14, 0, tzinfo=timezone.utc)
+    frame_v1 = pd.DataFrame(
+        {
+            "symbol": ["SPX Index"],
+            "field": ["close_price"],
+            "trade_date": pd.to_datetime(["2026-07-20"]),
+            "open_price": [6300.0],
+            "high_price": [6320.0],
+            "low_price": [6290.0],
+            "close_price": [6310.0],
+            "sett_price": [float("nan")],
+            "volume": [100],
+        }
+    )
+    store.publish_version(
+        CanonicalBatch(
+            request=req, frame=frame_v1, source="bloomberg", contract_version=1,
+            provider_timestamp=t1, available_at=t1, ingested_at=t1,
+            quality_status=DataStatus.VALID, coverage=1.0,
+            raw_uri="raw://bloomberg/p1.parquet", content_hash="d" * 64,
+            version_id="p1_" + "1" * 29,
+        )
+    )
+
+    # Partial update: close_price=None (COALESCE keeps 6310.0), sett_price=101.0, open_price revised 6300->6305
+    frame_v2 = pd.DataFrame(
+        {
+            "symbol": ["SPX Index"],
+            "field": ["close_price"],
+            "trade_date": pd.to_datetime(["2026-07-20"]),
+            "open_price": [6305.0],
+            "high_price": [6320.0],
+            "low_price": [6290.0],
+            "close_price": [float("nan")],
+            "sett_price": [101.0],
+            "volume": [100],
+        }
+    )
+    store.publish_version(
+        CanonicalBatch(
+            request=req, frame=frame_v2, source="bloomberg", contract_version=1,
+            provider_timestamp=t2, available_at=t2, ingested_at=t2,
+            quality_status=DataStatus.VALID, coverage=1.0,
+            raw_uri="raw://bloomberg/p2.parquet", content_hash="e" * 64,
+            version_id="p2_" + "2" * 29,
+        )
+    )
+
+    # close_price had no change (COALESCE keeps 6310.0), so zero close_price audit rows!
+    pit_close = query_pit_as_of(store.engine, "market.daily_prices", "SPX Index:close_price", t2 + timedelta(minutes=5))
+    assert pit_close.empty
+
+    # open_price & sett_price revisions ARE audited under their column series_ids
+    pit_open_v1 = query_pit_as_of(store.engine, "market.daily_prices", "SPX Index:open_price", t1 + timedelta(minutes=5))
+    pit_open_v2 = query_pit_as_of(store.engine, "market.daily_prices", "SPX Index:open_price", t2 + timedelta(minutes=5))
+    pit_sett_v2 = query_pit_as_of(store.engine, "market.daily_prices", "SPX Index:sett_price", t2 + timedelta(minutes=5))
+    assert float(pit_open_v1.iloc[0]["value"]) == pytest.approx(6300.0)
+    assert float(pit_open_v2.iloc[0]["value"]) == pytest.approx(6305.0)
+    assert float(pit_sett_v2.iloc[0]["value"]) == pytest.approx(101.0)
+
+
 def test_mariadb_store_warns_on_null_available_at_under_backtest_policy(tmp_path: Path, caplog):
     store = _make_price_store_with_pit(tmp_path, create_pit=False)
     t_ver = datetime(2026, 7, 21, 21, 0, tzinfo=timezone.utc)
@@ -715,6 +814,7 @@ def test_facade_pit_as_of_and_free_alfred_vintages(tmp_path: Path):
     )
     assert feb_res.status is DataStatus.VALID
     assert feb_res.dataset_id == "free.fred"
+    assert type(feb_res.as_of) is datetime
     assert feb_res.data is not None and len(feb_res.data) == 1
     assert float(feb_res.data.iloc[0]["value"]) == pytest.approx(159100.0)
 

@@ -289,8 +289,7 @@ def refresh_ken_french(
     version_id = f"kf_{ingested_at.strftime('%Y%m%dT%H%M%SZ')}_{job_id[:8]}"
     rows, errors, max_dt = _collect_kf_rows(
         specs, start=start, start_dt=start or date(1990, 1, 1),
-        fetcher=zip_fetcher or _download_zip, version_id=version_id,
-        ingested_naive=ingested_at.replace(tzinfo=None),
+        fetcher=zip_fetcher or _download_zip, version_id=version_id, ingested_naive=ingested_at.replace(tzinfo=None),
     )
     if not rows:
         return RefreshJobResult(
@@ -306,18 +305,15 @@ def refresh_ken_french(
     quality = DataStatus.VALID if not errors else DataStatus.DEGRADED
     written = _persist_kf_batch(
         engine, rows=rows, version_id=version_id, ingested_at=ingested_at,
-        quality=quality, coverage=ok_sets / max(1, len(specs)),
-        raw_uri=raw_uri, content_hash=content_hash,
+        quality=quality, coverage=ok_sets / max(1, len(specs)), raw_uri=raw_uri, content_hash=content_hash,
     )
     publish_notification(dataset_id)
     msg = f"Upserted {written:,} Ken French factor rows across {ok_sets}/{len(specs)} tables (latest={max_dt}, version={version_id})."
     if errors:
         msg += f" Warnings: {'; '.join(errors[:2])}"
     return RefreshJobResult(
-        job_id=job_id, dataset_id=dataset_id,
-        status="SUCCESS" if quality is DataStatus.VALID else "DEGRADED",
-        started_at=started_at, completed_at=datetime.now(timezone.utc),
-        records_updated=written, message=msg,
+        job_id=job_id, dataset_id=dataset_id, status="SUCCESS" if quality is DataStatus.VALID else "DEGRADED",
+        started_at=started_at, completed_at=datetime.now(timezone.utc), records_updated=written, message=msg,
     )
 
 

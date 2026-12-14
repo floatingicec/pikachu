@@ -8,6 +8,7 @@ import io
 import logging
 import os
 from pathlib import Path
+import re
 from typing import Callable, Sequence
 import uuid
 
@@ -250,6 +251,10 @@ def _resolve_fred_specs(symbols: Sequence[str] | None) -> tuple[FredSeriesSpec, 
     )
 
 
+def _sanitize_error(exc: Exception) -> str:
+    return re.sub(r"(api_key=)[^&\s'\"]+", r"\1REDACTED", str(exc))
+
+
 def _normalize_fred_pairs(raw_output: list[tuple[date, float]] | str) -> list[tuple[date, float]]:
     if isinstance(raw_output, str):
         return _parse_fred_csv(raw_output)
@@ -321,7 +326,7 @@ def _collect_fred_rows(
         try:
             pairs = _normalize_fred_pairs(fn(spec.series_id, start_dt, end_dt))
         except Exception as exc:
-            errors.append(f"{spec.series_id}: {exc}")
+            errors.append(f"{spec.series_id}: {_sanitize_error(exc)}")
             if len(errors) >= 3 and not raw_rows and not fetcher_injected:
                 errors.append("fast-aborted remaining series after 3 consecutive upstream failures")
                 break
@@ -374,6 +379,31 @@ def _persist_fred_batch(
         )
 
 
+def _build_fred_refresh_result(
+    *,
+    job_id: str,
+    started_at: datetime,
+    written: int,
+    ok_count: int,
+    total_specs: int,
+    max_dt: date | None,
+    version_id: str,
+    quality: DataStatus,
+    errors: list[str],
+    quarantined: list[str],
+) -> RefreshJobResult:
+    msg = f"Upserted {written:,} FRED rows across {ok_count}/{total_specs} series (latest={max_dt}, version={version_id})."
+    if errors:
+        msg += f" Errors ({len(errors)}): {'; '.join(errors[:2])}."
+    if quarantined:
+        msg += f" Quarantined ({len(quarantined)}): {'; '.join(quarantined[:2])}"
+    return RefreshJobResult(
+        job_id=job_id, dataset_id="free.fred",
+        status="SUCCESS" if quality is DataStatus.VALID else "DEGRADED",
+        started_at=started_at, completed_at=datetime.now(timezone.utc), records_updated=written, message=msg,
+    )
+
+
 def refresh_fred(
     engine: Engine,
     *,
@@ -390,8 +420,7 @@ def refresh_fred(
     if not specs:
         return RefreshJobResult(
             job_id=job_id, dataset_id=dataset_id, status="FAILED",
-            started_at=started_at, completed_at=datetime.now(timezone.utc),
-            message="No FRED series IDs specified.",
+            started_at=started_at, completed_at=datetime.now(timezone.utc), message="No FRED series IDs specified.",
         )
     ensure_fred_tables(engine)
     prior_map = {} if allow_unit_shift else _load_existing_fred(engine, [s.series_id for s in specs])
@@ -403,12 +432,6 @@ def refresh_fred(
         prior_map=prior_map, allow_unit_shift=allow_unit_shift,
         version_id=version_id, ingested_naive=ingested_at.replace(tzinfo=None),
     )
-    raw_uri, content_hash = (
-        write_raw_parquet(
-            pd.DataFrame(raw_rows), raw_root=raw_root, source_name="fred",
-            dataset_id=dataset_id, version_id=version_id, as_of_utc=ingested_at,
-        ) if raw_rows else ("", "")
-    )
     if not rows:
         hint = " Set FRED_API_KEY in .env to use api.stlouisfed.org if fredgraph.csv is unavailable." if not os.getenv("FRED_API_KEY") else ""
         return RefreshJobResult(
@@ -416,6 +439,10 @@ def refresh_fred(
             started_at=started_at, completed_at=datetime.now(timezone.utc), records_updated=0,
             message=f"No FRED rows ingested ({'; '.join((quarantined + errors)[:3])}).{hint}",
         )
+    raw_uri, content_hash = write_raw_parquet(
+        pd.DataFrame(raw_rows), raw_root=raw_root, source_name="fred",
+        dataset_id=dataset_id, version_id=version_id, as_of_utc=ingested_at,
+    ) if raw_rows else ("", "")
     ok_count = len({r["series_id"] for r in rows})
     quality = DataStatus.VALID if (not errors and not quarantined) else DataStatus.DEGRADED
     written = _persist_fred_batch(
@@ -423,15 +450,9 @@ def refresh_fred(
         quality=quality, coverage=ok_count / max(1, len(specs)), raw_uri=raw_uri, content_hash=content_hash,
     )
     publish_notification(dataset_id)
-    msg = f"Upserted {written:,} FRED rows across {ok_count}/{len(specs)} series (latest={max_dt}, version={version_id})."
-    if errors:
-        msg += f" Errors ({len(errors)}): {'; '.join(errors[:2])}."
-    if quarantined:
-        msg += f" Quarantined ({len(quarantined)}): {'; '.join(quarantined[:2])}"
-    return RefreshJobResult(
-        job_id=job_id, dataset_id=dataset_id,
-        status="SUCCESS" if quality is DataStatus.VALID else "DEGRADED",
-        started_at=started_at, completed_at=datetime.now(timezone.utc), records_updated=written, message=msg,
+    return _build_fred_refresh_result(
+        job_id=job_id, started_at=started_at, written=written, ok_count=ok_count, total_specs=len(specs),
+        max_dt=max_dt, version_id=version_id, quality=quality, errors=errors, quarantined=quarantined,
     )
 
 

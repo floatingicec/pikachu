@@ -325,6 +325,21 @@ def _persist_cftc_batch(
         )
 
 
+def _resolve_cftc_targets(
+    symbols: Sequence[str] | None,
+    report_types: Sequence[str] | None,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    target_codes = (
+        tuple(str(s).strip() for s in symbols if str(s).strip())
+        if symbols else tuple(CFTC_CONTRACT_CATALOG.keys())
+    )
+    active_types = tuple(
+        rt.upper() for rt in (report_types or ("TFF", "DISAGGREGATED", "LEGACY"))
+        if rt.upper() in CFTC_ENDPOINTS
+    )
+    return target_codes, active_types
+
+
 def refresh_cftc_cot(
     engine: Engine,
     *,
@@ -336,14 +351,7 @@ def refresh_cftc_cot(
 ) -> RefreshJobResult:
     """Ingest CFTC COT (TFF, Disaggregated, Legacy) weekly positioning into ``cftc_cot_reports``."""
     dataset_id, started_at, job_id = "free.cftc_cot", datetime.now(timezone.utc), uuid.uuid4().hex
-    target_codes = (
-        tuple(str(s).strip() for s in symbols if str(s).strip())
-        if symbols else tuple(CFTC_CONTRACT_CATALOG.keys())
-    )
-    active_types = tuple(
-        rt.upper() for rt in (report_types or ("TFF", "DISAGGREGATED", "LEGACY"))
-        if rt.upper() in CFTC_ENDPOINTS
-    )
+    target_codes, active_types = _resolve_cftc_targets(symbols, report_types)
     ensure_cftc_cot_tables(engine)
     ingested_at = datetime.now(timezone.utc)
     version_id = f"cftc_cot_{ingested_at.strftime('%Y%m%dT%H%M%SZ')}_{job_id[:8]}"
@@ -366,8 +374,7 @@ def refresh_cftc_cot(
     quality = DataStatus.VALID if not errors else DataStatus.DEGRADED
     written = _persist_cftc_batch(
         engine, rows=rows, version_id=version_id, ingested_at=ingested_at,
-        quality=quality, coverage=len(ok_codes) / max(1, len(target_codes)),
-        raw_uri=raw_uri, content_hash=content_hash,
+        quality=quality, coverage=len(ok_codes) / max(1, len(target_codes)), raw_uri=raw_uri, content_hash=content_hash,
     )
     publish_notification(dataset_id)
     rtypes_ok = sorted({str(r["report_type"]) for r in rows})
@@ -378,10 +385,8 @@ def refresh_cftc_cot(
     if errors:
         msg += f" Warnings: {'; '.join(errors[:2])}."
     return RefreshJobResult(
-        job_id=job_id, dataset_id=dataset_id,
-        status="SUCCESS" if quality is DataStatus.VALID else "DEGRADED",
-        started_at=started_at, completed_at=datetime.now(timezone.utc),
-        records_updated=written, message=msg,
+        job_id=job_id, dataset_id=dataset_id, status="SUCCESS" if quality is DataStatus.VALID else "DEGRADED",
+        started_at=started_at, completed_at=datetime.now(timezone.utc), records_updated=written, message=msg,
     )
 
 

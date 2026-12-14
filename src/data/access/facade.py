@@ -186,7 +186,8 @@ class UnifiedDAO:
             if degraded else ()
         )
         src = ",".join(sorted({str(s) for s in df["source"].dropna() if str(s)})) or "pit_vintages"
-        as_of_ts = df["available_at"].max() if "available_at" in df.columns else cutoff_utc
+        raw_as_of = df["available_at"].max() if "available_at" in df.columns else cutoff_utc
+        as_of_ts = raw_as_of.to_pydatetime() if hasattr(raw_as_of, "to_pydatetime") else raw_as_of
         return DataResult(
             data=df, status=DataStatus.DEGRADED if degraded else DataStatus.VALID,
             source=src, as_of=as_of_ts, retrieved_at=now_utc, coverage=1.0,

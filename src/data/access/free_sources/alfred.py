@@ -8,6 +8,7 @@ from datetime import date, datetime, timezone
 import io
 import logging
 import os
+import re
 from typing import Callable, Mapping, Optional, Sequence
 import uuid
 from zoneinfo import ZoneInfo
@@ -16,6 +17,7 @@ from sqlalchemy.engine import Engine
 
 from ..pit_vintages import (
     PIT_GRADE_AUTHENTIC,
+    PIT_GRADE_LAG_PROXY,
     compute_eop_lag_bdays,
     ensure_pit_vintages_table,
     record_pit_vintages,
@@ -80,6 +82,10 @@ def _parse_numeric_value(raw: object) -> float | None:
     return safe_float(raw)
 
 
+def _sanitize_error(exc: Exception) -> str:
+    return re.sub(r"(api_key=)[^&\s'\"]+", r"\1REDACTED", str(exc))
+
+
 def _release_available_at_utc(real_date: date) -> datetime:
     return datetime(
         real_date.year,
@@ -96,6 +102,8 @@ def _build_vintage_row(
     period_end: date,
     real_date: date,
     value: float,
+    *,
+    grading: int = PIT_GRADE_AUTHENTIC,
 ) -> dict[str, object]:
     return {
         "dataset_id": _DATASET_ID,
@@ -107,7 +115,7 @@ def _build_vintage_row(
         "value": value,
         "eop_lag": compute_eop_lag_bdays(period_end, real_date),
         "mop_lag": None,
-        "grading": PIT_GRADE_AUTHENTIC,
+        "grading": grading,
         "source": "alfred",
     }
 
@@ -142,6 +150,8 @@ def parse_alfred_csv(
     series_id: str,
     csv_text: str,
     vintage_date: date,
+    *,
+    grading: int = PIT_GRADE_LAG_PROXY,
 ) -> list[dict[str, object]]:
     """Parse two-column ALFRED CSV text for a single ``vintage_date``."""
     sid = str(series_id).strip().upper()
@@ -160,7 +170,7 @@ def parse_alfred_csv(
         val = _parse_numeric_value(record[1])
         if val is None:
             continue
-        rows.append(_build_vintage_row(sid, period_end, v_date, val))
+        rows.append(_build_vintage_row(sid, period_end, v_date, val, grading=grading))
     return rows
 
 
@@ -174,6 +184,7 @@ def _fetch_alfred_api_json(
         "series_id": series_id,
         "api_key": api_key,
         "file_type": "json",
+        "output_type": "1",
         "realtime_start": (start or _EARLIEST_REALTIME_START).isoformat(),
         "realtime_end": eff_end.isoformat(),
     }
@@ -248,8 +259,9 @@ def _ingest_alfred_targets(
             payload = fetch_fn(sid, start, end)
             parsed = _parse_fetched_payload(sid, payload, eff_end)
         except Exception as exc:
-            logger.warning("ALFRED fetch/parse failed for %s: %s", sid, exc)
-            errors.append(f"{sid}: {exc}")
+            safe_err = _sanitize_error(exc)
+            logger.warning("ALFRED fetch/parse failed for %s: %s", sid, safe_err)
+            errors.append(f"{sid}: {safe_err}")
             continue
         if not parsed:
             errors.append(f"{sid}: empty")
@@ -269,7 +281,6 @@ def refresh_alfred_vintages(
 ) -> RefreshJobResult:
     """Ingest first-print and revised ALFRED vintages into ``pit_vintages``."""
     started_at, job_id = datetime.now(timezone.utc), uuid.uuid4().hex
-    ensure_pit_vintages_table(engine)
     targets = (
         ALFRED_REVISION_SERIES
         if series_ids is None
@@ -281,6 +292,7 @@ def refresh_alfred_vintages(
             started_at=started_at, completed_at=datetime.now(timezone.utc),
             records_updated=0, message="No ALFRED series IDs specified.",
         )
+    ensure_pit_vintages_table(engine)
     rows_written, ok_count, errors = _ingest_alfred_targets(
         engine, targets, start, end, fetcher or fetch_alfred_series,
     )

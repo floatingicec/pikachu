@@ -87,12 +87,10 @@ def _database_value(value: object) -> object | None:
     return value
 
 
-def _extract_price_audit_value(row: Mapping[str, object], prefix: str, field: str) -> float | None:
-    candidates = (field,) if field in _AUDIT_VALUE_FIELDS else ()
-    for col in (*candidates, "close_price", "sett_price", "open_price"):
-        raw = row.get(f"{prefix}_{col}")
-        if raw is not None and not pd.isna(raw):
-            return float(raw)
+def _extract_col_float(row: Mapping[str, object], key: str) -> float | None:
+    raw = row.get(key)
+    if raw is not None and not pd.isna(raw):
+        return float(raw)
     return None
 
 
@@ -115,7 +113,7 @@ def _make_price_vintage_row(
     *,
     dataset_id: str,
     symbol: str,
-    field: str,
+    col_name: str,
     period_end: date,
     avail_utc: datetime,
     vintage_id: str,
@@ -125,7 +123,7 @@ def _make_price_vintage_row(
     real_date = avail_utc.date()
     return {
         "dataset_id": dataset_id,
-        "series_id": f"{symbol}:{field}",
+        "series_id": f"{symbol}:{col_name}",
         "period_end": period_end,
         "real_date": real_date,
         "available_at": avail_utc,
@@ -168,6 +166,35 @@ def _query_price_revision_candidates(
     return latest
 
 
+def _append_row_column_revisions(
+    audit_rows: list[dict[str, object]],
+    row: Mapping[str, object],
+    symbol: str,
+    batch: CanonicalBatch,
+) -> None:
+    period_end = pd.Timestamp(row["trade_date"]).date()
+    old_fallback = datetime(period_end.year, period_end.month, period_end.day, tzinfo=UTC)
+    old_avail = _coerce_audit_ts(row.get("old_available_at") or row.get("old_ingested_at"), old_fallback)
+    new_avail = _coerce_audit_ts(row.get("new_available_at"), batch.available_at)
+    old_ver = str(row.get("old_version") or f"legacy_{period_end.isoformat()}")
+    new_ver = str(row.get("new_version") or batch.version_id)
+    old_src = str(row.get("old_source") or batch.source)
+    for col in _AUDIT_VALUE_FIELDS:
+        old_val = _extract_col_float(row, f"old_{col}")
+        new_val = _extract_col_float(row, f"new_{col}")
+        eff_new = new_val if new_val is not None else old_val
+        if not _values_differ(old_val, eff_new):
+            continue
+        audit_rows.append(_make_price_vintage_row(
+            dataset_id=batch.dataset_id, symbol=symbol, col_name=col, period_end=period_end,
+            avail_utc=old_avail, vintage_id=old_ver, value=old_val, source=old_src,
+        ))
+        audit_rows.append(_make_price_vintage_row(
+            dataset_id=batch.dataset_id, symbol=symbol, col_name=col, period_end=period_end,
+            avail_utc=new_avail, vintage_id=new_ver, value=eff_new, source=batch.source,
+        ))
+
+
 def _build_price_revision_audit_rows(
     connection: Any,
     *,
@@ -183,26 +210,8 @@ def _build_price_revision_audit_rows(
         connection, target_table, staging, dialect, has_source=has_source,
     )
     audit_rows: list[dict[str, object]] = []
-    for (symbol, field, raw_dt), row in candidates.items():
-        old_val = _extract_price_audit_value(row, "old", field)
-        new_val = _extract_price_audit_value(row, "new", field)
-        if not _values_differ(old_val, new_val):
-            continue
-        period_end = pd.Timestamp(raw_dt).date()
-        old_fallback = datetime(period_end.year, period_end.month, period_end.day, tzinfo=UTC)
-        old_avail = _coerce_audit_ts(row.get("old_available_at") or row.get("old_ingested_at"), old_fallback)
-        new_avail = _coerce_audit_ts(row.get("new_available_at"), batch.available_at)
-        old_ver = str(row.get("old_version") or f"legacy_{period_end.isoformat()}")
-        new_ver = str(row.get("new_version") or batch.version_id)
-        old_src = str(row.get("old_source") or batch.source)
-        audit_rows.append(_make_price_vintage_row(
-            dataset_id=batch.dataset_id, symbol=symbol, field=field, period_end=period_end,
-            avail_utc=old_avail, vintage_id=old_ver, value=old_val, source=old_src,
-        ))
-        audit_rows.append(_make_price_vintage_row(
-            dataset_id=batch.dataset_id, symbol=symbol, field=field, period_end=period_end,
-            avail_utc=new_avail, vintage_id=new_ver, value=new_val, source=batch.source,
-        ))
+    for (symbol, _field, _raw_dt), row in candidates.items():
+        _append_row_column_revisions(audit_rows, row, symbol, batch)
     return audit_rows
 
 
@@ -446,7 +455,10 @@ class MariaDBMarketStore:
         except Exception as exc:
             raise DataStoreWriteError("could not atomically publish canonical market data") from exc
         if audit_rows:
-            record_pit_vintages(self.engine, audit_rows)
+            try:
+                record_pit_vintages(self.engine, audit_rows)
+            except Exception as exc:
+                logger.warning("daily_prices revision audit write failed: %s", exc)
         self._run_post_publish_hooks(batch)
         out_frame = frame.reindex(columns=_PRICE_COLUMNS).copy()
         for requested_field in batch.request.fields:
@@ -733,7 +745,7 @@ class MariaDBMarketStore:
         )
 
     def _warn_backtest_null_available_at(self, frame: pd.DataFrame, request: HistoryRequest) -> None:
-        if getattr(request, "policy", None) is not AccessPolicy.BACKTEST or "available_at" not in frame.columns:
+        if getattr(request, "policy", None) != AccessPolicy.BACKTEST or "available_at" not in frame.columns:
             return
         null_count = int(frame["available_at"].isna().sum())
         if null_count > 0:
