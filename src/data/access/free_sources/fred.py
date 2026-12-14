@@ -18,7 +18,6 @@ from sqlalchemy.engine import Engine
 from ..types import DataStatus, RefreshJobResult
 from ..units import detect_unit_shift
 from ._base import (
-    date_to_utc,
     ensure_tables,
     http_get_with_retry,
     publish_notification,
@@ -133,37 +132,68 @@ def ensure_fred_tables(engine: Engine) -> None:
     ensure_tables(engine, _MARIADB_DDL, _SQLITE_DDL)
 
 
-FredFetcher = Callable[[str, date, date], list[tuple[date, float]]]
+FredFetcher = Callable[[str, date, date], list[tuple[date, float]] | str]
+
+_FRED_UPSERT_COLS = (
+    "series_id", "series_name", "category", "frequency", "report_date",
+    "metric_value", "unit", "raw_value", "raw_unit", "scale_factor",
+    "source", "dataset_version", "ingested_at",
+)
+
+
+def _parse_fred_csv(
+    text_body: str,
+    start: date | None = None,
+    end: date | None = None,
+) -> list[tuple[date, float]]:
+    if not text_body or "," not in text_body:
+        raise RuntimeError("Empty/non-CSV FRED response")
+    df = pd.read_csv(io.StringIO(text_body))
+    if df.shape[1] < 2:
+        raise RuntimeError("Malformed FRED CSV")
+    pairs: list[tuple[date, float]] = []
+    for raw_dt, raw_val in zip(df[df.columns[0]], df[df.columns[1]]):
+        fv = safe_float(raw_val)
+        if fv is None:
+            continue
+        try:
+            d_val = date.fromisoformat(str(raw_dt)[:10])
+        except ValueError:
+            continue
+        if (start is None or d_val >= start) and (end is None or d_val <= end):
+            pairs.append((d_val, fv))
+    return pairs
+
+
+def _fetch_fred_api_json(series_id: str, api_key: str, start: date, end: date) -> list[tuple[date, float]]:
+    resp = http_get_with_retry(
+        "https://api.stlouisfed.org/fred/series/observations",
+        params={
+            "series_id": series_id,
+            "api_key": api_key,
+            "file_type": "json",
+            "observation_start": start.isoformat(),
+            "observation_end": end.isoformat(),
+        },
+        timeout=20.0,
+    )
+    pairs: list[tuple[date, float]] = []
+    for item in resp.json().get("observations") or []:
+        fv = safe_float(item.get("value"))
+        if fv is None:
+            continue
+        try:
+            pairs.append((date.fromisoformat(str(item["date"])[:10]), fv))
+        except (KeyError, ValueError):
+            continue
+    return pairs
 
 
 def fetch_fred_series(series_id: str, start: date, end: date) -> list[tuple[date, float]]:
     """Fetch a single FRED series via official JSON API (if ``FRED_API_KEY`` set) or public CSV."""
     api_key = (os.getenv("FRED_API_KEY") or "").strip()
     if api_key:
-        resp = http_get_with_retry(
-            "https://api.stlouisfed.org/fred/series/observations",
-            params={
-                "series_id": series_id,
-                "api_key": api_key,
-                "file_type": "json",
-                "observation_start": start.isoformat(),
-                "observation_end": end.isoformat(),
-            },
-            timeout=20.0,
-        )
-        payload = resp.json()
-        pairs: list[tuple[date, float]] = []
-        for item in payload.get("observations") or []:
-            fv = safe_float(item.get("value"))
-            if fv is None:
-                continue
-            try:
-                pairs.append((date.fromisoformat(str(item["date"])[:10]), fv))
-            except (KeyError, ValueError):
-                continue
-        return pairs
-
-    # Zero-key public CSV endpoints (fredgraph -> alfredgraph fallback)
+        return _fetch_fred_api_json(series_id, api_key, start, end)
     last_exc: Exception | None = None
     for base_url in (
         "https://fred.stlouisfed.org/graph/fredgraph.csv",
@@ -176,28 +206,9 @@ def fetch_fred_series(series_id: str, start: date, end: date) -> list[tuple[date
                 timeout=15.0,
                 retries=1,
             )
-            text_body = resp.text
-            if not text_body or "," not in text_body:
-                raise RuntimeError(f"Empty/non-CSV FRED response from {base_url}")
-            df = pd.read_csv(io.StringIO(text_body))
-            if df.shape[1] < 2:
-                raise RuntimeError(f"Malformed FRED CSV for {series_id}")
-            date_col, val_col = df.columns[0], df.columns[1]
-            pairs = []
-            for raw_dt, raw_val in zip(df[date_col], df[val_col]):
-                fv = safe_float(raw_val)
-                if fv is None:
-                    continue
-                try:
-                    d_val = date.fromisoformat(str(raw_dt)[:10])
-                    if start <= d_val <= end:
-                        pairs.append((d_val, fv))
-                except ValueError:
-                    continue
-            return pairs
+            return _parse_fred_csv(resp.text, start, end)
         except Exception as exc:
             last_exc = exc
-            continue
     assert last_exc is not None
     raise last_exc
 
@@ -226,6 +237,143 @@ def _load_existing_fred(engine: Engine, series_ids: Sequence[str]) -> dict[str, 
     return out
 
 
+def _resolve_fred_specs(symbols: Sequence[str] | None) -> tuple[FredSeriesSpec, ...]:
+    if not symbols:
+        return FRED_DEFAULT_CATALOG
+    return tuple(
+        _CATALOG_BY_ID.get(
+            str(s).strip().upper(),
+            FredSeriesSpec(str(s).strip().upper(), str(s).strip().upper(), "custom", "daily", "level"),
+        )
+        for s in symbols
+        if str(s).strip()
+    )
+
+
+def _normalize_fred_pairs(raw_output: list[tuple[date, float]] | str) -> list[tuple[date, float]]:
+    if isinstance(raw_output, str):
+        return _parse_fred_csv(raw_output)
+    return list(raw_output)
+
+
+def _record_fred_spec_rows(
+    spec: FredSeriesSpec,
+    pairs: list[tuple[date, float]],
+    *,
+    version_id: str,
+    ingested_naive: datetime,
+    prior_map: dict[str, list[tuple[date, float]]],
+    allow_unit_shift: bool,
+    raw_rows: list[dict[str, object]],
+    dedup: dict[tuple[str, date], dict[str, object]],
+    quarantined: list[str],
+) -> date | None:
+    for r_dt, fv in pairs:
+        raw_rows.append(
+            {
+                "series_id": spec.series_id, "report_date": r_dt,
+                "raw_value": float(fv), "raw_unit": spec.unit, "scale_factor": 1.0,
+                "canonical_unit": spec.unit, "metric_value": round(float(fv), 6),
+                "dataset_version": version_id,
+            }
+        )
+    if not allow_unit_shift and spec.series_id in prior_map:
+        hit = detect_unit_shift(
+            prior_map[spec.series_id], pairs,
+            series_key=spec.series_id, unit=spec.unit, frequency=spec.frequency,
+        )
+        if hit is not None:
+            logger.error("[free.fred] Quarantining %s: %s", spec.series_id, hit.message)
+            quarantined.append(hit.message)
+            return None
+    max_dt: date | None = None
+    for r_dt, fv in pairs:
+        val_r = round(float(fv), 6)
+        dedup[(spec.series_id, r_dt)] = {
+            "series_id": spec.series_id, "series_name": spec.series_name,
+            "category": spec.category, "frequency": spec.frequency,
+            "report_date": r_dt, "metric_value": val_r, "unit": spec.unit,
+            "raw_value": val_r, "raw_unit": spec.unit, "scale_factor": 1.0,
+            "source": "fred", "dataset_version": version_id, "ingested_at": ingested_naive,
+        }
+        max_dt = r_dt if max_dt is None or r_dt > max_dt else max_dt
+    return max_dt
+
+
+def _collect_fred_rows(
+    specs: tuple[FredSeriesSpec, ...],
+    *,
+    start_dt: date,
+    end_dt: date,
+    fn: FredFetcher,
+    fetcher_injected: bool,
+    prior_map: dict[str, list[tuple[date, float]]],
+    allow_unit_shift: bool,
+    version_id: str,
+    ingested_naive: datetime,
+) -> tuple[list[dict[str, object]], list[dict[str, object]], list[str], list[str], date | None]:
+    dedup: dict[tuple[str, date], dict[str, object]] = {}
+    raw_rows: list[dict[str, object]] = []
+    errors: list[str] = []
+    quarantined: list[str] = []
+    max_dt: date | None = None
+    for spec in specs:
+        try:
+            pairs = _normalize_fred_pairs(fn(spec.series_id, start_dt, end_dt))
+        except Exception as exc:
+            errors.append(f"{spec.series_id}: {exc}")
+            if len(errors) >= 3 and not raw_rows and not fetcher_injected:
+                errors.append("fast-aborted remaining series after 3 consecutive upstream failures")
+                break
+            continue
+        if not pairs:
+            errors.append(f"{spec.series_id}: empty")
+            continue
+        spec_max = _record_fred_spec_rows(
+            spec, pairs, version_id=version_id, ingested_naive=ingested_naive,
+            prior_map=prior_map, allow_unit_shift=allow_unit_shift,
+            raw_rows=raw_rows, dedup=dedup, quarantined=quarantined,
+        )
+        if spec_max is not None and (max_dt is None or spec_max > max_dt):
+            max_dt = spec_max
+    return [dedup[k] for k in sorted(dedup)], raw_rows, errors, quarantined, max_dt
+
+
+def _persist_fred_batch(
+    engine: Engine,
+    *,
+    rows: list[dict[str, object]],
+    version_id: str,
+    ingested_at: datetime,
+    quality: DataStatus,
+    coverage: float,
+    raw_uri: str,
+    content_hash: str,
+) -> int:
+    dialect = getattr(getattr(engine, "dialect", None), "name", "")
+    with engine.begin() as conn:
+        record_dataset_version(
+            conn,
+            version_id=version_id,
+            dataset_id="free.fred",
+            source="fred",
+            available_at=ingested_at,
+            ingested_at=ingested_at,
+            quality_status=quality,
+            coverage=coverage,
+            raw_uri=raw_uri,
+            content_hash=content_hash,
+        )
+        return upsert_rows(
+            conn,
+            dialect=dialect,
+            table="fred_series_data",
+            columns=_FRED_UPSERT_COLS,
+            key_columns=("series_id", "report_date"),
+            rows=rows,
+        )
+
+
 def refresh_fred(
     engine: Engine,
     *,
@@ -237,159 +385,43 @@ def refresh_fred(
     allow_unit_shift: bool = False,
 ) -> RefreshJobResult:
     """Ingest FRED series into ``fred_series_data`` with Parquet provenance and shift gating."""
-    dataset_id = "free.fred"
-    started_at = datetime.now(timezone.utc)
-    job_id = uuid.uuid4().hex
-    end_dt = end or date.today()
-    start_dt = start or date(2010, 1, 1)
-
-    if symbols:
-        specs = tuple(
-            _CATALOG_BY_ID.get(
-                str(s).strip().upper(),
-                FredSeriesSpec(str(s).strip().upper(), str(s).strip().upper(), "custom", "daily", "level"),
-            )
-            for s in symbols
-            if str(s).strip()
-        )
-    else:
-        specs = FRED_DEFAULT_CATALOG
-
+    dataset_id, started_at, job_id = "free.fred", datetime.now(timezone.utc), uuid.uuid4().hex
+    specs = _resolve_fred_specs(symbols)
     if not specs:
         return RefreshJobResult(
             job_id=job_id, dataset_id=dataset_id, status="FAILED",
             started_at=started_at, completed_at=datetime.now(timezone.utc),
             message="No FRED series IDs specified.",
         )
-
     ensure_fred_tables(engine)
     prior_map = {} if allow_unit_shift else _load_existing_fred(engine, [s.series_id for s in specs])
-    fn = fetcher or fetch_fred_series
-
     ingested_at = datetime.now(timezone.utc)
     version_id = f"fred_{ingested_at.strftime('%Y%m%dT%H%M%SZ')}_{job_id[:8]}"
-    ingested_naive = ingested_at.replace(tzinfo=None)
-
-    dedup: dict[tuple[str, date], dict[str, object]] = {}
-    raw_rows: list[dict[str, object]] = []
-    errors: list[str] = []
-    quarantined: list[str] = []
-    max_dt: date | None = None
-
-    for spec in specs:
-        try:
-            pairs = fn(spec.series_id, start_dt, end_dt)
-        except Exception as exc:
-            errors.append(f"{spec.series_id}: {exc}")
-            # Fast-abort if all first 3 series fail with 5xx/network on public endpoint
-            if len(errors) >= 3 and not raw_rows and fetcher is None:
-                errors.append("fast-aborted remaining series after 3 consecutive upstream failures")
-                break
-            continue
-        if not pairs:
-            errors.append(f"{spec.series_id}: empty")
-            continue
-        for r_dt, fv in pairs:
-            raw_rows.append(
-                {
-                    "series_id": spec.series_id,
-                    "report_date": r_dt,
-                    "raw_value": float(fv),
-                    "raw_unit": spec.unit,
-                    "scale_factor": 1.0,
-                    "canonical_unit": spec.unit,
-                    "metric_value": round(float(fv), 6),
-                    "dataset_version": version_id,
-                }
-            )
-        if not allow_unit_shift and spec.series_id in prior_map:
-            hit = detect_unit_shift(
-                prior_map[spec.series_id],
-                pairs,
-                series_key=spec.series_id,
-                unit=spec.unit,
-                frequency=spec.frequency,
-            )
-            if hit is not None:
-                logger.error("[%s] Quarantining %s: %s", dataset_id, spec.series_id, hit.message)
-                quarantined.append(hit.message)
-                continue
-        for r_dt, fv in pairs:
-            val_r = round(float(fv), 6)
-            dedup[(spec.series_id, r_dt)] = {
-                "series_id": spec.series_id,
-                "series_name": spec.series_name,
-                "category": spec.category,
-                "frequency": spec.frequency,
-                "report_date": r_dt,
-                "metric_value": val_r,
-                "unit": spec.unit,
-                "raw_value": val_r,
-                "raw_unit": spec.unit,
-                "scale_factor": 1.0,
-                "source": "fred",
-                "dataset_version": version_id,
-                "ingested_at": ingested_naive,
-            }
-            if max_dt is None or r_dt > max_dt:
-                max_dt = r_dt
-
-    raw_uri, content_hash = ("", "")
-    if raw_rows:
-        raw_uri, content_hash = write_raw_parquet(
-            pd.DataFrame(raw_rows),
-            raw_root=raw_root,
-            source_name="fred",
-            dataset_id=dataset_id,
-            version_id=version_id,
-            as_of_utc=ingested_at,
-        )
-
-    rows = [dedup[k] for k in sorted(dedup)]
+    rows, raw_rows, errors, quarantined, max_dt = _collect_fred_rows(
+        specs, start_dt=start or date(2010, 1, 1), end_dt=end or date.today(),
+        fn=fetcher or fetch_fred_series, fetcher_injected=fetcher is not None,
+        prior_map=prior_map, allow_unit_shift=allow_unit_shift,
+        version_id=version_id, ingested_naive=ingested_at.replace(tzinfo=None),
+    )
+    raw_uri, content_hash = (
+        write_raw_parquet(
+            pd.DataFrame(raw_rows), raw_root=raw_root, source_name="fred",
+            dataset_id=dataset_id, version_id=version_id, as_of_utc=ingested_at,
+        ) if raw_rows else ("", "")
+    )
     if not rows:
-        status = "FAILED" if quarantined else "UNAVAILABLE"
         hint = " Set FRED_API_KEY in .env to use api.stlouisfed.org if fredgraph.csv is unavailable." if not os.getenv("FRED_API_KEY") else ""
         return RefreshJobResult(
-            job_id=job_id,
-            dataset_id=dataset_id,
-            status=status,
-            started_at=started_at,
-            completed_at=datetime.now(timezone.utc),
-            records_updated=0,
+            job_id=job_id, dataset_id=dataset_id, status="FAILED" if quarantined else "UNAVAILABLE",
+            started_at=started_at, completed_at=datetime.now(timezone.utc), records_updated=0,
             message=f"No FRED rows ingested ({'; '.join((quarantined + errors)[:3])}).{hint}",
         )
-
     ok_count = len({r["series_id"] for r in rows})
-    coverage = ok_count / max(1, len(specs))
     quality = DataStatus.VALID if (not errors and not quarantined) else DataStatus.DEGRADED
-    dialect = getattr(getattr(engine, "dialect", None), "name", "")
-    cols = (
-        "series_id", "series_name", "category", "frequency", "report_date",
-        "metric_value", "unit", "raw_value", "raw_unit", "scale_factor",
-        "source", "dataset_version", "ingested_at",
+    written = _persist_fred_batch(
+        engine, rows=rows, version_id=version_id, ingested_at=ingested_at,
+        quality=quality, coverage=ok_count / max(1, len(specs)), raw_uri=raw_uri, content_hash=content_hash,
     )
-    with engine.begin() as conn:
-        record_dataset_version(
-            conn,
-            version_id=version_id,
-            dataset_id=dataset_id,
-            source="fred",
-            available_at=date_to_utc(max_dt, ingested_at),
-            ingested_at=ingested_at,
-            quality_status=quality,
-            coverage=coverage,
-            raw_uri=raw_uri,
-            content_hash=content_hash,
-        )
-        written = upsert_rows(
-            conn,
-            dialect=dialect,
-            table="fred_series_data",
-            columns=cols,
-            key_columns=("series_id", "report_date"),
-            rows=rows,
-        )
-
     publish_notification(dataset_id)
     msg = f"Upserted {written:,} FRED rows across {ok_count}/{len(specs)} series (latest={max_dt}, version={version_id})."
     if errors:
@@ -397,13 +429,9 @@ def refresh_fred(
     if quarantined:
         msg += f" Quarantined ({len(quarantined)}): {'; '.join(quarantined[:2])}"
     return RefreshJobResult(
-        job_id=job_id,
-        dataset_id=dataset_id,
+        job_id=job_id, dataset_id=dataset_id,
         status="SUCCESS" if quality is DataStatus.VALID else "DEGRADED",
-        started_at=started_at,
-        completed_at=datetime.now(timezone.utc),
-        records_updated=written,
-        message=msg,
+        started_at=started_at, completed_at=datetime.now(timezone.utc), records_updated=written, message=msg,
     )
 
 

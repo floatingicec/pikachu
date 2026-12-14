@@ -16,7 +16,6 @@ from sqlalchemy.engine import Engine
 from ..types import DataStatus, RefreshJobResult
 from ..units import detect_unit_shift
 from ._base import (
-    date_to_utc,
     ensure_tables,
     http_get_with_retry,
     publish_notification,
@@ -130,6 +129,99 @@ def parse_treasury_csv(csv_text: str) -> list[dict[str, object]]:
     return records
 
 
+_UST_UPSERT_COLS = (
+    "report_date", "tenor", "yield_pct", "unit", "raw_value", "raw_unit",
+    "scale_factor", "source", "dataset_version", "ingested_at",
+)
+
+
+def _resolve_treasury_filters(
+    start_year: int,
+    end_year: int | None,
+    symbols: Sequence[str] | None,
+) -> tuple[list[int], set[str] | None]:
+    final_year = end_year or date.today().year
+    first_year = max(1990, min(start_year, final_year))
+    yr_list: list[int] = []
+    tn_set: set[str] = set()
+    for tok in symbols or ():
+        t = str(tok).strip().upper()
+        if t.isdigit() and len(t) == 4:
+            yr_list.append(int(t))
+        elif t:
+            tn_set.add(t)
+    years = sorted(set(yr_list)) if yr_list else list(range(first_year, final_year + 1))
+    return years, (tn_set or None)
+
+
+def _collect_treasury_rows(
+    years: list[int],
+    wanted_tenors: set[str] | None,
+    *,
+    fetcher: YearCsvFetcher,
+    version_id: str,
+    ingested_naive: datetime,
+) -> tuple[list[dict[str, object]], list[str], date | None]:
+    dedup: dict[tuple[date, str], dict[str, object]] = {}
+    errors: list[str] = []
+    max_dt: date | None = None
+    for yr in years:
+        try:
+            for rec in parse_treasury_csv(fetcher(yr)):
+                tenor = str(rec["tenor"])
+                if wanted_tenors and tenor.upper() not in wanted_tenors:
+                    continue
+                r_dt = rec["report_date"]
+                val = float(rec["yield_pct"])
+                dedup[(r_dt, tenor)] = {
+                    "report_date": r_dt, "tenor": tenor, "yield_pct": val,
+                    "unit": "pct", "raw_value": val, "raw_unit": "pct",
+                    "scale_factor": 1.0, "source": "us_treasury",
+                    "dataset_version": version_id, "ingested_at": ingested_naive,
+                }
+                if max_dt is None or r_dt > max_dt:
+                    max_dt = r_dt
+        except Exception as exc:
+            errors.append(f"{yr}: {exc}")
+    return [dedup[k] for k in sorted(dedup)], errors, max_dt
+
+
+def _persist_treasury_batch(
+    engine: Engine,
+    *,
+    rows: list[dict[str, object]],
+    version_id: str,
+    ingested_at: datetime,
+    quality: DataStatus,
+    coverage: float,
+    raw_uri: str,
+    content_hash: str,
+) -> int:
+    ensure_us_treasury_tables(engine)
+    dialect = getattr(getattr(engine, "dialect", None), "name", "")
+    with engine.begin() as conn:
+        record_dataset_version(
+            conn,
+            version_id=version_id,
+            dataset_id="free.us_treasury",
+            source="us_treasury",
+            available_at=ingested_at,
+            ingested_at=ingested_at,
+            quality_status=quality,
+            coverage=coverage,
+            raw_uri=raw_uri,
+            content_hash=content_hash,
+        )
+        return upsert_rows(
+            conn,
+            dialect=dialect,
+            table="us_treasury_yield_curve",
+            columns=_UST_UPSERT_COLS,
+            key_columns=("report_date", "tenor"),
+            rows=rows,
+        )
+
+
 def refresh_us_treasury(
     engine: Engine,
     *,
@@ -140,129 +232,41 @@ def refresh_us_treasury(
     year_fetcher: YearCsvFetcher | None = None,
 ) -> RefreshJobResult:
     """Ingest US Treasury daily par yield curve CSVs into ``us_treasury_yield_curve``."""
-    dataset_id = "free.us_treasury"
-    started_at = datetime.now(timezone.utc)
-    job_id = uuid.uuid4().hex
-    final_year = end_year or date.today().year
-    first_year = max(1990, min(start_year, final_year))
-
-    # Optional symbols filter accepts years (e.g. "2026") or tenors (e.g. "10Y")
-    wanted_years: list[int] | None = None
-    wanted_tenors: set[str] | None = None
-    if symbols:
-        yr_list: list[int] = []
-        tn_set: set[str] = set()
-        for tok in symbols:
-            t = str(tok).strip().upper()
-            if t.isdigit() and len(t) == 4:
-                yr_list.append(int(t))
-            elif t:
-                tn_set.add(t)
-        if yr_list:
-            wanted_years = sorted(set(yr_list))
-        if tn_set:
-            wanted_tenors = tn_set
-
-    years = wanted_years or list(range(first_year, final_year + 1))
-    fetcher = year_fetcher or fetch_treasury_year_csv
+    dataset_id, started_at, job_id = "free.us_treasury", datetime.now(timezone.utc), uuid.uuid4().hex
+    years, wanted_tenors = _resolve_treasury_filters(start_year, end_year, symbols)
     ingested_at = datetime.now(timezone.utc)
     version_id = f"ust_{ingested_at.strftime('%Y%m%dT%H%M%SZ')}_{job_id[:8]}"
-    ingested_naive = ingested_at.replace(tzinfo=None)
-
-    dedup: dict[tuple[date, str], dict[str, object]] = {}
-    errors: list[str] = []
-    max_dt: date | None = None
-
-    for yr in years:
-        try:
-            csv_txt = fetcher(yr)
-            parsed = parse_treasury_csv(csv_txt)
-            if not parsed:
-                continue
-            for rec in parsed:
-                tenor = str(rec["tenor"])
-                if wanted_tenors and tenor.upper() not in wanted_tenors:
-                    continue
-                r_dt = rec["report_date"]
-                val = float(rec["yield_pct"])
-                dedup[(r_dt, tenor)] = {
-                    "report_date": r_dt,
-                    "tenor": tenor,
-                    "yield_pct": val,
-                    "unit": "pct",
-                    "raw_value": val,
-                    "raw_unit": "pct",
-                    "scale_factor": 1.0,
-                    "source": "us_treasury",
-                    "dataset_version": version_id,
-                    "ingested_at": ingested_naive,
-                }
-                if max_dt is None or r_dt > max_dt:
-                    max_dt = r_dt
-        except Exception as exc:
-            errors.append(f"{yr}: {exc}")
-
-    rows = [dedup[k] for k in sorted(dedup)]
+    rows, errors, max_dt = _collect_treasury_rows(
+        years, wanted_tenors, fetcher=year_fetcher or fetch_treasury_year_csv,
+        version_id=version_id, ingested_naive=ingested_at.replace(tzinfo=None),
+    )
     if not rows:
         return RefreshJobResult(
             job_id=job_id, dataset_id=dataset_id, status="UNAVAILABLE",
-            started_at=started_at, completed_at=datetime.now(timezone.utc),
-            records_updated=0,
+            started_at=started_at, completed_at=datetime.now(timezone.utc), records_updated=0,
             message=f"US Treasury curve fetch returned zero rows ({'; '.join(errors[:3])}).",
         )
-
     raw_uri, content_hash = write_raw_parquet(
-        pd.DataFrame(rows),
-        raw_root=raw_root,
-        source_name="us_treasury",
-        dataset_id=dataset_id,
-        version_id=version_id,
-        as_of_utc=ingested_at,
-    )
-    ensure_us_treasury_tables(engine)
-    dialect = getattr(getattr(engine, "dialect", None), "name", "")
-    cols = (
-        "report_date", "tenor", "yield_pct", "unit", "raw_value", "raw_unit",
-        "scale_factor", "source", "dataset_version", "ingested_at",
+        pd.DataFrame(rows), raw_root=raw_root, source_name="us_treasury",
+        dataset_id=dataset_id, version_id=version_id, as_of_utc=ingested_at,
     )
     ok_years = len({r["report_date"].year for r in rows})
-    coverage = ok_years / max(1, len(years))
     quality = DataStatus.VALID if not errors else DataStatus.DEGRADED
-    with engine.begin() as conn:
-        record_dataset_version(
-            conn,
-            version_id=version_id,
-            dataset_id=dataset_id,
-            source="us_treasury",
-            available_at=date_to_utc(max_dt, ingested_at),
-            ingested_at=ingested_at,
-            quality_status=quality,
-            coverage=coverage,
-            raw_uri=raw_uri,
-            content_hash=content_hash,
-        )
-        written = upsert_rows(
-            conn,
-            dialect=dialect,
-            table="us_treasury_yield_curve",
-            columns=cols,
-            key_columns=("report_date", "tenor"),
-            rows=rows,
-        )
-
+    written = _persist_treasury_batch(
+        engine, rows=rows, version_id=version_id, ingested_at=ingested_at,
+        quality=quality, coverage=ok_years / max(1, len(years)),
+        raw_uri=raw_uri, content_hash=content_hash,
+    )
     publish_notification(dataset_id)
     n_tenors = len({r["tenor"] for r in rows})
     msg = f"Upserted {written:,} US Treasury rows across {n_tenors} tenors ({rows[0]['report_date']}..{max_dt}, version={version_id})."
     if errors:
         msg += f" Warnings: {'; '.join(errors[:2])}"
     return RefreshJobResult(
-        job_id=job_id,
-        dataset_id=dataset_id,
+        job_id=job_id, dataset_id=dataset_id,
         status="SUCCESS" if quality is DataStatus.VALID else "DEGRADED",
-        started_at=started_at,
-        completed_at=datetime.now(timezone.utc),
-        records_updated=written,
-        message=msg,
+        started_at=started_at, completed_at=datetime.now(timezone.utc),
+        records_updated=written, message=msg,
     )
 
 

@@ -13,16 +13,20 @@ import re
 from typing import Any, Mapping, Sequence
 
 import pandas as pd
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
+from ..pit_vintages import PIT_GRADE_AUTHENTIC, compute_eop_lag_bdays, record_pit_vintages
 from ..requests import HistoryRequest
-from ..types import DataStatus
+from ..types import AccessPolicy, DataStatus
 from .base import (
     CanonicalBatch,
     CanonicalVersion,
     DataStoreReadError,
     DataStoreWriteError,
 )
+
+logger = logging.getLogger(__name__)
+_AUDIT_VALUE_FIELDS = ("open_price", "high_price", "low_price", "close_price", "sett_price")
 
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -81,6 +85,125 @@ def _database_value(value: object) -> object | None:
     if isinstance(value, float) and pd.isna(value):
         return None
     return value
+
+
+def _extract_price_audit_value(row: Mapping[str, object], prefix: str, field: str) -> float | None:
+    candidates = (field,) if field in _AUDIT_VALUE_FIELDS else ()
+    for col in (*candidates, "close_price", "sett_price", "open_price"):
+        raw = row.get(f"{prefix}_{col}")
+        if raw is not None and not pd.isna(raw):
+            return float(raw)
+    return None
+
+
+def _values_differ(old_val: float | None, new_val: float | None) -> bool:
+    if old_val is None and new_val is None:
+        return False
+    if old_val is None or new_val is None:
+        return True
+    return abs(old_val - new_val) > 1e-12
+
+
+def _coerce_audit_ts(raw: object, fallback: datetime) -> datetime:
+    if raw is None or pd.isna(raw):
+        return fallback.astimezone(UTC)
+    converted = _aware_database_datetime(raw, "available_at", optional=True)
+    return converted if converted is not None else fallback.astimezone(UTC)
+
+
+def _make_price_vintage_row(
+    *,
+    dataset_id: str,
+    symbol: str,
+    field: str,
+    period_end: date,
+    avail_utc: datetime,
+    vintage_id: str,
+    value: float | None,
+    source: str,
+) -> dict[str, object]:
+    real_date = avail_utc.date()
+    return {
+        "dataset_id": dataset_id,
+        "series_id": f"{symbol}:{field}",
+        "period_end": period_end,
+        "real_date": real_date,
+        "available_at": avail_utc,
+        "vintage_id": vintage_id,
+        "value": value,
+        "eop_lag": compute_eop_lag_bdays(period_end, real_date),
+        "mop_lag": None,
+        "grading": PIT_GRADE_AUTHENTIC,
+        "source": source,
+    }
+
+
+def _query_price_revision_candidates(
+    connection: Any,
+    target_table: str,
+    staging: str,
+    dialect: str,
+    *,
+    has_source: bool,
+) -> dict[tuple[str, str, object], Mapping[str, object]]:
+    id_col = "rowid" if dialect == "sqlite" else "id"
+    src_sql = "t.source AS old_source," if has_source else ""
+    sql = (
+        f"SELECT s.symbol, s.field, s.trade_date, "
+        f"t.open_price AS old_open_price, t.high_price AS old_high_price, "
+        f"t.low_price AS old_low_price, t.close_price AS old_close_price, "
+        f"t.sett_price AS old_sett_price, t.dataset_version AS old_version, "
+        f"t.available_at AS old_available_at, t.ingested_at AS old_ingested_at, {src_sql} "
+        f"s.open_price AS new_open_price, s.high_price AS new_high_price, "
+        f"s.low_price AS new_low_price, s.close_price AS new_close_price, "
+        f"s.sett_price AS new_sett_price, s.dataset_version AS new_version, "
+        f"s.available_at AS new_available_at "
+        f"FROM {staging} s JOIN {target_table} t "
+        f"ON t.symbol = s.symbol AND t.field = s.field AND t.trade_date = s.trade_date "
+        f"ORDER BY t.{id_col} ASC"
+    )
+    latest: dict[tuple[str, str, object], Mapping[str, object]] = {}
+    for row in connection.execute(text(sql)).mappings().all():
+        latest[(str(row["symbol"]), str(row["field"]), row["trade_date"])] = row
+    return latest
+
+
+def _build_price_revision_audit_rows(
+    connection: Any,
+    *,
+    target_table: str,
+    staging: str,
+    dialect: str,
+    batch: CanonicalBatch,
+    has_source: bool,
+) -> list[dict[str, object]]:
+    if target_table.split(".")[-1] != "daily_prices" or not inspect(connection).has_table("pit_vintages"):
+        return []
+    candidates = _query_price_revision_candidates(
+        connection, target_table, staging, dialect, has_source=has_source,
+    )
+    audit_rows: list[dict[str, object]] = []
+    for (symbol, field, raw_dt), row in candidates.items():
+        old_val = _extract_price_audit_value(row, "old", field)
+        new_val = _extract_price_audit_value(row, "new", field)
+        if not _values_differ(old_val, new_val):
+            continue
+        period_end = pd.Timestamp(raw_dt).date()
+        old_fallback = datetime(period_end.year, period_end.month, period_end.day, tzinfo=UTC)
+        old_avail = _coerce_audit_ts(row.get("old_available_at") or row.get("old_ingested_at"), old_fallback)
+        new_avail = _coerce_audit_ts(row.get("new_available_at"), batch.available_at)
+        old_ver = str(row.get("old_version") or f"legacy_{period_end.isoformat()}")
+        new_ver = str(row.get("new_version") or batch.version_id)
+        old_src = str(row.get("old_source") or batch.source)
+        audit_rows.append(_make_price_vintage_row(
+            dataset_id=batch.dataset_id, symbol=symbol, field=field, period_end=period_end,
+            avail_utc=old_avail, vintage_id=old_ver, value=old_val, source=old_src,
+        ))
+        audit_rows.append(_make_price_vintage_row(
+            dataset_id=batch.dataset_id, symbol=symbol, field=field, period_end=period_end,
+            avail_utc=new_avail, vintage_id=new_ver, value=new_val, source=batch.source,
+        ))
+    return audit_rows
 
 
 def _aware_database_datetime(value: object, label: str, *, optional: bool = False) -> datetime | None:
@@ -278,6 +401,19 @@ class MariaDBMarketStore:
             name = name.split(".")[-1]
         return name
 
+    def _run_post_publish_hooks(self, batch: CanonicalBatch) -> None:
+        if batch.dataset_id == "analytics.fx_carry.history":
+            try:
+                from scripts.populate_ir_fx import populate_fx_carry
+                populate_fx_carry()
+            except Exception as exc:
+                logger.warning("populate_fx_carry failed post-publish: %s", exc)
+        elif batch.dataset_id == "positioning.cot":
+            try:
+                _populate_cot_data(self.engine)
+            except Exception as exc:
+                logger.warning("_populate_cot_data failed post-publish: %s", exc)
+
     def publish_version(self, batch: CanonicalBatch) -> CanonicalVersion:
         """Atomically make one fully staged canonical batch visible to readers."""
         if batch.dataset_id != self.dataset_id and batch.dataset_id not in self.DATASET_TABLE_MAP:
@@ -286,9 +422,7 @@ class MariaDBMarketStore:
         base_columns = self._publication_columns(batch.dataset_id)
         frame = _prepare_frame(batch.frame, _PRICE_COLUMNS)
         staging = _quoted_identifier(f"_uda_prices_{batch.version_id[:24]}", "staging table")
-
-        # Staging and atomic publication within a single connection
-        # (TEMPORARY tables in MariaDB/MySQL are connection-scoped)
+        audit_rows: list[dict[str, object]] = []
         try:
             with self.engine.begin() as connection:
                 dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
@@ -300,35 +434,24 @@ class MariaDBMarketStore:
                 self._create_staging_table(connection, staging, table_name=table_name, columns=columns)
                 self._insert_rows(connection, staging, rows)
                 self._insert_version(connection, batch)
+                audit_rows = _build_price_revision_audit_rows(
+                    connection, target_table=table_name, staging=staging,
+                    dialect=dialect, batch=batch, has_source=include_source,
+                )
                 self._copy_staged_rows(connection, staging, table_name=table_name, columns=columns)
                 self._publish_version(connection, batch.version_id)
                 self._drop_staging_table(connection, staging)
         except DataStoreWriteError:
             raise
         except Exception as exc:
-            import traceback
-            traceback.print_exc()
             raise DataStoreWriteError("could not atomically publish canonical market data") from exc
-        
-        if batch.dataset_id == "analytics.fx_carry.history":
-            try:
-                from scripts.populate_ir_fx import populate_fx_carry
-                populate_fx_carry()
-            except Exception as exc:
-                import logging
-                logging.getLogger(__name__).warning("populate_fx_carry failed post-publish: %s", exc)
-        elif batch.dataset_id == "positioning.cot":
-            try:
-                _populate_cot_data(self.engine)
-            except Exception as exc:
-                import logging
-                logging.getLogger(__name__).warning("_populate_cot_data failed post-publish: %s", exc)
-
+        if audit_rows:
+            record_pit_vintages(self.engine, audit_rows)
+        self._run_post_publish_hooks(batch)
         out_frame = frame.reindex(columns=_PRICE_COLUMNS).copy()
         for requested_field in batch.request.fields:
             if requested_field not in out_frame.columns and requested_field in ("value", "price", "net_position") and "close_price" in out_frame.columns:
                 out_frame[requested_field] = out_frame["close_price"]
-
         notify_publish_listeners(batch.dataset_id)
         return _version_from_batch(batch, out_frame)
 
@@ -609,6 +732,39 @@ class MariaDBMarketStore:
             f"ON dp.{id_col} = m.max_id ORDER BY dp.trade_date, dp.symbol, dp.{id_col}"
         )
 
+    def _warn_backtest_null_available_at(self, frame: pd.DataFrame, request: HistoryRequest) -> None:
+        if getattr(request, "policy", None) is not AccessPolicy.BACKTEST or "available_at" not in frame.columns:
+            return
+        null_count = int(frame["available_at"].isna().sum())
+        if null_count > 0:
+            logger.warning(
+                "BACKTEST read_history returned %d row(s) with NULL available_at "
+                "(dataset=%s, symbols=%s); fell back to trade_date PIT filter.",
+                null_count,
+                getattr(request, "dataset_id", None) or self.dataset_id,
+                request.symbols[:5],
+            )
+
+    def _finalize_read_frame(self, rows: Sequence[Mapping[str, object]], request: HistoryRequest) -> tuple[pd.DataFrame, bool]:
+        if not rows:
+            return pd.DataFrame(columns=_PRICE_COLUMNS), False
+        frame = pd.DataFrame(rows)
+        self._warn_backtest_null_available_at(frame, request)
+        is_manual_override = _single_manual_override(frame["is_manual_override"])
+        frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="raise")
+        for column in _PRICE_COLUMNS[3:8]:
+            if column in frame.columns:
+                frame[column] = pd.to_numeric(frame[column], errors="coerce").astype("float64")
+        if "volume" in frame.columns:
+            frame["volume"] = pd.to_numeric(frame["volume"], errors="coerce")
+            if not frame["volume"].isna().any():
+                frame["volume"] = frame["volume"].astype("int64")
+        ret_frame = frame.reindex(columns=_PRICE_COLUMNS).copy()
+        for requested_field in request.fields:
+            if requested_field not in ret_frame.columns and requested_field in ("value", "price", "net_position") and "close_price" in ret_frame.columns:
+                ret_frame[requested_field] = ret_frame["close_price"]
+        return ret_frame, is_manual_override
+
     def _read_rows(
         self,
         connection: Any,
@@ -639,37 +795,11 @@ class MariaDBMarketStore:
         symbols = _bound_in_clause("symbol", request.symbols, parameters)
         fields = _bound_in_clause("field", request.fields, parameters)
         query = self._build_read_rows_sql(
-            dialect,
-            target_table,
-            symbols,
-            fields,
-            filter_version=eff_filter_version,
-            filter_cutoff=eff_cutoff is not None,
+            dialect, target_table, symbols, fields,
+            filter_version=eff_filter_version, filter_cutoff=eff_cutoff is not None,
         )
-        result = connection.execute(text(query), parameters)
-        rows = result.mappings().all()
-
-        if not rows:
-            return pd.DataFrame(columns=_PRICE_COLUMNS), False
-            
-        frame = pd.DataFrame(rows)
-        is_manual_override = _single_manual_override(frame["is_manual_override"])
-        
-        frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="raise")
-        for column in _PRICE_COLUMNS[3:8]:
-            if column in frame.columns:
-                frame[column] = pd.to_numeric(frame[column], errors="coerce").astype("float64")
-        if "volume" in frame.columns:
-            frame["volume"] = pd.to_numeric(frame["volume"], errors="coerce")
-            if not frame["volume"].isna().any():
-                frame["volume"] = frame["volume"].astype("int64")
-
-        ret_frame = frame.reindex(columns=_PRICE_COLUMNS).copy()
-        for requested_field in request.fields:
-            if requested_field not in ret_frame.columns and requested_field in ("value", "price", "net_position") and "close_price" in ret_frame.columns:
-                ret_frame[requested_field] = ret_frame["close_price"]
-
-        return ret_frame, is_manual_override
+        rows = connection.execute(text(query), parameters).mappings().all()
+        return self._finalize_read_frame(rows, request)
 
     def _prepare_coverage_table(self, connection: Any, dataset_id: str | None) -> str:
         target_id = dataset_id or self.dataset_id

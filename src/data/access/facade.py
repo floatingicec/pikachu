@@ -130,6 +130,69 @@ class UnifiedDAO:
         with self.canonical_connection() as conn:
             return conn.execute(_sql_text(sql), dict(params or {})).fetchall()
 
+    def _resolve_pit_engine(self):
+        comps = self._get_components()
+        store = getattr(comps.query, "_canonical_store", None)
+        if getattr(store, "engine", None) is not None:
+            return store.engine
+        repo = getattr(comps.datasets, "_repository", None)
+        if getattr(repo, "_engine", None) is not None:
+            return repo._engine
+        if getattr(repo, "engine", None) is not None:
+            return repo.engine
+        bind = getattr(comps.session, "bind", None)
+        if bind is not None:
+            return bind
+        raise DataAccessConfigurationError("No SQL engine configured for PIT vintage queries")
+
+    def pit_as_of(
+        self,
+        dataset_id: str,
+        series_id: str,
+        decision_ts_utc: datetime,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        """Query bitemporal ``pit_vintages`` as of ``decision_ts_utc``."""
+        from sqlalchemy.exc import SQLAlchemyError
+        from .pit_vintages import PIT_GRADE_AUTHENTIC, _require_utc_datetime, query_pit_as_of
+
+        cutoff_utc = _require_utc_datetime(decision_ts_utc, "decision_ts_utc")
+        now_utc = datetime.now(timezone.utc)
+        engine = self._resolve_pit_engine()
+        try:
+            df = query_pit_as_of(
+                engine, dataset_id, series_id, cutoff_utc,
+                start_date=start_date, end_date=end_date,
+            )
+        except SQLAlchemyError as exc:
+            warn = DataWarning(code="PIT_VINTAGES_UNAVAILABLE", message=str(exc), severity="warning")
+            return DataResult(
+                data=None, status=DataStatus.UNAVAILABLE, source="pit_vintages",
+                as_of=cutoff_utc, retrieved_at=now_utc, missing=(series_id,),
+                warnings=(warn,), dataset_id=dataset_id,
+            )
+        if df.empty:
+            return DataResult(
+                data=df, status=DataStatus.UNAVAILABLE, source="pit_vintages",
+                as_of=cutoff_utc, retrieved_at=now_utc, coverage=0.0,
+                missing=(series_id,), dataset_id=dataset_id,
+            )
+        max_grade = int(df["grading"].max()) if "grading" in df.columns else PIT_GRADE_AUTHENTIC
+        degraded = max_grade > PIT_GRADE_AUTHENTIC
+        warnings = (
+            (DataWarning(code="PIT_DEGRADED_GRADING", message=f"PIT vintages include grading={max_grade}", severity="warning"),)
+            if degraded else ()
+        )
+        src = ",".join(sorted({str(s) for s in df["source"].dropna() if str(s)})) or "pit_vintages"
+        as_of_ts = df["available_at"].max() if "available_at" in df.columns else cutoff_utc
+        return DataResult(
+            data=df, status=DataStatus.DEGRADED if degraded else DataStatus.VALID,
+            source=src, as_of=as_of_ts, retrieved_at=now_utc, coverage=1.0,
+            warnings=warnings, dataset_id=dataset_id,
+        )
+
     def reset_for_testing(self, factory: ComponentFactory | None = None) -> None:
         """Reset cached components for an isolated test without replacing this DAO.
 
@@ -1039,6 +1102,23 @@ class _FreeSourcesNamespace:
 
     def __init__(self, dao: UnifiedDAO) -> None:
         self._dao = dao
+
+    def alfred_vintages(
+        self,
+        series_id: str,
+        *,
+        decision_ts_utc: datetime,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        """Return ALFRED point-in-time vintages for ``series_id`` as of ``decision_ts_utc``."""
+        return self._dao.pit_as_of(
+            "free.fred",
+            str(series_id).strip().upper(),
+            decision_ts_utc,
+            start_date=start_date,
+            end_date=end_date,
+        )
 
     def fred_history(
         self,

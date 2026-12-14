@@ -995,10 +995,7 @@ def refresh_china_property(
         "report_date", "metric_value", "unit", "raw_value", "raw_unit",
         "scale_factor", "vendor_ticker", "source", "dataset_version", "ingested_at",
     )
-    avail_dt = (
-        datetime(max_report_date.year, max_report_date.month, max_report_date.day, tzinfo=timezone.utc)
-        if max_report_date else ingested_at
-    )
+    avail_dt = ingested_at
     with engine.begin() as conn:
         _record_dataset_version(
             conn,
@@ -1215,10 +1212,7 @@ def refresh_china_fiscal(
         "report_date", "metric_value", "unit", "raw_value", "raw_unit",
         "scale_factor", "vendor_ticker", "source", "dataset_version", "ingested_at",
     )
-    avail_dt = (
-        datetime(max_report_date.year, max_report_date.month, max_report_date.day, tzinfo=timezone.utc)
-        if max_report_date else ingested_at
-    )
+    avail_dt = ingested_at
     with engine.begin() as conn:
         _record_dataset_version(
             conn,
@@ -1421,10 +1415,7 @@ def refresh_china_provincial_fiscal(
         "raw_value", "raw_unit", "scale_factor", "vendor_ticker", "source",
         "dataset_version", "ingested_at",
     )
-    avail_dt = (
-        datetime(max_report_date.year, max_report_date.month, max_report_date.day, tzinfo=timezone.utc)
-        if max_report_date else ingested_at
-    )
+    avail_dt = ingested_at
     with engine.begin() as conn:
         _record_dataset_version(
             conn,

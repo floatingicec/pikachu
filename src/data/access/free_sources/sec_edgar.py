@@ -340,16 +340,17 @@ def parse_companyfacts_payload(
                     if val is None:
                         continue
                     p_start = _parse_iso_date(obs.get("start"))
-                    filed = _parse_iso_date(obs.get("filed")) or p_end
+                    filed = _parse_iso_date(obs.get("filed"))
+                    filed_sort = filed or date.min
                     fy = safe_int(obs.get("fy"))
                     fp = str(obs.get("fp") or "NA").strip()[:8] or "NA"
                     acc = str(obs.get("accn") or "").strip()[:32] or None
 
                     key = (cik10, concept, unit_clean, p_end, form, fp)
                     existing = best.get(key)
-                    if existing is None or filed >= existing[0]:
+                    if existing is None or filed_sort >= existing[0]:
                         best[key] = (
-                            filed,
+                            filed_sort,
                             {
                                 "cik": cik10,
                                 "ticker": ticker,
@@ -434,6 +435,7 @@ def refresh_sec_edgar(
     errors: list[str] = []
     ok_tickers: set[str] = set()
     max_dt: date | None = None
+    max_filing_dt: date | None = None
 
     for idx, tkr in enumerate(target_tickers):
         match = ticker_map.get(tkr) or ticker_map.get(tkr.replace(".", "-")) or ticker_map.get(tkr.replace("-", "."))
@@ -458,8 +460,11 @@ def refresh_sec_edgar(
                 row["ingested_at"] = ingested_naive
                 filings_dedup[(cik10, str(row["accession_number"]))] = row
                 f_dt = row["filing_date"]
-                if isinstance(f_dt, date) and (max_dt is None or f_dt > max_dt):
-                    max_dt = f_dt
+                if isinstance(f_dt, date):
+                    if max_dt is None or f_dt > max_dt:
+                        max_dt = f_dt
+                    if max_filing_dt is None or f_dt > max_filing_dt:
+                        max_filing_dt = f_dt
             if f_rows:
                 ok_tickers.add(tkr)
         except Exception as exc:
@@ -491,6 +496,9 @@ def refresh_sec_edgar(
                     p_end = row["period_end"]
                     if isinstance(p_end, date) and (max_dt is None or p_end > max_dt):
                         max_dt = p_end
+                    x_filed = row.get("filed_date")
+                    if isinstance(x_filed, date) and (max_filing_dt is None or x_filed > max_filing_dt):
+                        max_filing_dt = x_filed
                 if x_rows:
                     ok_tickers.add(tkr)
             except Exception as exc:
@@ -548,13 +556,18 @@ def refresh_sec_edgar(
         "source", "dataset_version", "ingested_at",
     )
 
+    avail_dt = (
+        min(date_to_utc(max_filing_dt, ingested_at), ingested_at)
+        if max_filing_dt is not None
+        else ingested_at
+    )
     with engine.begin() as conn:
         record_dataset_version(
             conn,
             version_id=version_id,
             dataset_id=dataset_id,
             source="sec_edgar",
-            available_at=date_to_utc(max_dt, ingested_at),
+            available_at=avail_dt,
             ingested_at=ingested_at,
             quality_status=quality,
             coverage=coverage,

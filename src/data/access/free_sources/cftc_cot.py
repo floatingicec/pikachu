@@ -13,7 +13,6 @@ from sqlalchemy.engine import Engine
 
 from ..types import DataStatus, RefreshJobResult
 from ._base import (
-    date_to_utc,
     ensure_tables,
     http_get_with_retry,
     publish_notification,
@@ -192,6 +191,37 @@ def fetch_cftc_socrata(
     return out
 
 
+_CFTC_UPSERT_COLS = (
+    "report_type", "contract_code", "contract_name", "asset_class", "report_date",
+    "open_interest", "noncomm_long", "noncomm_short", "noncomm_net",
+    "comm_long", "comm_short", "comm_net",
+    "asset_mgr_long", "asset_mgr_short", "asset_mgr_net",
+    "lev_money_long", "lev_money_short", "lev_money_net",
+    "dealer_long", "dealer_short", "dealer_net",
+    "managed_money_long", "managed_money_short", "managed_money_net",
+    "prod_merc_long", "prod_merc_short", "prod_merc_net",
+    "unit", "source", "dataset_version", "ingested_at",
+)
+
+
+def _extract_cftc_position_fields(r: Mapping[str, Any]) -> dict[str, int | None]:
+    pairs = {
+        "noncomm": (safe_int(r.get("noncomm_positions_long_all")), safe_int(r.get("noncomm_positions_short_all"))),
+        "comm": (safe_int(r.get("comm_positions_long_all")), safe_int(r.get("comm_positions_short_all"))),
+        "asset_mgr": (safe_int(r.get("asset_mgr_positions_long")), safe_int(r.get("asset_mgr_positions_short"))),
+        "lev_money": (safe_int(r.get("lev_money_positions_long")), safe_int(r.get("lev_money_positions_short"))),
+        "dealer": (safe_int(r.get("dealer_positions_long_all")), safe_int(r.get("dealer_positions_short_all"))),
+        "managed_money": (safe_int(r.get("m_money_positions_long_all")), safe_int(r.get("m_money_positions_short_all"))),
+        "prod_merc": (safe_int(r.get("prod_merc_positions_long")), safe_int(r.get("prod_merc_positions_short"))),
+    }
+    fields: dict[str, int | None] = {}
+    for prefix, (lv, sv) in pairs.items():
+        fields[f"{prefix}_long"] = lv
+        fields[f"{prefix}_short"] = sv
+        fields[f"{prefix}_net"] = _net(lv, sv)
+    return fields
+
+
 def parse_cftc_rows(report_type: str, raw_rows: Sequence[Mapping[str, Any]]) -> list[dict[str, object]]:
     """Normalize Socrata JSON rows for TFF, DISAGGREGATED, or LEGACY COT reports."""
     out: list[dict[str, object]] = []
@@ -210,65 +240,89 @@ def parse_cftc_rows(report_type: str, raw_rows: Sequence[Mapping[str, Any]]) -> 
         oi = safe_int(r.get("open_interest_all"))
         if oi is None:
             continue
-
         meta = CFTC_CONTRACT_CATALOG.get(code)
-        c_name = str(r.get("market_and_exchange_names") or r.get("contract_market_name") or (meta[0] if meta else code)).strip()[:255]
+        c_name = str(
+            r.get("market_and_exchange_names") or r.get("contract_market_name") or (meta[0] if meta else code)
+        ).strip()[:255]
         asset_class = meta[1] if meta else str(r.get("commodity_group_name") or "other").strip().lower()[:32]
-
-        nc_l = safe_int(r.get("noncomm_positions_long_all"))
-        nc_s = safe_int(r.get("noncomm_positions_short_all"))
-        cm_l = safe_int(r.get("comm_positions_long_all"))
-        cm_s = safe_int(r.get("comm_positions_short_all"))
-
-        am_l = safe_int(r.get("asset_mgr_positions_long"))
-        am_s = safe_int(r.get("asset_mgr_positions_short"))
-        lm_l = safe_int(r.get("lev_money_positions_long"))
-        lm_s = safe_int(r.get("lev_money_positions_short"))
-        dl_l = safe_int(r.get("dealer_positions_long_all"))
-        dl_s = safe_int(r.get("dealer_positions_short_all"))
-
-        mm_l = safe_int(r.get("m_money_positions_long_all"))
-        mm_s = safe_int(r.get("m_money_positions_short_all"))
-        pm_l = safe_int(r.get("prod_merc_positions_long"))
-        pm_s = safe_int(r.get("prod_merc_positions_short"))
-
         out.append(
             {
-                "report_type": rtype,
-                "contract_code": code,
-                "contract_name": c_name,
-                "asset_class": asset_class,
-                "report_date": r_dt,
-                "open_interest": oi,
-                "noncomm_long": nc_l,
-                "noncomm_short": nc_s,
-                "noncomm_net": _net(nc_l, nc_s),
-                "comm_long": cm_l,
-                "comm_short": cm_s,
-                "comm_net": _net(cm_l, cm_s),
-                "asset_mgr_long": am_l,
-                "asset_mgr_short": am_s,
-                "asset_mgr_net": _net(am_l, am_s),
-                "lev_money_long": lm_l,
-                "lev_money_short": lm_s,
-                "lev_money_net": _net(lm_l, lm_s),
-                "dealer_long": dl_l,
-                "dealer_short": dl_s,
-                "dealer_net": _net(dl_l, dl_s),
-                "managed_money_long": mm_l,
-                "managed_money_short": mm_s,
-                "managed_money_net": _net(mm_l, mm_s),
-                "prod_merc_long": pm_l,
-                "prod_merc_short": pm_s,
-                "prod_merc_net": _net(pm_l, pm_s),
-                "unit": "contracts",
-                "source": "cftc",
+                "report_type": rtype, "contract_code": code, "contract_name": c_name,
+                "asset_class": asset_class, "report_date": r_dt, "open_interest": oi,
+                **_extract_cftc_position_fields(r),
+                "unit": "contracts", "source": "cftc",
             }
         )
     return out
 
 
 CftcFetcher = Callable[[str, Sequence[str], date], list[dict[str, Any]]]
+
+
+def _collect_cftc_rows(
+    active_types: tuple[str, ...],
+    target_codes: tuple[str, ...],
+    *,
+    symbols_explicit: bool,
+    start_dt: date,
+    fn: CftcFetcher,
+    version_id: str,
+    ingested_naive: datetime,
+) -> tuple[list[dict[str, object]], list[str], date | None]:
+    dedup: dict[tuple[str, str, date], dict[str, object]] = {}
+    errors: list[str] = []
+    max_dt: date | None = None
+    for rtype in active_types:
+        codes = list(target_codes) if symbols_explicit else [c for c in target_codes if rtype in CFTC_CONTRACT_CATALOG[c][2]]
+        if not codes:
+            continue
+        try:
+            for row in parse_cftc_rows(rtype, fn(rtype, codes, start_dt)):
+                row["dataset_version"] = version_id
+                row["ingested_at"] = ingested_naive
+                r_dt = row["report_date"]
+                assert isinstance(r_dt, date)
+                dedup[(str(row["report_type"]), str(row["contract_code"]), r_dt)] = row
+                if max_dt is None or r_dt > max_dt:
+                    max_dt = r_dt
+        except Exception as exc:
+            errors.append(f"{rtype}: {exc}")
+    return [dedup[k] for k in sorted(dedup)], errors, max_dt
+
+
+def _persist_cftc_batch(
+    engine: Engine,
+    *,
+    rows: list[dict[str, object]],
+    version_id: str,
+    ingested_at: datetime,
+    quality: DataStatus,
+    coverage: float,
+    raw_uri: str,
+    content_hash: str,
+) -> int:
+    dialect = getattr(getattr(engine, "dialect", None), "name", "")
+    with engine.begin() as conn:
+        record_dataset_version(
+            conn,
+            version_id=version_id,
+            dataset_id="free.cftc_cot",
+            source="cftc",
+            available_at=ingested_at,
+            ingested_at=ingested_at,
+            quality_status=quality,
+            coverage=coverage,
+            raw_uri=raw_uri,
+            content_hash=content_hash,
+        )
+        return upsert_rows(
+            conn,
+            dialect=dialect,
+            table="cftc_cot_reports",
+            columns=_CFTC_UPSERT_COLS,
+            key_columns=("report_type", "contract_code", "report_date"),
+            rows=rows,
+        )
 
 
 def refresh_cftc_cot(
@@ -281,112 +335,40 @@ def refresh_cftc_cot(
     fetcher: CftcFetcher | None = None,
 ) -> RefreshJobResult:
     """Ingest CFTC COT (TFF, Disaggregated, Legacy) weekly positioning into ``cftc_cot_reports``."""
-    dataset_id = "free.cftc_cot"
-    started_at = datetime.now(timezone.utc)
-    job_id = uuid.uuid4().hex
-    start_dt = start or date(2018, 1, 1)
-
+    dataset_id, started_at, job_id = "free.cftc_cot", datetime.now(timezone.utc), uuid.uuid4().hex
     target_codes = (
         tuple(str(s).strip() for s in symbols if str(s).strip())
-        if symbols
-        else tuple(CFTC_CONTRACT_CATALOG.keys())
+        if symbols else tuple(CFTC_CONTRACT_CATALOG.keys())
     )
     active_types = tuple(
         rt.upper() for rt in (report_types or ("TFF", "DISAGGREGATED", "LEGACY"))
         if rt.upper() in CFTC_ENDPOINTS
     )
-
     ensure_cftc_cot_tables(engine)
-    fn = fetcher or fetch_cftc_socrata
-
     ingested_at = datetime.now(timezone.utc)
     version_id = f"cftc_cot_{ingested_at.strftime('%Y%m%dT%H%M%SZ')}_{job_id[:8]}"
-    ingested_naive = ingested_at.replace(tzinfo=None)
-
-    dedup: dict[tuple[str, str, date], dict[str, object]] = {}
-    errors: list[str] = []
-    max_dt: date | None = None
-
-    for rtype in active_types:
-        if symbols:
-            codes_for_rt = list(target_codes)
-        else:
-            codes_for_rt = [c for c in target_codes if rtype in CFTC_CONTRACT_CATALOG[c][2]]
-        if not codes_for_rt:
-            continue
-        try:
-            raw_rows = fn(rtype, codes_for_rt, start_dt)
-            parsed = parse_cftc_rows(rtype, raw_rows)
-            for row in parsed:
-                row["dataset_version"] = version_id
-                row["ingested_at"] = ingested_naive
-                r_dt = row["report_date"]
-                assert isinstance(r_dt, date)
-                dedup[(str(row["report_type"]), str(row["contract_code"]), r_dt)] = row
-                if max_dt is None or r_dt > max_dt:
-                    max_dt = r_dt
-        except Exception as exc:
-            errors.append(f"{rtype}: {exc}")
-
-    rows = [dedup[k] for k in sorted(dedup)]
+    rows, errors, max_dt = _collect_cftc_rows(
+        active_types, target_codes, symbols_explicit=bool(symbols),
+        start_dt=start or date(2018, 1, 1), fn=fetcher or fetch_cftc_socrata,
+        version_id=version_id, ingested_naive=ingested_at.replace(tzinfo=None),
+    )
     if not rows:
         return RefreshJobResult(
-            job_id=job_id,
-            dataset_id=dataset_id,
-            status="UNAVAILABLE",
-            started_at=started_at,
-            completed_at=datetime.now(timezone.utc),
-            records_updated=0,
+            job_id=job_id, dataset_id=dataset_id, status="UNAVAILABLE",
+            started_at=started_at, completed_at=datetime.now(timezone.utc), records_updated=0,
             message=f"No CFTC COT rows ingested ({'; '.join(errors[:3])}).",
         )
-
     raw_uri, content_hash = write_raw_parquet(
-        pd.DataFrame(rows),
-        raw_root=raw_root,
-        source_name="cftc",
-        dataset_id=dataset_id,
-        version_id=version_id,
-        as_of_utc=ingested_at,
+        pd.DataFrame(rows), raw_root=raw_root, source_name="cftc",
+        dataset_id=dataset_id, version_id=version_id, as_of_utc=ingested_at,
     )
-
     ok_codes = {str(r["contract_code"]) for r in rows}
-    coverage = len(ok_codes) / max(1, len(target_codes))
     quality = DataStatus.VALID if not errors else DataStatus.DEGRADED
-    dialect = getattr(getattr(engine, "dialect", None), "name", "")
-    cols = (
-        "report_type", "contract_code", "contract_name", "asset_class", "report_date",
-        "open_interest", "noncomm_long", "noncomm_short", "noncomm_net",
-        "comm_long", "comm_short", "comm_net",
-        "asset_mgr_long", "asset_mgr_short", "asset_mgr_net",
-        "lev_money_long", "lev_money_short", "lev_money_net",
-        "dealer_long", "dealer_short", "dealer_net",
-        "managed_money_long", "managed_money_short", "managed_money_net",
-        "prod_merc_long", "prod_merc_short", "prod_merc_net",
-        "unit", "source", "dataset_version", "ingested_at",
+    written = _persist_cftc_batch(
+        engine, rows=rows, version_id=version_id, ingested_at=ingested_at,
+        quality=quality, coverage=len(ok_codes) / max(1, len(target_codes)),
+        raw_uri=raw_uri, content_hash=content_hash,
     )
-
-    with engine.begin() as conn:
-        record_dataset_version(
-            conn,
-            version_id=version_id,
-            dataset_id=dataset_id,
-            source="cftc",
-            available_at=date_to_utc(max_dt, ingested_at),
-            ingested_at=ingested_at,
-            quality_status=quality,
-            coverage=coverage,
-            raw_uri=raw_uri,
-            content_hash=content_hash,
-        )
-        written = upsert_rows(
-            conn,
-            dialect=dialect,
-            table="cftc_cot_reports",
-            columns=cols,
-            key_columns=("report_type", "contract_code", "report_date"),
-            rows=rows,
-        )
-
     publish_notification(dataset_id)
     rtypes_ok = sorted({str(r["report_type"]) for r in rows})
     msg = (
@@ -396,13 +378,10 @@ def refresh_cftc_cot(
     if errors:
         msg += f" Warnings: {'; '.join(errors[:2])}."
     return RefreshJobResult(
-        job_id=job_id,
-        dataset_id=dataset_id,
+        job_id=job_id, dataset_id=dataset_id,
         status="SUCCESS" if quality is DataStatus.VALID else "DEGRADED",
-        started_at=started_at,
-        completed_at=datetime.now(timezone.utc),
-        records_updated=written,
-        message=msg,
+        started_at=started_at, completed_at=datetime.now(timezone.utc),
+        records_updated=written, message=msg,
     )
 
 

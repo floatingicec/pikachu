@@ -15,7 +15,6 @@ from sqlalchemy.engine import Engine
 from ..types import DataStatus, RefreshJobResult
 from ..units import detect_unit_shift
 from ._base import (
-    date_to_utc,
     ensure_tables,
     http_get_with_retry,
     publish_notification,
@@ -340,7 +339,7 @@ def refresh_crypto(
             version_id=version_id,
             dataset_id=dataset_id,
             source=src_label,
-            available_at=date_to_utc(max_dt, ingested_at),
+            available_at=ingested_at,
             ingested_at=ingested_at,
             quality_status=quality,
             coverage=coverage,
