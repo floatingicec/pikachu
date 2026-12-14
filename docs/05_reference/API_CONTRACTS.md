@@ -51,30 +51,40 @@ def load(
 
 ---
 
-## 2. Standardized Valuation Contract (`ValuationResult`)
+## 2. Standardized Valuation Contract (`src.pricing.valuation_result.ValuationResult`)
 
-All derivative and quantitative pricing engines must return an instance adhering to `ValuationResult`:
+All derivative and quantitative pricing engines must return an instance of the canonical Pydantic `ValuationResult[T]` defined in `src/pricing/valuation_result.py` (see also `docs/05_reference/ValuationResult_Interface.md`):
 
 ```python
-class ValuationResult(BaseModel):
-    status: Literal["SUCCESS", "DEGRADED", "FAILED"]
-    pricing_model: str                   # e.g., "QuantLib-Black76", "SABR", "Vanna-Volga"
-    base_currency: str                   # e.g., "USD"
-    valuation_date: datetime.date
-    
-    # Core Valuation Metrics
-    present_value: float
-    currency: str
-    clean_price: Optional[float] = None
-    dirty_price: Optional[float] = None
-    
-    # First- and Second-Order Sensitivities
-    greeks: Optional[Dict[str, float]] = None # {"delta": ..., "gamma": ..., "vega": ..., "theta": ..., "rho": ...}
-    
-    # Audit Trail & Lineage
-    inputs_hash: str
-    execution_time_ms: float
+class ValuationStatus(str, Enum):
+    OK = "OK"
+    DEGRADED = "DEGRADED"
+    STALE = "STALE"
+    UNAVAILABLE = "UNAVAILABLE"
+    ERROR = "ERROR"
+
+class ValuationResult(BaseModel, Generic[T]):
+    status: ValuationStatus
+    value: Optional[T] = None
+    present_value: Optional[float] = None
+    currency: str = "USD"
+    base_currency: str = "USD"
+    fx_rate_to_base: Optional[float] = None
+    present_value_base: Optional[float] = None
+    clean_value: Optional[float] = None
+    accrued_value: Optional[float] = None
+    greeks: Dict[str, float] = Field(default_factory=dict)
+    pricing_model: str = ""              # e.g., "QuantLib-Black76", "SABR", "Vanna-Volga"
+    valuation_date: Optional[dt.date] = None
+    as_of_cutoff: Optional[dt.datetime] = None
+    inputs_hash: str = ""
+    execution_time_ms: float = 0.0
+    trace_id: str = Field(default_factory=lambda: uuid4().hex[:12])
+    message: str = ""
     warnings: List[str] = Field(default_factory=list)
+
+    def is_valid(self) -> bool:
+        return self.status == ValuationStatus.OK and self.present_value is not None
 ```
 
 ---
