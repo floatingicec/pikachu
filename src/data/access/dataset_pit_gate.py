@@ -93,6 +93,185 @@ _LAG_DATE_COLUMNS = (
     "as_of_date",
     "date",
 )
+_MACRO_LATEST_GROUP_KEYS: Mapping[str, tuple[str, ...]] = {
+    "free.cftc_cot.latest": ("report_type", "contract_code"),
+    "free.shiller.latest": (),
+    "macro.china.property.latest": ("indicator_code",),
+    "macro.china.fiscal.latest": ("indicator_code",),
+    "macro.china.provincial_fiscal.latest": ("province_code", "metric_code"),
+}
+_BACKTEST_SQL_OVERRIDES: Mapping[str, str] = {
+    "fx_forwards.records": """
+        SELECT pair, COUNT(DISTINCT quote_date) AS snapshots,
+               MAX(quote_date) AS latest_date
+        FROM fx_forwards
+        WHERE quote_date <= :pit_cutoff_date
+        GROUP BY pair
+        ORDER BY pair
+    """,
+    "market.daily_prices.probe": """
+        SELECT COUNT(*) AS row_count,
+               MAX(trade_date) AS latest_date,
+               COUNT(DISTINCT symbol) AS symbol_count
+        FROM daily_prices
+        WHERE trade_date <= :pit_cutoff_date
+    """,
+    "curves.keys": """
+        SELECT curve_key, currency, curve_type, bbg_ticker,
+               COUNT(DISTINCT as_of_date) AS snapshots
+        FROM curve_objects
+        WHERE as_of_date <= :pit_cutoff_date
+        GROUP BY curve_key, currency, curve_type, bbg_ticker
+        ORDER BY currency, curve_type
+    """,
+    "curves.stats": """
+        SELECT curve_key, MAX(as_of_date) AS max_date, COUNT(*) AS days_cached
+        FROM curve_objects
+        WHERE as_of_date <= :pit_cutoff_date
+        GROUP BY curve_key
+    """,
+    "fx_forwards.latest_all": """
+        WITH ranked AS (
+            SELECT pair, tenor, quote_date, fwd_points, outright,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY pair, tenor ORDER BY quote_date DESC
+                   ) AS rn
+            FROM fx_forwards
+            WHERE quote_date <= :pit_cutoff_date
+        )
+        SELECT pair, tenor, quote_date,
+               fwd_points AS forward_points, outright AS forward_rate
+        FROM ranked
+        WHERE rn = 1
+        ORDER BY pair, tenor
+    """,
+    "analytics.fx_carry.latest": """
+        WITH ranked AS (
+            SELECT pair, analysis_date, carry_bps, carry_zscore,
+                   fwd_zscore, basis_zscore,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY pair ORDER BY analysis_date DESC
+                   ) AS rn
+            FROM fx_carry_analysis
+            WHERE analysis_date <= :pit_cutoff_date
+        )
+        SELECT pair, analysis_date, carry_bps, carry_zscore,
+               fwd_zscore, basis_zscore
+        FROM ranked
+        WHERE rn = 1
+        ORDER BY carry_zscore DESC
+    """,
+    "pricing.swaption_vol_cube": """
+        SELECT expiry AS Expiry, underlying_tenor AS Tenor,
+               normal_vol_bps AS NormalVol_bps, as_of_date
+        FROM swaption_vol_surfaces
+        WHERE as_of_date = (
+            SELECT MAX(as_of_date) FROM swaption_vol_surfaces
+            WHERE as_of_date <= :pit_cutoff_date
+        )
+        ORDER BY expiry, underlying_tenor
+    """,
+    "rates.government_yields.latest": """
+        WITH ranked AS (
+            SELECT ccy, curve_date, tenor, discount_factor,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY ccy, tenor ORDER BY curve_date DESC
+                   ) AS rn
+            FROM ir_curves
+            WHERE curve_date <= :pit_cutoff_date
+        )
+        SELECT ccy, curve_date, tenor, discount_factor
+        FROM ranked
+        WHERE rn = 1 AND tenor = :tenor
+        ORDER BY discount_factor DESC
+    """,
+    "free.us_treasury.latest": """
+        SELECT report_date, tenor, yield_pct, unit, source, dataset_version
+        FROM us_treasury_yield_curve
+        WHERE report_date = (
+            SELECT MAX(report_date) FROM us_treasury_yield_curve
+            WHERE report_date <= :pit_cutoff_date
+        )
+        ORDER BY tenor
+    """,
+    "free.crypto.latest": """
+        WITH ranked AS (
+            SELECT symbol, exchange, trade_date, open_price, high_price,
+                   low_price, close_price, volume, quote_volume, unit,
+                   source, dataset_version,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY symbol ORDER BY trade_date DESC
+                   ) AS rn
+            FROM crypto_ohlcv
+            WHERE trade_date <= :pit_cutoff_date
+        )
+        SELECT symbol, exchange, trade_date, open_price, high_price,
+               low_price, close_price, volume, quote_volume, unit,
+               source, dataset_version
+        FROM ranked
+        WHERE rn = 1
+        ORDER BY symbol
+    """,
+    "free.shiller.latest": """
+        SELECT report_date, sp500_price, dividend, earnings, cpi, gs10,
+               real_price, real_dividend, real_earnings, cape,
+               excess_cape_yield, source, dataset_version
+        FROM shiller_market_data
+        WHERE report_date <= :pit_cutoff_date
+        ORDER BY report_date ASC
+    """,
+    "free.cftc_cot.latest": """
+        SELECT report_type, contract_code, contract_name, asset_class,
+               report_date, open_interest,
+               noncomm_long, noncomm_short, noncomm_net,
+               comm_long, comm_short, comm_net,
+               asset_mgr_long, asset_mgr_short, asset_mgr_net,
+               lev_money_long, lev_money_short, lev_money_net,
+               dealer_long, dealer_short, dealer_net,
+               managed_money_long, managed_money_short, managed_money_net,
+               prod_merc_long, prod_merc_short, prod_merc_net,
+               unit, source, dataset_version
+        FROM cftc_cot_reports
+        WHERE (:report_type IS NULL OR report_type = :report_type)
+          AND (:asset_class IS NULL OR asset_class = :asset_class)
+          AND report_date <= :pit_cutoff_date
+        ORDER BY report_date ASC, report_type, contract_code
+    """,
+    "macro.china.property.latest": """
+        SELECT indicator_code, metric_name, category, tier, frequency,
+               report_date, metric_value, unit, raw_value, raw_unit,
+               scale_factor, vendor_ticker, source, dataset_version
+        FROM china_property_data
+        WHERE (:category IS NULL OR category = :category)
+          AND (:frequency IS NULL OR frequency = :frequency)
+          AND (:tier IS NULL OR tier = :tier)
+          AND report_date <= :pit_cutoff_date
+        ORDER BY report_date ASC, indicator_code
+    """,
+    "macro.china.fiscal.latest": """
+        SELECT indicator_code, metric_name, govt_level, account_type, period_type,
+               report_date, metric_value, unit, raw_value, raw_unit,
+               scale_factor, vendor_ticker, source, dataset_version
+        FROM china_fiscal_data
+        WHERE (:govt_level IS NULL OR govt_level = :govt_level)
+          AND (:account_type IS NULL OR account_type = :account_type)
+          AND (:period_type IS NULL OR period_type = :period_type)
+          AND report_date <= :pit_cutoff_date
+        ORDER BY report_date ASC, indicator_code
+    """,
+    "macro.china.provincial_fiscal.latest": """
+        SELECT province_code, province_name, region, metric_code, metric_name,
+               frequency, period_type, report_date, metric_value, unit,
+               raw_value, raw_unit, scale_factor, vendor_ticker, source,
+               dataset_version
+        FROM china_provincial_fiscal
+        WHERE (:metric_code IS NULL OR metric_code = :metric_code)
+          AND (:region IS NULL OR region = :region)
+          AND (:frequency IS NULL OR frequency = :frequency)
+          AND report_date <= :pit_cutoff_date
+        ORDER BY report_date ASC, province_code, metric_code
+    """,
+}
 
 
 class _PITDataUnavailableError(DataUnavailableError):
@@ -197,6 +376,28 @@ def has_pit_vintages_for_dataset(engine: Engine, dataset_id: str) -> bool:
         return False
 
 
+def has_pit_vintages_for_series(
+    engine: Engine,
+    dataset_id: str,
+    series_id: str,
+) -> bool:
+    """Return True if ``pit_vintages`` contains any row for ``(dataset_id, series_id)``."""
+    if not has_pit_vintages_table(engine):
+        return False
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT 1 FROM pit_vintages "
+                    "WHERE dataset_id = :ds AND series_id = :sid LIMIT 1"
+                ),
+                {"ds": dataset_id, "sid": series_id},
+            ).first()
+        return row is not None
+    except Exception:
+        return False
+
+
 def _coerce_optional_date(value: object) -> date | None:
     if value is None:
         return None
@@ -220,7 +421,6 @@ def _tag_frame_attrs(
     df.attrs["pit_grading"] = grading
     df.attrs["data_status"] = status.value
     if warning is not None:
-        # Store plain primitives/dicts so pandas __finalize__ deepcopy(attrs) never hits MappingProxyType.
         df.attrs["pit_warning_code"] = warning.code
         df.attrs["pit_warning_message"] = warning.message
         df.attrs["pit_warning_details"] = dict(warning.details)
@@ -232,15 +432,17 @@ def try_load_fred_pit(
     request: DatasetRequest,
     cutoff_utc: datetime,
 ) -> pd.DataFrame | None:
-    """Load authentic ``pit_vintages`` rows for ``free.fred.history`` when present."""
+    """Load authentic ``pit_vintages`` rows for ``free.fred.history`` or ``free.fred.latest``."""
+    if request.dataset_id == "free.fred.latest":
+        return _load_fred_latest_pit(engine, request, cutoff_utc)
     if request.dataset_id != "free.fred.history":
         return None
     raw_sid = request.filters.get("series_id")
     if not isinstance(raw_sid, str) or not raw_sid.strip():
         return None
-    if not has_pit_vintages_table(engine):
-        return None
     series_id = raw_sid.strip().upper()
+    if not has_pit_vintages_for_series(engine, "free.fred", series_id):
+        return None
     pit_df = query_pit_as_of(
         engine,
         "free.fred",
@@ -249,15 +451,13 @@ def try_load_fred_pit(
         start_date=_coerce_optional_date(request.filters.get("start_date")),
         end_date=_coerce_optional_date(request.filters.get("end_date")),
     )
-    if pit_df.empty:
-        return None
     return _format_fred_pit_frame(pit_df, series_id, request.filters.get("limit"))
 
 
 def _format_fred_pit_frame(
     pit_df: pd.DataFrame,
     series_id: str,
-    limit: object,
+    limit: object = None,
 ) -> pd.DataFrame:
     out = pit_df.copy()
     out["series_id"] = series_id
@@ -271,20 +471,192 @@ def _format_fred_pit_frame(
     out = out[[c for c in cols if c in out.columns]]
     if limit is not None:
         out = out.iloc[: int(limit)].reset_index(drop=True)  # type: ignore[arg-type]
-    max_grade = int(out["grading"].max()) if "grading" in out.columns else PIT_GRADE_AUTHENTIC
+    if out.empty or "grading" not in out.columns:
+        return _tag_frame_attrs(out, grading=PIT_GRADE_AUTHENTIC, status=DataStatus.VALID)
+    max_grade = int(out["grading"].max())
     if max_grade > PIT_GRADE_AUTHENTIC:
         warn = DataWarning(
             code="PIT_DEGRADED_GRADING",
             message=f"PIT vintages include grading={max_grade}",
             severity="warning",
         )
-        return _tag_frame_attrs(
-            out,
-            grading=max_grade,
-            status=DataStatus.DEGRADED,
-            warning=warn,
-        )
+        return _tag_frame_attrs(out, grading=max_grade, status=DataStatus.DEGRADED, warning=warn)
     return _tag_frame_attrs(out, grading=PIT_GRADE_AUTHENTIC, status=DataStatus.VALID)
+
+
+def _list_vintaged_fred_series(engine: Engine) -> set[str]:
+    if not has_pit_vintages_table(engine):
+        return set()
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT DISTINCT series_id FROM pit_vintages WHERE dataset_id = 'free.fred'")
+            ).fetchall()
+        return {str(r[0]).strip().upper() for r in rows if r and r[0]}
+    except Exception:
+        return set()
+
+
+def _load_fred_latest_pit(
+    engine: Engine,
+    request: DatasetRequest,
+    cutoff_utc: datetime,
+) -> pd.DataFrame:
+    category = request.filters.get("category")
+    frequency = request.filters.get("frequency")
+    vintaged_sids = _list_vintaged_fred_series(engine)
+    meta = _load_fred_series_meta(engine)
+    pit_frames = _query_latest_pit_frames(engine, vintaged_sids, meta, category, frequency, cutoff_utc)
+    proxy_df, proxy_warn = _query_latest_fred_proxy(
+        engine, vintaged_sids, category, frequency, cutoff_utc
+    )
+    return _combine_fred_latest(pit_frames, proxy_df, proxy_warn)
+
+
+def _load_fred_series_meta(engine: Engine) -> dict[str, tuple[str, str]]:
+    from .free_sources.fred import FRED_DEFAULT_CATALOG
+
+    meta = {s.series_id.upper(): (s.category, s.frequency) for s in FRED_DEFAULT_CATALOG}
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT DISTINCT series_id, category, frequency FROM fred_series_data")
+            ).fetchall()
+        for sid, cat, freq in rows:
+            if sid:
+                meta[str(sid).strip().upper()] = (str(cat), str(freq))
+    except Exception:
+        pass
+    return meta
+
+
+def _fred_meta_matches(
+    series_id: str,
+    meta: Mapping[str, tuple[str, str]],
+    category: object,
+    frequency: object,
+) -> bool:
+    if category is None and frequency is None:
+        return True
+    pair = meta.get(series_id)
+    if pair is None:
+        return False
+    if category is not None and pair[0] != category:
+        return False
+    if frequency is not None and pair[1] != frequency:
+        return False
+    return True
+
+
+def _query_latest_pit_frames(
+    engine: Engine,
+    vintaged_sids: set[str],
+    meta: Mapping[str, tuple[str, str]],
+    category: object,
+    frequency: object,
+    cutoff_utc: datetime,
+) -> list[pd.DataFrame]:
+    frames: list[pd.DataFrame] = []
+    for sid in sorted(vintaged_sids):
+        if not _fred_meta_matches(sid, meta, category, frequency):
+            continue
+        pit_df = query_pit_as_of(engine, "free.fred", sid, cutoff_utc)
+        if not pit_df.empty:
+            frames.append(_format_fred_pit_frame(pit_df.iloc[[-1]], sid))
+    return frames
+
+
+def _query_latest_fred_proxy(
+    engine: Engine,
+    vintaged_sids: set[str],
+    category: object,
+    frequency: object,
+    cutoff_utc: datetime,
+) -> tuple[pd.DataFrame, DataWarning | None]:
+    sql = text(
+        """
+        SELECT series_id, series_name, category, frequency, report_date,
+               metric_value, unit, raw_value, raw_unit, scale_factor,
+               source, dataset_version
+        FROM fred_series_data
+        WHERE (:category IS NULL OR category = :category)
+          AND (:frequency IS NULL OR frequency = :frequency)
+          AND report_date <= :pit_cutoff_date
+        ORDER BY report_date ASC, series_id ASC
+        """
+    )
+    try:
+        raw_df = pd.read_sql(
+            sql,
+            engine,
+            params={
+                "category": category,
+                "frequency": frequency,
+                "pit_cutoff_date": cutoff_utc.date(),
+            },
+        )
+    except Exception:
+        return pd.DataFrame(), None
+    if not raw_df.empty and vintaged_sids:
+        mask = ~raw_df["series_id"].astype(str).str.strip().str.upper().isin(vintaged_sids)
+        raw_df = raw_df.loc[mask].copy().reset_index(drop=True)
+    if raw_df.empty:
+        return pd.DataFrame(), None
+    contract = default_contract_registry().get("free.fred")
+    proxied, _, warnings = apply_lag_shifted_proxy(
+        raw_df,
+        date_col="report_date",
+        eop_lag_days=contract.eop_lag_days or 1,
+        release_time_local=contract.release_time_local or "08:30",
+        tz_name=contract.timezone or "America/New_York",
+        decision_ts_utc=cutoff_utc,
+    )
+    if proxied.empty:
+        return proxied, None
+    latest = _take_latest_per_group(proxied, "report_date", ("series_id",))
+    return latest, (warnings[0] if warnings else None)
+
+
+def _combine_fred_latest(
+    pit_frames: list[pd.DataFrame],
+    proxy_df: pd.DataFrame,
+    proxy_warn: DataWarning | None,
+) -> pd.DataFrame:
+    non_empty = [f for f in pit_frames if not f.empty]
+    if not proxy_df.empty:
+        non_empty.append(proxy_df)
+    if not non_empty:
+        return _tag_frame_attrs(pd.DataFrame(), grading=PIT_GRADE_AUTHENTIC, status=DataStatus.VALID)
+    combined = non_empty[0].reset_index(drop=True) if len(non_empty) == 1 else pd.concat(non_empty, ignore_index=True)
+    if not proxy_df.empty:
+        return _tag_frame_attrs(
+            combined, grading=PIT_GRADE_LAG_PROXY, status=DataStatus.DEGRADED, warning=proxy_warn
+        )
+    max_grade = int(combined["grading"].max()) if "grading" in combined.columns else PIT_GRADE_AUTHENTIC
+    status = DataStatus.DEGRADED if max_grade > PIT_GRADE_AUTHENTIC else DataStatus.VALID
+    warn = (
+        DataWarning(code="PIT_DEGRADED_GRADING", message=f"PIT vintages include grading={max_grade}", severity="warning")
+        if status is DataStatus.DEGRADED
+        else None
+    )
+    return _tag_frame_attrs(combined, grading=max_grade, status=status, warning=warn)
+
+
+def _take_latest_per_group(
+    df: pd.DataFrame,
+    date_col: str,
+    group_keys: tuple[str, ...],
+) -> pd.DataFrame:
+    if df.empty or date_col not in df.columns:
+        return df
+    ordered = df.assign(_pit_sort_dt=pd.to_datetime(df[date_col], errors="coerce"))
+    ordered = ordered.sort_values("_pit_sort_dt", kind="mergesort").drop(columns=["_pit_sort_dt"])
+    if not group_keys:
+        return ordered.iloc[[-1]].reset_index(drop=True)
+    keys = [k for k in group_keys if k in ordered.columns]
+    if not keys:
+        return ordered.iloc[[-1]].reset_index(drop=True)
+    return ordered.groupby(keys, as_index=False, sort=False).tail(1).reset_index(drop=True)
 
 
 def _is_market_series(dataset_id: str) -> bool:
@@ -297,6 +669,7 @@ def _is_explicit_pit_series(dataset_id: str) -> bool:
         "free.sec_edgar.filings",
         "macro.event_releases.history",
         "free.fred.history",
+        "free.fred.latest",
     }
 
 
@@ -327,9 +700,12 @@ def prepare_backtest_sql_override(
     params: dict[str, object],
     cutoff_utc: datetime,
 ) -> tuple[str, dict[str, object]]:
-    """Apply pre-LIMIT SQL cutoff filters for backtest safety without mutating defaults."""
+    """Apply pre-LIMIT / pre-aggregation SQL cutoff overrides for backtest safety."""
     updated = dict(params)
     cutoff_date = cutoff_utc.date()
+    if dataset_id in _BACKTEST_SQL_OVERRIDES:
+        updated["pit_cutoff_date"] = cutoff_date
+        return _BACKTEST_SQL_OVERRIDES[dataset_id], updated
     if dataset_id == "free.sec_edgar.facts":
         updated["pit_cutoff_date"] = cutoff_date
         return _inject_before_order(statement, "AND filed_date IS NOT NULL AND filed_date <= :pit_cutoff_date"), updated
@@ -339,6 +715,9 @@ def prepare_backtest_sql_override(
     if dataset_id == "market.intraday.recent":
         updated["pit_cutoff_ts"] = cutoff_utc.replace(tzinfo=None)
         return _inject_before_order(statement, "AND trade_time <= :pit_cutoff_ts"), updated
+    if dataset_id == "analytics.fx_signals.recent":
+        updated["pit_cutoff_ts"] = cutoff_utc.replace(tzinfo=None)
+        return _inject_before_order(statement, "WHERE timestamp <= :pit_cutoff_ts"), updated
     if dataset_id in {"market.daily_prices", "macro.scores.latest"}:
         existing_end = _coerce_optional_date(updated.get("end_date"))
         updated["end_date"] = min(existing_end, cutoff_date) if existing_end else cutoff_date
@@ -369,7 +748,7 @@ def apply_backtest_gate(
         return _gate_event_releases(df, cutoff_utc)
     if _is_market_series(dataset_id) or dataset_id in _STATIC_METADATA_IDS:
         return _gate_market_series(df, request, cutoff_utc)
-    return _gate_contract_lag_proxy(df, dataset_id, cutoff_utc, engine, registry)
+    return _gate_contract_lag_proxy(df, dataset_id, cutoff_utc, registry)
 
 
 def _filter_date_column(df: pd.DataFrame, col: str, cutoff_date: date) -> pd.DataFrame:
@@ -426,7 +805,6 @@ def _gate_contract_lag_proxy(
     df: pd.DataFrame,
     dataset_id: str,
     cutoff_utc: datetime,
-    engine: Engine,
     registry: DatasetRegistry,
 ) -> pd.DataFrame:
     contract = resolve_dataset_contract(dataset_id, registry)
@@ -444,6 +822,10 @@ def _gate_contract_lag_proxy(
         tz_name=contract.timezone or "UTC",
         decision_ts_utc=cutoff_utc,
     )
+    if dataset_id in _MACRO_LATEST_GROUP_KEYS and not filtered.empty:
+        filtered = _take_latest_per_group(
+            filtered, date_col, _MACRO_LATEST_GROUP_KEYS[dataset_id]
+        )
     return _tag_frame_attrs(
         filtered,
         grading=PIT_GRADE_LAG_PROXY,
@@ -456,6 +838,7 @@ __all__ = [
     "apply_backtest_gate",
     "default_contract_registry",
     "ensure_backtest_allowed",
+    "has_pit_vintages_for_series",
     "pit_unavailable_error",
     "prepare_backtest_sql_override",
     "resolve_backtest_cutoff",
