@@ -45,6 +45,16 @@ __all__ = [
     "calculate_swap_annuity",
     "calculate_swap_dv01",
     "calculate_notional_for_target_dv01",
+    "DecisionClock",
+    "MarketCloseSpec",
+    "CLOCK_ASIA_CLOSE",
+    "CLOCK_LONDON_CLOSE",
+    "CLOCK_NY_CLOSE",
+    "CLOCK_PRESETS",
+    "infer_market_close",
+    "needs_cross_tz_lag",
+    "align_cross_tz_panel",
+    "assert_pit_invariance",
 ]
 
 
@@ -83,6 +93,16 @@ _LAZY_EXPORTS = {
     "calculate_swap_annuity": (".rates_rv_backtester", "calculate_swap_annuity"),
     "calculate_swap_dv01": (".rates_rv_backtester", "calculate_swap_dv01"),
     "calculate_notional_for_target_dv01": (".rates_rv_backtester", "calculate_notional_for_target_dv01"),
+    "DecisionClock": (".pit_clock", "DecisionClock"),
+    "MarketCloseSpec": (".pit_clock", "MarketCloseSpec"),
+    "CLOCK_ASIA_CLOSE": (".pit_clock", "CLOCK_ASIA_CLOSE"),
+    "CLOCK_LONDON_CLOSE": (".pit_clock", "CLOCK_LONDON_CLOSE"),
+    "CLOCK_NY_CLOSE": (".pit_clock", "CLOCK_NY_CLOSE"),
+    "CLOCK_PRESETS": (".pit_clock", "CLOCK_PRESETS"),
+    "infer_market_close": (".pit_clock", "infer_market_close"),
+    "needs_cross_tz_lag": (".pit_clock", "needs_cross_tz_lag"),
+    "align_cross_tz_panel": (".pit_clock", "align_cross_tz_panel"),
+    "assert_pit_invariance": (".pit_clock", "assert_pit_invariance"),
 }
 
 

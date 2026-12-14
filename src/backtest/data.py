@@ -3,15 +3,25 @@
 
 import pandas as pd
 import numpy as np
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
+import inspect
 from typing import Optional, Dict, List, Union
 import warnings
 from pathlib import Path
 
 from src.core.cfg_base import agg_dict, default_csv_path
 from src.data import dao, unified_dao
+from src.data.access.context import get_current_context
 from src.data.access.types import AccessPolicy
+from src.backtest.pit_clock import (
+    DecisionClock,
+    align_cross_tz_panel,
+    infer_market_close,
+)
+
+
+_OHLCV_FIELDS = ("open_price", "high_price", "low_price", "close_price", "volume")
 
 
 class DataSource(Enum):
@@ -55,6 +65,67 @@ def _flatten_and_sanitize_symbols(symbols: object) -> list[str]:
     return list(dict.fromkeys(result))
 
 
+def _resolve_utc_cutoff(
+    end_date: Union[str, datetime, None],
+    simulation_date: Optional[datetime],
+    knowledge_cutoff: Optional[datetime],
+    snapshot_id: Optional[str],
+) -> Optional[datetime]:
+    """Derive a timezone-aware UTC PIT cutoff unless pinned by snapshot_id."""
+    if knowledge_cutoff is not None:
+        return (
+            knowledge_cutoff.replace(tzinfo=timezone.utc)
+            if knowledge_cutoff.tzinfo is None or knowledge_cutoff.utcoffset() is None
+            else knowledge_cutoff.astimezone(timezone.utc)
+        )
+    if snapshot_id is not None:
+        return None
+    if simulation_date is not None:
+        if isinstance(simulation_date, datetime) and (
+            simulation_date.hour
+            or simulation_date.minute
+            or simulation_date.second
+            or simulation_date.tzinfo is not None
+        ):
+            return (
+                simulation_date.replace(tzinfo=timezone.utc)
+                if simulation_date.tzinfo is None
+                else simulation_date.astimezone(timezone.utc)
+            )
+        d = pd.to_datetime(simulation_date).date()
+        return datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=timezone.utc)
+    if end_date is not None:
+        d = pd.to_datetime(end_date).date()
+        return datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=timezone.utc)
+    return None
+
+
+def _invoke_market_history(market_api: object, kwargs: dict[str, object]) -> object:
+    """Invoke ``market.history`` while preserving compatibility with narrow signatures."""
+    history_fn = getattr(market_api, "history")
+    try:
+        return history_fn(**kwargs)
+    except TypeError:
+        params = inspect.signature(history_fn).parameters
+        if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            raise
+        filtered = {k: v for k, v in kwargs.items() if k in params}
+        return history_fn(**filtered)
+
+
+def _extract_symbol_frame(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
+    """Extract per-symbol OHLCV (or close-only) frame from wide or MultiIndex history."""
+    if isinstance(frame.columns, pd.MultiIndex):
+        symbol_df = frame[symbol].copy()
+        keep_cols = [
+            col
+            for col in symbol_df.columns
+            if col == OHLCVColumns.CLOSE or not symbol_df[col].isna().all()
+        ]
+        return symbol_df[keep_cols]
+    return frame[[symbol]].rename(columns={symbol: OHLCVColumns.CLOSE})
+
+
 class BacktestData:
     """
     Data container for backtesting with multiple asset support
@@ -68,6 +139,7 @@ class BacktestData:
         symbols: Union[str, List[str]] = None,
         *,
         data_access=dao,
+        decision_clock: Optional[DecisionClock] = None,
     ):
         """
         Initialize BacktestData
@@ -80,6 +152,8 @@ class BacktestData:
         self._unified_dao = data_access if hasattr(data_access, 'market') else unified_dao
         self._data: Dict[str, pd.DataFrame] = {}
         self._merged_data: Optional[pd.DataFrame] = None
+        self.data_snapshot_ids: list[str] = []
+        self.decision_clock: Optional[DecisionClock] = decision_clock
         
     @property
     def data(self) -> Dict[str, pd.DataFrame]:
@@ -114,12 +188,18 @@ class BacktestData:
         """
         return self._load_from_dao(symbols, start_date, end_date, period)
     
-    def load_from_sql(self,
-                      symbols: List[str],
-                      start_date: Union[str, datetime],
-                      end_date: Union[str, datetime],
-                      period: str = "D",
-                      simulation_date: Optional[datetime] = None) -> 'BacktestData':
+    def load_from_sql(
+        self,
+        symbols: List[str],
+        start_date: Union[str, datetime],
+        end_date: Union[str, datetime],
+        period: str = "D",
+        simulation_date: Optional[datetime] = None,
+        knowledge_cutoff: Optional[datetime] = None,
+        snapshot_id: Optional[str] = None,
+        include_ohlcv: bool = True,
+        decision_clock: Optional[DecisionClock] = None,
+    ) -> 'BacktestData':
         """
         Load data from SQL database with optional look-ahead gating.
         
@@ -129,47 +209,53 @@ class BacktestData:
             end_date: End date
             period: Data period (D for daily, M for minute)
             simulation_date: Optional constraint to prevent loading future data
+            knowledge_cutoff: Optional PIT upper bound timestamp
+            snapshot_id: Optional pinned dataset snapshot identifier
+            include_ohlcv: Whether to request full OHLCV fields when supported
+            decision_clock: Optional decision clock for cross-timezone alignment
             
         Returns:
             Self for chaining
         """
-        if simulation_date:
+        if simulation_date is not None:
             end = pd.to_datetime(end_date)
             sim_date = pd.to_datetime(simulation_date)
             if end > sim_date:
-                raise ValueError(f"Look-ahead detected: Requested end_date {end} is after simulation_date {sim_date}")
-        
-        return self._load_from_dao(symbols, start_date, end_date, period)
+                raise ValueError(
+                    f"Look-ahead detected: Requested end_date {end} is after simulation_date {sim_date}"
+                )
 
-    def _load_from_dao(
-        self,
-        symbols: List[str],
-        start_date: Union[str, datetime],
-        end_date: Union[str, datetime],
-        period: str,
-    ) -> 'BacktestData':
-        symbols = _flatten_and_sanitize_symbols(symbols)
-        start = pd.to_datetime(start_date).date()
-        end = pd.to_datetime(end_date).date()
-        frequency = "DAILY" if period.upper() == "D" else period.upper()
-        policy_to_use = AccessPolicy.BACKTEST
-        frame = self._unified_dao.market.history(
-            symbols=tuple(symbols),
-            start=start,
-            end=end,
-            fields=("close_price",),
-            frequency=frequency,
-            policy=policy_to_use,
-        ).require_usable()
-        missing = [symbol for symbol in symbols if symbol not in frame.columns]
+        return self._load_from_dao(
+            symbols,
+            start_date,
+            end_date,
+            period,
+            simulation_date=simulation_date,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
+            include_ohlcv=include_ohlcv,
+            decision_clock=decision_clock,
+        )
+
+    def _record_snapshot_id(self, res: object, ctx: object) -> None:
+        snap = getattr(res, "snapshot_id", None)
+        if snap:
+            snap_str = str(snap)
+            if snap_str not in self.data_snapshot_ids:
+                self.data_snapshot_ids.append(snap_str)
+            if ctx is not None and "market.daily_prices" not in ctx.resolved_snapshots:
+                ctx.resolved_snapshots["market.daily_prices"] = snap_str
+
+    def _store_loaded_symbols(self, symbols: list[str], frame: pd.DataFrame) -> None:
+        is_multi = isinstance(frame.columns, pd.MultiIndex)
+        available = set(frame.columns.get_level_values(0)) if is_multi else set(frame.columns)
+        missing = [symbol for symbol in symbols if symbol not in available]
         if missing:
             raise RuntimeError(
                 "Canonical backtest history is incomplete: " + ", ".join(missing)
             )
         for symbol in symbols:
-            symbol_frame = frame[[symbol]].rename(
-                columns={symbol: OHLCVColumns.CLOSE}
-            )
+            symbol_frame = _extract_symbol_frame(frame, symbol)
             symbol_frame = self._standardize_columns(symbol_frame).dropna(
                 subset=[OHLCVColumns.CLOSE]
             )
@@ -181,6 +267,49 @@ class BacktestData:
             if symbol not in self.symbols:
                 self.symbols.append(symbol)
         self._merged_data = None
+
+    def _load_from_dao(
+        self,
+        symbols: List[str],
+        start_date: Union[str, datetime],
+        end_date: Union[str, datetime],
+        period: str,
+        *,
+        simulation_date: Optional[datetime] = None,
+        knowledge_cutoff: Optional[datetime] = None,
+        snapshot_id: Optional[str] = None,
+        include_ohlcv: bool = True,
+        decision_clock: Optional[DecisionClock] = None,
+    ) -> 'BacktestData':
+        if decision_clock is not None:
+            self.decision_clock = decision_clock
+        symbols = _flatten_and_sanitize_symbols(symbols)
+        ctx = get_current_context()
+        eff_snapshot = snapshot_id or (
+            ctx.requested_snapshots.get("market.daily_prices") if ctx else None
+        )
+        eff_cutoff = (
+            knowledge_cutoff
+            if knowledge_cutoff is not None
+            else (ctx.knowledge_cutoff if ctx else None)
+        )
+        eff_cutoff = _resolve_utc_cutoff(end_date, simulation_date, eff_cutoff, eff_snapshot)
+        kwargs: dict[str, object] = {
+            "symbols": tuple(symbols),
+            "start": pd.to_datetime(start_date).date(),
+            "end": pd.to_datetime(end_date).date(),
+            "fields": _OHLCV_FIELDS if include_ohlcv else (OHLCVColumns.CLOSE,),
+            "frequency": "DAILY" if period.upper() == "D" else period.upper(),
+            "policy": AccessPolicy.BACKTEST,
+        }
+        if eff_cutoff is not None:
+            kwargs["knowledge_cutoff"] = eff_cutoff
+        if eff_snapshot is not None:
+            kwargs["snapshot_id"] = eff_snapshot
+        res = _invoke_market_history(self._unified_dao.market, kwargs)
+        self._record_snapshot_id(res, ctx)
+        frame = res.require_usable()
+        self._store_loaded_symbols(symbols, frame)
         return self
     
     def load_from_csv(self,
@@ -437,53 +566,88 @@ class DataIterator:
     Provides event-driven access to data for the backtesting engine
     """
     
-    def __init__(self, data: BacktestData, symbols: List[str] = None):
+    def __init__(
+        self,
+        data: BacktestData,
+        symbols: List[str] = None,
+        *,
+        max_stale_days: int = 3,
+        decision_clock: Optional[DecisionClock] = None,
+    ):
         """
         Initialize DataIterator
         
         Args:
             data: BacktestData object
             symbols: Optional list of symbols to iterate (default: all)
+            max_stale_days: Maximum forward-fill gap in bars (default: 3)
+            decision_clock: Optional DecisionClock for cross-TZ alignment
         """
+        if max_stale_days < 0:
+            raise ValueError(f"max_stale_days must be >= 0, got {max_stale_days}")
         self.data = data
         self.symbols = symbols or list(data.data.keys())
-        
+        self.max_stale_days = max_stale_days
+        self.decision_clock = (
+            decision_clock
+            if decision_clock is not None
+            else getattr(data, "decision_clock", None)
+        )
+        self.lag_report: dict[str, int] = {}
+
         # Align all data to common index
         self._prepare_aligned_data()
-        
+
         self._index = 0
         self._dates = sorted(self._aligned.index)
-        
+
+    def _align_symbol_frame(self, symbol: str, reindexed: pd.DataFrame) -> pd.DataFrame:
+        """Apply causal cross-TZ lag (when configured) and bounded forward-fill."""
+        if self.decision_clock is not None:
+            spec = infer_market_close(symbol)
+            close_map = {str(col): spec for col in reindexed.columns}
+            aligned_sym, col_lags = align_cross_tz_panel(
+                reindexed,
+                self.decision_clock,
+                symbol_close_map=close_map,
+                max_stale_days=self.max_stale_days,
+            )
+            self.lag_report[symbol] = max(col_lags.values(), default=0)
+            return aligned_sym
+        self.lag_report[symbol] = 0
+        if self.max_stale_days > 0:
+            return reindexed.ffill(limit=self.max_stale_days)
+        return reindexed
+
     def _prepare_aligned_data(self):
-        """Prepare aligned data across all symbols"""
+        """Prepare aligned data across all symbols with bounded ffill."""
         if not self.data.data:
             self._aligned = pd.DataFrame()
             self._aligned_by_symbol = {}
+            self.lag_report = {}
             return
-            
-        # Get union of all dates
+
         all_dates = set()
         for df in self.data.data.values():
             all_dates.update(df.index)
-            
-        # Create aligned DataFrame
+
         common_index = pd.DatetimeIndex(sorted(all_dates))
-        aligned = pd.DataFrame(index=common_index)
+        aligned_cols: dict[str, pd.Series] = {}
         self._aligned_by_symbol = {}
-        
+        self.lag_report = {}
+
         for symbol in self.symbols:
             df = self.data.data.get(symbol)
             if df is None:
                 continue
 
-            reindexed = df.reindex(common_index).ffill()
+            reindexed = self._align_symbol_frame(symbol, df.reindex(common_index))
             self._aligned_by_symbol[symbol] = reindexed
-                
-            for col in df.columns:
-                col_name = f"{symbol}_{col}"
-                aligned[col_name] = reindexed[col]
-                
-        self._aligned = aligned.ffill()
+
+            for col in reindexed.columns:
+                aligned_cols[f"{symbol}_{col}"] = reindexed[col]
+
+        self._aligned = pd.DataFrame(aligned_cols, index=common_index)
         
     @property
     def current_date(self) -> Optional[datetime]:
