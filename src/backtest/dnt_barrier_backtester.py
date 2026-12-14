@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 import QuantLib as ql
 
+from src.backtest.ql_curve_cache import ql_eval_date
 from src.data import dao, unified_dao
 from src.data.access.types import AccessPolicy, DataStatus
 
@@ -80,40 +81,75 @@ def _analytical_dnt_probability(
 
 
 def _price_dnt_quantlib(
-    spot: float, lower_barrier: float, upper_barrier: float, vol: float, tenor_years: float, r: float, q: float
+    spot: float,
+    lower_barrier: float,
+    upper_barrier: float,
+    vol: float,
+    tenor_years: float,
+    r: float,
+    q: float,
+    as_of_date: dt.date | None = None,
 ) -> float:
     """Price Double No-Touch option NPV using QuantLib AnalyticDoubleBarrierBinaryEngine."""
-    today = ql.Date(1, 1, 2026)
-    ql.Settings.instance().evaluationDate = today
-    expiry = today + ql.Period(max(1, int(round(tenor_years * 365.25))), ql.Days)
-    spot_h = ql.QuoteHandle(ql.SimpleQuote(float(spot)))
-    rate_ts = ql.YieldTermStructureHandle(ql.FlatForward(today, ql.QuoteHandle(ql.SimpleQuote(float(r))), ql.Actual365Fixed()))
-    div_ts = ql.YieldTermStructureHandle(ql.FlatForward(today, ql.QuoteHandle(ql.SimpleQuote(float(q))), ql.Actual365Fixed()))
-    vol_ts = ql.BlackVolTermStructureHandle(ql.BlackConstantVol(today, ql.NullCalendar(), ql.QuoteHandle(ql.SimpleQuote(float(vol))), ql.Actual365Fixed()))
-    bs_proc = ql.BlackScholesMertonProcess(spot_h, div_ts, rate_ts, vol_ts)
-    opt = ql.DoubleBarrierOption(
-        ql.DoubleBarrier.KnockOut, float(lower_barrier), float(upper_barrier), 0.0,
-        ql.CashOrNothingPayoff(ql.Option.Call, 0.0, 1.0), ql.EuropeanExercise(expiry),
-    )
-    opt.setPricingEngine(ql.AnalyticDoubleBarrierBinaryEngine(bs_proc))
-    return float(opt.NPV())
+    calc_dt = as_of_date or dt.date(2026, 1, 2)
+    with ql_eval_date(calc_dt) as today:
+        expiry = today + ql.Period(max(1, int(round(tenor_years * 365.25))), ql.Days)
+        dc = ql.Actual365Fixed()
+        spot_h = ql.QuoteHandle(ql.SimpleQuote(float(spot)))
+        rate_ts = ql.YieldTermStructureHandle(ql.FlatForward(today, float(r), dc))
+        div_ts = ql.YieldTermStructureHandle(ql.FlatForward(today, float(q), dc))
+        vol_ts = ql.BlackVolTermStructureHandle(
+            ql.BlackConstantVol(today, ql.NullCalendar(), float(vol), dc)
+        )
+        bs_proc = ql.BlackScholesMertonProcess(spot_h, div_ts, rate_ts, vol_ts)
+        opt = ql.DoubleBarrierOption(
+            ql.DoubleBarrier.KnockOut,
+            float(lower_barrier),
+            float(upper_barrier),
+            0.0,
+            ql.CashOrNothingPayoff(ql.Option.Call, 0.0, 1.0),
+            ql.EuropeanExercise(expiry),
+        )
+        opt.setPricingEngine(ql.AnalyticDoubleBarrierBinaryEngine(bs_proc))
+        return float(opt.NPV())
 
 
 def compute_ql_dnt_fair_value(
-    spot: float, lower_barrier: float, upper_barrier: float, vol: float,
-    tenor_years: float, r: float = 0.04, q: float = 0.04,
+    spot: float,
+    lower_barrier: float,
+    upper_barrier: float,
+    vol: float,
+    tenor_years: float,
+    r: float = 0.04,
+    q: float = 0.04,
+    as_of_date: dt.date | None = None,
+    monitoring_mode: str = "continuous",
+    rr25: float | None = None,
+    bf25: float | None = None,
 ) -> float:
-    """Compute Double No-Touch (DNT) fair implied probability / option NPV via QuantLib."""
+    """Compute Double No-Touch (DNT) fair NPV via QuantLib with optional BGK & Vanna-Volga."""
     if spot <= lower_barrier or spot >= upper_barrier or tenor_years <= 0 or vol <= 0:
         return 0.0
+    from src.pricing.ql_opt import bgk_adjust_barriers, ql_opt
+
+    mode = str(monitoring_mode or "continuous").strip().lower()
+    dt_years = (1.0 / 252.0) if mode == "close" else 0.0
+    if rr25 is not None or bf25 is not None:
+        res = ql_opt.price_dnt_option(
+            spot=spot, lower_barrier=lower_barrier, upper_barrier=upper_barrier,
+            rd=r, rf=q, vol=vol, tau=tenor_years, notional=1.0,
+            as_of_date=as_of_date, rr25=rr25, bf25=bf25, monitoring_dt_years=dt_years,
+        )
+        return float(res.get("price", 0.0))
+    l_eff, u_eff = bgk_adjust_barriers(lower_barrier, upper_barrier, vol, dt_years)
     try:
-        npv = _price_dnt_quantlib(spot, lower_barrier, upper_barrier, vol, tenor_years, r, q)
+        npv = _price_dnt_quantlib(spot, l_eff, u_eff, vol, tenor_years, r, q, as_of_date=as_of_date)
         if math.isnan(npv) or npv < 0.0 or npv > 1.0:
-            return _analytical_dnt_probability(spot, lower_barrier, upper_barrier, vol, tenor_years, r, q)
+            return _analytical_dnt_probability(spot, l_eff, u_eff, vol, tenor_years, r, q)
         return npv
     except Exception as exc:
         logger.debug("QuantLib DNT pricing exception: %s. Using analytical series fallback.", exc)
-        return _analytical_dnt_probability(spot, lower_barrier, upper_barrier, vol, tenor_years, r, q)
+        return _analytical_dnt_probability(spot, l_eff, u_eff, vol, tenor_years, r, q)
 
 
 class DNTBarrierBacktester:
@@ -306,8 +342,13 @@ class DNTBarrierBacktester:
         for i in range(max_inception_idx):
             s0 = float(self.df["close"].iloc[i])
             lower_b, upper_b = s0 * (1.0 + r_lower), s0 * (1.0 + r_upper)
+            idx_val = self.df.index[i]
+            bar_dt = idx_val.date() if hasattr(idx_val, "date") else None
             ql_fair_list.append(
-                compute_ql_dnt_fair_value(s0, lower_b, upper_b, inception_vols[i], tenor_years, r=self.r, q=self.q) * 100.0
+                compute_ql_dnt_fair_value(
+                    s0, lower_b, upper_b, inception_vols[i], tenor_years,
+                    r=self.r, q=self.q, as_of_date=bar_dt, monitoring_mode=self.monitoring_mode,
+                ) * 100.0
             )
             outcome, days_to_ko = self._eval_window_ko(self.df.iloc[i + 1 : i + 1 + self.trading_tenor], lower_b, upper_b)
             if outcome == "SURVIVED":

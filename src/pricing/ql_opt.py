@@ -2,16 +2,203 @@
 from __future__ import annotations
 import QuantLib as ql
 import datetime as dt
+import math
+import time
 import pandas as pd
 import numpy as np
 import scipy.stats as stats_sci
 from scipy.optimize import brentq
 from typing import Union, Optional
+from src.backtest.ql_curve_cache import ql_eval_date
 from src.data import dao
 from src.core.cfg_base import get_fx_vol_ticker
+from src.pricing.valuation_result import (
+    ValuationResult,
+    ValuationStatus,
+    audit_valuation_result,
+    compute_inputs_hash,
+    make_error_result,
+    make_unavailable_result,
+)
 import logging
 
 logger = logging.getLogger(__name__)
+
+BGK_BETA: float = 0.5825971579390107  # -zeta(1/2) / sqrt(2 * pi)
+
+
+def bgk_adjust_barriers(
+    lower_barrier: float,
+    upper_barrier: float,
+    vol: float,
+    monitoring_dt_years: float,
+) -> tuple[float, float]:
+    """Apply Broadie-Glasserman-Kou discrete-monitoring barrier shift."""
+    if monitoring_dt_years <= 0.0 or vol <= 0.0:
+        return float(lower_barrier), float(upper_barrier)
+    shift = math.exp(BGK_BETA * float(vol) * math.sqrt(float(monitoring_dt_years)))
+    return float(lower_barrier) / shift, float(upper_barrier) * shift
+
+
+def _resolve_rate_scale(rate_unit: str) -> float:
+    """Validate explicit rate/vol unit ('decimal' or 'pct') and return multiplier."""
+    unit = str(rate_unit or "decimal").strip().lower()
+    if unit == "decimal":
+        return 1.0
+    if unit == "pct":
+        return 0.01
+    raise ValueError(f"Unsupported rate_unit: {rate_unit!r}. Expected 'decimal' or 'pct'.")
+
+
+def _reflection_dnt_npv(
+    s_in: float, l_in: float, u_in: float, rd_in: float, rf_in: float, v_in: float, t_in: float
+) -> float:
+    """Pelsser (2000) reflection-principle series expansion for continuous DNT NPV."""
+    if s_in <= l_in or s_in >= u_in:
+        return 0.0
+    if t_in <= 0.0:
+        return 1.0
+    w = max(math.log(u_in / l_in), 1e-6)
+    y = math.log(s_in / l_in)
+    v2 = max(v_in * v_in, 1e-8)
+    mu = rd_in - rf_in - 0.5 * v2
+    alpha, beta = -mu / v2, -0.5 * (mu * mu) / v2
+    total = 0.0
+    for n in range(1, 81):
+        n_pi = n * math.pi
+        denom = (n_pi * n_pi) + ((alpha * w) ** 2)
+        if denom <= 0.0:
+            continue
+        term_end = ((-1.0) ** n) * math.exp(float(np.clip(-alpha * w, -60.0, 60.0)))
+        coeff = (2.0 * n_pi / denom) * (1.0 - term_end)
+        exponent = (beta - 0.5 * ((n_pi * v_in / w) ** 2)) * t_in + alpha * y
+        if exponent >= -80.0:
+            total += coeff * math.sin(n_pi * y / w) * math.exp(min(exponent, 60.0))
+    surv = float(np.clip(total, 0.0, 1.0))
+    return float(math.exp(-rd_in * t_in) * surv)
+
+
+def _ql_native_dnt_npv(
+    spot: float,
+    lower: float,
+    upper: float,
+    rd: float,
+    rf: float,
+    vol: float,
+    tau: float,
+    as_of_date: Optional[dt.date] = None,
+) -> float:
+    """Price continuous unit DNT via native QuantLib CashOrNothing + AnalyticDoubleBarrierBinaryEngine."""
+    if spot <= lower or spot >= upper:
+        return 0.0
+    if tau <= 0.0:
+        return 1.0
+    val_date = as_of_date or dt.date(2026, 1, 2)
+    days = max(int(round(tau * 365.0)), 1)
+    dc = ql.Actual365Fixed()
+    try:
+        with ql_eval_date(val_date) as ql_val_date:
+            ql_exp_date = ql_val_date + ql.Period(days, ql.Days)
+            proc = ql_opt._create_process(spot, rd, vol, rf, ql_val_date, dc)
+            payoff = ql.CashOrNothingPayoff(ql.Option.Call, 0.0, 1.0)
+            exercise = ql.EuropeanExercise(ql_exp_date)
+            opt = ql.DoubleBarrierOption(ql.DoubleBarrier.KnockOut, lower, upper, 0.0, payoff, exercise)
+            opt.setPricingEngine(ql.AnalyticDoubleBarrierBinaryEngine(proc))
+            npv = float(opt.NPV())
+        if math.isnan(npv) or math.isinf(npv) or npv < 0.0 or npv > 1.0:
+            return _reflection_dnt_npv(spot, lower, upper, rd, rf, vol, tau)
+        return float(min(max(npv, 0.0), 1.0))
+    except Exception:
+        return _reflection_dnt_npv(spot, lower, upper, rd, rf, vol, tau)
+
+
+def _pillar_gk_sensitivities(
+    spot: float, strike: float, tau: float, rd: float, rf: float, atm_vol: float
+) -> tuple[float, float, float]:
+    """Return analytical GK (vega, vanna, volga) for a vanilla pillar at atm_vol."""
+    from src.backtest.matrix.gk_pricer import gk_price_and_greeks
+
+    sqrt_t = math.sqrt(tau)
+    d1 = (math.log(spot / strike) + (rd - rf + 0.5 * atm_vol * atm_vol) * tau) / (atm_vol * sqrt_t)
+    d2 = d1 - atm_vol * sqrt_t
+    vega = float(gk_price_and_greeks(spot, strike, tau, rd, rf, atm_vol, True)["vega"])
+    pdf_d1 = float(stats_sci.norm.pdf(d1))
+    vanna = -math.exp(-rf * tau) * pdf_d1 * d2 / atm_vol
+    volga = vega * d1 * d2 / atm_vol
+    return vega, vanna, volga
+
+
+def _dnt_fd_vv_sensitivities(
+    spot: float,
+    l_eff: float,
+    u_eff: float,
+    rd: float,
+    rf: float,
+    atm_vol: float,
+    tau: float,
+    as_of_date: Optional[dt.date],
+    base_bsm_npv: float,
+) -> tuple[float, float, float]:
+    """Compute central FD (vega, vanna, volga) of the native DNT price around (spot, atm_vol)."""
+    h_v = min(0.005, max(atm_vol * 0.1, 1e-4))
+    h_s = max(min(abs(spot) * 0.002, 0.25 * (spot - l_eff), 0.25 * (u_eff - spot)), 1e-6)
+    p_vu = _ql_native_dnt_npv(spot, l_eff, u_eff, rd, rf, atm_vol + h_v, tau, as_of_date)
+    p_vd = _ql_native_dnt_npv(spot, l_eff, u_eff, rd, rf, atm_vol - h_v, tau, as_of_date)
+    vega_dnt = (p_vu - p_vd) / (2.0 * h_v)
+    volga_dnt = (p_vu - 2.0 * base_bsm_npv + p_vd) / (h_v * h_v)
+    p_uu = _ql_native_dnt_npv(spot + h_s, l_eff, u_eff, rd, rf, atm_vol + h_v, tau, as_of_date)
+    p_ud = _ql_native_dnt_npv(spot + h_s, l_eff, u_eff, rd, rf, atm_vol - h_v, tau, as_of_date)
+    p_du = _ql_native_dnt_npv(spot - h_s, l_eff, u_eff, rd, rf, atm_vol + h_v, tau, as_of_date)
+    p_dd = _ql_native_dnt_npv(spot - h_s, l_eff, u_eff, rd, rf, atm_vol - h_v, tau, as_of_date)
+    vanna_dnt = (p_uu - p_ud - p_du + p_dd) / (4.0 * h_s * h_v)
+    return vega_dnt, vanna_dnt, volga_dnt
+
+
+def _compute_dnt_vv_adjustment(
+    spot: float,
+    l_eff: float,
+    u_eff: float,
+    rd: float,
+    rf: float,
+    atm_vol: float,
+    rr25: float,
+    bf25: float,
+    tau: float,
+    as_of_date: Optional[dt.date],
+    base_bsm_npv: float,
+) -> tuple[float, float]:
+    """Compute Vanna-Volga smile convexity adjustment and attenuated DNT price."""
+    from src.backtest.matrix.gk_pricer import (
+        calibrate_market_strangle_wings,
+        gk_price_and_greeks,
+        solve_strike_from_delta,
+    )
+
+    vega_dnt, vanna_dnt, volga_dnt = _dnt_fd_vv_sensitivities(
+        spot, l_eff, u_eff, rd, rf, atm_vol, tau, as_of_date, base_bsm_npv
+    )
+    k_25p = float(solve_strike_from_delta(spot, tau, rd, rf, atm_vol, 0.0, 0.0, 0.25, False))
+    k_atm = float(solve_strike_from_delta(spot, tau, rd, rf, atm_vol, 0.0, 0.0, 0.50, True))
+    k_25c = float(solve_strike_from_delta(spot, tau, rd, rf, atm_vol, 0.0, 0.0, 0.25, True))
+    cols = [_pillar_gk_sensitivities(spot, k, tau, rd, rf, atm_vol) for k in (k_25p, k_atm, k_25c)]
+    mat = np.array(cols, dtype=float).T
+    rhs = np.array([vega_dnt, vanna_dnt, volga_dnt], dtype=float)
+    try:
+        weights = np.linalg.solve(mat, rhs)
+    except np.linalg.LinAlgError:
+        weights, _, _, _ = np.linalg.lstsq(mat, rhs, rcond=None)
+    v_25c, v_25p = calibrate_market_strangle_wings(spot, tau, rd, rf, atm_vol, rr25, bf25, 0.25)
+    diff_25p = float(gk_price_and_greeks(spot, k_25p, tau, rd, rf, v_25p, False)["price"]) - float(
+        gk_price_and_greeks(spot, k_25p, tau, rd, rf, atm_vol, False)["price"]
+    )
+    diff_25c = float(gk_price_and_greeks(spot, k_25c, tau, rd, rf, v_25c, True)["price"]) - float(
+        gk_price_and_greeks(spot, k_25c, tau, rd, rf, atm_vol, True)["price"]
+    )
+    vv_raw = float(weights[0] * diff_25p + weights[2] * diff_25c)
+    p_surv = min(1.0, max(0.0, base_bsm_npv * math.exp(rd * tau)))
+    df_d = math.exp(-rd * tau)
+    final_price = min(max(base_bsm_npv + vv_raw * p_surv, 0.0), df_d)
+    return float(final_price), float(final_price - base_bsm_npv)
 
 class ql_opt:
     """
@@ -340,11 +527,41 @@ class ql_opt:
         return results
 
     @staticmethod
+    def _digital_fd_greeks(
+        spot, rf_rate, vol_structure, div_yield, ql_val_date, ql_exp_date, payoff, exercise, day_counter, base_price
+    ) -> dict[str, float]:
+        """Compute central finite-difference Greeks for a European digital option."""
+        def _price_at(s_val, v_val, val_d):
+            proc = ql_opt._create_process(s_val, rf_rate, v_val, div_yield, val_d, day_counter)
+            opt_d = ql.VanillaOption(payoff, exercise)
+            opt_d.setPricingEngine(ql.AnalyticEuropeanEngine(proc))
+            return float(opt_d.NPV())
+
+        h_s = max(abs(float(spot)) * 0.0005, 1e-5)
+        p_up = _price_at(float(spot) + h_s, vol_structure, ql_val_date)
+        p_dn = _price_at(max(float(spot) - h_s, 1e-6), vol_structure, ql_val_date)
+        delta = (p_up - p_dn) / (2.0 * h_s)
+        gamma = (p_up - 2.0 * base_price + p_dn) / (h_s ** 2)
+        if isinstance(vol_structure, (float, int)):
+            h_v = 0.005
+            p_vu = _price_at(spot, float(vol_structure) + h_v, ql_val_date)
+            p_vd = _price_at(spot, max(float(vol_structure) - h_v, 1e-4), ql_val_date)
+            vega = (p_vu - p_vd) / (2.0 * h_v) / 100.0
+        else:
+            vega = 0.0
+        days_rem = ql_exp_date - ql_val_date
+        if days_rem > 1:
+            next_val_date = ql_val_date + ql.Period(1, ql.Days)
+            theta = _price_at(spot, vol_structure, next_val_date) - base_price
+        else:
+            theta = 0.0
+        return {'delta': float(delta), 'gamma': float(gamma), 'vega': float(vega), 'theta': float(theta)}
+
+    @staticmethod
     def digital_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0, cash_payoff=1.0):
-        """Price a Digital (Binary) Option (Cash-or-Nothing)."""
+        """Price a Digital (Binary) Option (Cash-or-Nothing) with central-FD Greeks."""
         if spot is None or spot <= 0 or strike is None or strike <= 0 or rf_rate is None:
             return {}
-        import numpy as np
         if np.isnan(spot) or np.isnan(strike) or np.isnan(rf_rate) or np.isnan(div_yield):
             return {}
         ql_exp_date = ql_opt._to_ql_date(expiry)
@@ -356,58 +573,23 @@ class ql_opt:
         ql_type = ql.Option.Call if option_type.lower() in ['c', 'call'] else ql.Option.Put
         payoff = ql.CashOrNothingPayoff(ql_type, strike, cash_payoff)
         exercise = ql.EuropeanExercise(ql_exp_date)
-        process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter)
-        
-        option = ql.VanillaOption(payoff, exercise)
-        option.setPricingEngine(ql.AnalyticEuropeanEngine(process))
         try:
-            base_price = float(option.NPV())
-            results = {'price': base_price}
-            try:
-                def _price_at(s_val, v_val, val_d):
-                    proc = ql_opt._create_process(s_val, rf_rate, v_val, div_yield, val_d, day_counter)
-                    opt_b = ql.BarrierOption(ql_barrier_type, barrier, rebate, payoff, ql.EuropeanExercise(ql_exp_date))
-                    opt_b.setPricingEngine(ql.AnalyticBarrierEngine(proc))
-                    return float(opt_b.NPV())
-
-                h_s = max(abs(spot) * 0.0005, 1e-5)
-                if barrier_type in ('UpOut', 'UpIn') and spot < barrier:
-                    h_s = min(h_s, 0.45 * (barrier - spot))
-                elif barrier_type in ('DownOut', 'DownIn') and spot > barrier:
-                    h_s = min(h_s, 0.45 * (spot - barrier))
-                h_s = max(h_s, 1e-6)
-
-                p_up = _price_at(spot + h_s, vol_structure, val_date)
-                p_dn = _price_at(max(spot - h_s, 1e-6), vol_structure, val_date)
-                delta = (p_up - p_dn) / (2.0 * h_s)
-                gamma = (p_up - 2.0 * base_price + p_dn) / (h_s ** 2)
-
-                if isinstance(vol_structure, (float, int)):
-                    h_v = 0.005
-                    p_vu = _price_at(spot, float(vol_structure) + h_v, val_date)
-                    p_vd = _price_at(spot, max(float(vol_structure) - h_v, 1e-4), val_date)
-                    vega = (p_vu - p_vd) / (2.0 * h_v) / 100.0
-                else:
-                    vega = 0.0
-
-                days_rem = ql_exp_date - ql_val_date
-                if days_rem > 1:
-                    next_val_date = ql_val_date + ql.Period(1, ql.Days)
-                    p_t1 = _price_at(spot, vol_structure, next_val_date)
-                    theta = p_t1 - base_price
-                else:
-                    theta = 0.0
-
-                ql.Settings.instance().evaluationDate = ql_val_date
-                results.update({
-                    'delta': float(delta),
-                    'gamma': float(gamma),
-                    'vega': float(vega),
-                    'theta': float(theta),
-                })
-            except Exception:
-                ql.Settings.instance().evaluationDate = ql_val_date
-            return results
+            with ql_eval_date(ql_val_date):
+                process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, ql_val_date, day_counter)
+                option = ql.VanillaOption(payoff, exercise)
+                option.setPricingEngine(ql.AnalyticEuropeanEngine(process))
+                base_price = float(option.NPV())
+                results = {'price': base_price}
+                try:
+                    results.update(
+                        ql_opt._digital_fd_greeks(
+                            spot, rf_rate, vol_structure, div_yield, ql_val_date, ql_exp_date,
+                            payoff, exercise, day_counter, base_price,
+                        )
+                    )
+                except Exception as exc:
+                    logger.debug("digital_opt FD Greeks failed: %s", exc)
+                return results
         except Exception:
             return {}
 
@@ -637,189 +819,186 @@ class ql_opt:
         return option.impliedVolatility(float(target_price), process)
 
     @staticmethod
-    def vv_barrier_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, barrier, barrier_type, div_yield=0.0):
-        import numpy as np
-        if np.isnan(spot) or np.isnan(rf_rate):
-            return {}
-        
-        # If vol_structure is a float, mock the ATM/RR/BF for Vanna-Volga
+    def _extract_vv_vols(spot: float, T: float, vol_structure) -> Optional[tuple[float, float, float]]:
+        """Extract (v_atm, v_25c, v_25p) from scalar or QuantLib surface; return None on failure."""
         if isinstance(vol_structure, (float, int)):
             v_atm = float(vol_structure)
-            v_25c = v_atm
-            v_25p = v_atm
-        else:
-            # Assuming BlackVarianceCurve isn't directly compatible, but we can extract implied vols
-            # For simplicity, extract 25-delta equivalents or just use the ATM vol if it's complex
-            try:
-                # Approximate ATM from surface
-                ql_val_date = ql_opt._to_ql_date(val_date)
-                ql_exp_date = ql_opt._to_ql_date(expiry)
-                T = max((ql_exp_date - ql_val_date) / 365.0, 1e-4)
-                v_atm = vol_structure.blackVol(T, spot)
-                # Approximate 25D strikes (very rough)
-                v_25c = vol_structure.blackVol(T, spot * math.exp(v_atm * math.sqrt(T) * 0.674))
-                v_25p = vol_structure.blackVol(T, spot * math.exp(-v_atm * math.sqrt(T) * 0.674))
-            except Exception:
-                v_atm = 0.10
-                v_25c = 0.10
-                v_25p = 0.10
+            if not math.isfinite(v_atm) or v_atm <= 0.0:
+                return None
+            return v_atm, v_atm, v_atm
+        try:
+            v_atm = float(vol_structure.blackVol(T, spot))
+            v_25c = float(vol_structure.blackVol(T, spot * math.exp(v_atm * math.sqrt(T) * 0.674)))
+            v_25p = float(vol_structure.blackVol(T, spot * math.exp(-v_atm * math.sqrt(T) * 0.674)))
+            if not all(math.isfinite(v) and v > 0.0 for v in (v_atm, v_25c, v_25p)):
+                return None
+            return v_atm, v_25c, v_25p
+        except Exception as exc:
+            logger.warning("vv_barrier_opt vol extraction failed closed: %s", exc)
+            return None
 
+    @staticmethod
+    def vv_barrier_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, barrier, barrier_type, div_yield=0.0):
+        """Price a Barrier Option using Vanna-Volga adjustment; fail closed on missing surface."""
+        if spot is None or strike is None or rf_rate is None or div_yield is None:
+            return {}
+        if any(np.isnan(float(x)) for x in (spot, strike, rf_rate, div_yield)) or spot <= 0 or strike <= 0:
+            return {}
         ql_val_date = ql_opt._to_ql_date(val_date)
         ql_exp_date = ql_opt._to_ql_date(expiry)
-        ql.Settings.instance().evaluationDate = ql_val_date
+        if ql_exp_date <= ql_val_date:
+            return {}
         T = max((ql_exp_date - ql_val_date) / 365.0, 1e-5)
-
-        is_call = option_type.lower() in ['c', 'call']
-        ql_type = ql.Option.Call if is_call else ql.Option.Put
-
-        barrier_map = {
-            'DownIn': ql.Barrier.DownIn,
-            'DownOut': ql.Barrier.DownOut,
-            'UpIn': ql.Barrier.UpIn,
-            'UpOut': ql.Barrier.UpOut
-        }
+        barrier_map = {'DownIn': ql.Barrier.DownIn, 'DownOut': ql.Barrier.DownOut, 'UpIn': ql.Barrier.UpIn, 'UpOut': ql.Barrier.UpOut}
         ql_barrier_type = barrier_map.get(barrier_type)
         if ql_barrier_type is None:
             raise ValueError(f"Invalid barrier_type: {barrier_type}. Choose from {list(barrier_map.keys())}")
-
-        payoff = ql.PlainVanillaPayoff(ql_type, strike)
-        exercise = ql.EuropeanExercise(ql_exp_date)
-        opt = ql.BarrierOption(ql_barrier_type, barrier, 0.0, payoff, exercise)
-
-        atm_q = ql.DeltaVolQuote(ql.QuoteHandle(ql.SimpleQuote(v_atm)), ql.DeltaVolQuote.Fwd, T, ql.DeltaVolQuote.AtmFwd)
-        put_q = ql.DeltaVolQuote(-0.25, ql.QuoteHandle(ql.SimpleQuote(v_25p)), T, ql.DeltaVolQuote.Fwd)
-        call_q = ql.DeltaVolQuote(0.25, ql.QuoteHandle(ql.SimpleQuote(v_25c)), T, ql.DeltaVolQuote.Fwd)
-
-        spot_quote = ql.QuoteHandle(ql.SimpleQuote(spot))
-        dom_ts = ql.YieldTermStructureHandle(ql.FlatForward(ql_val_date, rf_rate, ql.Actual365Fixed()))
-        for_ts = ql.YieldTermStructureHandle(ql.FlatForward(ql_val_date, div_yield, ql.Actual365Fixed()))
-
+        ql_type = ql.Option.Call if option_type.lower() in ['c', 'call'] else ql.Option.Put
         try:
-            vv_engine = ql.VannaVolgaBarrierEngine(
-                ql.DeltaVolQuoteHandle(atm_q), 
-                ql.DeltaVolQuoteHandle(put_q), 
-                ql.DeltaVolQuoteHandle(call_q), 
-                spot_quote, dom_ts, for_ts
-            )
-            opt.setPricingEngine(vv_engine)
-            price = opt.NPV()
-            return {'price': max(0.0, price)}
-        except Exception as e:
-            return {'price': 0.0}
+            with ql_eval_date(ql_val_date):
+                vols = ql_opt._extract_vv_vols(float(spot), T, vol_structure)
+                if vols is None:
+                    return {}
+                v_atm, v_25c, v_25p = vols
+                opt = ql.BarrierOption(
+                    ql_barrier_type, barrier, 0.0, ql.PlainVanillaPayoff(ql_type, strike), ql.EuropeanExercise(ql_exp_date)
+                )
+                atm_q = ql.DeltaVolQuote(ql.QuoteHandle(ql.SimpleQuote(v_atm)), ql.DeltaVolQuote.Fwd, T, ql.DeltaVolQuote.AtmFwd)
+                put_q = ql.DeltaVolQuote(-0.25, ql.QuoteHandle(ql.SimpleQuote(v_25p)), T, ql.DeltaVolQuote.Fwd)
+                call_q = ql.DeltaVolQuote(0.25, ql.QuoteHandle(ql.SimpleQuote(v_25c)), T, ql.DeltaVolQuote.Fwd)
+                dom_ts = ql.YieldTermStructureHandle(ql.FlatForward(ql_val_date, rf_rate, ql.Actual365Fixed()))
+                for_ts = ql.YieldTermStructureHandle(ql.FlatForward(ql_val_date, div_yield, ql.Actual365Fixed()))
+                vv_engine = ql.VannaVolgaBarrierEngine(
+                    ql.DeltaVolQuoteHandle(atm_q), ql.DeltaVolQuoteHandle(put_q), ql.DeltaVolQuoteHandle(call_q),
+                    ql.QuoteHandle(ql.SimpleQuote(spot)), dom_ts, for_ts,
+                )
+                opt.setPricingEngine(vv_engine)
+                price = float(opt.NPV())
+                return {'price': max(0.0, price)} if math.isfinite(price) else {}
+        except Exception as exc:
+            logger.warning("vv_barrier_opt failed closed: %s", exc)
+            return {}
+
+    @staticmethod
+    def _solve_dnt_reflection_fallback(spot: float, ttm: float, rf_rate: float, vol_structure, target_price: float) -> dict:
+        """Fallback symmetric DNT barrier solver using Pelsser reflection series."""
+        try:
+            vol = float(vol_structure) if isinstance(vol_structure, (float, int)) else np.nan
+            if np.isnan(vol) or vol <= 0.0:
+                raise ValueError("DNT fallback requires a positive flat volatility")
+
+            def _fallback_diff(log_width: float) -> float:
+                width = max(float(log_width), 1e-6)
+                total = sum(
+                    ((-1.0) ** n) / (2 * n + 1) * math.exp(-(((2 * n + 1) * math.pi * vol) ** 2) * ttm / (8.0 * width * width))
+                    for n in range(80)
+                )
+                surv = float(np.clip((4.0 / math.pi) * total, 0.0, 1.0))
+                return math.exp(-float(rf_rate) * ttm) * surv - float(target_price)
+
+            low, high = 1e-4, 2.0
+            if _fallback_diff(low) * _fallback_diff(high) > 0:
+                raise ValueError("DNT fallback could not bracket target")
+            otms_sol = float(brentq(_fallback_diff, low, high))
+            return {
+                'otms_pct': otms_sol, 'lower_bar': spot * (1.0 - otms_sol),
+                'upper_bar': spot * (1.0 + otms_sol), 'price': target_price,
+            }
+        except Exception:
+            return {'otms_pct': np.nan, 'lower_bar': np.nan, 'upper_bar': np.nan, 'price': np.nan}
 
     @staticmethod
     def solve_dnt_barrier(spot, expiry, val_date, rf_rate, vol_structure, div_yield=0.0, target_price=0.10):
-        import numpy as np
+        """Solve for symmetric OTM percentage for a Double No-Touch option to hit target_price."""
         if np.isnan(spot) or np.isnan(rf_rate):
             return {"otms_pct": np.nan, "lower_bar": np.nan, "upper_bar": np.nan}
-        """Solve for symmetric OTM percentage for a Double No-Touch option to hit target_price."""
         day_counter = ql.Actual365Fixed()
         ql_val_date = ql_opt._to_ql_date(val_date)
         ql_exp_date = ql_opt._to_ql_date(expiry)
-        
-        # Ensure positive TTM
         if ql_exp_date <= ql_val_date:
             ql_exp_date = ql_val_date + ql.Period(1, ql.Days)
-            
-        ql.Settings.instance().evaluationDate = ql_val_date
-        
-        # Pre-instantiate process, pricing engine, and exercise once outside solver loop
-        process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter)
-        engine = ql.AnalyticDoubleBarrierEngine(process)
-        exercise = ql.EuropeanExercise(ql_exp_date)
-
-        def dnt_price(otms):
-            lower_bar = spot * (1.0 - otms)
-            upper_bar = spot * (1.0 + otms)
-            
-            # Using Call Spread to bypass CashOrNothingPayoff restriction in DoubleBarrierOption wrapper
-            k1 = lower_bar * 0.5
-            k2 = k1 + 0.0001
-            
-            payoff1 = ql.PlainVanillaPayoff(ql.Option.Call, k1)
-            payoff2 = ql.PlainVanillaPayoff(ql.Option.Call, k2)
-            
-            opt1 = ql.DoubleBarrierOption(ql.DoubleBarrier.KnockOut, lower_bar, upper_bar, 0.0, payoff1, exercise)
-            opt2 = ql.DoubleBarrierOption(ql.DoubleBarrier.KnockOut, lower_bar, upper_bar, 0.0, payoff2, exercise)
-            
-            opt1.setPricingEngine(engine)
-            opt2.setPricingEngine(engine)
-            
-            try:
-                price = (opt1.NPV() - opt2.NPV()) / 0.0001
-            except Exception:
-                price = 0.0
-            return price - target_price
-            
         try:
-            otms_solution = brentq(dnt_price, 0.001, 0.500)
-            lower_bar = spot * (1.0 - otms_solution)
-            upper_bar = spot * (1.0 + otms_solution)
-            return {
-                'otms_pct': otms_solution,
-                'lower_bar': lower_bar,
-                'upper_bar': upper_bar,
-                'price': target_price
-            }
+            with ql_eval_date(ql_val_date):
+                process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, ql_val_date, day_counter)
+                engine = ql.AnalyticDoubleBarrierBinaryEngine(process)
+                exercise = ql.EuropeanExercise(ql_exp_date)
+                payoff = ql.CashOrNothingPayoff(ql.Option.Call, 0.0, 1.0)
+
+                def _dnt_diff(otms: float) -> float:
+                    opt = ql.DoubleBarrierOption(
+                        ql.DoubleBarrier.KnockOut, spot * (1.0 - otms), spot * (1.0 + otms), 0.0, payoff, exercise
+                    )
+                    opt.setPricingEngine(engine)
+                    return float(opt.NPV()) - float(target_price)
+
+                otms_sol = float(brentq(_dnt_diff, 0.001, 0.500))
+                return {
+                    'otms_pct': otms_sol,
+                    'lower_bar': spot * (1.0 - otms_sol),
+                    'upper_bar': spot * (1.0 + otms_sol),
+                    'price': target_price,
+                }
         except ValueError:
-            try:
-                ttm = max((ql_exp_date - ql_val_date) / 365.0, 1.0 / 365.0)
-                vol = float(vol_structure) if isinstance(vol_structure, (float, int)) else np.nan
-                if np.isnan(vol) or vol <= 0.0:
-                    raise ValueError("DNT fallback requires a positive flat volatility")
+            ttm = max((ql_exp_date - ql_val_date) / 365.0, 1.0 / 365.0)
+            return ql_opt._solve_dnt_reflection_fallback(float(spot), ttm, float(rf_rate), vol_structure, float(target_price))
 
-                discounted_target = float(target_price)
+    @staticmethod
+    def _empty_dnt_dict(price: float = 0.0, notional_val: float = 0.0) -> dict:
+        """Build a standardized DNT pricing result dictionary."""
+        return {
+            'price': float(price),
+            'vv_adjustment': 0.0,
+            'premium_pct': float(price * 100.0),
+            'notional_usd': float(price * notional_val),
+            'survival_prob': float(price),
+            'delta': 0.0,
+            'gamma': 0.0,
+            'vega': 0.0,
+            'theta': 0.0,
+        }
 
-                def survival_probability(log_barrier_width):
-                    width = max(float(log_barrier_width), 1e-6)
-                    total = 0.0
-                    for n in range(80):
-                        k = 2 * n + 1
-                        total += ((-1.0) ** n) / k * np.exp(
-                            -((k * np.pi * vol) ** 2) * ttm / (8.0 * width * width)
-                        )
-                    return float(np.clip((4.0 / np.pi) * total, 0.0, 1.0))
+    @staticmethod
+    def _eval_dnt_unit(
+        s_in: float, lb: float, ub: float, rd: float, rf: float, vol: float, tau: float,
+        as_of_date: Optional[dt.date], monitoring_dt_years: float,
+        rr25: Optional[float], bf25: Optional[float],
+    ) -> tuple[float, float, float, float]:
+        """Evaluate BGK-adjusted native DNT price and Vanna-Volga adjustment."""
+        l_eff, u_eff = bgk_adjust_barriers(lb, ub, vol, monitoring_dt_years)
+        base_bsm = _ql_native_dnt_npv(s_in, l_eff, u_eff, rd, rf, vol, tau, as_of_date)
+        if rr25 is not None or bf25 is not None:
+            rr_v = 0.0 if rr25 is None else float(rr25)
+            bf_v = 0.0 if bf25 is None else float(bf25)
+            final_px, vv_adj = _compute_dnt_vv_adjustment(
+                s_in, l_eff, u_eff, rd, rf, vol, rr_v, bf_v, tau, as_of_date, base_bsm
+            )
+            return final_px, vv_adj, l_eff, u_eff
+        return base_bsm, 0.0, l_eff, u_eff
 
-                def fallback_price_diff(log_barrier_width):
-                    return np.exp(-float(rf_rate) * ttm) * survival_probability(log_barrier_width) - discounted_target
+    @staticmethod
+    def _dnt_fd_greeks(
+        s0: float, lb: float, ub: float, r_dom: float, r_for: float, sigma: float, t_val: float,
+        as_of_date: Optional[dt.date], monitoring_dt_years: float,
+        rr25: Optional[float], bf25: Optional[float], base_unit: float,
+    ) -> tuple[float, float, float, float]:
+        """Compute central finite-difference (delta, gamma, vega, theta) for DNT."""
+        def _px(s_in: float, v_in: float, t_in: float) -> float:
+            return ql_opt._eval_dnt_unit(
+                s_in, lb, ub, r_dom, r_for, v_in, t_in, as_of_date, monitoring_dt_years, rr25, bf25
+            )[0]
 
-                low, high = 1e-4, 2.0
-                if fallback_price_diff(low) * fallback_price_diff(high) > 0:
-                    raise ValueError("DNT fallback could not bracket target")
-                width_solution = brentq(fallback_price_diff, low, high)
-                otms_solution = float(width_solution)
-                lower_bar = spot * (1.0 - otms_solution)
-                upper_bar = spot * (1.0 + otms_solution)
-                return {
-                    'otms_pct': otms_solution,
-                    'lower_bar': lower_bar,
-                    'upper_bar': upper_bar,
-                    'price': target_price
-                }
-            except Exception:
-                return {
-                    'otms_pct': np.nan,
-                    'lower_bar': np.nan,
-                    'upper_bar': np.nan,
-                    'price': np.nan
-                }
-
-
-        """
-        Calculate Implied Volatility.
-        """
-        day_counter = ql.Actual365Fixed()
-        ql_exp_date = ql_opt._to_ql_date(expiry)
-        ql_type = ql.Option.Call if 'call' in option_type.lower() else ql.Option.Put
-        
-        payoff = ql.PlainVanillaPayoff(ql_type, strike)
-        exercise = ql.EuropeanExercise(ql_exp_date)
-        
-        # Initial guess process with arbitrary vol
-        process = ql_opt._create_process(spot, rf_rate, 0.2, div_yield, val_date, day_counter)
-        option = ql.VanillaOption(payoff, exercise)
-        
-        return option.impliedVolatility(target_price, process)
+        h_s = max(min(max(abs(s0) * 0.0005, 1e-5), 0.45 * (s0 - lb), 0.45 * (ub - s0)), 1e-6)
+        p_up = _px(s0 + h_s, sigma, t_val)
+        p_dn = _px(s0 - h_s, sigma, t_val)
+        delta = (p_up - p_dn) / (2.0 * h_s)
+        gamma = (p_up - 2.0 * base_unit + p_dn) / (h_s ** 2)
+        h_v = min(0.005, max(sigma * 0.1, 1e-4))
+        p_vu = _px(s0, sigma + h_v, t_val)
+        p_vd = _px(s0, max(sigma - h_v, 1e-4), t_val)
+        vega = (p_vu - p_vd) / (2.0 * h_v) / 100.0
+        h_t = min(1.0 / 365.0, t_val * 0.25)
+        theta = (_px(s0, sigma, t_val - h_t) - base_unit) / (h_t * 365.0) if (h_t > 1e-6 and t_val > h_t) else 0.0
+        return float(delta), float(gamma), float(vega), float(theta)
 
     @staticmethod
     def price_dnt_option(
@@ -831,177 +1010,94 @@ class ql_opt:
         vol: float,
         tau: float,
         notional: float = 10_000_000.0,
+        rate_unit: str = "decimal",
+        as_of_date: Optional[dt.date] = None,
+        rr25: Optional[float] = None,
+        bf25: Optional[float] = None,
+        monitoring_dt_years: float = 0.0,
     ) -> dict:
-        """
-        Price a Double No-Touch (DNT) continuous knockout option using QuantLib
-        DoubleBarrierOption + AnalyticDoubleBarrierEngine digital call spread,
-        with central finite-difference Greeks and reflection-principle fallback.
-        """
-        import math
-
-        if (
-            spot is None
-            or lower_barrier is None
-            or upper_barrier is None
-            or rd is None
-            or rf is None
-            or vol is None
-            or tau is None
-        ):
-            return {
-                'price': 0.0,
-                'premium_pct': 0.0,
-                'notional_usd': 0.0,
-                'delta': 0.0,
-                'gamma': 0.0,
-                'vega': 0.0,
-                'theta': 0.0,
-            }
-
-        s0 = float(spot)
-        lb = float(lower_barrier)
-        ub = float(upper_barrier)
-        r_dom = float(rd) / 100.0 if abs(float(rd)) > 1.0 else float(rd)
-        r_for = float(rf) / 100.0 if abs(float(rf)) > 1.0 else float(rf)
-        sigma = float(vol) / 100.0 if float(vol) > 1.0 else float(vol)
-        t_val = float(tau)
+        """Price Double No-Touch option via native QuantLib Binary + BGK + Vanna-Volga."""
+        scale = _resolve_rate_scale(rate_unit)
+        vals = (spot, lower_barrier, upper_barrier, rd, rf, vol, tau)
+        if any(v is None or not math.isfinite(float(v)) for v in vals):
+            return {}
+        s0, lb, ub = float(spot), float(lower_barrier), float(upper_barrier)
+        r_dom, r_for, sigma, t_val = float(rd) * scale, float(rf) * scale, float(vol) * scale, float(tau)
         notional_val = float(notional) if notional is not None else 10_000_000.0
-
         if lb >= ub or s0 <= 0.0 or sigma <= 0.0:
-            return {
-                'price': 0.0,
-                'premium_pct': 0.0,
-                'notional_usd': 0.0,
-                'delta': 0.0,
-                'gamma': 0.0,
-                'vega': 0.0,
-                'theta': 0.0,
-            }
-
+            return {}
         if s0 <= lb or s0 >= ub:
-            return {
-                'price': 0.0,
-                'premium_pct': 0.0,
-                'notional_usd': 0.0,
-                'delta': 0.0,
-                'gamma': 0.0,
-                'vega': 0.0,
-                'theta': 0.0,
-            }
-
+            return ql_opt._empty_dnt_dict(0.0, 0.0)
         if t_val <= 0.0:
-            return {
-                'price': 1.0,
-                'premium_pct': 100.0,
-                'notional_usd': notional_val,
-                'delta': 0.0,
-                'gamma': 0.0,
-                'vega': 0.0,
-                'theta': 0.0,
-            }
-
-        def _reflection_fallback(s_in: float, l_in: float, u_in: float, rd_in: float, rf_in: float, v_in: float, t_in: float) -> float:
-            if s_in <= l_in or s_in >= u_in:
-                return 0.0
-            if t_in <= 0.0:
-                return 1.0
-            w = max(math.log(u_in / l_in), 1e-6)
-            y = math.log(s_in / l_in)
-            v2 = max(v_in * v_in, 1e-8)
-            mu = rd_in - rf_in - 0.5 * v2
-            alpha = -mu / v2
-            beta = -0.5 * (mu * mu) / v2
-            total = 0.0
-            for n in range(1, 81):
-                n_pi = n * math.pi
-                denom = (n_pi * n_pi) + ((alpha * w) ** 2)
-                if denom <= 0.0:
-                    continue
-                try:
-                    term_end = ((-1.0) ** n) * math.exp(np.clip(-alpha * w, -60.0, 60.0))
-                    coeff = (2.0 * n_pi / denom) * (1.0 - term_end)
-                    exponent = (beta - 0.5 * ((n_pi * v_in / w) ** 2)) * t_in + alpha * y
-                    if exponent < -80.0:
-                        continue
-                    total += coeff * math.sin(n_pi * y / w) * math.exp(min(exponent, 60.0))
-                except Exception:
-                    continue
-            surv = float(np.clip(total, 0.0, 1.0))
-            return float(math.exp(-rd_in * t_in) * surv)
-
-        def _dnt_unit_npv(s_in: float, l_in: float, u_in: float, rd_in: float, rf_in: float, v_in: float, t_in: float) -> float:
-            if s_in <= l_in or s_in >= u_in:
-                return 0.0
-            if t_in <= 0.0:
-                return 1.0
-            val_date = dt.date.today()
-            ql_val_date = ql_opt._to_ql_date(val_date)
-            days = max(int(round(t_in * 365.0)), 1)
-            ql_exp_date = ql_val_date + ql.Period(days, ql.Days)
-            day_counter = ql.Actual365Fixed()
-            try:
-                process = ql_opt._create_process(s_in, rd_in, v_in, rf_in, val_date, day_counter)
-                engine = ql.AnalyticDoubleBarrierEngine(process)
-                exercise = ql.EuropeanExercise(ql_exp_date)
-                k1 = l_in * 0.5
-                k2 = k1 + 0.0001
-                payoff1 = ql.PlainVanillaPayoff(ql.Option.Call, k1)
-                payoff2 = ql.PlainVanillaPayoff(ql.Option.Call, k2)
-                opt1 = ql.DoubleBarrierOption(ql.DoubleBarrier.KnockOut, l_in, u_in, 0.0, payoff1, exercise)
-                opt2 = ql.DoubleBarrierOption(ql.DoubleBarrier.KnockOut, l_in, u_in, 0.0, payoff2, exercise)
-                opt1.setPricingEngine(engine)
-                opt2.setPricingEngine(engine)
-                npv = float((opt1.NPV() - opt2.NPV()) / 0.0001)
-                if np.isnan(npv) or np.isinf(npv) or npv <= 0.0 or npv > 1.0:
-                    k1_in = l_in
-                    k2_in = k1_in + 0.0001
-                    p1 = ql.PlainVanillaPayoff(ql.Option.Call, k1_in)
-                    p2 = ql.PlainVanillaPayoff(ql.Option.Call, k2_in)
-                    o1 = ql.DoubleBarrierOption(ql.DoubleBarrier.KnockOut, l_in, u_in, 0.0, p1, exercise)
-                    o2 = ql.DoubleBarrierOption(ql.DoubleBarrier.KnockOut, l_in, u_in, 0.0, p2, exercise)
-                    o1.setPricingEngine(engine)
-                    o2.setPricingEngine(engine)
-                    npv = float((o1.NPV() - o2.NPV()) / 0.0001)
-                if np.isnan(npv) or np.isinf(npv) or npv <= 0.0 or npv > 1.0:
-                    return _reflection_fallback(s_in, l_in, u_in, rd_in, rf_in, v_in, t_in)
-                return float(np.clip(npv, 0.0, 1.0))
-            except Exception:
-                return _reflection_fallback(s_in, l_in, u_in, rd_in, rf_in, v_in, t_in)
-
-        base_unit = _dnt_unit_npv(s0, lb, ub, r_dom, r_for, sigma, t_val)
-
-        h_s = min(
-            max(abs(s0) * 0.0005, 1e-5),
-            0.45 * (s0 - lb),
-            0.45 * (ub - s0),
+            return ql_opt._empty_dnt_dict(1.0, notional_val)
+        rr25_s = None if rr25 is None else float(rr25) * scale
+        bf25_s = None if bf25 is None else float(bf25) * scale
+        dt_yr = float(monitoring_dt_years)
+        base_unit, vv_adj, l_eff, u_eff = ql_opt._eval_dnt_unit(
+            s0, lb, ub, r_dom, r_for, sigma, t_val, as_of_date, dt_yr, rr25_s, bf25_s
         )
-        h_s = max(h_s, 1e-6)
-        p_up = _dnt_unit_npv(s0 + h_s, lb, ub, r_dom, r_for, sigma, t_val)
-        p_dn = _dnt_unit_npv(s0 - h_s, lb, ub, r_dom, r_for, sigma, t_val)
-        delta = (p_up - p_dn) / (2.0 * h_s)
-        gamma = (p_up - 2.0 * base_unit + p_dn) / (h_s ** 2)
-
-        h_v = min(0.005, max(sigma * 0.1, 1e-4))
-        p_v_up = _dnt_unit_npv(s0, lb, ub, r_dom, r_for, sigma + h_v, t_val)
-        p_v_dn = _dnt_unit_npv(s0, lb, ub, r_dom, r_for, max(sigma - h_v, 1e-4), t_val)
-        vega = (p_v_up - p_v_dn) / (2.0 * h_v) / 100.0
-
-        h_t = min(1.0 / 365.0, t_val * 0.25)
-        if h_t > 1e-6 and t_val > h_t:
-            p_t_dn = _dnt_unit_npv(s0, lb, ub, r_dom, r_for, sigma, t_val - h_t)
-            theta = (p_t_dn - base_unit) / (h_t * 365.0)
-        else:
-            theta = 0.0
-
+        delta, gamma, vega, theta = ql_opt._dnt_fd_greeks(
+            s0, lb, ub, r_dom, r_for, sigma, t_val, as_of_date, dt_yr, rr25_s, bf25_s, base_unit
+        )
+        survival_prob = float(np.clip(base_unit * math.exp(r_dom * t_val), 0.0, 1.0))
         return {
-            'price': float(base_unit),
-            'premium_pct': float(base_unit * 100.0),
-            'notional_usd': float(base_unit * notional_val),
-            'delta': float(delta),
-            'gamma': float(gamma),
-            'vega': float(vega),
-            'theta': float(theta),
+            'price': float(base_unit), 'vv_adjustment': float(vv_adj),
+            'premium_pct': float(base_unit * 100.0), 'notional_usd': float(base_unit * notional_val),
+            'survival_prob': survival_prob, 'lower_barrier_eff': float(l_eff), 'upper_barrier_eff': float(u_eff),
+            'delta': delta, 'gamma': gamma, 'vega': vega, 'theta': theta,
         }
+
+    @staticmethod
+    def price_dnt_result(
+        spot: float,
+        lower_barrier: float,
+        upper_barrier: float,
+        rd: float,
+        rf: float,
+        vol: float,
+        tau: float,
+        notional: float = 10_000_000.0,
+        rate_unit: str = "decimal",
+        as_of_date: Optional[dt.date] = None,
+        rr25: Optional[float] = None,
+        bf25: Optional[float] = None,
+        monitoring_dt_years: float = 0.0,
+        currency: str = "USD",
+        base_currency: str = "USD",
+    ) -> ValuationResult[dict]:
+        """Price a DNT option and return a canonical audited ValuationResult."""
+        t0 = time.perf_counter()
+        model_name = "ql.AnalyticDoubleBarrierBinaryEngine"
+        inp_hash = compute_inputs_hash({
+            "spot": spot, "lower": lower_barrier, "upper": upper_barrier, "rd": rd, "rf": rf,
+            "vol": vol, "tau": tau, "notional": notional, "rate_unit": rate_unit,
+            "as_of_date": as_of_date, "rr25": rr25, "bf25": bf25, "monitoring_dt": monitoring_dt_years,
+        })
+        try:
+            res = ql_opt.price_dnt_option(
+                spot=spot, lower_barrier=lower_barrier, upper_barrier=upper_barrier,
+                rd=rd, rf=rf, vol=vol, tau=tau, notional=notional, rate_unit=rate_unit,
+                as_of_date=as_of_date, rr25=rr25, bf25=bf25, monitoring_dt_years=monitoring_dt_years,
+            )
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            if not res:
+                return make_unavailable_result(
+                    "Invalid or unavailable DNT pricing inputs.",
+                    pricing_model=model_name, currency=currency, base_currency=base_currency,
+                    valuation_date=as_of_date, inputs_hash=inp_hash, execution_time_ms=elapsed_ms,
+                )
+            greeks = {k: float(res[k]) for k in ("delta", "gamma", "vega", "theta")}
+            return audit_valuation_result(ValuationResult(
+                status=ValuationStatus.OK, value=res, present_value=float(res["notional_usd"]),
+                currency=currency, base_currency=base_currency, greeks=greeks,
+                pricing_model=model_name, valuation_date=as_of_date,
+                inputs_hash=inp_hash, execution_time_ms=elapsed_ms,
+            ))
+        except Exception as exc:
+            return make_error_result(
+                str(exc), pricing_model=model_name, currency=currency, base_currency=base_currency,
+                valuation_date=as_of_date, inputs_hash=inp_hash, execution_time_ms=(time.perf_counter() - t0) * 1000.0,
+            )
 
 
 def price_dnt_option(
@@ -1013,6 +1109,11 @@ def price_dnt_option(
     vol: float,
     tau: float,
     notional: float = 10_000_000.0,
+    rate_unit: str = "decimal",
+    as_of_date: Optional[dt.date] = None,
+    rr25: Optional[float] = None,
+    bf25: Optional[float] = None,
+    monitoring_dt_years: float = 0.0,
 ) -> dict:
     """Module-level convenience wrapper for ql_opt.price_dnt_option."""
     return ql_opt.price_dnt_option(
@@ -1024,6 +1125,11 @@ def price_dnt_option(
         vol=vol,
         tau=tau,
         notional=notional,
+        rate_unit=rate_unit,
+        as_of_date=as_of_date,
+        rr25=rr25,
+        bf25=bf25,
+        monitoring_dt_years=monitoring_dt_years,
     )
 
 

@@ -345,8 +345,8 @@ def test_strike_monotonicity_across_delta_grid_with_5pt_smile():
         (0.25, True, k_25c),
         (0.10, True, k_10c),
     ]:
-        dc = delta_tgt if is_call else 1.0 - delta_tgt
-        v = float(malz_smile_vol(dc, atm, rr25, bf25, rr10=rr10, bf10=bf10))
+        dc = delta_tgt if is_call else float(np.exp(-rf * tau) - delta_tgt)
+        v = float(malz_smile_vol(dc, atm, rr25, bf25, rr10=rr10, bf10=bf10, rf=rf, tau=tau))
         res = gk_price_and_greeks(spot, strike, tau, rd, rf, v, is_call)
         assert abs(abs(float(res["delta"])) - delta_tgt) < 1e-10
 
