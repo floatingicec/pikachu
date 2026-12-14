@@ -282,3 +282,122 @@ def test_swap_pricer_accepts_sparse_par_curve_without_par_rate():
     )
     assert 0.039 < res["par_rate"] < 0.043
     assert res["dv01"] > 0.0
+
+
+import pandas as pd
+from src.analytics.engines.swaption_pricing_engine import SwaptionPricingEngine
+from src.pricing import swaption_pricer as swaption_mod
+from src.pricing.swaption_pricer import SwaptionPricer
+
+
+def test_swaption_engine_vega_is_strictly_per_1bp_normal_vol():
+    val_date = dt.date(2026, 6, 15)
+    base_inputs = {
+        "notional": 10_000_000.0,
+        "strike": 0.04,
+        "fwd_rate": 0.04,
+        "expiry_years": 1.0,
+        "tenor_years": 5.0,
+        "vol_bps": 80.0,
+        "payer": True,
+        "currency": "USD",
+        "valuation_date": val_date,
+    }
+    eng0 = SwaptionPricingEngine()
+    eng0.add_data_dict(base_inputs)
+    r0 = eng0.price()
+
+    eng_up = SwaptionPricingEngine()
+    eng_up.add_data_dict({**base_inputs, "vol_bps": 81.0})
+    r_up = eng_up.price()
+
+    eng_dn = SwaptionPricingEngine()
+    eng_dn.add_data_dict({**base_inputs, "vol_bps": 79.0})
+    r_dn = eng_dn.price()
+
+    fd_vega_per_1bp = (r_up["premium"] - r_dn["premium"]) / 2.0
+    assert r0["vega_unit"] == "per_1bp_normal_vol"
+    # Eliminates the 10,000x mismatch: analytical vega must match ±1 bp central FD within 0.5%
+    assert r0["vega"] == pytest.approx(fd_vega_per_1bp, rel=0.005)
+
+
+def test_swaption_engine_supports_multi_currency_and_explicit_rate_unit():
+    val_date = dt.date(2026, 6, 15)
+    for ccy, rate_dec in [("EUR", 0.025), ("GBP", 0.042), ("JPY", 0.0015)]:
+        eng = SwaptionPricingEngine()
+        eng.add_data_dict(
+            {
+                "notional": 10_000_000.0,
+                "strike": rate_dec,
+                "fwd_rate": rate_dec,
+                "expiry_years": 1.0,
+                "tenor_years": 5.0,
+                "vol_bps": 50.0,
+                "payer": False,
+                "currency": ccy,
+                "valuation_date": val_date,
+                "rate_unit": "decimal",
+            }
+        )
+        res = eng.price()
+        assert res["premium"] > 0.0
+        assert res["vega"] > 0.0
+        assert res["currency"] == ccy
+
+
+def test_swaption_pricer_delegates_to_quantlib_uses_smile_and_has_no_default_grid():
+    assert not hasattr(swaption_mod, "DEFAULT_SWAPTION_VOL_GRID")
+    cube = pd.DataFrame(
+        [
+            {"Expiry": "1Y", "Tenor": "5Y", "NormalVol_bps": 80.0, "RR_25_bps": -6.0, "BF_25_bps": 5.0},
+            {"Expiry": "2Y", "Tenor": "5Y", "NormalVol_bps": 84.0, "RR_25_bps": -6.0, "BF_25_bps": 5.0},
+            {"Expiry": "1Y", "Tenor": "10Y", "NormalVol_bps": 78.0, "RR_25_bps": -4.0, "BF_25_bps": 4.0},
+            {"Expiry": "2Y", "Tenor": "10Y", "NormalVol_bps": 82.0, "RR_25_bps": -4.0, "BF_25_bps": 4.0},
+        ]
+    )
+    pricer = SwaptionPricer(vol_data=cube)
+    val_date = dt.date(2026, 6, 15)
+
+    atm = pricer.price_swaption(
+        notional=10_000_000.0,
+        strike=0.04,
+        fwd_rate=0.04,
+        expiry_years=1.0,
+        tenor_years=5.0,
+        payer=True,
+        valuation_date=val_date,
+    )
+    # Direct QuantLib engine parity
+    eng = SwaptionPricingEngine()
+    eng.add_data_dict(
+        {
+            "notional": 10_000_000.0,
+            "strike": 0.04,
+            "fwd_rate": 0.04,
+            "expiry_years": 1.0,
+            "tenor_years": 5.0,
+            "vol_bps": 80.0,
+            "payer": True,
+            "currency": "USD",
+            "valuation_date": val_date,
+        }
+    )
+    ql_direct = eng.price()
+    assert atm["premium"] == pytest.approx(ql_direct["premium"], rel=1e-9)
+    assert atm["vega"] == pytest.approx(ql_direct["vega"], rel=1e-9)
+
+    # Smile: negative RR_25_bps means low-strike receiver vol > high-strike payer vol,
+    # and positive BF_25_bps raises both wings above ATM 80 bps
+    v_low = pricer.get_vol(1.0, 5.0, strike=0.0346, fwd_rate=0.04, expiry_years=1.0)
+    v_high = pricer.get_vol(1.0, 5.0, strike=0.0454, fwd_rate=0.04, expiry_years=1.0)
+    assert v_low > 80.0
+    assert v_low > v_high
+    assert (v_high - v_low) == pytest.approx(-6.0, abs=0.5)
+
+    # Missing vol fails closed as ValuationStatus.UNAVAILABLE
+    empty_pricer = SwaptionPricer(vol_data=pd.DataFrame())
+    vr = empty_pricer.price_swaption_result(
+        notional=10_000_000.0, strike=0.04, fwd_rate=0.04, expiry_years=1.0, tenor_years=5.0
+    )
+    assert vr.status == ValuationStatus.UNAVAILABLE
+    assert vr.is_valid() is False

@@ -1,22 +1,137 @@
-import QuantLib as ql
-import pandas as pd
-import numpy as np
+from __future__ import annotations
+
 import datetime as dt
-from typing import List, Dict, Optional, Union
 import logging
+import math
+from typing import Any, Dict, List, Tuple
+
+import QuantLib as ql
+
 from src.analytics.engines.base_ql_engine import BaseQuantLibEngine
+from src.analytics.engines.swap_pricing_engine import (
+    _FREQ_MAP,
+    _build_ibor_index,
+    _get_ibor_index_name,
+    _populate_past_fixings,
+    _preserve_index_history,
+    _resolve_calendar,
+    _resolve_day_counter,
+    _to_py_date,
+    normalize_rate,
+)
+from src.backtest.ql_curve_cache import CurveConvention, get_curve_convention, ql_eval_date
 
 logger = logging.getLogger(__name__)
 
+
+def _advance_years(calendar: ql.Calendar, start: ql.Date, years: float) -> ql.Date:
+    """Advance ``start`` by ``years`` using exact months when integer-monthly."""
+    if years <= 0.0 or not math.isfinite(years):
+        raise ValueError(f"Years duration must be positive and finite, got {years!r}")
+    months_exact = years * 12.0
+    rounded_months = round(months_exact)
+    if rounded_months >= 1 and abs(months_exact - rounded_months) < 1e-6:
+        return calendar.advance(start, int(rounded_months), ql.Months, ql.ModifiedFollowing)
+    days = max(1, int(round(years * 365.25)))
+    return calendar.adjust(start + ql.Period(days, ql.Days), ql.ModifiedFollowing)
+
+
+def _build_flat_curve_handle(
+    calc_date: ql.Date, rate_dec: float, conv: CurveConvention
+) -> ql.YieldTermStructureHandle:
+    """Construct a flat QuantLib curve matching ``conv`` fixed-leg compounding."""
+    curve = ql.FlatForward(
+        calc_date,
+        float(rate_dec),
+        _resolve_day_counter(conv.fixed_day_count),
+        ql.Compounded,
+        _FREQ_MAP[conv.fixed_freq],
+    )
+    curve.enableExtrapolation()
+    return ql.YieldTermStructureHandle(curve)
+
+
+def _build_underlying_swap(
+    conv: CurveConvention,
+    calc_date: ql.Date,
+    notional: float,
+    strike_dec: float,
+    expiry_years: float,
+    tenor_years: float,
+    payer: bool,
+    fc_curve: ql.YieldTermStructureHandle,
+    fwd_dec: float,
+) -> Tuple[ql.VanillaSwap, ql.Date]:
+    """Build currency-conventional underlying VanillaSwap and exercise date."""
+    calendar = _resolve_calendar(conv.calendar_name)
+    exercise_date = _advance_years(calendar, calc_date, expiry_years)
+    settle_date = calendar.advance(exercise_date, conv.settlement_days, ql.Days)
+    mat_date = _advance_years(calendar, settle_date, tenor_years)
+
+    fixed_sched = ql.Schedule(
+        settle_date, mat_date, ql.Period(_FREQ_MAP[conv.fixed_freq]), calendar,
+        ql.ModifiedFollowing, ql.ModifiedFollowing, ql.DateGeneration.Forward, False,
+    )
+    float_sched = ql.Schedule(
+        settle_date, mat_date, ql.Period(_FREQ_MAP[conv.float_freq]), calendar,
+        ql.ModifiedFollowing, ql.ModifiedFollowing, ql.DateGeneration.Forward, False,
+    )
+    ibor_idx = _build_ibor_index(conv, fc_curve)
+    _populate_past_fixings(ibor_idx, float_sched, calc_date, fc_curve, fwd_dec)
+    side = ql.VanillaSwap.Payer if payer else ql.VanillaSwap.Receiver
+    swap = ql.VanillaSwap(
+        side, notional, fixed_sched, strike_dec, _resolve_day_counter(conv.fixed_day_count),
+        float_sched, ibor_idx, 0.0, _resolve_day_counter(conv.float_day_count),
+    )
+    return swap, exercise_date
+
+
+def _make_bachelier_engine(
+    disc_curve: ql.YieldTermStructureHandle,
+    calc_date: ql.Date,
+    calendar: ql.Calendar,
+    vol_dec: float,
+    day_counter: ql.DayCounter,
+) -> ql.BachelierSwaptionEngine:
+    """Create a QuantLib BachelierSwaptionEngine with constant normal vol."""
+    vol_handle = ql.SwaptionVolatilityStructureHandle(
+        ql.ConstantSwaptionVolatility(
+            calc_date, calendar, ql.ModifiedFollowing, float(vol_dec), day_counter, ql.Normal
+        )
+    )
+    return ql.BachelierSwaptionEngine(disc_curve, vol_handle)
+
+
+def _compute_vega_per_1bp(
+    swaption: ql.Swaption,
+    disc_curve: ql.YieldTermStructureHandle,
+    calc_date: ql.Date,
+    calendar: ql.Calendar,
+    vol_dec: float,
+    day_counter: ql.DayCounter,
+    base_npv: float,
+) -> float:
+    """Return swaption vega strictly per 1 bp of normal vol (1 bp = 0.0001)."""
+    try:
+        # QuantLib 1.41 returns dV/d(sigma_dec); divide by 10,000 for per-1bp normal vol.
+        return float(swaption.vega()) / 10000.0
+    except Exception:
+        bump = 0.0001
+        swaption.setPricingEngine(
+            _make_bachelier_engine(disc_curve, calc_date, calendar, vol_dec + bump, day_counter)
+        )
+        npv_up = float(swaption.NPV())
+        if vol_dec > bump:
+            swaption.setPricingEngine(
+                _make_bachelier_engine(disc_curve, calc_date, calendar, vol_dec - bump, day_counter)
+            )
+            npv_dn = float(swaption.NPV())
+            return (npv_up - npv_dn) / 2.0
+        return npv_up - base_npv
+
+
 class SwaptionPricingEngine(BaseQuantLibEngine):
-    """
-    Institutional QuantLib pricing engine for European Swaptions using the Bachelier (Normal) model.
-    Inherits from BaseQuantLibEngine.
-    Features:
-    - Builds underlying VanillaSwap with full schedule and conventions.
-    - Prices via ql.BachelierSwaptionEngine.
-    - Yields exact NPV, true underlying swap Annuity (PVR01), and engine-backed Vega.
-    """
+    """Institutional QuantLib European Swaption engine using the Bachelier model."""
 
     @property
     def required_fields(self) -> List[str]:
@@ -29,131 +144,78 @@ class SwaptionPricingEngine(BaseQuantLibEngine):
             "vol_bps",
         ]
 
-    def _to_ql_date(self, d: Union[str, dt.date, dt.datetime, pd.Timestamp, ql.Date, None]) -> ql.Date:
-        if d is None:
-            return ql.Date.todaysDate()
-        if isinstance(d, ql.Date):
-            return d
-        if isinstance(d, str):
-            d = pd.to_datetime(d).date()
-        elif hasattr(d, "to_pydatetime"):
-            d = d.to_pydatetime().date()
-        elif isinstance(d, dt.datetime):
-            d = d.date()
-        return ql.Date(d.day, d.month, d.year)
-
-    def price(self) -> Dict:
-        self._validate_ready()
-
-        notional = float(self.get_data("notional"))
-        strike_raw = float(self.get_data("strike"))
-        strike_dec = strike_raw if strike_raw < 0.20 else strike_raw / 100.0
-
-        fwd_raw = float(self.get_data("fwd_rate"))
-        fwd_dec = fwd_raw if fwd_raw < 0.20 else fwd_raw / 100.0
-
-        expiry_years = float(self.get_data("expiry_years"))
-        tenor_years = float(self.get_data("tenor_years"))
+    def _build_spec(self) -> Dict[str, Any]:
+        rate_unit = str(self.get_data("rate_unit", "decimal") or "decimal")
+        currency = str(self.get_data("currency", "USD")).strip().upper()
+        conv = get_curve_convention(currency)
         vol_bps = float(self.get_data("vol_bps"))
-        vol_dec = vol_bps / 10000.0  # normal vol in absolute rate terms
+        if vol_bps <= 0.0 or not math.isfinite(vol_bps):
+            raise ValueError(f"vol_bps must be positive and finite, got {vol_bps!r}")
+        return {
+            "currency": currency,
+            "conv": conv,
+            "notional": float(self.get_data("notional")),
+            "strike_dec": normalize_rate(self.get_data("strike"), rate_unit),
+            "fwd_dec": normalize_rate(self.get_data("fwd_rate"), rate_unit),
+            "expiry_years": float(self.get_data("expiry_years")),
+            "tenor_years": float(self.get_data("tenor_years")),
+            "vol_bps": vol_bps,
+            "vol_dec": vol_bps / 10000.0,
+            "payer": bool(self.get_data("payer", True)),
+            "val_date": _to_py_date(self.get_data("valuation_date", None)),
+            "idx_names": (_get_ibor_index_name(conv),),
+        }
 
-        payer = bool(self.get_data("payer", True))
-        currency = str(self.get_data("currency", "USD")).upper()
-        val_date = self._to_ql_date(self.get_data("valuation_date", None))
+    def _resolve_curves(
+        self, calc_date: ql.Date, fwd_dec: float, conv: CurveConvention
+    ) -> Tuple[ql.YieldTermStructureHandle, ql.YieldTermStructureHandle, bool]:
+        ext_disc = self.get_data("discount_curve_handle", None)
+        ext_fc = self.get_data("forecast_curve_handle", None)
+        has_disc = isinstance(ext_disc, ql.YieldTermStructureHandle)
+        has_fc = isinstance(ext_fc, ql.YieldTermStructureHandle)
+        flat = None if (has_disc and has_fc) else _build_flat_curve_handle(calc_date, fwd_dec, conv)
+        disc_curve = ext_disc if has_disc else flat
+        fc_curve = ext_fc if has_fc else flat
+        return disc_curve, fc_curve, (disc_curve != fc_curve)
 
-        ql.Settings.instance().evaluationDate = val_date
-        calendar = ql.UnitedStates(ql.UnitedStates.GovernmentBond) if currency == "USD" else ql.TARGET()
-
-        # Build flat yield curve at forward rate
+    def price(self) -> Dict[str, Any]:
+        self._validate_ready()
+        spec = self._build_spec()
+        conv = spec["conv"]
+        calendar = _resolve_calendar(conv.calendar_name)
         day_counter = ql.Actual365Fixed()
-        yts = ql.YieldTermStructureHandle(ql.FlatForward(val_date, fwd_dec, day_counter))
 
-        # Exercise and settlement dates
-        expiry_days = int(round(expiry_years * 365.25))
-        tenor_days = int(round(tenor_years * 365.25))
-        exercise_date = calendar.advance(val_date, expiry_days, ql.Days)
-        settle_date = calendar.advance(exercise_date, 2, ql.Days)
-        mat_date = calendar.advance(settle_date, tenor_days, ql.Days)
-
-        fixed_schedule = ql.Schedule(
-            settle_date,
-            mat_date,
-            ql.Period(ql.Semiannual),
-            calendar,
-            ql.ModifiedFollowing,
-            ql.ModifiedFollowing,
-            ql.DateGeneration.Forward,
-            False,
-        )
-
-        float_schedule = ql.Schedule(
-            settle_date,
-            mat_date,
-            ql.Period(ql.Annual),
-            calendar,
-            ql.ModifiedFollowing,
-            ql.ModifiedFollowing,
-            ql.DateGeneration.Forward,
-            False,
-        )
-
-        sofr = ql.Sofr(yts)
-        swap_type = ql.VanillaSwap.Payer if payer else ql.VanillaSwap.Receiver
-        underlying_swap = ql.VanillaSwap(
-            swap_type,
-            notional,
-            fixed_schedule,
-            strike_dec,
-            ql.Thirty360(ql.Thirty360.BondBasis),
-            float_schedule,
-            sofr,
-            0.0,
-            ql.Actual360(),
-        )
-
-        exercise = ql.EuropeanExercise(exercise_date)
-        swaption = ql.Swaption(underlying_swap, exercise)
-
-        vol_handle = ql.SwaptionVolatilityStructureHandle(
-            ql.ConstantSwaptionVolatility(
-                val_date,
-                calendar,
-                ql.ModifiedFollowing,
-                vol_dec,
-                day_counter,
-                ql.Normal,
-            )
-        )
-
-        engine = ql.BachelierSwaptionEngine(yts, vol_handle)
-        swaption.setPricingEngine(engine)
-
-        premium = swaption.NPV()
-        annuity = swaption.annuity()
-        try:
-            vega = swaption.vega()
-        except Exception:
-            # Numerical bump fallback if analytical engine vega is unexposed
-            bump = 0.0001
-            vol_bumped = ql.SwaptionVolatilityStructureHandle(
-                ql.ConstantSwaptionVolatility(
-                    val_date, calendar, ql.ModifiedFollowing, vol_dec + bump, day_counter, ql.Normal
+        with ql_eval_date(spec["val_date"]) as calc_date:
+            disc_curve, fc_curve, is_dual = self._resolve_curves(calc_date, spec["fwd_dec"], conv)
+            with _preserve_index_history(spec["idx_names"]):
+                swap, exercise_date = _build_underlying_swap(
+                    conv, calc_date, spec["notional"], spec["strike_dec"],
+                    spec["expiry_years"], spec["tenor_years"], spec["payer"],
+                    fc_curve, spec["fwd_dec"],
                 )
-            )
-            swaption.setPricingEngine(ql.BachelierSwaptionEngine(yts, vol_bumped))
-            npv_bump = swaption.NPV()
-            vega = (npv_bump - premium) / (bump * 10000.0)
+                swaption = ql.Swaption(swap, ql.EuropeanExercise(exercise_date))
+                swaption.setPricingEngine(
+                    _make_bachelier_engine(disc_curve, calc_date, calendar, spec["vol_dec"], day_counter)
+                )
+                premium = float(swaption.NPV())
+                annuity = float(swaption.annuity())
+                vega = _compute_vega_per_1bp(
+                    swaption, disc_curve, calc_date, calendar, spec["vol_dec"], day_counter, premium
+                )
 
         return {
-            "type": "Payer" if payer else "Receiver",
-            "strike": strike_raw,
-            "fwd_rate": fwd_raw,
-            "expiry": f"{expiry_years}Y",
-            "tenor": f"{tenor_years}Y",
-            "vol_bps": vol_bps,
+            "type": "Payer" if spec["payer"] else "Receiver",
+            "currency": spec["currency"],
+            "strike": spec["strike_dec"],
+            "fwd_rate": spec["fwd_dec"],
+            "expiry": f"{spec['expiry_years']}Y",
+            "tenor": f"{spec['tenor_years']}Y",
+            "vol_bps": spec["vol_bps"],
             "premium": premium,
             "vega": vega,
+            "vega_unit": "per_1bp_normal_vol",
             "annuity": annuity,
+            "is_dual_curve": is_dual,
             "engine": "QuantLib.BachelierSwaptionEngine",
             "status": "Live",
         }
