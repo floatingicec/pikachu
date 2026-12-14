@@ -52,6 +52,19 @@ def test_metrics_adapter_vol_target_scaling_is_strictly_causal():
     np.testing.assert_allclose(eq1, eq2, atol=1e-12)
 
 
+def test_metrics_adapter_bps_scale_stream_hits_target_vol_and_stays_causal():
+    rng = np.random.default_rng(7)
+    r_bps = rng.normal(0.0, 2.0, size=180)
+    k1 = _compute_return_kpis(r_bps, target_vol_pct=10.0)
+    assert 5.0 <= k1["ann_vol_pct"] <= 20.0
+    r_bps_shock = r_bps.copy()
+    r_bps_shock[100:] *= 10.0
+    k2 = _compute_return_kpis(r_bps_shock, target_vol_pct=10.0)
+    eq1 = np.asarray(k1["vol_target_equity"], dtype=float)[:100]
+    eq2 = np.asarray(k2["vol_target_equity"], dtype=float)[:100]
+    np.testing.assert_allclose(eq1, eq2, atol=1e-12)
+
+
 def test_matrix_config_defaults_to_t_plus_1_execution():
     cfg = MatrixConfig()
     assert cfg.execution_lag_bars == 1

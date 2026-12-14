@@ -163,6 +163,18 @@ def _coerce_optional_int(value: object, label: str) -> int | None:
         return None
     if isinstance(value, bool):
         raise ValueError(f"{label} must be an integer, not bool")
+    if isinstance(value, (float, np.floating)):
+        fv = float(value)
+        if math.isnan(fv):
+            return None
+        if not math.isfinite(fv) or not fv.is_integer():
+            raise ValueError(f"{label} must be an integer, got {value!r}")
+        return int(fv)
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
     return int(value)  # type: ignore[arg-type]
 
 
@@ -389,10 +401,10 @@ def apply_lag_shifted_proxy(
     hour, minute = _parse_release_time(release_time_local)
     tz = ZoneInfo(tz_name)
     warning = _make_lag_proxy_warning(date_col, eop_lag_days, release_time_local, tz_name, cutoff_utc)
-    if df.empty:
-        return _empty_proxy_frame(df), DataStatus.DEGRADED, (warning,)
     if date_col not in df.columns:
         raise KeyError(f"date_col {date_col!r} not found in DataFrame columns")
+    if df.empty:
+        return _empty_proxy_frame(df), DataStatus.DEGRADED, (warning,)
     keep_positions: list[int] = []
     real_dates: list[date] = []
     avail_times: list[datetime] = []

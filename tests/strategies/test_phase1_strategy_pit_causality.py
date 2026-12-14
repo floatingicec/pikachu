@@ -20,6 +20,7 @@ if "backtrader" not in sys.modules:
 from src.backtest.event_study_engine import EventStudyEngine
 from src.backtest import hsi_morning_momentum
 from src.backtest.pit_clock import CLOCK_ASIA_CLOSE, assert_pit_invariance
+from src.data.access.context import snapshot_context
 from src.data.access.requests import DatasetRequest
 from src.data.access.types import AccessPolicy, DataResult, DataStatus
 from src.strategies.backtest_adapters import KRWFlowAdapter, VRPAdapter
@@ -264,14 +265,9 @@ def test_fx_option_straddle_no_hedge_mode_and_warmup_invariance():
     assert_pit_invariance(lambda d: adapter.generate_signals(d)["total_strat_pnl"], df, probe_idx=30)
 
 
-def test_event_study_default_dao_uses_backtest_dataset_without_fxcarry_bypass_or_pickle(monkeypatch):
-    from src.backtest import event_study_engine
-
-    es_src = inspect.getsource(event_study_engine)
-    assert "pickle" not in es_src
-    assert "FXCarryEngine.fetch_fx_carry_data" not in es_src
-    assert ".ffill()" not in es_src
-
+def _install_fake_event_study_dao(monkeypatch, event_study_engine, tmp_path):
+    monkeypatch.setattr(event_study_engine, "_EVENT_STUDY_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(event_study_engine, "_MEMORY_CACHE", {})
     dates = pd.bdate_range("2024-01-02", periods=60)
     usdjpy_df = pd.DataFrame({"USDJPY Curncy": np.linspace(145.0, 150.0, 60)}, index=dates)
     carry_df = pd.DataFrame({
@@ -279,7 +275,7 @@ def test_event_study_default_dao_uses_backtest_dataset_without_fxcarry_bypass_or
         "analysis_date": dates,
         "carry_bps": np.full(60, 400.0),
     })
-    dataset_calls = []
+    dataset_calls: list[DatasetRequest] = []
     fake_default_dao = SimpleNamespace(
         market=SimpleNamespace(history=lambda **_kw: DataResult(data=usdjpy_df, status=DataStatus.VALID)),
         datasets=SimpleNamespace(
@@ -287,6 +283,18 @@ def test_event_study_default_dao_uses_backtest_dataset_without_fxcarry_bypass_or
         ),
     )
     monkeypatch.setattr(event_study_engine, "dao", fake_default_dao)
+    return dataset_calls
+
+
+def test_event_study_default_dao_uses_backtest_dataset_without_fxcarry_bypass_or_pickle(monkeypatch, tmp_path):
+    from src.backtest import event_study_engine
+
+    es_src = inspect.getsource(event_study_engine)
+    assert "pickle" not in es_src
+    assert "FXCarryEngine.fetch_fx_carry_data" not in es_src
+    assert ".ffill()" not in es_src
+
+    dataset_calls = _install_fake_event_study_dao(monkeypatch, event_study_engine, tmp_path)
     eng = EventStudyEngine()
     res = eng.run_event_study(
         asset_class="FX", ticker="USDJPY", trigger_dates=["2024-01-05"],
@@ -299,6 +307,45 @@ def test_event_study_default_dao_uses_backtest_dataset_without_fxcarry_bypass_or
     assert dataset_calls[0].dataset_id == "analytics.fx_carry.history"
     assert dataset_calls[0].policy is AccessPolicy.BACKTEST
     assert dataset_calls[0].knowledge_cutoff == datetime(2024, 3, 15, 23, 59, 59, tzinfo=timezone.utc)
+
+
+def test_event_study_cache_key_isolates_roll_time_cut_context_and_intraday_cutoff(monkeypatch, tmp_path):
+    from src.backtest import event_study_engine
+
+    dataset_calls = _install_fake_event_study_dao(monkeypatch, event_study_engine, tmp_path)
+    eng = EventStudyEngine()
+    base_kw = dict(asset_class="FX", ticker="USDJPY", trigger_dates=["2024-01-05"], holding_months=1, roll_mode="canonical_annualized_bps")
+
+    # (a) roll_time_cut=None (NY_CLOSE 17:00 America/New_York) must NOT collide with "16:30" (Asia/Hong_Kong)
+    assert eng.run_event_study(**base_kw, roll_time_cut=None, simulation_date=date(2024, 3, 15))["success"] is True
+    assert eng.run_event_study(**base_kw, roll_time_cut="16:30", simulation_date=date(2024, 3, 15))["success"] is True
+    assert len(dataset_calls) == 2
+
+    # (b) Differing snapshot_context knowledge_cutoff must produce distinct cache keys
+    cutoff_a = datetime(2024, 2, 10, 12, 0, tzinfo=timezone.utc)
+    cutoff_b = datetime(2024, 3, 10, 12, 0, tzinfo=timezone.utc)
+    with snapshot_context(policy=AccessPolicy.BACKTEST, knowledge_cutoff=cutoff_a):
+        eng.run_event_study(**base_kw, roll_time_cut="5pm_ny")
+    with snapshot_context(policy=AccessPolicy.BACKTEST, knowledge_cutoff=cutoff_b):
+        eng.run_event_study(**base_kw, roll_time_cut="5pm_ny")
+    assert len(dataset_calls) == 4
+    assert dataset_calls[2].knowledge_cutoff == cutoff_a
+    assert dataset_calls[3].knowledge_cutoff == cutoff_b
+
+    # (c) Intraday simulation_date datetime must preserve exact UTC timestamp, not widen to 23:59:59 UTC
+    intraday_sim = datetime(2024, 3, 15, 14, 30, tzinfo=timezone.utc)
+    res_intra = eng.run_event_study(**base_kw, roll_time_cut="5pm_ny", simulation_date=intraday_sim)
+    assert len(dataset_calls) == 5
+    assert dataset_calls[4].knowledge_cutoff == intraday_sim
+    assert len(list(tmp_path.glob("*.json"))) == 5
+
+    # (d) Memory cache reads return independent copies (caller mutation cannot poison cache)
+    res_intra["summary"]["Total Trades"] = -999
+    res_intra["results_df"].iloc[0, 0] = "MUTATED"
+    res_cached = eng.run_event_study(**base_kw, roll_time_cut="5pm_ny", simulation_date=intraday_sim)
+    assert len(dataset_calls) == 5
+    assert res_cached["summary"]["Total Trades"] == 1
+    assert res_cached["results_df"].iloc[0, 0] != "MUTATED"
 
 
 def test_event_study_tz_aware_trigger_converts_to_roll_clock_local_day():

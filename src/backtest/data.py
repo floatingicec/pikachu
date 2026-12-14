@@ -541,6 +541,15 @@ class BacktestData:
             
         return returns
     
+    def _spawn_derived_container(self) -> 'BacktestData':
+        child = BacktestData(
+            data_access=self._dao,
+            decision_clock=self.decision_clock,
+            max_stale_days=self.max_stale_days,
+        )
+        child.data_snapshot_ids = list(self.data_snapshot_ids)
+        return child
+
     def resample(self, freq: str) -> 'BacktestData':
         """
         Resample all data to different frequency
@@ -551,7 +560,7 @@ class BacktestData:
         Returns:
             New BacktestData with resampled data
         """
-        new_data = BacktestData(data_access=self._dao)
+        new_data = self._spawn_derived_container()
         
         for symbol, df in self._data.items():
             resampled = df.resample(freq).agg(agg_dict)
@@ -570,8 +579,8 @@ class BacktestData:
         Returns:
             Tuple of (train_data, test_data)
         """
-        train_data = BacktestData(data_access=self._dao)
-        test_data = BacktestData(data_access=self._dao)
+        train_data = self._spawn_derived_container()
+        test_data = self._spawn_derived_container()
         
         for symbol, df in self._data.items():
             split_idx = int(len(df) * (1 - test_size))

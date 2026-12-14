@@ -439,7 +439,7 @@ def try_load_fred_pit(
         return None
     raw_sid = request.filters.get("series_id")
     if not isinstance(raw_sid, str) or not raw_sid.strip():
-        return None
+        return _load_fred_history_pit(engine, request, cutoff_utc)
     series_id = raw_sid.strip().upper()
     if not has_pit_vintages_for_series(engine, "free.fred", series_id):
         return None
@@ -497,6 +497,33 @@ def _list_vintaged_fred_series(engine: Engine) -> set[str]:
         return set()
 
 
+def _load_fred_history_pit(
+    engine: Engine,
+    request: DatasetRequest,
+    cutoff_utc: datetime,
+) -> pd.DataFrame | None:
+    vintaged_sids = _list_vintaged_fred_series(engine)
+    if not vintaged_sids:
+        return None
+    category = request.filters.get("category")
+    frequency = request.filters.get("frequency")
+    start_date = _coerce_optional_date(request.filters.get("start_date"))
+    end_date = _coerce_optional_date(request.filters.get("end_date"))
+    meta = _load_fred_series_meta(engine)
+    pit_frames = _query_pit_frames(
+        engine, vintaged_sids, meta, category, frequency, cutoff_utc,
+        start_date=start_date, end_date=end_date, latest_only=False,
+    )
+    proxy_df, proxy_warn = _query_fred_proxy_rows(
+        engine, vintaged_sids, category, frequency, cutoff_utc,
+        start_date=start_date, end_date=end_date,
+    )
+    return _combine_fred_frames(
+        pit_frames, proxy_df, proxy_warn,
+        sort_history=True, limit=request.filters.get("limit"),
+    )
+
+
 def _load_fred_latest_pit(
     engine: Engine,
     request: DatasetRequest,
@@ -506,11 +533,21 @@ def _load_fred_latest_pit(
     frequency = request.filters.get("frequency")
     vintaged_sids = _list_vintaged_fred_series(engine)
     meta = _load_fred_series_meta(engine)
-    pit_frames = _query_latest_pit_frames(engine, vintaged_sids, meta, category, frequency, cutoff_utc)
-    proxy_df, proxy_warn = _query_latest_fred_proxy(
-        engine, vintaged_sids, category, frequency, cutoff_utc
+    pit_frames = _query_pit_frames(
+        engine, vintaged_sids, meta, category, frequency, cutoff_utc,
+        latest_only=True,
     )
-    return _combine_fred_latest(pit_frames, proxy_df, proxy_warn)
+    proxied, proxy_warn = _query_fred_proxy_rows(
+        engine, vintaged_sids, category, frequency, cutoff_utc,
+    )
+    latest_proxy = (
+        _take_latest_per_group(proxied, "report_date", ("series_id",))
+        if not proxied.empty
+        else proxied
+    )
+    return _combine_fred_frames(
+        pit_frames, latest_proxy, proxy_warn if not latest_proxy.empty else None
+    )
 
 
 def _load_fred_series_meta(engine: Engine) -> dict[str, tuple[str, str]]:
@@ -548,50 +585,67 @@ def _fred_meta_matches(
     return True
 
 
-def _query_latest_pit_frames(
+def _query_pit_frames(
     engine: Engine,
     vintaged_sids: set[str],
     meta: Mapping[str, tuple[str, str]],
     category: object,
     frequency: object,
     cutoff_utc: datetime,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    latest_only: bool = False,
 ) -> list[pd.DataFrame]:
     frames: list[pd.DataFrame] = []
     for sid in sorted(vintaged_sids):
         if not _fred_meta_matches(sid, meta, category, frequency):
             continue
-        pit_df = query_pit_as_of(engine, "free.fred", sid, cutoff_utc)
+        pit_df = query_pit_as_of(
+            engine, "free.fred", sid, cutoff_utc,
+            start_date=start_date, end_date=end_date,
+        )
         if not pit_df.empty:
-            frames.append(_format_fred_pit_frame(pit_df.iloc[[-1]], sid))
+            selected = pit_df.iloc[[-1]] if latest_only else pit_df
+            frames.append(_format_fred_pit_frame(selected, sid))
     return frames
 
 
-def _query_latest_fred_proxy(
+_FRED_PROXY_SQL = text(
+    """
+    SELECT series_id, series_name, category, frequency, report_date,
+           metric_value, unit, raw_value, raw_unit, scale_factor,
+           source, dataset_version
+    FROM fred_series_data
+    WHERE (:category IS NULL OR category = :category)
+      AND (:frequency IS NULL OR frequency = :frequency)
+      AND (:start_date IS NULL OR report_date >= :start_date)
+      AND (:end_date IS NULL OR report_date <= :end_date)
+      AND report_date <= :pit_cutoff_date
+    ORDER BY report_date ASC, series_id ASC
+    """
+)
+
+
+def _query_fred_proxy_rows(
     engine: Engine,
     vintaged_sids: set[str],
     category: object,
     frequency: object,
     cutoff_utc: datetime,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
 ) -> tuple[pd.DataFrame, DataWarning | None]:
-    sql = text(
-        """
-        SELECT series_id, series_name, category, frequency, report_date,
-               metric_value, unit, raw_value, raw_unit, scale_factor,
-               source, dataset_version
-        FROM fred_series_data
-        WHERE (:category IS NULL OR category = :category)
-          AND (:frequency IS NULL OR frequency = :frequency)
-          AND report_date <= :pit_cutoff_date
-        ORDER BY report_date ASC, series_id ASC
-        """
-    )
     try:
         raw_df = pd.read_sql(
-            sql,
+            _FRED_PROXY_SQL,
             engine,
             params={
                 "category": category,
                 "frequency": frequency,
+                "start_date": start_date,
+                "end_date": end_date,
                 "pit_cutoff_date": cutoff_utc.date(),
             },
         )
@@ -613,14 +667,16 @@ def _query_latest_fred_proxy(
     )
     if proxied.empty:
         return proxied, None
-    latest = _take_latest_per_group(proxied, "report_date", ("series_id",))
-    return latest, (warnings[0] if warnings else None)
+    return proxied, (warnings[0] if warnings else None)
 
 
-def _combine_fred_latest(
+def _combine_fred_frames(
     pit_frames: list[pd.DataFrame],
     proxy_df: pd.DataFrame,
     proxy_warn: DataWarning | None,
+    *,
+    sort_history: bool = False,
+    limit: object = None,
 ) -> pd.DataFrame:
     non_empty = [f for f in pit_frames if not f.empty]
     if not proxy_df.empty:
@@ -628,7 +684,19 @@ def _combine_fred_latest(
     if not non_empty:
         return _tag_frame_attrs(pd.DataFrame(), grading=PIT_GRADE_AUTHENTIC, status=DataStatus.VALID)
     combined = non_empty[0].reset_index(drop=True) if len(non_empty) == 1 else pd.concat(non_empty, ignore_index=True)
-    if not proxy_df.empty:
+    if sort_history and not combined.empty and "report_date" in combined.columns:
+        combined = (
+            combined.assign(_pit_dt=pd.to_datetime(combined["report_date"], errors="coerce"))
+            .sort_values(["_pit_dt", "series_id"], kind="mergesort")
+            .drop(columns=["_pit_dt"])
+            .reset_index(drop=True)
+        )
+    if limit is not None:
+        combined = combined.iloc[: int(limit)].reset_index(drop=True)  # type: ignore[arg-type]
+    if combined.empty:
+        return _tag_frame_attrs(combined, grading=PIT_GRADE_AUTHENTIC, status=DataStatus.VALID)
+    has_proxy_rows = "grading" in combined.columns and bool((combined["grading"] == PIT_GRADE_LAG_PROXY).any())
+    if has_proxy_rows and not proxy_df.empty:
         return _tag_frame_attrs(
             combined, grading=PIT_GRADE_LAG_PROXY, status=DataStatus.DEGRADED, warning=proxy_warn
         )

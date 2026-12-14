@@ -181,7 +181,14 @@ def _select_best_vol_alias(
     if close_df is None:
         return present[0][1]
 
-    scoped_df = close_df.loc[close_df.index <= pd.Timestamp(end_date)] if end_date is not None else close_df
+    if end_date is not None:
+        end_ts = pd.Timestamp(end_date)
+        end_d = end_ts.tz_convert("UTC").date() if end_ts.tzinfo is not None else end_ts.date()
+        dt_idx = pd.DatetimeIndex(close_df.index)
+        idx_dates = dt_idx.tz_convert("UTC").date if dt_idx.tz is not None else dt_idx.date
+        scoped_df = close_df.loc[idx_dates <= end_d]
+    else:
+        scoped_df = close_df
     best_key: tuple[int, Any, int] | None = None
     best_sym: str | None = None
     for pref_idx, sym in present:

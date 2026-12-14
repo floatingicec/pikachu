@@ -152,7 +152,7 @@ def _compute_risk_ratios(
 
 
 def _compute_causal_vol_scale(r_raw: np.ndarray, target_vol: float) -> np.ndarray:
-    """Compute 1-bar-lagged causal rolling vol-target scale clamped to [0.1, 5.0]."""
+    """Compute 1-bar-lagged causal rolling vol-target scale clamped to [1e-6, 5.0]."""
     r_ser = pd.Series(r_raw, dtype=float)
     roll_std = r_ser.rolling(21, min_periods=10).std(ddof=1).shift(1)
     exp_std = r_ser.expanding(min_periods=2).std(ddof=1).shift(1)
@@ -162,8 +162,8 @@ def _compute_causal_vol_scale(r_raw: np.ndarray, target_vol: float) -> np.ndarra
         pd.Series((np.abs(r_raw) > _PNL_EPS).astype(int)).cumsum().shift(1).fillna(0).to_numpy(dtype=int)
     )
     has_vol = (nz_lagged >= 2) & np.isfinite(causal_ann_vol) & (causal_ann_vol > _VOL_EPS)
-    raw_scale = np.where(has_vol, float(target_vol) / np.where(has_vol, causal_ann_vol, 1.0), 1.0)
-    return np.where(has_vol, np.clip(raw_scale, 0.1, 5.0), 1.0)
+    raw_scale = np.where(has_vol, float(target_vol) / np.where(has_vol, causal_ann_vol, 1.0), 0.0)
+    return np.where(has_vol, np.clip(raw_scale, 1e-6, 5.0), 0.0)
 
 
 def _compute_return_kpis(

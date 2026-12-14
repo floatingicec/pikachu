@@ -1,19 +1,20 @@
 # -*- coding: utf-8 -*-
 import pandas as pd
 import numpy as np
+import copy
 import hashlib
 import inspect
 import json
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import logging
 from zoneinfo import ZoneInfo
 
 # Overlapping/importing existing modules
 from src.data.s_data_analysis import s_data_analysis
 from src.data import dao, unified_dao
-from src.data.access.context import snapshot_context
+from src.data.access.context import get_current_context, snapshot_context
 from src.data.access.requests import DatasetRequest
 from src.data.access.types import AccessPolicy
 from src.backtest.pit_clock import (
@@ -63,20 +64,129 @@ def _resolve_roll_clock(roll_time_cut: str | DecisionClock | None) -> DecisionCl
     return CLOCK_NY_CLOSE
 
 
+def _to_utc_datetime(value: object) -> datetime:
+    """Convert datetime/Timestamp/ISO string to a timezone-aware UTC datetime."""
+    dt = value.to_pydatetime() if isinstance(value, pd.Timestamp) else value
+    if not isinstance(dt, datetime):
+        dt = pd.Timestamp(dt).to_pydatetime()  # type: ignore[arg-type]
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _resolve_snapshot_cutoff_from_dao(ctx: object, dao_client: object) -> datetime | None:
+    """Resolve active context pinned snapshot_id to its manifest UTC created_at cutoff."""
+    if ctx is None:
+        return None
+    snaps = getattr(ctx, "requested_snapshots", None) or getattr(ctx, "resolved_snapshots", None)
+    if not snaps:
+        return None
+    snap_id = snaps.get("market.daily_prices") or next(iter(snaps.values()), None)
+    if not snap_id or dao_client is None:
+        return None
+    comps = getattr(dao_client, "_components", None)
+    if comps is None and hasattr(dao_client, "_get_components"):
+        try:
+            comps = dao_client._get_components()
+        except Exception:
+            comps = None
+    if comps is None:
+        return None
+    for holder in (getattr(comps, "query", None), getattr(getattr(comps, "datasets", None), "_repository", None)):
+        store = getattr(holder, "_snapshot_store", None)
+        if store is not None and hasattr(store, "resolve"):
+            try:
+                manifest = store.resolve(snap_id)
+                if manifest is not None and getattr(manifest, "created_at", None) is not None:
+                    return _to_utc_datetime(manifest.created_at)
+            except Exception:
+                continue
+    return None
+
+
+def _resolve_context_cutoff(ctx: object, dao_client: object = None) -> datetime | None:
+    """Return active context knowledge_cutoff or resolved pinned snapshot cutoff."""
+    if ctx is None:
+        return None
+    ctx_cutoff = getattr(ctx, "knowledge_cutoff", None)
+    if ctx_cutoff is not None:
+        return _to_utc_datetime(ctx_cutoff)
+    return _resolve_snapshot_cutoff_from_dao(ctx, dao_client)
+
+
 def _resolve_knowledge_cutoff(
     end=None,
     simulation_date=None,
     knowledge_cutoff: datetime | None = None,
+    dao_client: object = None,
 ) -> datetime:
-    """Resolve timezone-aware UTC knowledge_cutoff from simulation_date or end."""
+    """Resolve timezone-aware UTC knowledge_cutoff from explicit arg, context, simulation_date, or end."""
     if knowledge_cutoff is not None:
-        dt = pd.Timestamp(knowledge_cutoff).to_pydatetime()
-        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-    anchor = simulation_date if simulation_date is not None else end
-    if anchor is not None:
-        d = pd.Timestamp(anchor).date()
+        return _to_utc_datetime(knowledge_cutoff)
+    if simulation_date is None:
+        ctx_cutoff = _resolve_context_cutoff(get_current_context(), dao_client=dao_client)
+        if ctx_cutoff is not None:
+            return ctx_cutoff
+    if simulation_date is not None:
+        if isinstance(simulation_date, datetime):
+            return _to_utc_datetime(simulation_date)
+        if isinstance(simulation_date, str) and any(ch in simulation_date for ch in ("T", ":", " ")):
+            return _to_utc_datetime(simulation_date)
+        d = pd.Timestamp(simulation_date).date()
+        return datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=timezone.utc)
+    if end is not None:
+        d = pd.Timestamp(end).date()
         return datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=timezone.utc)
     return datetime.now(timezone.utc)
+
+
+def _clone_study_result(out: dict) -> dict:
+    """Return a deep copy of study results and DataFrames to prevent cache aliasing."""
+    cloned = {
+        k: (v.copy(deep=True) if isinstance(v, pd.DataFrame) else copy.deepcopy(v))
+        for k, v in out.items()
+        if k != "pnl_vectors"
+    }
+    if "pnl_vectors" in out:
+        cloned["pnl_vectors"] = [
+            v.copy(deep=True) if isinstance(v, pd.DataFrame) else copy.deepcopy(v)
+            for v in out["pnl_vectors"]
+        ]
+    return cloned
+
+
+def _build_study_cache_payload(
+    asset_class: str,
+    ticker: str,
+    trigger_dates: list,
+    direction: str,
+    holding_months: int,
+    roll_clock: DecisionClock,
+    roll_mode: str,
+    roll_value_bps: float | None,
+    pre_event_days: int,
+    sim_cap: date,
+    cutoff: datetime,
+    ctx: object,
+) -> dict:
+    """Build deterministic PIT-aware cache key payload."""
+    snaps = getattr(ctx, "requested_snapshots", None) if ctx is not None else None
+    snap_items = sorted(snaps.items()) if snaps else []
+    return {
+        "v": 3,
+        "ac": str(asset_class or "").lower(),
+        "t": str(ticker or "").upper(),
+        "dates": sorted(str(d) for d in trigger_dates),
+        "dir": str(direction or "long").lower(),
+        "h": int(holding_months or 3),
+        "roll_clock": [roll_clock.name, roll_clock.hour, roll_clock.minute, roll_clock.tz_name],
+        "mode": str(roll_mode or "legacy"),
+        "val": float(roll_value_bps or 0.0),
+        "pre": int(pre_event_days or 0),
+        "sim_cap": sim_cap.isoformat(),
+        "cutoff": cutoff.isoformat(),
+        "snapshot_ids": snap_items,
+    }
 
 
 def _effective_trigger_date(
@@ -298,13 +408,13 @@ class EventStudyEngine:
             if cache_key in _MEMORY_CACHE:
                 cached_res, ts = _MEMORY_CACHE[cache_key]
                 if time.time() - ts < 86400:
-                    return cache_key, cached_res
+                    return cache_key, _clone_study_result(cached_res)
             cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.json")
             if os.path.exists(cache_file) and (time.time() - os.path.getmtime(cache_file) < 86400):
                 with open(cache_file, "r", encoding="utf-8") as f:
                     cached_res = self._deserialize_cached_study(json.load(f))
-                _MEMORY_CACHE[cache_key] = (cached_res, time.time())
-                return cache_key, cached_res
+                _MEMORY_CACHE[cache_key] = (_clone_study_result(cached_res), time.time())
+                return cache_key, _clone_study_result(cached_res)
             return cache_key, None
         except Exception:
             return None, None
@@ -314,7 +424,7 @@ class EventStudyEngine:
         if not cache_key:
             return
         try:
-            _MEMORY_CACHE[cache_key] = (out, time.time())
+            _MEMORY_CACHE[cache_key] = (_clone_study_result(out), time.time())
             os.makedirs(_EVENT_STUDY_CACHE_DIR, exist_ok=True)
             cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.json")
             tmp_file = f"{cache_file}.{os.getpid()}.tmp"
@@ -645,18 +755,31 @@ class EventStudyEngine:
             "q75_path": np.percentile(sym_matrix, 75, axis=0).tolist(), "event_trajectories": trajs,
         }
 
-    def _prepare_study_inputs(
-        self, asset_class: str, ticker: str, trigger_dates: list, holding_months: int,
-        pre_event_days: int, roll_mode: str, roll_value_bps: float | None,
-        roll_time_cut: str, simulation_date,
-    ) -> tuple[tuple[str, pd.DataFrame, RollSpec, list[str]] | None, dict | None]:
-        spot_symbol, fwd_symbol = self._get_table_names(asset_class, ticker)
+    def _resolve_study_scope(
+        self, trigger_dates: list, holding_months: int, pre_event_days: int, simulation_date,
+    ) -> tuple[date, date, date, datetime, object]:
         parsed_dates = [pd.to_datetime(v) for v in trigger_dates]
         pre_buf = max(int(pre_event_days or 0) * 2 + 20, 10)
         query_start = (min(parsed_dates) - timedelta(days=pre_buf)).date()
-        sim_cap = pd.Timestamp(simulation_date).date() if simulation_date is not None else datetime.now(timezone.utc).date()
+        ctx = get_current_context()
+        if simulation_date is not None:
+            cutoff = _resolve_knowledge_cutoff(simulation_date=simulation_date, dao_client=self._unified_dao)
+            sim_cap = cutoff.date()
+            query_end = min((max(parsed_dates) + timedelta(days=holding_months * 30 + 10)).date(), sim_cap)
+            return query_start, query_end, sim_cap, cutoff, ctx
+        ctx_cutoff = _resolve_context_cutoff(ctx, dao_client=self._unified_dao)
+        sim_cap = ctx_cutoff.date() if ctx_cutoff is not None else datetime.now(timezone.utc).date()
         query_end = min((max(parsed_dates) + timedelta(days=holding_months * 30 + 10)).date(), sim_cap)
-        cutoff = _resolve_knowledge_cutoff(end=query_end, simulation_date=simulation_date)
+        cutoff = ctx_cutoff if ctx_cutoff is not None else _resolve_knowledge_cutoff(
+            end=query_end, simulation_date=None, dao_client=self._unified_dao
+        )
+        return query_start, query_end, sim_cap, cutoff, ctx
+
+    def _prepare_study_inputs(
+        self, asset_class: str, ticker: str, query_start: date, query_end: date,
+        cutoff: datetime, roll_mode: str, roll_value_bps: float | None, roll_time_cut: str,
+    ) -> tuple[tuple[str, pd.DataFrame, RollSpec, list[str]] | None, dict | None]:
+        spot_symbol, fwd_symbol = self._get_table_names(asset_class, ticker)
         warnings: list[str] = []
         spot_df, err = self._load_spot_history(spot_symbol, ticker, query_start, query_end, cutoff, warnings)
         if err:
@@ -683,24 +806,23 @@ class EventStudyEngine:
             return {"success": False, "msg": err_msg}
         if not trigger_dates:
             return {"success": False, "msg": "At least one trigger date is required."}
-        cache_payload = {
-            "v": 2, "ac": str(asset_class or "").lower(), "t": str(ticker or "").upper(),
-            "dates": sorted(str(d) for d in trigger_dates), "dir": str(direction or "long").lower(),
-            "h": int(holding_months or 3), "cut": str(roll_time_cut or "16:30"),
-            "mode": str(roll_mode or "legacy"), "val": float(roll_value_bps or 0.0),
-            "pre": int(pre_event_days or 0), "sim": str(simulation_date or ""),
-        }
+        roll_clock = _resolve_roll_clock(roll_time_cut)
+        query_start, query_end, sim_cap, cutoff, ctx = self._resolve_study_scope(
+            trigger_dates, holding_months, pre_event_days, simulation_date
+        )
+        cache_payload = _build_study_cache_payload(
+            asset_class, ticker, trigger_dates, direction, holding_months,
+            roll_clock, roll_mode, roll_value_bps, pre_event_days, sim_cap, cutoff, ctx,
+        )
         cache_key, cached = self._get_cached_study(cache_payload)
         if cached is not None:
             return cached
         prepared, err = self._prepare_study_inputs(
-            asset_class, ticker, trigger_dates, holding_months, pre_event_days,
-            roll_mode, roll_value_bps, roll_time_cut, simulation_date,
+            asset_class, ticker, query_start, query_end, cutoff, roll_mode, roll_value_bps, roll_time_cut,
         )
         if err:
             return err
         spot_symbol, spot_df, roll_spec, warnings = prepared
-        roll_clock = _resolve_roll_clock(roll_time_cut)
         dir_coef = 1.0 if (direction or "long").lower() == "long" else -1.0
         max_len, pre_steps = holding_months * 22, max(int(pre_event_days or 0), 0)
         trades = []

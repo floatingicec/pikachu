@@ -9,13 +9,13 @@ from pathlib import Path
 import time
 from typing import Any, Callable, Mapping, Sequence
 import uuid
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from sqlalchemy.engine import Engine
 
 from ..types import DataStatus, RefreshJobResult
 from ._base import (
-    date_to_utc,
     ensure_tables,
     http_get_with_retry,
     publish_notification,
@@ -556,11 +556,18 @@ def refresh_sec_edgar(
         "source", "dataset_version", "ingested_at",
     )
 
-    avail_dt = (
-        min(date_to_utc(max_filing_dt, ingested_at), ingested_at)
-        if max_filing_dt is not None
-        else ingested_at
-    )
+    if max_filing_dt is not None:
+        ny_close_utc = datetime(
+            max_filing_dt.year,
+            max_filing_dt.month,
+            max_filing_dt.day,
+            17,
+            0,
+            tzinfo=ZoneInfo("America/New_York"),
+        ).astimezone(timezone.utc)
+        avail_dt = min(ny_close_utc, ingested_at)
+    else:
+        avail_dt = ingested_at
     with engine.begin() as conn:
         record_dataset_version(
             conn,

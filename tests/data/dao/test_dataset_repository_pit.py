@@ -262,6 +262,45 @@ def test_fred_history_prefers_pit_vintages_and_falls_back_to_lag_proxy() -> None
     assert any(w.code == "REVISED_PROXY_LAG_SHIFTED" for w in proxy_res.warnings)
 
 
+def test_fred_history_category_query_without_series_id_uses_pit_vintages() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    ensure_fred_tables(engine)
+    ensure_pit_vintages_table(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO fred_series_data "
+                "(series_id, series_name, category, frequency, report_date, metric_value, unit, source, ingested_at) "
+                "VALUES ('PAYEMS', 'US Payrolls', 'labor', 'monthly', '2024-12-31', 256.0, 'thousands', 'fred', '2025-02-10 00:00:00')"
+            )
+        )
+    record_pit_vintages(
+        engine,
+        [
+            {"dataset_id": "free.fred", "series_id": "PAYEMS", "period_end": date(2024, 12, 31),
+             "real_date": date(2025, 1, 10), "available_at": datetime(2025, 1, 10, 13, 30, tzinfo=timezone.utc),
+             "vintage_id": "alfred_2025-01-10", "value": 250.0, "grading": 1, "source": "alfred"},
+            {"dataset_id": "free.fred", "series_id": "PAYEMS", "period_end": date(2024, 12, 31),
+             "real_date": date(2025, 2, 7), "available_at": datetime(2025, 2, 7, 13, 30, tzinfo=timezone.utc),
+             "vintage_id": "alfred_2025-02-07", "value": 256.0, "grading": 1, "source": "alfred"},
+        ],
+    )
+    svc = DatasetService(SQLDatasetRepository(engine))
+    res = svc.load(
+        DatasetRequest(
+            dataset_id="free.fred.history",
+            filters={"category": "labor"},
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=datetime(2025, 1, 15, 12, 0, tzinfo=timezone.utc),
+        )
+    )
+    assert res.status == DataStatus.VALID
+    assert res.data is not None and len(res.data) == 1
+    assert res.data.iloc[0]["series_id"] == "PAYEMS"
+    assert float(res.data.iloc[0]["metric_value"]) == pytest.approx(250.0)
+    assert int(res.data.iloc[0]["grading"]) == 1
+
+
 def test_uncontracted_macro_table_fails_closed() -> None:
     engine = create_engine("sqlite:///:memory:")
     with engine.begin() as conn:

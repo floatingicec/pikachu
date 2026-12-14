@@ -210,7 +210,7 @@ def test_metrics_adapter_multi_trade_risk_normalization_and_dsr_scaling():
     assert row_1.native_unit == "bps"
     assert row_1.native_total_pnl == pytest.approx(float(daily_bps.sum()), rel=1e-9)
     assert row_1.native_mean_trade_pnl == pytest.approx(float(trades_df["net_pnl"].mean()), rel=1e-9)
-    assert np.isfinite(row_1.ann_vol_pct) and row_1.ann_vol_pct > 0.0
+    assert 5.0 <= row_1.ann_vol_pct <= 20.0
     expected_sr = float(daily_bps.mean() / daily_bps.std(ddof=1) * math.sqrt(252.0))
     assert row_1.sharpe == pytest.approx(expected_sr, rel=1e-6)
     assert row_1.max_dd_pct <= 0.0

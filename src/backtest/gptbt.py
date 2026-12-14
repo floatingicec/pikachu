@@ -24,7 +24,13 @@ def compute_causal_intraday_first_signal(df: pd.DataFrame) -> pd.Series:
     if df is None or df.empty or "Signal" not in df.columns:
         return pd.Series(dtype=int, index=getattr(df, "index", None))
 
-    ordered = df.sort_index() if not df.index.is_monotonic_increasing else df
+    if df.index.is_monotonic_increasing:
+        order = None
+        ordered = df
+    else:
+        idx_keys = df.index.asi8 if isinstance(df.index, pd.DatetimeIndex) else df.index.to_numpy()
+        order = np.argsort(idx_keys, kind="mergesort")
+        ordered = df.iloc[order]
     dates = ordered["Date"] if "Date" in ordered.columns else pd.Index(pd.DatetimeIndex(ordered.index).date)
     sig_vals = pd.to_numeric(ordered["Signal"], errors="coerce").fillna(0).astype(int).to_numpy()
 
@@ -39,8 +45,11 @@ def compute_causal_intraday_first_signal(df: pd.DataFrame) -> pd.Series:
             locked = int(val)
         out[pos] = locked
 
-    result = pd.Series(out, index=ordered.index, name="Position", dtype=int)
-    return result if ordered is df else result.reindex(df.index).astype(int)
+    if order is None:
+        return pd.Series(out, index=df.index, name="Position", dtype=int)
+    restored = np.empty_like(out)
+    restored[order] = out
+    return pd.Series(restored, index=df.index, name="Position", dtype=int)
 
 
 def _compute_causal_prev_close(df: pd.DataFrame) -> pd.Series:

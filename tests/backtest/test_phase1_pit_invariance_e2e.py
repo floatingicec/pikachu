@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import importlib
+import subprocess
+import sys
 import warnings
 from datetime import datetime, timezone
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -31,17 +34,21 @@ from src.strategies.krw_flow_basket import KRWFlowBasketSignal
 
 
 def test_legacy_backtest_prototypes_import_without_side_effects(monkeypatch):
+    repo_root = str(Path(__file__).resolve().parents[2])
     for mod_name in (
         "src.backtest.backtest1",
         "src.backtest.backtrade1",
         "src.backtest.gptbt",
         "src.strategies.momentum_backtest",
     ):
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            mod = importlib.import_module(mod_name)
-        assert mod is not None
-        assert caught == [], f"Unexpected import warnings for {mod_name}: {caught}"
+        proc = subprocess.run(
+            [sys.executable, "-W", "error", "-c", f"import {mod_name}"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Unexpected import error/warning for {mod_name}: {proc.stderr}"
 
     gptbt_mod = importlib.import_module("src.backtest.gptbt")
     assert hasattr(gptbt_mod, "compute_causal_intraday_first_signal")
@@ -112,6 +119,19 @@ def test_gptbt_compute_causal_intraday_first_signal_prevents_intraday_lookahead(
         bt_shock.loc[:morning_cutoff, "Position"].to_numpy(float),
         atol=1e-12,
     )
+
+
+def test_gptbt_compute_causal_intraday_first_signal_handles_duplicate_unsorted_timestamps():
+    gptbt_mod = importlib.import_module("src.backtest.gptbt")
+    dup_idx = pd.to_datetime([
+        "2025-02-03 14:00:00",
+        "2025-02-03 09:30:00",
+        "2025-02-03 14:00:00",
+    ])
+    dup_df = pd.DataFrame({"Signal": [1, 0, -1]}, index=dup_idx)
+    dup_pos = gptbt_mod.compute_causal_intraday_first_signal(dup_df)
+    assert dup_pos.index.equals(dup_df.index)
+    assert dup_pos.tolist() == [1, 0, 1]
 
 
 def test_end_to_end_macrosynergy_pit_macro_plus_cross_tz_invariance():
