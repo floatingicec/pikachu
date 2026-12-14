@@ -227,3 +227,123 @@ def test_price_forward_result_eurusd_short_and_error_handling():
     )
     assert vr_err.status == ValuationStatus.ERROR
     assert not vr_err.is_valid()
+
+
+def test_ois_ladder_missing_rates_raises_unavailable():
+    t0 = dt.date(2026, 6, 1)
+    with pytest.raises(ValueError, match="UNAVAILABLE:"):
+        FXForwardPricer.build_daily_points_ladder(
+            spot=1.0850,
+            pair="EURUSD",
+            val_date=t0,
+            days_lookahead=10,
+            base_rate=None,
+            quote_rate=None,
+            meetings=[],
+            turns=[],
+        )
+    with pytest.raises(ValueError, match="UNAVAILABLE:"):
+        FXForwardPricer.build_daily_points_ladder(
+            spot=1.0850,
+            pair="EURUSD",
+            val_date=t0,
+            days_lookahead=10,
+            base_rate=0.03,
+            quote_rate=None,
+            meetings=[],
+            turns=[],
+        )
+
+
+def test_front_end_ois_curve_normalizes_leg_and_joins_descriptions():
+    t0 = dt.date(2026, 6, 1)
+    m_day = dt.date(2026, 6, 10)
+    meetings = [
+        {"meeting_date": m_day, "delta_bps": 25.0, "leg": "BASE", "description": "ECB +25"},
+        {"meeting_date": m_day, "delta_bps": 0.0, "leg": "Quote", "description": ""},
+        {"meeting_date": m_day, "delta_bps": -25.0, "leg": "Quote", "description": "FOMC -25"},
+    ]
+    curve = FXForwardPricer.front_end_ois_forward_curve(
+        spot=1.1000,
+        pair="EURUSD",
+        val_date=t0,
+        days_lookahead=15,
+        base_rate=0.03,
+        quote_rate=0.05,
+        meetings=meetings,
+        turns=[],
+    )
+    row = next(r for r in curve if r["date"] == m_day)
+    row_post = next(r for r in curve if r["date"] == m_day + dt.timedelta(days=1))
+    assert row["is_meeting"] is True
+    assert row["meeting_event"] == "ECB +25 + FOMC -25"
+    assert row_post["base_inst_rate"] == pytest.approx(3.25, abs=1e-4)
+    assert row_post["quote_inst_rate"] == pytest.approx(4.75, abs=1e-4)
+
+
+def test_price_forward_result_invalid_date_and_non_finite_inputs():
+    vr_bad_date = FXForwardPricer.price_forward_result(
+        spot=1.0850,
+        strike_outright=1.0900,
+        r_base=0.03,
+        r_quote=0.05,
+        tenor_years=0.5,
+        pair="EURUSD",
+        valuation_date="not-a-valid-date",
+    )
+    assert vr_bad_date.status == ValuationStatus.ERROR
+    assert not vr_bad_date.is_valid()
+
+    vr_nan = FXForwardPricer.price_forward_result(
+        spot=1.0850,
+        strike_outright=float("nan"),
+        r_base=0.03,
+        r_quote=0.05,
+        tenor_years=0.5,
+        pair="EURUSD",
+    )
+    assert vr_nan.status == ValuationStatus.ERROR
+    assert not vr_nan.is_valid()
+
+    vr_inf = FXForwardPricer.price_forward_result(
+        spot=float("inf"),
+        strike_outright=1.0900,
+        r_base=0.03,
+        r_quote=0.05,
+        tenor_years=0.5,
+        pair="EURUSD",
+    )
+    assert vr_inf.status == ValuationStatus.ERROR
+    assert not vr_inf.is_valid()
+
+
+def test_calendar_spread_validates_finite_and_non_negative_near_tenor():
+    with pytest.raises(ValueError, match="finite"):
+        FXForwardPricer.calendar_spread(float("nan"), 1.0920, 0.25, 1.25)
+    with pytest.raises(ValueError, match="finite"):
+        FXForwardPricer.calendar_spread(1.0860, 1.0920, 0.25, 1.25, r_quote=float("inf"))
+    with pytest.raises(ValueError, match="negative"):
+        FXForwardPricer.calendar_spread(1.0860, 1.0920, -0.1, 1.25)
+
+
+def test_provider_failures_log_warnings(monkeypatch, caplog):
+    import logging
+    import src.pricing.turn_predictor as tp
+    import src.strategies.turn_detector as td
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("provider offline")
+
+    monkeypatch.setattr(td, "get_central_bank_meetings", _boom)
+    monkeypatch.setattr(tp.TurnPredictor, "resolve_turns", classmethod(_boom))
+    monkeypatch.setattr(td, "get_turns_in_interval", _boom)
+
+    with caplog.at_level(logging.WARNING, logger="src.pricing.fx_forward_pricer"):
+        meetings, turns, _ = FXForwardPricer._resolve_ladder_events(
+            "EURUSD", dt.date(2026, 6, 1), dt.date(2026, 6, 30), 1.085, 360.0, None, None
+        )
+    assert meetings == []
+    assert turns == []
+    assert any("Failed to resolve central bank meetings" in rec.message for rec in caplog.records)
+    assert any("TurnPredictor.resolve_turns failed" in rec.message for rec in caplog.records)
+    assert any("Fallback get_turns_in_interval failed" in rec.message for rec in caplog.records)
