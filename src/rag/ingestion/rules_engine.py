@@ -60,6 +60,10 @@ class PortalRuleConfig:
     categories: List[str] = field(default_factory=list)
     author_watchlist: List[str] = field(default_factory=list)
     keyword_watchlist: List[str] = field(default_factory=list)
+    extra_research_urls: List[str] = field(default_factory=list)
+    search_url_template: str = ""
+    enable_watchlist_search: bool = True
+    max_search_queries: int = 3
     max_lookback_days: int = 7
     max_downloads_per_run: int = 20
 
@@ -79,6 +83,10 @@ class PortalRuleConfig:
             categories=list(data.get("categories") or []),
             author_watchlist=list(data.get("author_watchlist") or []),
             keyword_watchlist=list(data.get("keyword_watchlist") or []),
+            extra_research_urls=list(data.get("extra_research_urls") or []),
+            search_url_template=str(data.get("search_url_template", "")),
+            enable_watchlist_search=bool(data.get("enable_watchlist_search", True)),
+            max_search_queries=int(data.get("max_search_queries", 3)),
             max_lookback_days=int(data.get("max_lookback_days", 7)),
             max_downloads_per_run=int(data.get("max_downloads_per_run", 20)),
         )
@@ -94,9 +102,16 @@ class HarvesterRulesEngine:
     def __init__(self, config_path: Optional[Union[str, Path]] = None):
         """
         Initializes the rules engine.
-        Defaults to config/harvester_rules.yaml if config_path is not specified.
+        Defaults to HARVESTER_RULES_PATH (config/harvester_rules.yaml under project root).
         """
-        self.config_path: Path = Path(config_path) if config_path else Path("config/harvester_rules.yaml")
+        if config_path is not None:
+            self.config_path: Path = Path(config_path)
+        else:
+            try:
+                from src.core.config import HARVESTER_RULES_PATH
+                self.config_path = HARVESTER_RULES_PATH
+            except Exception:
+                self.config_path = Path("config/harvester_rules.yaml")
         self._portal_configs: Dict[str, PortalRuleConfig] = {}
         self.browser_config: Dict[str, Any] = {}
         self._raw_config: Dict[str, Any] = {}

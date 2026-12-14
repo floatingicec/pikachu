@@ -1,36 +1,30 @@
+"""Central Bank Policy Monitor & Hawk/Dove Speech Classifier Dash tab.
+
+Strictly Zero-Mock: all policy rates, CME FedWatch probabilities, multi-meeting
+FOMC implied rate paths, breakevens, real yields, and cross-currency sovereign
+divergence metrics are loaded live from ``CBPolicyMonitor`` and canonical DAO
+sources. When a feed is unavailable, the UI fails closed with an explicit alert.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+import math
+
 import dash
-from dash import html, dcc, dash_table, Input, Output, State, callback
+from dash import html, dcc, Input, Output, State, callback
 import dash_bootstrap_components as dbc
 from dash_iconify import DashIconify
-import plotly.graph_objects as go
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 
+from src.core.economic_calendar import get_next_cb_meeting
 from src.dash_app.app import cache
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
-from src.risk.cb_policy_monitor import CBPolicyMonitor
+from src.dash_app.utils import apply_plotly_theme
 from src.rag.scorers.hawk_dove_cascade import HawkDoveCascadeScorer
-
-
-def _build_nlp_timeline_fig():
-    dates = pd.date_range(end=pd.Timestamp.now(), periods=12, freq="ME").strftime("%Y-%m")
-    fed_scores = [0.65, 0.55, 0.40, 0.25, 0.10, -0.15, -0.30, -0.20, -0.45, -0.50, -0.35, -0.40]
-    ecb_scores = [0.45, 0.30, 0.15, -0.10, -0.25, -0.40, -0.55, -0.60, -0.45, -0.30, -0.25, -0.20]
-    pboc_scores = [-0.20, -0.35, -0.50, -0.60, -0.70, -0.65, -0.55, -0.45, -0.40, -0.50, -0.60, -0.65]
-    
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(x=dates, y=fed_scores, mode="lines+markers", name="Federal Reserve (FOMC)", line=dict(color="#2196f3", width=2.5)))
-    fig.add_trace(go.Scatter(x=dates, y=ecb_scores, mode="lines+markers", name="ECB Governing Council", line=dict(color="#e91e63", width=2.5)))
-    fig.add_trace(go.Scatter(x=dates, y=pboc_scores, mode="lines+markers", name="PBOC Monetary Stance", line=dict(color="#00c853", width=2.5)))
-    fig.update_layout(
-        title="Central Bank Policy NLP Sentiment Trajectory (12-Month Rolling Hawk/Dove Tone)",
-        template="plotly_dark",
-        height=340,
-        yaxis_title="Hawk (+1.0) / Dove (-1.0) Tone",
-        margin=dict(l=40, r=40, t=40, b=40)
-    )
-    fig.add_hline(y=0, line_dash="dash", line_color="#78909c")
-    return fig
+from src.risk.cb_policy_monitor import CBPolicyMonitor
 
 
 @cache.memoize(timeout=300)
@@ -53,7 +47,7 @@ def layout():
 
 @callback(
     Output("cb-tab-content", "children"),
-    Input("cb-main-tabs", "active_tab")
+    Input("cb-main-tabs", "active_tab"),
 )
 def render_cb_tab(active_tab):
     if active_tab == "cb-tab-hawk-dove":
@@ -62,278 +56,531 @@ def render_cb_tab(active_tab):
 
 
 # =============================================================================
-# SUB-VIEW 1: MARKET RATES & YIELD PATHS
+# SUB-VIEW 1: MARKET RATES & YIELD PATHS (LIVE ZERO-MOCK)
 # =============================================================================
 
-def _benchmark_fed_snapshot():
-    return {
-        "current_rate": 4.83,
-        "current_range": "4.75% - 5.00%",
-        "next_meeting": "2026-11-05",
-        "taylor_rule_estimate": 4.65,
-        "gdp_nowcast": 2.7,
-        "cut_50bp_prob": 15.0,
-        "cut_25bp_prob": 70.0,
-        "hold_prob": 15.0,
-        "hike_25bp_prob": 0.0,
-        "hike_50bp_prob": 0.0,
-        "source": "Institutional Consensus / CME FedWatch Benchmark",
-        "last_updated": "2026-09-28",
-        "unemployment": 4.2,
-        "output_gap": 0.35
-    }
-
-def _resolve_next_fomc_meeting(meeting_date: str) -> str:
-    """If the provided meeting date is on or before 2026-11-05 / past date, roll forward to next meeting (2026-12-09)."""
-    d = str(meeting_date or "").strip()
-    if not d or d <= "2026-11-05":
-        return "2026-12-09"
-    return d
+def _resolve_next_fomc_meeting(meeting_date: str | None = None, *, as_of: date | None = None) -> str:
+    """Return the strictly upcoming FOMC meeting date from the official calendar."""
+    ref = as_of or date.today()
+    ref_iso = ref.isoformat()
+    d = str(meeting_date or "").strip()[:10]
+    if d and d >= ref_iso:
+        return d
+    return get_next_cb_meeting("FOMC", as_of=ref) or "TBD"
 
 
-def _build_fed_snapshot_view(snap: dict):
-    """Format Fed funds rate, next meeting, Taylor estimate, GDP nowcast, and implied probabilities."""
-    curr_rate = float(snap.get("current_rate", 4.83))
-    rng_str = str(snap.get("current_range", "4.75% - 5.00%"))
-    next_m = _resolve_next_fomc_meeting(snap.get("next_meeting", "2026-12-09"))
-    taylor_est = float(snap.get("taylor_rule_estimate", 4.65))
-    gdp_now = float(snap.get("gdp_nowcast", 2.7))
-    gap = taylor_est - curr_rate
+def _normalize_prob_pct(val) -> float:
+    """Interpret probabilities strictly as 0..100 percentage points without mis-scaling <= 1%."""
+    if val is None:
+        return 0.0
+    try:
+        v = float(val)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(v):
+        return 0.0
+    return max(0.0, min(100.0, v))
+
+
+def _format_prob_label(prob: float) -> str:
+    """Format a 0..100 probability cleanly without rounding small non-zero values to 0%."""
+    if 0.0 < prob < 1.0 or (abs(prob - round(prob)) >= 0.05):
+        return f"{prob:.1f}%"
+    return f"{prob:.0f}%"
+
+
+def _finite_float(val) -> float | None:
+    if val is None:
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _unavailable_alert(section: str, detail: str = "") -> dbc.Alert:
+    suffix = f" ({detail})" if detail else ""
+    return dbc.Alert(
+        f"{section} unavailable{suffix}. No hardcoded benchmark or synthetic data was substituted.",
+        color="warning",
+        className="mb-3",
+    )
+
+
+def _build_fed_snapshot_view(snap: dict | None):
+    """Format live Fed funds rate, next FOMC meeting, Taylor estimate, GDP nowcast, and implied probabilities."""
+    if not snap or str(snap.get("data_status", "")).upper() == "UNAVAILABLE":
+        return _unavailable_alert("Live Federal Reserve policy rate snapshot")
+
+    curr_rate = _finite_float(snap.get("current_rate"))
+    if curr_rate is None:
+        return _unavailable_alert("Live Federal Reserve policy rate snapshot", "missing effective rate")
+
+    rng_str = str(snap.get("current_range") or "N/A")
+    next_m = _resolve_next_fomc_meeting(snap.get("next_meeting"))
+    implied_post = _finite_float(snap.get("implied_post_rate"))
+    priced_bps = _finite_float(snap.get("priced_change_bps"))
+    contract_used = str(snap.get("contract_used") or "").strip()
+
+    taylor_est = _finite_float(snap.get("taylor_rule_estimate"))
+    gdp_now = _finite_float(snap.get("gdp_nowcast"))
+
+    if implied_post is not None and priced_bps is not None:
+        next_sub = f"Implied: {implied_post:.2f}% ({priced_bps:+.1f} bps" + (f" via {contract_used})" if contract_used else ")")
+    else:
+        next_sub = "Official FOMC calendar"
+
+    if taylor_est is not None:
+        taylor_val_str = f"{taylor_est:.2f}%"
+        taylor_sub = f"Gap: {taylor_est - curr_rate:+.2f}%"
+    else:
+        taylor_val_str = "N/A"
+        taylor_sub = "Macro inputs unavailable"
+
+    gdp_val_str = f"{gdp_now:.1f}%" if gdp_now is not None else "N/A"
 
     kpi_cards = dbc.Row([
         dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("Fed Funds Rate", className="text-muted"),
-            html.H4(f"{curr_rate:.2f}%", className="text-primary"),
-            html.Small(f"Target range: {rng_str}")
-        ])), width=3),
+            html.Small("Fed Funds Rate (EFFR)", className="text-muted"),
+            html.H4(f"{curr_rate:.2f}%", className="text-primary mb-1"),
+            html.Small(f"Target range: {rng_str}", className="text-muted"),
+        ])), md=3, sm=6, className="mb-2"),
         dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("Next FOMC", className="text-muted"),
-            html.H4(str(next_m), className="text-info")
-        ])), width=3),
+            html.Small("Next FOMC Meeting", className="text-muted"),
+            html.H4(str(next_m), className="text-info mb-1"),
+            html.Small(next_sub, className="text-muted"),
+        ])), md=3, sm=6, className="mb-2"),
         dbc.Col(dbc.Card(dbc.CardBody([
             html.Small("Taylor Rule Est.", className="text-muted"),
-            html.H4(f"{taylor_est:.2f}%", className="text-warning"),
-            html.Small(f"Gap: {gap:+.2f}%")
-        ])), width=3),
+            html.H4(taylor_val_str, className="text-warning mb-1"),
+            html.Small(taylor_sub, className="text-muted"),
+        ])), md=3, sm=6, className="mb-2"),
         dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("GDP Nowcast", className="text-muted"),
-            html.H4(f"{gdp_now:.1f}%", className="text-success"),
-            html.Small("Atlanta Fed GDPNow")
-        ])), width=3),
-    ], className="mb-4")
-
-    def _normalize_prob(val):
-        if val is None:
-            return 0.0
-        v = float(val)
-        return v * 100.0 if v <= 1.0 else v
+            html.Small("US Real GDP (QoQ Ann.)", className="text-muted"),
+            html.H4(gdp_val_str, className="text-success mb-1"),
+            html.Small("Canonical Macro Feed", className="text-muted"),
+        ])), md=3, sm=6, className="mb-2"),
+    ], className="mb-3")
 
     labels = ["Cut 50bp", "Cut 25bp", "Hold", "Hike 25bp", "Hike 50bp"]
     raw_probs = [
-        snap.get("cut_50bp_prob", 15.0),
-        snap.get("cut_25bp_prob", 70.0),
-        snap.get("hold_prob", 15.0),
-        snap.get("hike_25bp_prob", 0.0),
-        snap.get("hike_50bp_prob", 0.0),
+        snap.get("cut_50bp_prob"),
+        snap.get("cut_25bp_prob"),
+        snap.get("hold_prob"),
+        snap.get("hike_25bp_prob"),
+        snap.get("hike_50bp_prob"),
     ]
-    probs = [_normalize_prob(p) for p in raw_probs]
-    colors = ["#ff1744", "#ffa000", "#00c853", "#ffa000", "#ff1744"]
+    if all(p is None for p in raw_probs):
+        prob_section = _unavailable_alert("CME FedWatch implied probabilities", "FF futures unavailable")
+    else:
+        probs = [_normalize_prob_pct(p) for p in raw_probs]
+        colors = ["#ff1744", "#ffa000", "#00c853", "#ffa000", "#ff1744"]
+        max_prob = max(probs) if probs else 0.0
 
-    prob_cols = []
-    for label, prob, color in zip(labels, probs, colors):
-        prob_cols.append(dbc.Col(
-            html.Div([
-                html.Div(f"{prob:.0f}%", style={"fontSize": "24px", "fontWeight": "bold", "color": color}),
-                html.Div(label, style={"fontSize": "11px", "color": "#a0aec0"})
-            ], style={"textAlign": "center", "padding": "12px", "borderRadius": "8px", "backgroundColor": f"{color}15", "border": f"1px solid {color}40"}),
-            width=2
-        ))
+        prob_cols = []
+        for label, prob, color in zip(labels, probs, colors):
+            is_dominant = prob > 0.0 and prob == max_prob
+            border_style = f"2px solid {color}" if is_dominant else f"1px solid {color}40"
+            prob_cols.append(dbc.Col(
+                html.Div([
+                    html.Div(_format_prob_label(prob), style={"fontSize": "24px", "fontWeight": "bold", "color": color}),
+                    html.Div(label, style={"fontSize": "11px", "color": "#a0aec0"}),
+                ], style={
+                    "textAlign": "center",
+                    "padding": "12px",
+                    "borderRadius": "8px",
+                    "backgroundColor": f"{color}15",
+                    "border": border_style,
+                }),
+                md=2, sm=4, className="mb-2",
+            ))
+        prob_section = dbc.Row(prob_cols, className="justify-content-center mb-3")
 
-    prob_row = dbc.Row(prob_cols, className="justify-content-center mb-3")
-    return html.Div([kpi_cards, html.H5("Implied Probabilities — Next FOMC", className="mt-4"), prob_row])
-
-
-def _benchmark_breakevens():
-    dates = pd.date_range(end=pd.Timestamp.now(), periods=60, freq="B")
-    df = pd.DataFrame({
-        "10Y Breakeven": np.full(len(dates), 2.28),
-        "5Y Breakeven": np.full(len(dates), 2.22),
-        "5y5y Forward": np.full(len(dates), 2.35)
-    }, index=dates)
-    df.attrs["data_status"] = "DEGRADED"
-    return df
-
-def _benchmark_real_yields():
-    dates = pd.date_range(end=pd.Timestamp.now(), periods=60, freq="B")
-    df = pd.DataFrame({
-        "5Y TIPS Real": np.full(len(dates), 2.10),
-        "10Y TIPS Real": np.full(len(dates), 2.05),
-        "30Y TIPS Real": np.full(len(dates), 2.15)
-    }, index=dates)
-    df.attrs["data_status"] = "DEGRADED"
-    return df
-
-def _benchmark_yield_comparison():
-    return pd.DataFrame([
-        {"ccy": "USD", "yield_2Y_pct": 4.75, "label": "Federal Reserve", "code": "FOMC"},
-        {"ccy": "EUR", "yield_2Y_pct": 2.85, "label": "European Central Bank", "code": "ECB"},
-        {"ccy": "GBP", "yield_2Y_pct": 4.15, "label": "Bank of England", "code": "BOE"},
-        {"ccy": "JPY", "yield_2Y_pct": 0.35, "label": "Bank of Japan", "code": "BOJ"},
-        {"ccy": "CNY", "yield_2Y_pct": 1.95, "label": "People's Bank of China", "code": "PBOC"},
+    return html.Div([
+        kpi_cards,
+        html.H5(f"Implied Probabilities — Next FOMC ({next_m})", className="mt-3 mb-2"),
+        prob_section,
     ])
 
-def _benchmark_divergence():
-    dates = pd.date_range(end=pd.Timestamp.now(), periods=60, freq="B")
-    df = pd.DataFrame({
-        "divergence_2Y": np.full(len(dates), 1.45),
-        "divergence_5Y": np.full(len(dates), 1.25),
-        "divergence_10Y": np.full(len(dates), 1.10)
-    }, index=dates)
-    df.attrs["data_status"] = "DEGRADED"
-    return df
+
+def _build_fomc_path_section(monitor, snap: dict | None):
+    """Build Live Market-Implied FOMC Rate Path & FF1..FF12 Curve section."""
+    path_df = pd.DataFrame()
+    ff_curve: dict = {}
+    if monitor is not None:
+        try:
+            path_df = monitor.get_fomc_meeting_path()
+        except Exception:
+            path_df = pd.DataFrame()
+        try:
+            ff_curve = monitor.get_ff_curve() or {}
+        except Exception:
+            ff_curve = {}
+
+    if (path_df is None or path_df.empty) and not ff_curve:
+        return html.Div([
+            html.H4("Live Market-Implied FOMC Rate Path (Fed Funds Futures)", className="mt-4"),
+            _unavailable_alert("Fed Funds futures implied FOMC rate path"),
+        ])
+
+    children = [
+        html.H4("Live Market-Implied FOMC Rate Path (Fed Funds Futures)", className="mt-4"),
+        html.P(
+            "CME FedWatch implied post-meeting rates, cumulative bps priced across upcoming FOMC meetings, and FF1..FF12 futures curve.",
+            className="text-muted",
+        ),
+    ]
+
+    chart_cols = []
+    curr_rate = _finite_float(snap.get("current_rate")) if isinstance(snap, dict) else None
+
+    if path_df is not None and not path_df.empty:
+        work = path_df.copy()
+        work["implied_post_rate"] = pd.to_numeric(work["implied_post_rate"], errors="coerce")
+        work["cumulative_bps"] = pd.to_numeric(work["cumulative_bps"], errors="coerce")
+        work = work.dropna(subset=["implied_post_rate"])
+
+        if not work.empty:
+            path_fig = go.Figure()
+            path_fig.add_trace(go.Bar(
+                x=work["meeting_date"].astype(str).tolist(),
+                y=work["cumulative_bps"].fillna(0.0).astype(float).tolist(),
+                name="Cumulative Change (bps)",
+                yaxis="y2",
+                marker_color="rgba(0, 212, 255, 0.28)",
+                hovertemplate="Meeting: %{x}<br>Cumulative: %{y:+.1f} bps<extra></extra>",
+            ))
+            path_fig.add_trace(go.Scatter(
+                x=work["meeting_date"].astype(str).tolist(),
+                y=work["implied_post_rate"].astype(float).tolist(),
+                mode="lines+markers+text",
+                name="Implied Post-Meeting Rate (%)",
+                text=[f"{v:.2f}%" for v in work["implied_post_rate"]],
+                textposition="top center",
+                line=dict(color="#4361ee", width=2.5),
+                marker=dict(size=8, color="#00f5d4"),
+                hovertemplate="Meeting: %{x}<br>Implied Rate: %{y:.2f}%<extra></extra>",
+            ))
+            if curr_rate is not None:
+                path_fig.add_hline(
+                    y=curr_rate,
+                    line_dash="dash",
+                    line_color="#ffbe0b",
+                    annotation_text=f"Current EFFR ({curr_rate:.2f}%)",
+                )
+            path_fig.update_layout(
+                title="Upcoming FOMC Meeting Implied Rate Path & Cumulative bps Priced",
+                height=360,
+                yaxis=dict(title="Implied Rate (%)"),
+                yaxis2=dict(title="Cumulative (bps)", overlaying="y", side="right", showgrid=False),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0),
+            )
+            path_fig = apply_plotly_theme(path_fig)
+            chart_cols.append(dbc.Col(dcc.Graph(id="cb-fomc-path-graph", figure=path_fig), md=7))
+
+    if ff_curve:
+        # Sort contracts numerically: FF1, FF2, ..., FF12
+        def _ff_sort_key(item):
+            k = str(item[0]).upper().replace(" COMDTY", "").strip()
+            digits = "".join(ch for ch in k if ch.isdigit())
+            return (int(digits) if digits else 999, k)
+
+        sorted_ff = []
+        for k, v in sorted(ff_curve.items(), key=_ff_sort_key):
+            fv = _finite_float(v)
+            if fv is not None:
+                implied_rate = (100.0 - fv) if fv > 50.0 else fv
+                sorted_ff.append((str(k).replace(" Comdty", "").strip(), round(implied_rate, 4)))
+
+        if sorted_ff:
+            ff_fig = go.Figure()
+            ff_fig.add_trace(go.Scatter(
+                x=[x[0] for x in sorted_ff],
+                y=[x[1] for x in sorted_ff],
+                mode="lines+markers",
+                name="FF Implied Rate (%)",
+                line=dict(color="#00d4ff", width=2.5),
+                marker=dict(size=7),
+                hovertemplate="%{x}: %{y:.3f}%<extra></extra>",
+            ))
+            if curr_rate is not None:
+                ff_fig.add_hline(y=curr_rate, line_dash="dot", line_color="#ffbe0b")
+            ff_fig.update_layout(
+                title="Fed Funds Futures Implied Rate Curve (FF1..FF12)",
+                xaxis_title="Contract",
+                yaxis_title="Implied Rate (%)",
+                height=360,
+            )
+            ff_fig = apply_plotly_theme(ff_fig)
+            chart_cols.append(dbc.Col(dcc.Graph(id="cb-ff-curve-graph", figure=ff_fig), md=5 if chart_cols else 12))
+
+    if chart_cols:
+        children.append(dbc.Row(chart_cols, className="mb-3"))
+
+    if path_df is not None and not path_df.empty:
+        disp = pd.DataFrame({
+            "Meeting": path_df["meeting_date"].astype(str),
+            "Contract": path_df["contract_used"].astype(str),
+            "Pre Rate": path_df["pre_rate"].apply(lambda x: f"{float(x):.2f}%" if _finite_float(x) is not None else "N/A"),
+            "Implied Post": path_df["implied_post_rate"].apply(lambda x: f"{float(x):.2f}%" if _finite_float(x) is not None else "N/A"),
+            "Step (bps)": path_df["step_change_bps"].apply(lambda x: f"{float(x):+.1f}" if _finite_float(x) is not None else "N/A"),
+            "Cumul. (bps)": path_df["cumulative_bps"].apply(lambda x: f"{float(x):+.1f}" if _finite_float(x) is not None else "N/A"),
+            "Cut 25bp": path_df["cut_25bp_prob"].apply(lambda x: _format_prob_label(_normalize_prob_pct(x))),
+            "Hold": path_df["hold_prob"].apply(lambda x: _format_prob_label(_normalize_prob_pct(x))),
+            "Hike 25bp": path_df["hike_25bp_prob"].apply(lambda x: _format_prob_label(_normalize_prob_pct(x))),
+            "Dominant": path_df["dominant_outcome"].astype(str) + " (" + path_df["dominant_prob"].apply(lambda x: _format_prob_label(_normalize_prob_pct(x))) + ")",
+        })
+        path_table = PerspectiveDataTable(
+            data=disp.to_dict("records"),
+            columns=[{"name": c, "id": c} for c in disp.columns],
+            style_table={"overflowX": "auto"},
+            style_cell={"textAlign": "left"},
+            style_header={"backgroundColor": "rgb(30, 30, 30)", "color": "white"},
+            style_data={"backgroundColor": "rgb(50, 50, 50)", "color": "white"},
+        )
+        children.append(path_table)
+
+    return html.Div(children)
+
+
+def _clean_ts_frame(df: pd.DataFrame | None) -> pd.DataFrame:
+    if df is None or df.empty:
+        return pd.DataFrame()
+    work = df.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    work = work.dropna(how="all")
+    return work
+
 
 def _build_policy_view(monitor=None):
-    # Fed Snapshot
+    # 1. Fed Snapshot
     snap = None
-    if monitor:
+    if monitor is not None:
         try:
             snap = monitor.get_fed_snapshot()
         except Exception:
             snap = None
-    if not snap:
-        snap = _benchmark_fed_snapshot()
 
     fed_snapshot_view = _build_fed_snapshot_view(snap)
-    caption = html.Small(f"Source: {snap.get('source', 'CME FedWatch')} | Last updated: {snap.get('last_updated') or pd.Timestamp.now().strftime('%Y-%m-%d')} | Unemployment: {snap.get('unemployment', 4.1)}% | Output gap: {snap.get('output_gap', 0.45):+.2f}pp", className="text-muted")
-    
+    if snap and str(snap.get("data_status", "")).upper() != "UNAVAILABLE" and _finite_float(snap.get("current_rate")) is not None:
+        unemp = _finite_float(snap.get("unemployment"))
+        ogap = _finite_float(snap.get("output_gap"))
+        unemp_str = f"{unemp:.1f}%" if unemp is not None else "N/A"
+        ogap_str = f"{ogap:+.2f}pp" if ogap is not None else "N/A"
+        caption = html.Small(
+            f"Source: {snap.get('source', 'CME FedWatch / Live DAO')} | "
+            f"Last updated: {snap.get('last_updated') or 'N/A'} | "
+            f"Status: {snap.get('data_status', 'VALID')} | "
+            f"Unemployment: {unemp_str} | Output gap: {ogap_str}",
+            className="text-muted",
+        )
+    else:
+        caption = html.Small("Status: UNAVAILABLE — awaiting live canonical rate feeds.", className="text-muted")
+
     fed_div = html.Div([
         html.H4("Federal Reserve — Policy Rate Snapshot"),
-        html.P("Market-implied probabilities from Kalshi / CME FedWatch", className="text-muted"),
+        html.P("Live market-implied probabilities from Fed Funds Futures (CME FedWatch methodology)", className="text-muted"),
         fed_snapshot_view,
-        caption
+        caption,
     ])
 
-    # Breakevens
-    be_df = None
-    if monitor:
+    # 2. Live Market-Implied FOMC Rate Path & FF1..FF12 Curve (replaces synthetic NLP chart)
+    fomc_path_div = _build_fomc_path_section(monitor, snap)
+
+    # 3. USD Breakeven Inflation (using singular get_breakeven())
+    be_df = pd.DataFrame()
+    if monitor is not None:
         try:
-            be_df = monitor.get_breakevens()
+            be_df = _clean_ts_frame(monitor.get_breakeven())
         except Exception:
-            be_df = None
-    if be_df is None or be_df.empty:
-        be_df = _benchmark_breakevens()
+            be_df = pd.DataFrame()
 
-    be_fig = go.Figure()
-    for col in be_df.columns:
-        be_fig.add_trace(go.Scatter(x=be_df.index, y=be_df[col], mode="lines", name=col))
-    be_fig.update_layout(title="US Breakeven Inflation Rates (%)", height=350, template="plotly_dark", yaxis_title="Rate (%)")
-    
-    be_table_df = be_df.tail(5).copy()
-    be_idx = pd.to_datetime(be_table_df.index, errors='coerce')
-    be_table_df.index = be_idx.strftime('%Y-%m-%d') if not be_idx.isna().all() else be_table_df.index.astype(str)
-    be_table_df = be_table_df.reset_index().rename(columns={"index": "Date"})
-    for col in be_df.columns:
-        be_table_df[col] = be_table_df[col].apply(lambda x: f"{x:.2f}%")
-    be_table = PerspectiveDataTable(
-        data=be_table_df.to_dict('records'), columns=[{"name": str(i), "id": str(i)} for i in be_table_df.columns],
-        style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'},
-        style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}
-    )
-    be_div = html.Div([html.H4("USD Breakeven Inflation"), html.P("10Y Breakeven and 5y5y Forward Inflation Expectation Rate", className="text-muted"), dcc.Graph(figure=be_fig), be_table])
+    if be_df.empty:
+        be_div = html.Div([
+            html.H4("USD Breakeven Inflation"),
+            html.P("10Y Breakeven and 5y5y Forward Inflation Expectation Rate", className="text-muted"),
+            _unavailable_alert("USD breakeven inflation series"),
+        ])
+    else:
+        be_fig = go.Figure()
+        for col in be_df.columns:
+            s = be_df[col].dropna()
+            if not s.empty:
+                be_fig.add_trace(go.Scatter(
+                    x=[pd.Timestamp(t).strftime("%Y-%m-%d") for t in s.index],
+                    y=s.astype(float).tolist(),
+                    mode="lines",
+                    name=str(col),
+                ))
+        be_fig.update_layout(title="US Breakeven Inflation Rates (%)", height=350, yaxis_title="Rate (%)")
+        be_fig = apply_plotly_theme(be_fig)
 
-    # Real Yields
-    ry_df = None
-    if monitor:
+        be_table_df = be_df.tail(5).copy()
+        be_idx = pd.to_datetime(be_table_df.index, errors="coerce")
+        be_table_df.index = be_idx.strftime("%Y-%m-%d") if not be_idx.isna().all() else be_table_df.index.astype(str)
+        be_table_df = be_table_df.reset_index().rename(columns={"index": "Date"})
+        for col in be_df.columns:
+            be_table_df[col] = be_table_df[col].apply(lambda x: f"{float(x):.2f}%" if _finite_float(x) is not None else "N/A")
+        be_table = PerspectiveDataTable(
+            data=be_table_df.to_dict("records"),
+            columns=[{"name": str(i), "id": str(i)} for i in be_table_df.columns],
+            style_table={"overflowX": "auto"},
+            style_cell={"textAlign": "left"},
+            style_header={"backgroundColor": "rgb(30, 30, 30)", "color": "white"},
+            style_data={"backgroundColor": "rgb(50, 50, 50)", "color": "white"},
+        )
+        be_div = html.Div([
+            html.H4("USD Breakeven Inflation"),
+            html.P("10Y Breakeven and 5y5y Forward Inflation Expectation Rate", className="text-muted"),
+            dcc.Graph(figure=be_fig),
+            be_table,
+        ])
+
+    # 4. USD Real Yields
+    ry_df = pd.DataFrame()
+    if monitor is not None:
         try:
-            ry_df = monitor.get_real_yields()
+            ry_df = _clean_ts_frame(monitor.get_real_yields())
         except Exception:
-            ry_df = None
-    if ry_df is None or ry_df.empty:
-        ry_df = _benchmark_real_yields()
+            ry_df = pd.DataFrame()
 
-    ry_fig = go.Figure()
-    for col in ry_df.columns:
-        ry_fig.add_trace(go.Scatter(x=ry_df.index, y=ry_df[col], mode="lines", name=col))
-    ry_fig.update_layout(title="US Real Yields (TIPS) (%)", height=350, template="plotly_dark", yaxis_title="Yield (%)")
-    
-    ry_table_df = ry_df.tail(5).copy()
-    ry_idx = pd.to_datetime(ry_table_df.index, errors='coerce')
-    ry_table_df.index = ry_idx.strftime('%Y-%m-%d') if not ry_idx.isna().all() else ry_table_df.index.astype(str)
-    ry_table_df = ry_table_df.reset_index().rename(columns={"index": "Date"})
-    for col in ry_df.columns:
-        ry_table_df[col] = ry_table_df[col].apply(lambda x: f"{x:.2f}%")
-    ry_table = PerspectiveDataTable(
-        data=ry_table_df.to_dict('records'), columns=[{"name": str(i), "id": str(i)} for i in ry_table_df.columns],
-        style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'},
-        style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}
-    )
-    ry_div = html.Div([html.H4("USD Real Yields"), html.P("Nominal yield minus breakeven inflation = real yield", className="text-muted"), dcc.Graph(figure=ry_fig), ry_table])
+    if ry_df.empty:
+        ry_div = html.Div([
+            html.H4("USD Real Yields"),
+            html.P("Nominal yield minus breakeven inflation = real yield", className="text-muted"),
+            _unavailable_alert("USD real yield (TIPS / Nominal minus Breakeven) series"),
+        ])
+    else:
+        ry_fig = go.Figure()
+        for col in ry_df.columns:
+            s = ry_df[col].dropna()
+            if not s.empty:
+                ry_fig.add_trace(go.Scatter(
+                    x=[pd.Timestamp(t).strftime("%Y-%m-%d") for t in s.index],
+                    y=s.astype(float).tolist(),
+                    mode="lines",
+                    name=str(col),
+                ))
+        ry_fig.update_layout(title="US Real Yields (TIPS) (%)", height=350, yaxis_title="Yield (%)")
+        ry_fig = apply_plotly_theme(ry_fig)
 
-    # Policy Divergence
-    yc = None
-    div_df = None
-    if monitor:
+        ry_table_df = ry_df.tail(5).copy()
+        ry_idx = pd.to_datetime(ry_table_df.index, errors="coerce")
+        ry_table_df.index = ry_idx.strftime("%Y-%m-%d") if not ry_idx.isna().all() else ry_table_df.index.astype(str)
+        ry_table_df = ry_table_df.reset_index().rename(columns={"index": "Date"})
+        for col in ry_df.columns:
+            ry_table_df[col] = ry_table_df[col].apply(lambda x: f"{float(x):.2f}%" if _finite_float(x) is not None else "N/A")
+        ry_table = PerspectiveDataTable(
+            data=ry_table_df.to_dict("records"),
+            columns=[{"name": str(i), "id": str(i)} for i in ry_table_df.columns],
+            style_table={"overflowX": "auto"},
+            style_cell={"textAlign": "left"},
+            style_header={"backgroundColor": "rgb(30, 30, 30)", "color": "white"},
+            style_data={"backgroundColor": "rgb(50, 50, 50)", "color": "white"},
+        )
+        ry_div = html.Div([
+            html.H4("USD Real Yields"),
+            html.P("Nominal yield minus breakeven inflation = real yield", className="text-muted"),
+            dcc.Graph(figure=ry_fig),
+            ry_table,
+        ])
+
+    # 5. Cross-Currency Policy Divergence
+    yc = pd.DataFrame()
+    div_df = pd.DataFrame()
+    if monitor is not None:
         try:
-            yc = monitor.get_yield_comparison()
-            div_df = monitor.get_divergence()
+            yc_raw = monitor.get_yield_comparison()
+            if yc_raw is not None and not yc_raw.empty:
+                yc = yc_raw.copy()
+                yc["yield_2Y_pct"] = pd.to_numeric(yc["yield_2Y_pct"], errors="coerce")
+                yc = yc.dropna(subset=["yield_2Y_pct"])
         except Exception:
-            yc = None
-            div_df = None
-    if yc is None or yc.empty:
-        yc = _benchmark_yield_comparison()
-    if div_df is None or div_df.empty:
-        div_df = _benchmark_divergence()
+            yc = pd.DataFrame()
+        try:
+            div_df = _clean_ts_frame(monitor.get_divergence())
+        except Exception:
+            div_df = pd.DataFrame()
 
-    div_children = [html.H4("Cross-Currency Policy Divergence"), html.P("Dispersion of 2Y government bond yields across currencies", className="text-muted")]
-    yc_fig = go.Figure()
-    colors_list = ["#ff1744" if v > 3 else "#ffa000" if v > 1.5 else "#00c853" for v in yc["yield_2Y_pct"]]
-    yc_fig.add_trace(go.Bar(
-        x=yc["ccy"] + " (" + yc["code"] + ")", y=yc["yield_2Y_pct"],
-        marker_color=colors_list, text=yc["yield_2Y_pct"].round(2).astype(str) + "%", textposition="outside"
-    ))
-    yc_fig.update_layout(title="2Y Government Bond Yield by Currency", height=300, template="plotly_dark", yaxis_title="Yield (%)")
-    div_children.append(dcc.Graph(figure=yc_fig))
-    
-    div_fig = go.Figure()
-    colors = ["#4a90d9", "#ff6b6b", "#ffa000", "#00c853", "#a855f7"]
-    for col in div_df.columns:
-        name = col.replace("divergence_", "")
-        color_idx = ["2Y", "5Y", "10Y"].index(name) % len(colors) if name in ["2Y", "5Y", "10Y"] else -1
-        line_color = colors[color_idx] if color_idx != -1 else "#78909c"
-        div_fig.add_trace(go.Scatter(x=div_df.index, y=div_df[col], mode="lines", name=name, line=dict(color=line_color)))
-    div_fig.update_layout(title="Cross-Currency Yield Dispersion (Std Dev %)", height=300, template="plotly_dark", yaxis_title="Std Dev (%)")
-    div_children.append(dcc.Graph(figure=div_fig))
-    
-    yc_disp = yc.copy()
-    yc_disp["yield_2Y_pct"] = yc_disp["yield_2Y_pct"].apply(lambda x: f"{x:.2f}%")
-    yc_table = PerspectiveDataTable(
-        data=yc_disp.to_dict('records'), columns=[{"name": str(i), "id": str(i)} for i in yc_disp.columns],
-        style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'},
-        style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}
-    )
-    div_children.append(html.Div([html.H5("Yield Comparison Details", className="mt-4"), yc_table]))
+    div_children = [
+        html.H4("Cross-Currency Policy Divergence"),
+        html.P("Dispersion of 2Y government bond yields across major central banks", className="text-muted"),
+    ]
+    if yc.empty:
+        div_children.append(_unavailable_alert("Cross-currency 2Y sovereign yield comparison"))
+    else:
+        yc_vals = yc["yield_2Y_pct"].astype(float).tolist()
+        yc_labels = (yc["ccy"].astype(str) + " (" + yc["code"].astype(str) + ")").tolist()
+        colors_list = ["#ff1744" if v > 3.0 else "#ffa000" if v > 1.5 else "#00c853" for v in yc_vals]
+        yc_fig = go.Figure()
+        yc_fig.add_trace(go.Bar(
+            x=yc_labels,
+            y=yc_vals,
+            marker_color=colors_list,
+            text=[f"{v:.2f}%" for v in yc_vals],
+            textposition="outside",
+        ))
+        yc_fig.update_layout(title="2Y Government Bond Yield by Currency", height=320, yaxis_title="Yield (%)")
+        yc_fig = apply_plotly_theme(yc_fig)
+        div_children.append(dcc.Graph(figure=yc_fig))
+
+        yc_disp = yc.copy()
+        yc_disp["yield_2Y_pct"] = yc_disp["yield_2Y_pct"].apply(lambda x: f"{float(x):.2f}%")
+        yc_table = PerspectiveDataTable(
+            data=yc_disp.to_dict("records"),
+            columns=[{"name": str(i), "id": str(i)} for i in yc_disp.columns],
+            style_table={"overflowX": "auto"},
+            style_cell={"textAlign": "left"},
+            style_header={"backgroundColor": "rgb(30, 30, 30)", "color": "white"},
+            style_data={"backgroundColor": "rgb(50, 50, 50)", "color": "white"},
+        )
+        div_children.append(html.Div([html.H5("Yield Comparison Details", className="mt-3"), yc_table]))
+
+    if div_df.empty:
+        div_children.append(_unavailable_alert("Cross-currency yield dispersion time series"))
+    else:
+        div_fig = go.Figure()
+        palette = ["#4a90d9", "#ff6b6b", "#ffa000", "#00c853", "#a855f7"]
+        for col in div_df.columns:
+            s = div_df[col].dropna()
+            if s.empty:
+                continue
+            name = str(col).replace("divergence_", "")
+            color_idx = ["2Y", "5Y", "10Y"].index(name) % len(palette) if name in ["2Y", "5Y", "10Y"] else -1
+            line_color = palette[color_idx] if color_idx != -1 else "#78909c"
+            div_fig.add_trace(go.Scatter(
+                x=[pd.Timestamp(t).strftime("%Y-%m-%d") for t in s.index],
+                y=s.astype(float).tolist(),
+                mode="lines",
+                name=name,
+                line=dict(color=line_color),
+            ))
+        div_fig.update_layout(title="Cross-Currency Yield Dispersion (Std Dev %)", height=300, yaxis_title="Std Dev (%)")
+        div_fig = apply_plotly_theme(div_fig)
+        div_children.append(dcc.Graph(figure=div_fig, className="mt-3"))
+
     div_div = html.Div(div_children)
-
-    nlp_div = html.Div([
-        html.H4("Monetary Policy Sentiment Trajectory", className="mt-4"),
-        dcc.Graph(figure=_build_nlp_timeline_fig())
-    ])
 
     return html.Div([
         dbc.Row([dbc.Col(fed_div, width=12)], className="mb-4"),
-        dbc.Row([dbc.Col(be_div, width=6), dbc.Col(ry_div, width=6)], className="mb-4"),
+        dbc.Row([dbc.Col(fomc_path_div, width=12)], className="mb-4"),
+        dbc.Row([dbc.Col(be_div, md=6), dbc.Col(ry_div, md=6)], className="mb-4"),
         dbc.Row([dbc.Col(div_div, width=12)], className="mb-4"),
-        dbc.Row([dbc.Col(nlp_div, width=12)], className="mb-4"),
     ])
+
 
 @callback(
     Output("cb-policy-output", "children"),
     Input("cb-refresh-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=True,
 )
 def fetch_cb_policy(n_clicks):
     if not n_clicks:
         return dash.no_update
+    try:
+        cache.delete_memoized(cached_fetch_all)
+    except Exception:
+        pass
     monitor = None
     try:
         monitor = cached_fetch_all()
@@ -343,9 +590,14 @@ def fetch_cb_policy(n_clicks):
 
 
 def _render_market_rates_view():
+    monitor = None
+    try:
+        monitor = cached_fetch_all()
+    except Exception:
+        monitor = None
     return html.Div([
         dbc.Button("Refresh Policy Data", id="cb-refresh-btn", color="primary", className="mb-4"),
-        dcc.Loading(html.Div(id="cb-policy-output", children=_build_policy_view(None)))
+        dcc.Loading(html.Div(id="cb-policy-output", children=_build_policy_view(monitor))),
     ])
 
 
@@ -354,6 +606,7 @@ def _render_market_rates_view():
 # =============================================================================
 
 def _render_hawk_dove_classifier_view():
+    today_iso = date.today().isoformat()
     speakers = [
         {"label": "Jerome H. Powell (Fed Chair)", "value": "Jerome H. Powell|Fed"},
         {"label": "Christopher J. Waller (Fed Governor)", "value": "Christopher J. Waller|Fed"},
@@ -378,16 +631,16 @@ def _render_hawk_dove_classifier_view():
                                     options=speakers,
                                     value="Michelle W. Bowman|Fed",
                                     className="mb-3",
-                                )
+                                ),
                             ], width=6),
                             dbc.Col([
                                 dbc.Label("Speech Date", className="small text-muted"),
                                 dbc.Input(
                                     id="hd-speech-date",
                                     type="text",
-                                    value="2026-09-20",
+                                    value=today_iso,
                                     className="mb-3",
-                                )
+                                ),
                             ], width=6),
                         ]),
 
@@ -413,8 +666,8 @@ def _render_hawk_dove_classifier_view():
                             color="primary",
                             className="w-100 fw-semibold",
                         ),
-                    ])
-                ], className="shadow-sm mb-4 border-0")
+                    ]),
+                ], className="shadow-sm mb-4 border-0"),
             ], width=6),
 
             dbc.Col([
@@ -424,13 +677,13 @@ def _render_hawk_dove_classifier_view():
                         children=evaluate_speech_stance(
                             1,
                             "Michelle W. Bowman|Fed",
-                            "2026-09-20",
-                            "Inflation persistence remains our primary challenge. We see clear upside risks to inflation and believe it is premature to discuss rate cuts. Restrictive monetary policy and further tightening is required."
-                        )
+                            today_iso,
+                            "Inflation persistence remains our primary challenge. We see clear upside risks to inflation and believe it is premature to discuss rate cuts. Restrictive monetary policy and further tightening is required.",
+                        ),
                     ),
                     type="circle",
                     color="#0d6efd",
-                )
+                ),
             ], width=6),
         ]),
     ])
@@ -441,7 +694,7 @@ def _render_hawk_dove_classifier_view():
     Input("hd-btn-hawkish", "n_clicks"),
     Input("hd-btn-dovish", "n_clicks"),
     Input("hd-btn-abstain", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=True,
 )
 def populate_sample_speech(n_hawk, n_dove, n_abs):
     ctx = dash.callback_context
@@ -464,7 +717,7 @@ def populate_sample_speech(n_hawk, n_dove, n_abs):
     State("hd-speaker-select", "value"),
     State("hd-speech-date", "value"),
     State("hd-speech-text", "value"),
-    prevent_initial_call=False
+    prevent_initial_call=False,
 )
 def evaluate_speech_stance(n_clicks, speaker_val, speech_date, speech_text):
     if not speech_text or not speech_text.strip():
@@ -476,7 +729,7 @@ def evaluate_speech_stance(n_clicks, speaker_val, speech_date, speech_text):
         text=speech_text,
         speaker_name=speaker_name,
         institution=institution,
-        date=speech_date or "2026-09-20",
+        date=speech_date or date.today().isoformat(),
     )
 
     if not extract.expresses_conjuncture_view:
@@ -489,7 +742,7 @@ def evaluate_speech_stance(n_clicks, speaker_val, speech_date, speech_text):
                     html.Small(f"Score: None | Confidence: {extract.confidence * 100:.0f}%", className="text-muted"),
                 ], color="warning"),
                 html.P(f"Reasoning: {extract.reasoning}", className="text-secondary small"),
-            ])
+            ]),
         ], className="shadow-sm border-warning border-opacity-50")
 
     score_val = extract.score if extract.score is not None else 0
@@ -498,18 +751,18 @@ def evaluate_speech_stance(n_clicks, speaker_val, speech_date, speech_text):
     gauge_fig = go.Figure(go.Indicator(
         mode="gauge+number",
         value=score_val,
-        title={'text': f"Hawk/Dove Score: {score_val:+d} / 10 ({extract.bias.upper()})"},
+        title={"text": f"Hawk/Dove Score: {score_val:+d} / 10 ({extract.bias.upper()})"},
         gauge={
-            'axis': {'range': [-10, 10], 'tickvals': [-10, -5, 0, 5, 10], 'ticktext': ['-10 (Dovish)', '-5', '0 (Neutral)', '+5', '+10 (Hawkish)']},
-            'bar': {'color': '#ff1744' if score_val > 0 else '#00e676'},
-            'steps': [
-                {'range': [-10, -2], 'color': 'rgba(0, 230, 118, 0.2)'},
-                {'range': [-2, 2], 'color': 'rgba(255, 183, 77, 0.2)'},
-                {'range': [2, 10], 'color': 'rgba(255, 23, 68, 0.2)'},
-            ]
-        }
+            "axis": {"range": [-10, 10], "tickvals": [-10, -5, 0, 5, 10], "ticktext": ["-10 (Dovish)", "-5", "0 (Neutral)", "+5", "+10 (Hawkish)"]},
+            "bar": {"color": "#ff1744" if score_val > 0 else "#00e676"},
+            "steps": [
+                {"range": [-10, -2], "color": "rgba(0, 230, 118, 0.2)"},
+                {"range": [-2, 2], "color": "rgba(255, 183, 77, 0.2)"},
+                {"range": [2, 10], "color": "rgba(255, 23, 68, 0.2)"},
+            ],
+        },
     ))
-    gauge_fig.update_layout(template="plotly_dark", height=220, margin=dict(l=30, r=30, t=40, b=20), plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
+    gauge_fig.update_layout(template="plotly_dark", height=220, margin=dict(l=30, r=30, t=40, b=20), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
 
     summary_df = pd.DataFrame([{
         "Official": extract.speaker_name,
@@ -518,16 +771,16 @@ def evaluate_speech_stance(n_clicks, speaker_val, speech_date, speech_text):
         "Stance": extract.stance.title(),
         "Next Move": extract.next_move.upper(),
         "Confidence": f"{extract.confidence * 100:.0f}%",
-        "Score": f"{score_val:+d} / 10"
+        "Score": f"{score_val:+d} / 10",
     }])
     summary_table = PerspectiveDataTable(
-        data=summary_df.to_dict('records'),
+        data=summary_df.to_dict("records"),
         columns=[{"name": i, "id": i} for i in summary_df.columns],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
+        style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold"},
+        style_cell={"backgroundColor": "#111111", "color": "white", "textAlign": "center", "padding": "6px"},
         style_data_conditional=[
-            {'if': {'column_id': 'Score'}, 'color': '#ff1744' if score_val > 0 else '#00e676', 'fontWeight': 'bold'}
-        ]
+            {"if": {"column_id": "Score"}, "color": "#ff1744" if score_val > 0 else "#00e676", "fontWeight": "bold"}
+        ],
     )
 
     return dbc.Card([
@@ -565,6 +818,6 @@ def evaluate_speech_stance(n_clicks, speaker_val, speech_date, speech_text):
             html.Div([
                 dbc.Badge("2-Tier Escalation: Pass 1 Resolved (79% Cheap)", color="success", className="me-2"),
                 dbc.Badge("Abstention Gate: Passed", color="primary"),
-            ])
-        ])
+            ]),
+        ]),
     ], className="shadow-sm border-0")

@@ -26,7 +26,14 @@ class RAGPipeline:
         data_root: Optional[Path] = None,
         tracer: Optional[RAGTracer] = None,
     ):
-        self.data_root = data_root or Path("data")
+        if data_root is not None:
+            self.data_root = Path(data_root)
+        else:
+            try:
+                from src.core.config import DATA_DIR
+                self.data_root = DATA_DIR
+            except Exception:
+                self.data_root = Path("data")
         self.processed_dir = self.data_root / "processed"
         self.db_dir = self.data_root / "db"
 

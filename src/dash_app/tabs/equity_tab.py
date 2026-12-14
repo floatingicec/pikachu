@@ -466,7 +466,34 @@ def _create_decomposition_layout():
     ])
 
 def _create_vol_surface_layout():
-    return html.Div([html.H5('Equity Volatility Surface'), html.P('Implied Volatility Surface for major indices (SPX, NDX).', className='text-muted'), dbc.Button('Load Surface', id='eq-vol-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='eq-vol-output'))])
+    return html.Div([
+        html.H5('Equity Volatility Surface & Variance Risk Premium'),
+        html.P(
+            'Interactive 3D implied volatility surface (Moneyness × Tenor) from live Bloomberg IV grids, '
+            'realized-vs-implied Variance Risk Premium (VRP), and benchmark volatility indices.',
+            className='text-muted',
+        ),
+        dbc.Row([
+            dbc.Col([
+                html.Label('Underlying Index', className='small text-muted'),
+                dcc.Dropdown(
+                    id='eq-vol-ticker',
+                    options=[
+                        {'label': 'S&P 500 (SPX Index)', 'value': 'SPX Index'},
+                        {'label': 'Nasdaq 100 (NDX Index)', 'value': 'NDX Index'},
+                    ],
+                    value='SPX Index',
+                    clearable=False,
+                    className='text-dark',
+                ),
+            ], md=4),
+            dbc.Col([
+                html.Label('\u00a0', className='d-block small'),
+                dbc.Button('Load / Refresh Surface', id='eq-vol-btn', color='primary', className='mb-3'),
+            ], md=4),
+        ], className='g-2 mb-2'),
+        dcc.Loading(html.Div(id='eq-vol-output')),
+    ])
 
 def _create_etf_flows_layout():
     return html.Div([html.H5('ETF Flow & Momentum Monitor'), html.P('Real daily sector ETF momentum & rotation computed from database daily_prices.', className='text-muted'), dbc.Button('Refresh Flows', id='eq-flows-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='eq-flows-output'))])
@@ -732,47 +759,128 @@ def compute_decomp(n_clicks, ticker='SPX Index'):
     except Exception as e:
         return dbc.Alert(f'Return decomposition is blocked by unavailable or incomplete inputs: {e}', color='warning')
 
-@callback(Output('eq-vol-output', 'children'), Input('eq-vol-btn', 'n_clicks'), prevent_initial_call=True)
-def compute_vol(n_clicks):
-    if not n_clicks:
-        return dash.no_update
+@callback(
+    Output('eq-vol-output', 'children'),
+    Input('eq-vol-btn', 'n_clicks'),
+    Input('eq-vol-ticker', 'value'),
+    prevent_initial_call=False,
+)
+def compute_vol(n_clicks, ticker='SPX Index'):
+    ticker = (ticker or 'SPX Index').strip()
+    elements = []
+
+    # 1. Real 3D Equity Implied Volatility Surface (prominently FIRST)
+    try:
+        from src.risk.equity_vol_surface import get_equity_vol_surface
+
+        evs = get_equity_vol_surface()
+        surf_df = evs.get_vol_surface(ticker)
+        if surf_df is not None and not surf_df.empty:
+            clean_surf = surf_df.apply(pd.to_numeric, errors='coerce').dropna(how='all', axis=0).dropna(how='all', axis=1)
+            if not clean_surf.empty and clean_surf.shape[0] >= 2 and clean_surf.shape[1] >= 2:
+                moneyness = [str(c) for c in clean_surf.columns.tolist()]
+                tenors = [str(t) for t in clean_surf.index.tolist()]
+                z_arr = clean_surf.to_numpy(dtype=float)
+                finite_vals = z_arr[np.isfinite(z_arr)]
+                iv_min = float(finite_vals.min()) if finite_vals.size else 0.0
+                iv_max = float(finite_vals.max()) if finite_vals.size else 0.0
+                z_list = [[round(float(v), 4) if np.isfinite(v) else None for v in row] for row in z_arr]
+
+                as_of = surf_df.attrs.get('as_of') or surf_df.attrs.get('as_of_date') or 'Live Cache'
+                src_lbl = surf_df.attrs.get('source') or 'Bloomberg IV Surface (LKG)'
+                surf_badges = html.Div([
+                    dbc.Badge(f'{ticker} 3D IV Surface', color='primary', className='me-2 p-2'),
+                    dbc.Badge(f'{len(tenors)} Tenors × {len(moneyness)} Strikes', color='info', className='me-2 p-2'),
+                    dbc.Badge(f'IV Range: {iv_min:.2f}% – {iv_max:.2f}%', color='success', className='me-2 p-2'),
+                    dbc.Badge(f'Source: {src_lbl} · As-Of: {as_of}', color='secondary', className='p-2'),
+                ], className='mb-2')
+
+                surf_fig = go.Figure(
+                    data=[
+                        go.Surface(
+                            z=z_list,
+                            x=moneyness,
+                            y=tenors,
+                            colorscale='Viridis',
+                            colorbar=dict(title='IV (%)', thickness=14, len=0.75),
+                            contours=dict(
+                                z=dict(
+                                    show=True,
+                                    usecolormap=True,
+                                    highlightcolor='#00f5d4',
+                                    project_z=True,
+                                )
+                            ),
+                            hovertemplate='Tenor: %{y}<br>Moneyness: %{x}<br>Implied Vol: %{z:.2f}%<extra></extra>',
+                            name=f'{ticker} 3D IV Surface',
+                        )
+                    ]
+                )
+                surf_fig.update_layout(
+                    title=f'{ticker} 3D Implied Volatility Surface (Moneyness × Tenor)',
+                    template='plotly_dark',
+                    paper_bgcolor='rgba(0,0,0,0)',
+                    plot_bgcolor='rgba(0,0,0,0)',
+                    height=540,
+                    margin=dict(l=10, r=10, t=55, b=15),
+                    scene=dict(
+                        xaxis=dict(title='Moneyness Strike', gridcolor='#263042', backgroundcolor='rgba(12,16,26,0.85)'),
+                        yaxis=dict(title='Tenor', gridcolor='#263042', backgroundcolor='rgba(12,16,26,0.85)'),
+                        zaxis=dict(title='Implied Vol (%)', gridcolor='#263042', backgroundcolor='rgba(12,16,26,0.85)'),
+                        camera=dict(eye=dict(x=1.55, y=-1.65, z=0.85)),
+                    ),
+                )
+                elements.append(html.Div([surf_badges, dcc.Graph(id='eq-3d-vol-surface-graph', figure=surf_fig)], className='mb-4'))
+            else:
+                elements.append(dbc.Alert(f'3D Volatility Surface for {ticker} has insufficient grid dimensions. No synthetic skew was substituted.', color='warning', className='mb-3'))
+        else:
+            status_tag = surf_df.attrs.get('data_status', 'UNAVAILABLE') if surf_df is not None else 'UNAVAILABLE'
+            elements.append(dbc.Alert(f'DataStatus.{status_tag}: Live 3D Volatility Surface is unavailable for {ticker}. No synthetic skew was substituted.', color='warning', className='mb-3'))
+
+        # 2. Real Variance Risk Premium (VRP = IV - RV)
+        try:
+            vrp_df = evs.get_vrp(ticker)
+            if vrp_df is not None and not vrp_df.empty and 'VRP' in vrp_df.columns:
+                vrp_clean = vrp_df.apply(pd.to_numeric, errors='coerce').replace([np.inf, -np.inf], np.nan).dropna(subset=['VRP'])
+                if not vrp_clean.empty:
+                    x_dates = [pd.Timestamp(t).strftime('%Y-%m-%d') for t in vrp_clean.index]
+                    vrp_fig = go.Figure()
+                    if 'Implied Vol (1M)' in vrp_clean.columns:
+                        vrp_fig.add_trace(go.Scatter(x=x_dates, y=vrp_clean['Implied Vol (1M)'].astype(float).tolist(), name='Implied Vol (1M)', line=dict(color='#00e5ff', width=2)))
+                    if 'Realized Vol (1M)' in vrp_clean.columns:
+                        vrp_fig.add_trace(go.Scatter(x=x_dates, y=vrp_clean['Realized Vol (1M)'].astype(float).tolist(), name='Realized Vol (1M)', line=dict(color='#ff9100', dash='dot', width=2)))
+                    vrp_fig.add_trace(go.Bar(x=x_dates, y=vrp_clean['VRP'].astype(float).tolist(), name='Variance Risk Premium (IV - RV)', marker_color='rgba(171, 71, 188, 0.55)'))
+                    vrp_fig.update_layout(
+                        title=f'{ticker} Variance Risk Premium (VRP = 1M Implied Vol − 21D Realized Vol)',
+                        template='plotly_dark',
+                        yaxis_title='Volatility / Spread (%)',
+                        height=380,
+                    )
+                    elements.append(dcc.Graph(id='eq-vrp-graph', figure=vrp_fig, className='mb-4'))
+        except Exception as vrp_exc:
+            elements.append(dbc.Alert(f'Variance Risk Premium (VRP) unavailable for {ticker}: {vrp_exc}', color='warning', className='mb-3'))
+    except Exception as surf_exc:
+        elements.append(dbc.Alert(f'3D Volatility Surface failed to load for {ticker}: {surf_exc}. No synthetic surface was substituted.', color='warning', className='mb-3'))
+
+    # 3. Benchmark Volatility Indicators History (VIX / MOVE / USS25)
     try:
         symbols = ('VIX Index', 'MOVE Index', '.USS25 Index')
         df = _market_history(symbols, days=365 * 3)
-        if df.empty:
-            return dbc.Alert('Volatility analysis is blocked: canonical indicators are empty.', color='warning')
-        fig = go.Figure()
-        for col in df.columns:
-            fig.add_trace(go.Scatter(x=df.index, y=df[col], name=col, mode='lines'))
-        fig.update_layout(title='Volatility Indicators History (VIX / MOVE / USS25)', template='plotly_dark', height=380)
-        vol_surface_component = None
-        try:
-            from src.risk.equity_vol_surface import get_equity_vol_surface
-            evs = get_equity_vol_surface()
-            surf_df = evs.get_vol_surface('SPX Index')
-            vrp_df = evs.get_vrp('SPX Index')
-            elements = []
-            if not surf_df.empty:
-                moneyness = surf_df.columns.tolist()
-                tenors = surf_df.index.tolist()
-                z_data = surf_df.values
-                surf_fig = go.Figure(data=[go.Surface(z=z_data, x=moneyness, y=tenors, colorscale='Viridis')])
-                surf_fig.update_layout(title='SPX 3D Implied Volatility Surface (Moneyness vs Tenor)', template='plotly_dark', height=450)
-                elements.append(dcc.Graph(figure=surf_fig))
-            if not vrp_df.empty and 'VRP' in vrp_df.columns:
-                vrp_fig = go.Figure()
-                vrp_fig.add_trace(go.Scatter(x=vrp_df.index, y=vrp_df['Implied Vol (1M)'], name='Implied Vol (1M)', line=dict(color='#00e5ff')))
-                vrp_fig.add_trace(go.Scatter(x=vrp_df.index, y=vrp_df['Realized Vol (1M)'], name='Realized Vol (1M)', line=dict(color='#ff9100', dash='dot')))
-                vrp_fig.add_trace(go.Bar(x=vrp_df.index, y=vrp_df['VRP'], name='Variance Risk Premium (IV - RV)', marker_color='#ab47bc'))
-                vrp_fig.update_layout(title='Variance Risk Premium (VRP = IV - RV)', template='plotly_dark', height=400)
-                elements.append(dcc.Graph(figure=vrp_fig))
-            if elements:
-                vol_surface_component = html.Div(elements, className='mt-4')
-        except Exception as surf_exc:
-            pass
-        return html.Div([dcc.Graph(figure=fig), vol_surface_component]) if vol_surface_component else dcc.Graph(figure=fig)
-    except Exception as e:
-        return dbc.Alert(f'Volatility analysis is blocked by unavailable or incomplete inputs: {e}', color='warning')
+        if df is not None and not df.empty:
+            fig = go.Figure()
+            for col in df.columns:
+                s = pd.to_numeric(df[col], errors='coerce').replace([np.inf, -np.inf], np.nan).dropna()
+                if not s.empty:
+                    fig.add_trace(go.Scatter(x=[pd.Timestamp(t).strftime('%Y-%m-%d') for t in s.index], y=s.astype(float).tolist(), name=str(col), mode='lines'))
+            if fig.data:
+                fig.update_layout(title='Benchmark Volatility Indicators History (VIX / MOVE / USS25)', template='plotly_dark', yaxis_title='Index Level', height=360)
+                elements.append(dcc.Graph(id='eq-vol-indicators-graph', figure=fig))
+    except Exception as ind_exc:
+        elements.append(dbc.Alert(f'Benchmark volatility indicators history unavailable: {ind_exc}', color='warning', className='mt-2'))
+
+    if not elements:
+        return dbc.Alert(f'Volatility analysis is blocked: no real surface or benchmark indicators available for {ticker}.', color='warning')
+    return html.Div(elements)
 
 @callback(Output('eq-flows-output', 'children'), Input('eq-flows-btn', 'n_clicks'), prevent_initial_call=True)
 def compute_flows(n_clicks):

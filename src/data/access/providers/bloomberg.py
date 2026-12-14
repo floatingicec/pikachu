@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import logging
 import os
 import socket
 from pathlib import Path
@@ -34,6 +35,18 @@ class BloombergQueryFailure(RuntimeError):
 
 
 _BLOOMBERG_HISTORY_IO_LOCK = threading.Lock()
+_NON_BLOOMBERG_CFTC_PREFIXES: tuple[str, ...] = (
+    "IMM0",
+    "CFTCGCNL",
+    "CFTCSINL",
+    "CFTCCLNL",
+    "CFTCHGNL",
+)
+logger = logging.getLogger(__name__)
+
+
+def _is_non_bloomberg_cftc_symbol(symbol: object) -> bool:
+    return str(symbol or "").strip().upper().startswith(_NON_BLOOMBERG_CFTC_PREFIXES)
 
 
 class LegacyBloombergHistoryClient:
@@ -253,7 +266,18 @@ class _LazyLegacyBloombergClient:
             df["date"] = df["date"].astype(str)
             frame = _records_to_canonical_bdh_frame(df.to_dict("records"))
             return frame if not frame.empty else pd.DataFrame()
-        except Exception:
+        except Exception as exc:
+            msg = str(exc)
+            logger.warning("xbbg in-process request failed (%s); falling back to subprocess", msg)
+            if any(tok in msg.lower() for tok in ("sessionterminated", "worker", "terminated", "disconnect")):
+                try:
+                    from xbbg import blp
+                    for hook_name in ("disconnect", "reset", "stop"):
+                        hook = getattr(blp, hook_name, None)
+                        if callable(hook):
+                            hook()
+                except Exception:
+                    pass
             return None
 
     def _try_xbbg_subprocess(
@@ -283,7 +307,18 @@ class _LazyLegacyBloombergClient:
                     return pd.DataFrame()
                 frame = _records_to_canonical_bdh_frame(json.loads(payload))
                 return frame if not frame.empty else pd.DataFrame()
-        except Exception:
+        except Exception as exc:
+            msg = str(exc)
+            logger.warning("xbbg in-process request failed (%s); falling back to subprocess", msg)
+            if any(tok in msg.lower() for tok in ("sessionterminated", "worker", "terminated", "disconnect")):
+                try:
+                    from xbbg import blp
+                    for hook_name in ("disconnect", "reset", "stop"):
+                        hook = getattr(blp, hook_name, None)
+                        if callable(hook):
+                            hook()
+                except Exception:
+                    pass
             return None
         return None
 
@@ -448,11 +483,14 @@ class BloombergProvider:
     def fetch_history(self, request: HistoryRequest) -> ProviderBatch:
         if not isinstance(request, HistoryRequest):
             raise TypeError("request must be a HistoryRequest")
+        valid_symbols = [s for s in request.symbols if not _is_non_bloomberg_cftc_symbol(s)]
+        if not valid_symbols:
+            raise ProviderUnavailableError("CFTC-only symbols routed to public_market provider")
         try:
             start_fmt = request.start.strftime("%Y%m%d") if hasattr(request.start, "strftime") else str(request.start).replace("-", "")
             end_fmt = request.end.strftime("%Y%m%d") if hasattr(request.end, "strftime") else str(request.end).replace("-", "")
             response = self._client.bdh(
-                list(request.symbols),
+                valid_symbols,
                 list(request.fields),
                 start_fmt,
                 end_fmt,
@@ -487,7 +525,7 @@ class BloombergProvider:
             frame=response,
             received_at=datetime.now(timezone.utc),
             provider_timestamp=None,
-            symbol_map={symbol: symbol for symbol in request.symbols},
+            symbol_map={symbol: symbol for symbol in valid_symbols},
             raw_metadata={},
         )
 

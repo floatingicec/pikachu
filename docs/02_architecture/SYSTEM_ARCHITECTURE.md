@@ -1,17 +1,17 @@
 # System Architecture
 
-This document serves as the "North Star" for the Pikachu quantitative analytics and dashboard platform. It outlines how data flows from external providers into the dual storage engine and analytical data hub, gets processed by domain-specific engines, and is served across 52 dashboard routes and 49 functional tabs via Dash.
+This document serves as the "North Star" for the Pikachu quantitative analytics and dashboard platform. It outlines how data flows from external providers into the dual storage engine and analytical data hub, gets processed by domain-specific engines, and is served across `101` dashboard routes (`57` routed targets / `60` tab modules / `218` callbacks) via Dash.
 
-## Institutional Standards (V2.2.0)
-- **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, and Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council.
-- **Strict Zero-Mock Policy**: Strictly enforced across all 52 dashboard routes / 49 functional tabs and backend calculation engines. When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
-- **Dual Storage Dialect Neutrality**: Primary production uses MariaDB (`pikachu_v2`), with zero-config standalone fallback to SQLite (`data/db/market.db`). Staging queries dynamically bind `id_col = "rowid" if dialect == "sqlite" else "id"`.
+## Institutional Standards (V2.8.0)
+- **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, and Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council (`1,014/1,014` active tests green, `8/8` `verify_issues_eliminated.py`).
+- **Strict Zero-Mock Policy**: Strictly enforced across all `101` dashboard routes / `60` tab modules and backend calculation engines. When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
+- **Dual Storage Dialect Neutrality & Canonical Ordering**: Primary production uses MariaDB (`pikachu_v2` on `192.168.8.113:3307`), with zero-config standalone fallback to SQLite (`data/db/market.db`). Staging queries bind `id_col = "rowid" if dialect == "sqlite" else "id"`, and MariaDB reads order by canonical authority (`dataset_version IS NOT NULL`, `COALESCE(ingested_at, created_at)`, `close_price`, `id`) so stale legacy `OHLC` rows never shadow newer canonical records.
 - **PyArrow Pushdown Filtering**: PyArrow dataset filters on `date32[day]` columns enforce Python `datetime.date` typing, bypassing DuckDB random seek latency over network shares.
 - **Sub-Millisecond Dynamic Routing**: Module hot-reloading in `src/dash_app/router.py` is guarded with `DASH_HOT_RELOAD` to ensure $<1\text{ms}$ route latency.
 - **TDD (Test-Driven Development)**: Mandatory; every fix must have a reproducing test.
-- **Path Portability**: Use 'PROJECT_ROOT' and 'pathlib'. No hardcoded absolute paths.
-- **Circuit Breakers**: Mandatory for all DAO calls to prevent UI cascades.
-- **Ticker Registry**: All assets resolved via 'src/core/dao/registry.py'.
+- **Path Portability**: Use `PROJECT_ROOT` (`C:\PythonN`) and `pathlib`. No hardcoded absolute or SMB paths.
+- **Circuit Breakers & TLS Hygiene**: Mandatory for all DAO calls; public HTTP fetchers (`CFTC`, `FRED`, `Yahoo`) use `requests.get(..., verify=True)` (`certifi` TLS) with per-host negative-cache cooldowns and intraday unclosed-today calendar capping (`utc_now.hour < 22`).
+- **Ticker Registry**: All assets resolved via `src/core/dao/registry.py`.
 
 ## High-Level Data Flow
 
@@ -75,7 +75,7 @@ graph TD
     end
 
     %% UI Layer
-    subgraph "Presentation Layer (51 Routes / 10 Groups)"
+    subgraph "Presentation Layer (101 Routes / 60 Tab Modules / 10 Groups)"
         DashRouter[Dynamic Sub-ms Router - src/dash_app/router.py]
         DashTabs[Dash Tabs - src/dash_app/tabs/]
         DashApp[pikachu_dash.py]
@@ -379,11 +379,12 @@ Test suites mirroring the `src/` package structure: `tests/backtest/`, `tests/co
 
 The quantitative engines in this project are built on established institutional research frameworks. The original methodology documents and whitepapers are consolidated in the `docs/03_methodologies/` directory.
 
-*   [Methodologies Index](file:///u:/PythonN/docs/03_methodologies/README.md)
+*   [Methodologies Index](file:///c:/PythonN/docs/03_methodologies/README.md)
 *   **Key Models**:
-    *   **Macro Regimes**: BNP Paribas MarFA Macro Regime Identification.
-    *   **CTA Momentum**: UBS Q-Series CTA replication.
-    *   **Statistical Arbitrage**: Deutsche Bank Mean Reversion & Factors.
+    *   **Macro Regimes & Cycle Map**: BNP Paribas MarFA Macro Regime Identification + Orthogonal 69-Input Howard Marks Cycle Map (`src/data/cycle_map_inputs.py`) + Unified 498-Indicator PIT Lead-Lag Signal Factory (`src/analytics/lead_lag/`).
+    *   **Multi-Asset Factor & Carry Baskets**: 18-CCY Citi Terms of Trade (`CTOT*`), Δ-Rate-Diff `(n, m)` sweeps, `7×5` Aggregation × Sizing Matrix, and 4-Regime P&L Cycle Diagnostics (`src/analytics/engines/factor_basket_lab.py`).
+    *   **Multi-Dealer CTA Momentum & Reversals**: UBS Q-Series CTA replication + Barclays/SocGen Breakout Flip Triggers + BofA/GS TSMOM + Live CFTC COT + RAG Dealer Context (`src/risk/cta_multi_dealer_engine.py`).
+    *   **Statistical Arbitrage & Information Capture**: Deutsche Bank Mean Reversion & Factors + 3-Way RRF Research RAG with Bloomberg Commentary & Google Trends (`src/rag/`).
 
 ## Adding a New Feature
 

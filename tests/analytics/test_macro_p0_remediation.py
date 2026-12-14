@@ -406,11 +406,15 @@ class TestTask2MacroScoringTab:
         monkeypatch.setattr(mod, "_get_cached_regional_regimes", lambda: unavail)
         monkeypatch.setattr(mod, "fetch_macro_scores", lambda _n: ("", None))
 
+        # layout() is a fast lazy shell (cold-layout SLA): it must NOT eagerly fetch scores/regimes.
         root = mod.layout()
         root_str = str(root)
         assert "19 global economies (Asia + G7)" in root_str
         assert "20 global economies" not in root_str
-        assert "color='secondary'" in root_str
+
+        # Regional-regime cards are rendered by the tab-content callback; unavailable regimes use a secondary badge.
+        content_str = str(mod.render_tab_content("tab-regional-regimes", None))
+        assert "color='secondary'" in content_str
 
 
 class TestTask2RegionalRegimeDetector:

@@ -116,10 +116,23 @@ class HarvestManager:
                         browser_choice=browser_choice,
                         page=page,
                     )
+                    run_meta = dict(getattr(harvester, "_last_run_meta", None) or {})
                     acq_span.output_summary = {
+                        "outcome": run_meta.get("outcome", "SUCCESS"),
+                        "discovered": run_meta.get("discovered", 0),
+                        "watchlist_discovered": run_meta.get("watchlist_discovered", 0),
+                        "filtered": run_meta.get("filtered", 0),
                         "downloaded_count": len(downloaded_paths),
+                        "failed_downloads": run_meta.get("failed_downloads", 0),
+                        "drift_artifact_dir": run_meta.get("drift_artifact_dir"),
                         "downloaded_files": [str(p) for p in downloaded_paths],
                     }
+                    if run_meta.get("error") and not error_msg:
+                        error_msg = str(run_meta["error"])
+                    if run_meta.get("outcome") in ("NAV_FAILED", "FAILED"):
+                        job.status = "FAILED"
+                    elif run_meta.get("outcome") == "ABSTAIN":
+                        job.status = "ABSTAIN"
 
                 job.artifacts_created.extend([str(p) for p in downloaded_paths])
 
@@ -157,7 +170,11 @@ class HarvestManager:
                 job.status = "FAILED"
                 error_msg = str(exc)
 
-            if job.status == "FAILED" or error_msg is not None:
+            run_meta = dict(getattr(harvester, "_last_run_meta", None) or {})
+            outcome = run_meta.get("outcome")
+            if job.status == "ABSTAIN" or outcome == "ABSTAIN":
+                final_status = "ABSTAIN"
+            elif job.status == "FAILED" or error_msg is not None:
                 final_status = "PARTIAL" if (ingested_count > 0 or len(downloaded_paths) > 0) else "FAILED"
             else:
                 final_status = "SUCCESS"
@@ -165,9 +182,15 @@ class HarvestManager:
             return {
                 "portal": canonical_portal,
                 "status": final_status,
+                "outcome": outcome or final_status,
+                "discovered_count": int(run_meta.get("discovered", 0)),
+                "watchlist_discovered": int(run_meta.get("watchlist_discovered", 0)),
+                "filtered_count": int(run_meta.get("filtered", 0)),
                 "downloaded_count": len(downloaded_paths),
                 "downloaded_files": [str(p) for p in downloaded_paths],
                 "ingested_count": ingested_count,
+                "failed_downloads": int(run_meta.get("failed_downloads", 0)),
+                "drift_artifact_dir": run_meta.get("drift_artifact_dir"),
                 "trace_id": job.trace_id,
                 "error": error_msg,
             }

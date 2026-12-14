@@ -1,8 +1,8 @@
 # System API Contracts & Service Interfaces
 ## Pikachu Quantitative Analytics Platform
 
-**Document Version:** 2.2.0  
-**Scope:** UnifiedDAO, Dual Storage Engine, Pricing Engines, AI Gateway, and Data Access Interfaces
+**Document Version:** 2.8.0  
+**Scope:** UnifiedDAO, Dual Storage Engine, Pricing Engines, Multi-Asset Factor Lab, Macro Lead-Lag Signal Factory, Multi-Dealer CTA Consensus, Information Capture RAG, and AI Gateway Interfaces
 
 ---
 
@@ -394,4 +394,87 @@ class TurnPredictor:
         jump_points: float | None = None, mode: Literal["date", "signature"] = "date",
         note: str = "", path: str | Path | None = None,
     ) -> dict[str, Any]: ...
+```
+
+---
+
+## 8. V2.8.0 Four-Pillar Analytical & RAG Contracts
+
+### 8.1 Multi-Asset Factor & Carry Basket Lab (`src.data.factor_panel_adapters`, `src.analytics.engines.factor_basket_lab`)
+```python
+def build_asset_factor_panel(
+    asset_class: str, *, lookback_days: int = 1260, diff_horizon_days: int = 21,
+    custom_symbols: Sequence[str] | None = None, data_access=unified_dao,
+) -> AssetFactorPanel: ...
+
+class FactorBasketLab:
+    @staticmethod
+    def run_ranked_basket(
+        panel: AssetFactorPanel, signal_name: str, *, top_n: int = 3, bottom_n: int = 3,
+        rebal_freq: str = "W", sizing: str = "equal", target_vol: float = 0.10, tc_bps: float = 2.0,
+    ) -> StrategyResult: ...
+
+    @staticmethod
+    def sweep_top_bottom_grid(
+        panel: AssetFactorPanel, signal_name: str, *,
+        n_range: Sequence[int] = (1, 2, 3, 4, 5), m_range: Sequence[int] = (1, 2, 3, 4, 5),
+        rebal_freq: str = "W", sizing: str = "equal", tc_bps: float = 2.0,
+    ) -> pd.DataFrame: ...
+
+    @staticmethod
+    def compare_aggregation_and_sizing(
+        panel: AssetFactorPanel, signal_names: Sequence[str], *,
+        best_n: int = 3, best_m: int = 3, rebal_freq: str = "W", tc_bps: float = 2.0,
+    ) -> dict[str, Any]: ...
+
+    @staticmethod
+    def run_pnl_cycle_diagnostics(
+        strategy_results: dict[str, StrategyResult], panel: AssetFactorPanel,
+    ) -> dict[str, Any]: ...
+```
+
+### 8.2 Unified Global Macro Lead-Lag & Signal Factory (`src.analytics.lead_lag.macro_panel`, `signal_factory`)
+```python
+class UnifiedMacroPanel:
+    def discover_catalog(self, **flags) -> dict[str, SeriesSpec]: ...
+    def build_wide_panel(
+        self, series_ids: Sequence[str] | None = None, *, freq: str = "W",
+        start: date | None = None, end: date | None = None, min_obs: int = 36,
+    ) -> tuple[pd.DataFrame, pd.DataFrame]: ...
+
+def screen_all_indicators_for_target(
+    target_id: str, panel: pd.DataFrame, meta: pd.DataFrame, *,
+    freq: str = "W", max_lag: int = 8, top_k_deep_validate: int = 25,
+) -> pd.DataFrame: ...
+
+class LeadLagSignalBuilder:
+    @staticmethod
+    def build_composite_signal(
+        target_id: str, leaders_df: pd.DataFrame, panel: pd.DataFrame, *,
+        method: str = "ic_weighted", top_n_leaders: int = 8, min_train: int = 52,
+    ) -> dict[str, Any]: ...
+```
+
+### 8.3 Multi-Dealer CTA Consensus & Reversal Risk (`src.risk.cta_momentum_engine`, `cta_multi_dealer_engine`)
+```python
+def get_cta_analytics_bundle(target_vol: float = 0.15, force_refresh: bool = False) -> dict[str, Any]: ...
+def get_multi_dealer_cta_consensus(target_vol: float = 0.15, force_refresh: bool = False) -> dict[str, Any]: ...
+```
+
+### 8.4 Information Capture RAG & 3-Way RRF (`src.rag.ingestion.collectors`, `src.rag.retrieval.hybrid_search`)
+```python
+class BloombergCommentaryCollector:
+    def extract_dealer_cta_mentions(self, text: str) -> list[dict[str, Any]]: ...
+    def ingest_text_commentary(self, title: str, body: str, **meta) -> dict[str, Any]: ...
+    def scan_inbox(self) -> dict[str, Any]: ...
+
+class GoogleTrendsCollector:
+    def import_csv_export(self, csv_path: Path, basket_name: str) -> pd.DataFrame: ...
+    def fetch_basket(self, basket_name: str, *, timeframe: str = "today 5-y", allow_network: bool = True) -> dict[str, Any]: ...
+    def publish_trend_narratives_to_rag(self) -> dict[str, Any]: ...
+
+def query_workflow_context(
+    query: str, *, vector_index=None, source_filter: str | None = None,
+    topic_filter: str | None = None, top_k: int = 5,
+) -> list[dict[str, Any]]: ...
 ```

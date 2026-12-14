@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections.abc import Sequence
+from datetime import datetime, timedelta, timezone
 import json
 import re
 from threading import RLock
@@ -11,7 +12,12 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from .alerts import ExistingIssueMutation, IssueMutation
+from .alerts import (
+    TRANSIENT_OPERATIONAL_CODES,
+    ExistingIssueMutation,
+    IssueMutation,
+    _symbol_issue_matches,
+)
 from .models import DataIssue
 
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -102,6 +108,15 @@ class SQLIssueStore:
         """
         with self._engine.begin() as conn:
             conn.execute(text(ddl))
+            try:
+                conn.execute(
+                    text(
+                        f"CREATE INDEX IF NOT EXISTS idx_{self._table}_open_lookup "
+                        f"ON {self._table} (resolved_at, dataset_id, last_seen)"
+                    )
+                )
+            except Exception:
+                pass
 
     def get_by_fingerprint(self, fingerprint: str) -> DataIssue | None:
         with self._lock, self._engine.connect() as conn:
@@ -235,6 +250,86 @@ class SQLIssueStore:
                 params,
             ).mappings().all()
             return tuple(_row_to_issue(r) for r in rows)
+
+    def resolve_symbols(
+        self,
+        dataset_id: str,
+        symbols: Sequence[str],
+        *,
+        codes: Sequence[str] | None = None,
+        resolved_at: datetime,
+    ) -> int:
+        healed_set = {str(s).strip() for s in symbols if str(s).strip()}
+        if not healed_set:
+            return 0
+        target_codes = tuple(codes) if codes is not None else TRANSIENT_OPERATIONAL_CODES
+        if not target_codes:
+            return 0
+
+        code_params = {f"c_{i}": c for i, c in enumerate(target_codes)}
+        code_in = ", ".join(f":c_{i}" for i in range(len(target_codes)))
+        select_sql = text(
+            f"SELECT fingerprint, code, symbols_json FROM {self._table} "
+            f"WHERE resolved_at IS NULL AND dataset_id = :dataset_id AND code IN ({code_in})"
+        )
+        select_params: dict[str, object] = {"dataset_id": dataset_id, **code_params}
+
+        with self._lock, self._engine.begin() as conn:
+            candidates = conn.execute(select_sql, select_params).fetchall()
+            matched_fps: list[str] = []
+            for fp, code_val, syms_json in candidates:
+                try:
+                    issue_syms = json.loads(str(syms_json or "[]"))
+                except Exception:
+                    issue_syms = []
+                if _symbol_issue_matches(str(code_val), issue_syms, healed_set):
+                    matched_fps.append(str(fp))
+
+            if not matched_fps:
+                return 0
+
+            resolved_str = _dt_to_str(resolved_at)
+            updated = 0
+            chunk_size = 500
+            for idx in range(0, len(matched_fps), chunk_size):
+                chunk = matched_fps[idx : idx + chunk_size]
+                fp_params: dict[str, object] = {"resolved_at": resolved_str}
+                fp_placeholders: list[str] = []
+                for f_idx, fp_val in enumerate(chunk):
+                    key = f"fp_{f_idx}"
+                    fp_placeholders.append(f":{key}")
+                    fp_params[key] = fp_val
+                upd_sql = text(
+                    f"UPDATE {self._table} "
+                    f"SET resolved_at = :resolved_at "
+                    f"WHERE resolved_at IS NULL AND fingerprint IN ({', '.join(fp_placeholders)})"
+                )
+                res = conn.execute(upd_sql, fp_params)
+                updated += int(res.rowcount or 0)
+            return updated
+
+    def resolve_stale_issues(
+        self,
+        *,
+        max_age_hours: float = 24.0,
+        dataset_id: str | None = None,
+        resolved_at: datetime,
+    ) -> int:
+        cutoff = resolved_at - timedelta(hours=float(max_age_hours))
+        params: dict[str, object] = {
+            "resolved_at": _dt_to_str(resolved_at),
+            "cutoff": _dt_to_str(cutoff),
+        }
+        clauses = ["resolved_at IS NULL", "last_seen < :cutoff"]
+        if dataset_id is not None:
+            clauses.append("dataset_id = :dataset_id")
+            params["dataset_id"] = dataset_id
+        upd_sql = text(
+            f"UPDATE {self._table} SET resolved_at = :resolved_at WHERE {' AND '.join(clauses)}"
+        )
+        with self._lock, self._engine.begin() as conn:
+            res = conn.execute(upd_sql, params)
+            return int(res.rowcount or 0)
 
 
 __all__ = ["SQLIssueStore"]

@@ -6,10 +6,11 @@ authenticated PDF renditions via article frontmatter ``pdfRenditionUrl``.
 """
 from __future__ import annotations
 
+import html
 import logging
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 from urllib.parse import urljoin
 
 from src.rag.ingestion.harvesters.base import DiscoveredReport
@@ -24,6 +25,14 @@ _MS_FEED_ENDPOINTS = (
     "?entityType=REGION&entityId=GLOBAL&language=EN",
     "/eqr/research/webapp/portalservices/portal-content-service/content/auto/Home"
     "?entityType=REGION&entityId=GLOBAL&language=EN&reportLanguages=EN",
+)
+_MS_REGIONAL_FEED_ENDPOINTS = (
+    "/eqr/research/webapp/portalservices/portal-content-service/content/Home"
+    "?entityType=REGION&entityId=AMERICAS&language=EN",
+    "/eqr/research/webapp/portalservices/portal-content-service/content/Home"
+    "?entityType=REGION&entityId=EMEA&language=EN",
+    "/eqr/research/webapp/portalservices/portal-content-service/content/Home"
+    "?entityType=REGION&entityId=ASIA&language=EN",
 )
 _MS_FRONTMATTER_PATH = "/eqr/article/webapp/services/published/article/frontmatter?uuid="
 _MS_ARTICLE_UUID_RE = re.compile(
@@ -112,6 +121,65 @@ class MorganStanleyHarvester(ConfigurableWebHarvester):
                 return "Equity Strategy"
         return cat
 
+    def _parse_report_card(
+        self,
+        rcd: Dict[str, Any],
+        seen_ids: set[str],
+        *,
+        section_id: str = "",
+        source: str = "feed",
+    ) -> Optional[DiscoveredReport]:
+        """Parse a single Matrix ``reportCardDetail`` / search reportcard dict."""
+        if not isinstance(rcd, dict):
+            return None
+        report_url = str(rcd.get("reportUrl") or rcd.get("url") or "").strip()
+        low_rurl = report_url.lower()
+        if "rt=audio" in low_rurl or "rt=video" in low_rurl:
+            return None
+        dt = str(rcd.get("dt") or "").strip().lower()
+        if "audio" in dt or "video" in dt:
+            return None
+        uuid = str(rcd.get("id") or rcd.get("uuid") or "").strip()
+        if not uuid and report_url:
+            m = _MS_ARTICLE_UUID_RE.search(report_url)
+            uuid = m.group(1) if m else ""
+        raw_title = str(rcd.get("hl") or rcd.get("headline") or rcd.get("title") or "")
+        # Matrix search wraps matched keywords in <span class="highlight">...</span>
+        title = re.sub(r"<[^>]+>", "", raw_title)
+        title = re.sub(r"\s+", " ", html.unescape(title)).strip()
+        if not uuid or not title:
+            return None
+        rid = uuid[:12]
+        if rid in seen_ids:
+            return None
+        seen_ids.add(rid)
+        raw_pd = str(rcd.get("pd") or rcd.get("publishDate") or "").strip()
+        pub_date = raw_pd[:10] if len(raw_pd) >= 10 and raw_pd[4] == "-" else raw_pd
+        topic = str(rcd.get("topic") or "").strip()
+        authors = _extract_ms_authors(rcd)
+        full_article_url = (
+            urljoin(_MS_ORIGIN, report_url)
+            if report_url
+            else f"{_MS_ORIGIN}/eqr/article/webapp/{uuid}"
+        )
+        return DiscoveredReport(
+            portal=self.portal_id,
+            report_id=rid,
+            title=title,
+            authors=authors,
+            publication_date=pub_date,
+            category=self._infer_category(f"{topic} {title}", section_id=section_id),
+            download_url_or_selector=full_article_url,
+            extra_metadata={
+                "uuid": uuid,
+                "report_url": full_article_url,
+                "topic": topic,
+                "section_id": section_id,
+                "mime_type": dt or "application/pdf",
+                "discovery_source": source,
+            },
+        )
+
     def _parse_feed_sections(
         self, sections: Any, limit: int, seen_ids: set[str]
     ) -> List[DiscoveredReport]:
@@ -138,65 +206,49 @@ class MorganStanleyHarvester(ConfigurableWebHarvester):
                     if ctype != "REPORT" or subtype in _MS_SKIP_SUBTYPES:
                         continue
                     rcd = card.get("reportCardDetail")
-                    if not isinstance(rcd, dict):
-                        continue
-                    report_url = str(rcd.get("reportUrl") or "").strip()
-                    low_rurl = report_url.lower()
-                    if "rt=audio" in low_rurl or "rt=video" in low_rurl:
-                        continue
-                    dt = str(rcd.get("dt") or "").strip().lower()
-                    if "audio" in dt or "video" in dt:
-                        continue
-                    uuid = str(rcd.get("id") or "").strip()
-                    if not uuid and report_url:
-                        m = _MS_ARTICLE_UUID_RE.search(report_url)
-                        uuid = m.group(1) if m else ""
-                    title = re.sub(
-                        r"\s+", " ", str(rcd.get("hl") or rcd.get("headline") or "")
-                    ).strip()
-                    if not uuid or not title:
-                        continue
-                    rid = uuid[:12]
-                    if rid in seen_ids:
-                        continue
-                    seen_ids.add(rid)
-                    raw_pd = str(rcd.get("pd") or "").strip()
-                    pub_date = raw_pd[:10] if len(raw_pd) >= 10 and raw_pd[4] == "-" else raw_pd
-                    topic = str(rcd.get("topic") or "").strip()
-                    authors = _extract_ms_authors(rcd)
-                    full_article_url = (
-                        urljoin(_MS_ORIGIN, report_url)
-                        if report_url
-                        else f"{_MS_ORIGIN}/eqr/article/webapp/{uuid}"
-                    )
-                    reports.append(
-                        DiscoveredReport(
-                            portal=self.portal_id,
-                            report_id=rid,
-                            title=title,
-                            authors=authors,
-                            publication_date=pub_date,
-                            category=self._infer_category(f"{topic} {title}", section_id=section_id),
-                            download_url_or_selector=full_article_url,
-                            extra_metadata={
-                                "uuid": uuid,
-                                "report_url": full_article_url,
-                                "topic": topic,
-                                "section_id": section_id,
-                                "mime_type": dt or "application/pdf",
-                            },
-                        )
-                    )
+                    parsed = self._parse_report_card(rcd, seen_ids, section_id=section_id, source="feed")
+                    if parsed is not None:
+                        reports.append(parsed)
+        return reports
+
+    def _parse_search_payload(
+        self, payload: Any, limit: int, seen_ids: set[str]
+    ) -> List[DiscoveredReport]:
+        """Parse Matrix ``portal-content-service/search`` JSON response into DiscoveredReport items."""
+        if not isinstance(payload, dict):
+            return []
+        cards: List[Any] = []
+        rcs = payload.get("rcsResponse")
+        if isinstance(rcs, dict) and isinstance(rcs.get("reportcards"), list):
+            cards = rcs["reportcards"]
+        elif isinstance(payload.get("reportcards"), list):
+            cards = payload["reportcards"]
+        elif isinstance(payload.get("results"), list):
+            cards = payload["results"]
+        reports: List[DiscoveredReport] = []
+        for item in cards:
+            if len(reports) >= limit:
+                break
+            if not isinstance(item, dict):
+                continue
+            rcd = item.get("reportCardDetail") if isinstance(item.get("reportCardDetail"), dict) else item
+            parsed = self._parse_report_card(rcd, seen_ids, section_id="search", source="search")
+            if parsed is not None:
+                reports.append(parsed)
         return reports
 
     def _discover_matrix_feeds(
-        self, page: Any, limit: int, seen_ids: set[str]
+        self,
+        page: Any,
+        limit: int,
+        seen_ids: set[str],
+        endpoints: Sequence[str] = _MS_FEED_ENDPOINTS,
     ) -> List[DiscoveredReport]:
         """Fetch curated and automated report feeds from Matrix portal-content-service."""
         if is_mock_page(page):
             return []
         reports: List[DiscoveredReport] = []
-        for endpoint in _MS_FEED_ENDPOINTS:
+        for endpoint in endpoints:
             if len(reports) >= limit:
                 break
             try:
@@ -213,6 +265,106 @@ class MorganStanleyHarvester(ConfigurableWebHarvester):
                 continue
             reports.extend(self._parse_feed_sections(payload, limit - len(reports), seen_ids))
         return reports
+
+    def search_reports(
+        self,
+        page: Any,
+        queries: Sequence[str],
+        limit: int = 20,
+    ) -> List[DiscoveredReport]:
+        """Expand discovery via Matrix regional feeds (AMERICAS/EMEA/ASIA) and live search API."""
+        if is_mock_page(page) or limit <= 0:
+            return []
+        seen: set[str] = set()
+        reports: List[DiscoveredReport] = []
+
+        # 1. Pull regional feeds using the same authenticated portal-content-service schema
+        reports.extend(
+            self._discover_matrix_feeds(page, limit, seen, endpoints=_MS_REGIONAL_FEED_ENDPOINTS)
+        )
+        if len(reports) >= limit or not queries:
+            return reports[:limit]
+
+        # 2. Drive Matrix's own search bar and capture portal-content-service/search JSON
+        captured_payloads: List[Any] = []
+
+        def _on_resp(resp: Any) -> None:
+            r_url = str(getattr(resp, "url", "") or "")
+            if "portal-content-service/search" not in r_url or "/filters" in r_url or "/suggest" in r_url:
+                return
+            if getattr(resp, "status", 0) != 200:
+                return
+            try:
+                captured_payloads.append(resp.json())
+            except Exception:
+                pass
+
+        attached = False
+        if hasattr(page, "on"):
+            try:
+                page.on("response", _on_resp)
+                attached = True
+            except Exception:
+                pass
+
+        search_sel = "input[type='search'], input[placeholder*='earch' i], input[aria-label*='earch' i]"
+        try:
+            for query in queries:
+                if len(reports) >= limit:
+                    break
+                q = str(query).strip()
+                if not q:
+                    continue
+                before_cnt = len(captured_payloads)
+                search_box = None
+                contexts = [page]
+                try:
+                    contexts.extend(getattr(page, "frames", []) or [])
+                except Exception:
+                    pass
+                for ctx in contexts:
+                    try:
+                        for cand in ctx.query_selector_all(search_sel) or []:
+                            if not hasattr(cand, "is_visible") or cand.is_visible():
+                                search_box = cand
+                                break
+                    except Exception:
+                        continue
+                    if search_box is not None:
+                        break
+                if search_box is None:
+                    logger.debug("[%s] No visible Matrix search box found for query '%s'", self.portal_id, q)
+                    break
+                try:
+                    if hasattr(search_box, "click"):
+                        search_box.click()
+                    search_box.fill(q)
+                    if hasattr(search_box, "press"):
+                        search_box.press("Enter")
+                    elif hasattr(page, "keyboard"):
+                        page.keyboard.press("Enter")
+                    waited = 0
+                    while waited < 4000 and len(captured_payloads) == before_cnt:
+                        if hasattr(page, "wait_for_timeout"):
+                            page.wait_for_timeout(500)
+                        waited += 500
+                    for payload in captured_payloads[before_cnt:]:
+                        reports.extend(
+                            self._parse_search_payload(payload, limit - len(reports), seen)
+                        )
+                        if len(reports) >= limit:
+                            break
+                except Exception as exc:
+                    logger.debug("[%s] Matrix search failed for '%s': %s", self.portal_id, q, exc)
+                    continue
+        finally:
+            if attached and hasattr(page, "remove_listener"):
+                try:
+                    page.remove_listener("response", _on_resp)
+                except Exception:
+                    pass
+
+        return reports[:limit]
 
     def discover_reports(self, page: Any, limit: int = 20) -> List[DiscoveredReport]:
         """Discover reports from Matrix JSON content feeds, with embedded/DOM/anchor fallback."""

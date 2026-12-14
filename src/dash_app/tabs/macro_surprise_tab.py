@@ -28,7 +28,7 @@ def _default_macro_details_fig() -> go.Figure:
         margin=dict(l=30, r=20, t=40, b=40),
         annotations=[
             dict(
-                text="Select an economy from the dropdown or click 'Refresh' to inspect live component Z-Scores",
+                text="Loading live 7-pillar macro surprise breakdown...",
                 xref="paper",
                 yref="paper",
                 showarrow=False,
@@ -150,7 +150,8 @@ layout = html.Div([
         Input("macro-surprise-refresh", "n_clicks"),
         Input("macro-surprise-pillar-filter", "value"),
         Input("macro-surprise-tier-filter", "value"),
-    ]
+    ],
+    prevent_initial_call=False,
 )
 def update_macro_surprise(
     n_clicks: int | None,

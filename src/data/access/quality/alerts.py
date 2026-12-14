@@ -2,14 +2,41 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import RLock
 from typing import Protocol, runtime_checkable
 
 from ..types import DataStatus
 from .models import DataIssue, ValidationReport
+
+
+TRANSIENT_OPERATIONAL_CODES: tuple[str, ...] = (
+    "MISSING_EXPECTED_OBSERVATION",
+    "MISSING_REQUIRED_SYMBOL",
+    "NULL_LIMIT_EXCEEDED",
+    "PROVIDER_REFRESH_FAILED",
+    "PRIMARY_REFRESH_FAILED",
+    "REFRESH_DEGRADED",
+    "PROVIDER_BREAKER_OPEN",
+    "STALE_FALLBACK_USED",
+    "FALLBACK_PROVIDER_USED",
+    "DATA_UNAVAILABLE",
+    "EMPTY_CANONICAL_FRAME",
+    "REFRESH_WAIT_TIMEOUT",
+)
+
+
+def _symbol_issue_matches(
+    issue_code: str,
+    issue_symbols: Sequence[str],
+    healed_set: set[str],
+) -> bool:
+    syms = {str(s).strip() for s in issue_symbols if str(s).strip()}
+    if syms:
+        return syms.issubset(healed_set)
+    return issue_code == "EMPTY_CANONICAL_FRAME"
 
 
 def _utc_now() -> datetime:
@@ -110,6 +137,50 @@ class InMemoryIssueStore:
         self._by_issue_id[issue.issue_id] = fingerprint
         return issue
 
+    def resolve_symbols(
+        self,
+        dataset_id: str,
+        symbols: Sequence[str],
+        *,
+        codes: Sequence[str] | None = None,
+        resolved_at: datetime,
+    ) -> int:
+        healed_set = {str(s).strip() for s in symbols if str(s).strip()}
+        if not healed_set:
+            return 0
+        code_set = set(codes) if codes is not None else set(TRANSIENT_OPERATIONAL_CODES)
+        count = 0
+        with self._lock:
+            for fp, issue in list(self._by_fingerprint.items()):
+                if issue.resolved_at is not None or issue.dataset_id != dataset_id:
+                    continue
+                if issue.code not in code_set:
+                    continue
+                if _symbol_issue_matches(issue.code, issue.symbols, healed_set):
+                    self._by_fingerprint[fp] = replace(issue, resolved_at=resolved_at)
+                    count += 1
+        return count
+
+    def resolve_stale_issues(
+        self,
+        *,
+        max_age_hours: float = 24.0,
+        dataset_id: str | None = None,
+        resolved_at: datetime,
+    ) -> int:
+        cutoff = resolved_at - timedelta(hours=float(max_age_hours))
+        count = 0
+        with self._lock:
+            for fp, issue in list(self._by_fingerprint.items()):
+                if issue.resolved_at is not None:
+                    continue
+                if dataset_id is not None and issue.dataset_id != dataset_id:
+                    continue
+                if issue.last_seen < cutoff:
+                    self._by_fingerprint[fp] = replace(issue, resolved_at=resolved_at)
+                    count += 1
+        return count
+
 
 class AlertManager:
     """Record, retrieve, and acknowledge quality issues without alert flooding."""
@@ -207,22 +278,87 @@ class AlertManager:
             issue_id.strip(), lambda issue: replace(issue, resolved_at=timestamp)
         )
 
-    def resolve_symbol_gaps(
+    def resolve_symbols(
         self,
         dataset_id: str,
-        symbols: tuple[str, ...] | list[str],
+        symbols: Sequence[str],
         *,
+        codes: Sequence[str] | None = None,
         resolved_at: datetime | None = None,
     ) -> int:
-        """Mark open MISSING_EXPECTED_OBSERVATION issues resolved when symbols are healed."""
+        """Resolve open transient operational issues when constituent symbols recover."""
         healed_set = {str(s).strip() for s in symbols if str(s).strip()}
         if not healed_set:
             return 0
         timestamp = resolved_at if resolved_at is not None else self._clock()
         _require_aware(timestamp, "resolved_at")
+        target_codes = tuple(codes) if codes is not None else TRANSIENT_OPERATIONAL_CODES
+
+        store_fn = getattr(self._store, "resolve_symbols", None)
+        if callable(store_fn):
+            return int(
+                store_fn(
+                    dataset_id,
+                    tuple(sorted(healed_set)),
+                    codes=target_codes,
+                    resolved_at=timestamp,
+                )
+            )
+
+        code_set = set(target_codes)
         resolved_count = 0
         for issue in self.report(dataset_id=dataset_id, include_resolved=False):
-            if issue.code == "MISSING_EXPECTED_OBSERVATION" and set(issue.symbols).issubset(healed_set):
+            if issue.code in code_set and _symbol_issue_matches(
+                issue.code, issue.symbols, healed_set
+            ):
+                self.resolve(issue.issue_id, resolved_at=timestamp)
+                resolved_count += 1
+        return resolved_count
+
+    def resolve_symbol_gaps(
+        self,
+        dataset_id: str,
+        symbols: tuple[str, ...] | list[str],
+        *,
+        codes: Sequence[str] | None = None,
+        resolved_at: datetime | None = None,
+    ) -> int:
+        """Mark open transient symbol issues resolved when symbols are healed/refreshed."""
+        return self.resolve_symbols(
+            dataset_id,
+            symbols,
+            codes=codes,
+            resolved_at=resolved_at,
+        )
+
+    def resolve_stale_issues(
+        self,
+        max_age_hours: float = 24.0,
+        *,
+        dataset_id: str | None = None,
+        resolved_at: datetime | None = None,
+    ) -> int:
+        """Resolve open issues older than ``max_age_hours`` without deleting history."""
+        hours = float(max_age_hours)
+        if hours <= 0.0:
+            raise ValueError("max_age_hours must be positive")
+        timestamp = resolved_at if resolved_at is not None else self._clock()
+        _require_aware(timestamp, "resolved_at")
+
+        store_fn = getattr(self._store, "resolve_stale_issues", None)
+        if callable(store_fn):
+            return int(
+                store_fn(
+                    max_age_hours=hours,
+                    dataset_id=dataset_id,
+                    resolved_at=timestamp,
+                )
+            )
+
+        cutoff = timestamp - timedelta(hours=hours)
+        resolved_count = 0
+        for issue in self.report(dataset_id=dataset_id, include_resolved=False):
+            if issue.last_seen < cutoff:
                 self.resolve(issue.issue_id, resolved_at=timestamp)
                 resolved_count += 1
         return resolved_count

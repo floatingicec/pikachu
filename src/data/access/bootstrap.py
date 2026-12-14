@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import os
 from pathlib import Path
@@ -427,6 +428,9 @@ def _resolve_symbol_market(symbol: str) -> str | None:
     return None
 
 
+_GLOBAL_EOD_CLOSE_HOUR_UTC = 22
+
+
 def _business_calendar(request: object, contract: object) -> Mapping[str, pd.DatetimeIndex]:
     """Return trading days per requested symbol, including supported local holidays."""
     start = getattr(request, "start", None)
@@ -441,9 +445,24 @@ def _business_calendar(request: object, contract: object) -> Mapping[str, pd.Dat
     if frequency in {"monthly", "quarterly", "annual", "weekly"}:
         return {symbol: pd.DatetimeIndex(()) for symbol in symbols}
 
-    weekdays = pd.bdate_range(start=start, end=end)
+    from .watchdog import is_non_daily_symbol
+
+    # Never expect today's EOD bar before the global close (22:00 UTC): cap the
+    # calendar at yesterday so intraday dashboard requests do not raise false
+    # MISSING_EXPECTED_OBSERVATION alerts. Historical ranges are untouched.
+    utc_now = datetime.now(timezone.utc)
+    effective_end = pd.Timestamp(end).date()
+    if effective_end >= utc_now.date() and utc_now.hour < _GLOBAL_EOD_CLOSE_HOUR_UTC:
+        effective_end = utc_now.date() - timedelta(days=1)
+        if effective_end < pd.Timestamp(start).date():
+            return {symbol: pd.DatetimeIndex(()) for symbol in symbols}
+
+    weekdays = pd.bdate_range(start=start, end=effective_end)
     calendars: dict[str, pd.DatetimeIndex] = {}
     for symbol in symbols:
+        if is_non_daily_symbol(symbol):
+            calendars[symbol] = pd.DatetimeIndex(())
+            continue
         market_holidays = _local_market_holidays(symbol, start, end)
         calendars[symbol] = weekdays.difference(market_holidays)
     return calendars

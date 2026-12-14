@@ -51,17 +51,22 @@ NDF_FALLBACK_MAPPING = {
     'INR': 'IRN+1M Curncy',
 }
 
+_CCY_USD_QUOTES = frozenset({"EUR", "GBP", "AUD", "NZD"})
+
+
 def get_bfix_tickers() -> dict:
-    """Return dictionary of F043 and F193 tickers for all basket currencies + RMB."""
+    """Return dictionary of F043 and F193 tickers for all non-USD basket currencies + RMB."""
     tickers = {}
-    
+
     # Handle RMB exception
     tickers['CNY'] = {'base': 'CNY F043 Curncy', 'curr': 'CNH F193 Curncy'}
-    
-    # Handle standard CFETS basket currencies
+
+    # Handle standard CFETS basket currencies (USD is base numeraire 1.0)
     for ccy in BASKET_WEIGHTS.keys():
+        if ccy == "USD":
+            continue
         tickers[ccy] = {'base': f'{ccy} F043 Curncy', 'curr': f'{ccy} F193 Curncy'}
-        
+
     return tickers
 
 def update_bfix_db(target_date: Optional[Any] = None, *, data_access=None):
@@ -460,6 +465,251 @@ def compute_cfets_parity(prev_close: float, prev_mid: float, cfets_stable: float
         "market_yuan": market_bps / 10000.0,
         "basket_yuan": basket_bps / 10000.0,
         "ccf_yuan": ccf_bps / 10000.0,
+    }
+
+
+def _normalize_market_wide(frame: Optional[pd.DataFrame]) -> pd.DataFrame:
+    """Convert either wide or long DAO market.history frames to date-indexed wide float DataFrame."""
+    if frame is None or frame.empty:
+        return pd.DataFrame()
+    if {"trade_date", "symbol", "close_price"}.issubset(frame.columns):
+        work = frame.copy()
+        work["trade_date"] = pd.to_datetime(work["trade_date"], errors="coerce")
+        work["close_price"] = pd.to_numeric(work["close_price"], errors="coerce")
+        work = work.dropna(subset=["trade_date", "symbol", "close_price"])
+        if work.empty:
+            return pd.DataFrame()
+        piv = work.pivot_table(
+            index="trade_date", columns="symbol", values="close_price", aggfunc="last"
+        ).sort_index()
+        piv.index = pd.to_datetime(piv.index).normalize()
+        return piv
+    work = frame.apply(pd.to_numeric, errors="coerce")
+    work.index = pd.to_datetime(work.index, errors="coerce")
+    work = work.loc[work.index.notna()].sort_index()
+    work.index = work.index.normalize()
+    return work
+
+
+def _read_dao_history_readonly(
+    access: Any,
+    symbols: tuple[str, ...],
+    start_d: Any,
+    end_d: Any,
+) -> pd.DataFrame:
+    """Fast canonical-only market history read (zero blocking provider/BBG calls)."""
+    ensure_fn = getattr(access.market, "ensure_history", None)
+    if callable(ensure_fn):
+        res = ensure_fn(
+            symbols,
+            start=start_d,
+            end=end_d,
+            fields=("close_price",),
+            allow_ingest=False,
+        )
+    else:
+        res = access.market.history(
+            symbols=symbols,
+            start=start_d,
+            end=end_d,
+            fields=("close_price",),
+        )
+    frame = getattr(res, "data", None) if not isinstance(res, pd.DataFrame) else res
+    return _normalize_market_wide(frame)
+
+
+def load_pboc_parity_defaults(
+    target_date: Optional[Any] = None,
+    *,
+    data_access=None,
+) -> dict:
+    """Load real DAO-backed defaults for the 3-component PBOC Parity Predictor.
+
+    Strict Zero-Mock: never returns hardcoded fallback prices (e.g. 7.2000).
+    Returns ``status='UNAVAILABLE'`` with ``None`` input values if canonical
+    DAO data is absent.
+    """
+    from src.data import dao
+
+    access = data_access or dao
+    req_date = datetime.now().date() if target_date is None else pd.Timestamp(target_date).date()
+    start_d = req_date - pd.Timedelta(days=14)
+
+    tickers_map = get_bfix_tickers()
+    cny_spot_candidates = ("CNY F043 Curncy", "USDCNY Curncy", "CNY Curncy", "CNH F193 Curncy")
+    fixing_candidates = ("FCCNYFIX Index", "CNYREGN Curncy", "CNY FIXI Curncy")
+
+    all_syms: list[str] = list(dict.fromkeys([*cny_spot_candidates, *fixing_candidates]))
+    for ccy, ts in tickers_map.items():
+        if ccy == "CNY":
+            continue
+        all_syms.extend([ts["base"], ts["curr"]])
+
+    wide = pd.DataFrame()
+    try:
+        wide = _read_dao_history_readonly(access, tuple(dict.fromkeys(all_syms)), start_d, req_date)
+    except Exception as exc:
+        logger.debug("DAO read failed in load_pboc_parity_defaults: %s", exc)
+        wide = pd.DataFrame()
+
+    bfix_snap_dt, bfix_snap = load_bfix_with_fallback(req_date, data_access=access)
+
+    # Identify all dates up to req_date where CNY spot or fixing data exists
+    available_dates: set[pd.Timestamp] = set()
+    for sym in (*cny_spot_candidates, *fixing_candidates):
+        if sym in wide.columns:
+            s = wide[sym].dropna()
+            s = s[s.index.date <= req_date]
+            available_dates.update(s.index)
+
+    if not available_dates:
+        return {
+            "prev_close": None,
+            "prev_mid": None,
+            "cfets_stable": None,
+            "target_parity": None,
+            "as_of_date": None,
+            "basket_move_bps": None,
+            "basket_coverage": 0.0,
+            "sources": {},
+            "status": "UNAVAILABLE",
+            "message": "No canonical CNY or PBOC fixing observations available in Unified DAO.",
+        }
+
+    sorted_dates = sorted(available_dates)
+    as_of_ts = sorted_dates[-1]
+    as_of_iso = as_of_ts.strftime("%Y-%m-%d")
+    prev_ts = sorted_dates[-2] if len(sorted_dates) >= 2 else as_of_ts
+
+    def _pick_at(sym_list: tuple[str, ...], ts_target: pd.Timestamp) -> tuple[Optional[float], Optional[str]]:
+        for sym in sym_list:
+            if sym in wide.columns:
+                s = wide[sym].dropna()
+                s_le = s[s.index <= ts_target]
+                if not s_le.empty and float(s_le.iloc[-1]) > 0:
+                    return float(s_le.iloc[-1]), sym
+        return None, None
+
+    sources: dict[str, str] = {}
+
+    prev_close_val, prev_close_src = _pick_at(cny_spot_candidates, prev_ts)
+    if prev_close_val is None or prev_close_src is None:
+        return {
+            "prev_close": None,
+            "prev_mid": None,
+            "cfets_stable": None,
+            "target_parity": None,
+            "as_of_date": as_of_iso,
+            "basket_move_bps": None,
+            "basket_coverage": 0.0,
+            "sources": {},
+            "status": "UNAVAILABLE",
+            "message": f"Canonical CNY close is unavailable on or before {as_of_iso}.",
+        }
+    prev_close = round(prev_close_val, 4)
+    sources["prev_close"] = f"{prev_close_src} ({prev_ts.strftime('%Y-%m-%d')})"
+
+    prev_mid_val, prev_mid_src = _pick_at(fixing_candidates, prev_ts)
+    if prev_mid_val is None:
+        prev_mid_val, prev_mid_src = _pick_at(("CNY F043 Curncy",), prev_ts)
+        if prev_mid_val is None and bfix_snap and "CNY" in bfix_snap and bfix_snap["CNY"].get("base"):
+            prev_mid_val = float(bfix_snap["CNY"]["base"])
+            prev_mid_src = f"bfix_prices:CNY ({bfix_snap_dt})"
+    if prev_mid_val is None or prev_mid_src is None:
+        return {
+            "prev_close": prev_close,
+            "prev_mid": None,
+            "cfets_stable": None,
+            "target_parity": None,
+            "as_of_date": as_of_iso,
+            "basket_move_bps": None,
+            "basket_coverage": 0.0,
+            "sources": sources,
+            "status": "UNAVAILABLE",
+            "message": f"Canonical PBOC central parity fixing is unavailable on or before {as_of_iso}.",
+        }
+    prev_mid = round(prev_mid_val, 4)
+    sources["prev_mid"] = (
+        prev_mid_src if "bfix_prices" in prev_mid_src else f"{prev_mid_src} ({prev_ts.strftime('%Y-%m-%d')})"
+    )
+
+    # Actual published PBOC fixing on as_of_date (strictly exact date match; None if not yet published)
+    target_parity: Optional[float] = None
+    for f_sym in fixing_candidates:
+        if f_sym in wide.columns and as_of_ts in wide.index:
+            val = wide.at[as_of_ts, f_sym]
+            if pd.notna(val) and float(val) > 0:
+                target_parity = round(float(val), 4)
+                sources["target_parity"] = f"{f_sym} ({as_of_iso})"
+                break
+
+    # Compute CFETS-stable USD/CNY reference from F043 -> F193 weighted overnight move
+    total_weight = float(sum(BASKET_WEIGHTS.values()))
+    covered_weight = 0.0
+    product = 1.0
+    non_usd_covered = 0
+
+    for ccy, weight in BASKET_WEIGHTS.items():
+        if ccy == "USD":
+            covered_weight += float(weight)
+            continue
+
+        base_sym = f"{ccy} F043 Curncy"
+        curr_sym = f"{ccy} F193 Curncy"
+        base_px: Optional[float] = None
+        curr_px: Optional[float] = None
+
+        if base_sym in wide.columns and curr_sym in wide.columns and as_of_ts in wide.index:
+            b_val = wide.at[as_of_ts, base_sym]
+            c_val = wide.at[as_of_ts, curr_sym]
+            if pd.notna(b_val) and pd.notna(c_val) and float(b_val) > 0 and float(c_val) > 0:
+                base_px = float(b_val)
+                curr_px = float(c_val)
+
+        if (base_px is None or curr_px is None) and bfix_snap and bfix_snap_dt == as_of_iso and ccy in bfix_snap:
+            b_snap = float(bfix_snap[ccy].get("base", 0.0))
+            c_snap = float(bfix_snap[ccy].get("curr", 0.0))
+            if b_snap > 0 and c_snap > 0:
+                base_px = b_snap
+                curr_px = c_snap
+
+        if base_px is None or curr_px is None:
+            continue
+
+        # Exact quote-convention sign handling:
+        # CCY/USD (EUR, GBP, AUD, NZD): falling spot => stronger USD => higher USD/CNY stable ref
+        # USD/CCY (all others): rising spot => stronger USD => higher USD/CNY stable ref
+        usd_rel = (base_px / curr_px) if ccy in _CCY_USD_QUOTES else (curr_px / base_px)
+        product *= usd_rel ** float(weight)
+        covered_weight += float(weight)
+        non_usd_covered += 1
+
+    basket_coverage = round(covered_weight / total_weight, 4) if total_weight > 0 else 0.0
+    basket_move_bps = round((product - 1.0) * 10000.0, 2)
+    cfets_stable = round(prev_mid * product, 4)
+
+    if non_usd_covered > 0:
+        sources["cfets_stable"] = (
+            f"CFETS Basket F043->F193 ({non_usd_covered}/{len(BASKET_WEIGHTS) - 1} non-USD pairs, {as_of_iso})"
+        )
+        status = "VALID" if basket_coverage >= 0.85 else "DEGRADED"
+        msg = f"Loaded canonical DAO inputs as of {as_of_iso} ({basket_coverage * 100:.1f}% CFETS basket coverage)."
+    else:
+        sources["cfets_stable"] = f"prev_mid fallback (no non-USD F043/F193 pairs for {as_of_iso})"
+        status = "DEGRADED"
+        msg = f"Loaded CNY rates as of {as_of_iso}, but non-USD F043/F193 basket observations are absent."
+
+    return {
+        "prev_close": prev_close,
+        "prev_mid": prev_mid,
+        "cfets_stable": cfets_stable,
+        "target_parity": target_parity,
+        "as_of_date": as_of_iso,
+        "basket_move_bps": basket_move_bps,
+        "basket_coverage": basket_coverage,
+        "sources": sources,
+        "status": status,
+        "message": msg,
     }
 
 

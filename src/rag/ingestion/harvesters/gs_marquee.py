@@ -10,8 +10,8 @@ import json
 import logging
 from pathlib import Path
 import re
-from typing import Any, List, Optional
-from urllib.parse import urlsplit, urlunsplit
+from typing import Any, List, Optional, Sequence
+from urllib.parse import quote_plus, urlsplit, urlunsplit
 
 from src.rag.ingestion.harvesters.base import BasePortalHarvester, DiscoveredReport
 
@@ -21,6 +21,35 @@ _GS_REPORT_RE = re.compile(
     r"/content/research/en/(reports|blogs)/(\d{4})/(\d{2})/(\d{2})/([0-9a-f-]{8,})\.html",
     re.IGNORECASE,
 )
+_GS_DEFAULT_EXTRA_URLS = (
+    "https://marquee.gs.com/content/research/themes/homepage-macro-global.html",
+    "https://marquee.gs.com/content/research/themes/homepage-rates.html",
+    "https://marquee.gs.com/content/research/themes/homepage-fx.html",
+    "https://marquee.gs.com/content/research/themes/homepage-commodities.html",
+)
+_GS_BLOCKED_TOKENS = ("/welcome/login", "/login", "/signin", "/register", "idfs.gs.com", "sso.gs.com")
+
+
+def _parse_gs_byline(raw_byline: str) -> List[str]:
+    text = re.sub(r"\s+", " ", raw_byline or "").strip()
+    if not text:
+        return []
+    text = re.sub(r"^by\s+", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\+\s*\d+.*$", "", text)
+    text = text.split("|")[0].strip()
+    authors: List[str] = []
+    seen: set[str] = set()
+    for part in re.split(r"[,;&]|\band\b", text):
+        cleaned = re.sub(r",?\s*CFA\b", "", part).strip(" .-\u2022")
+        # Require at least two words or reasonable name length, exclude dates/boilerplate
+        if (
+            len(cleaned) >= 4
+            and not re.search(r"\d{4}|read more|prior research|min read", cleaned, re.IGNORECASE)
+            and cleaned.lower() not in seen
+        ):
+            seen.add(cleaned.lower())
+            authors.append(cleaned)
+    return authors[:8]
 
 
 def _is_mock_page(page: Any) -> bool:
@@ -67,11 +96,21 @@ class GSMarqueeHarvester(BasePortalHarvester):
     research_url = "https://marquee.gs.com/content/research/themes/homepage.html"
     prefer_headed = True
 
+    def _effective_research_url(self) -> str:
+        try:
+            cfg = self.rules_engine.get_portal_config(self.portal_id)
+            if cfg and cfg.research_url:
+                return cfg.research_url
+        except Exception:
+            pass
+        return self.research_url
+
     def navigate_to_research(self, page: Any) -> bool:
         """Navigate to GS Marquee Macro Research homepage and validate active session."""
+        target_url = self._effective_research_url()
         try:
-            logger.info("[%s] Navigating to %s", self.portal_id, self.research_url)
-            page.goto(self.research_url, timeout=35000, wait_until="domcontentloaded")
+            logger.info("[%s] Navigating to %s", self.portal_id, target_url)
+            page.goto(target_url, timeout=35000, wait_until="domcontentloaded")
             if not _is_mock_page(page):
                 if hasattr(page, "wait_for_selector"):
                     try:
@@ -83,13 +122,20 @@ class GSMarqueeHarvester(BasePortalHarvester):
             current_url = getattr(page, "url", "") or ""
             if not current_url:
                 return True
-            blocked = ("/welcome/login", "/login", "/signin", "idfs.gs.com")
-            if any(tok in current_url for tok in blocked):
+            blocked = ("/welcome/login", "/login", "/signin", "/register", "idfs.gs.com", "sso.gs.com")
+            if any(tok in current_url.lower() for tok in blocked):
                 logger.warning("[%s] Redirected to login: %s", self.portal_id, current_url)
                 return False
             return True
         except Exception as exc:
-            logger.error("[%s] Navigation error to GS Marquee: %s", self.portal_id, exc)
+            if "ERR_HTTP2_PROTOCOL_ERROR" in str(exc):
+                logger.error(
+                    "[%s] GS Marquee rejected headless HTTP/2 fingerprint (ERR_HTTP2_PROTOCOL_ERROR); "
+                    "run headed Chrome (prefer_headed=True) with a fresh interactive login.",
+                    self.portal_id,
+                )
+            else:
+                logger.error("[%s] Navigation error to GS Marquee: %s", self.portal_id, exc)
             return False
 
     def _discover_embedded_state(self, page: Any, limit: int) -> List[DiscoveredReport]:
@@ -183,10 +229,19 @@ class GSMarqueeHarvester(BasePortalHarvester):
         reports: List[DiscoveredReport] = []
         try:
             raw_links = page.evaluate(
-                """() => Array.from(document.querySelectorAll("a[href]")).map(a => ({
-                    href: a.href || a.getAttribute('href') || '',
-                    text: (a.innerText || a.textContent || '').trim().replace(/\\s+/g, ' ')
-                })).filter(x => x.href.includes('/content/research/en/'))"""
+                """() => Array.from(document.querySelectorAll("a[href]")).map(a => {
+                    let byline = '';
+                    const card = a.closest("article, li, [class*='card' i], [class*='item' i], [class*='row' i]") || a.parentElement;
+                    if (card) {
+                        const authNode = card.querySelector("[class*='author' i], [class*='byline' i], [data-field='authors']");
+                        if (authNode) byline = (authNode.innerText || authNode.textContent || '').trim();
+                    }
+                    return {
+                        href: a.href || a.getAttribute('href') || '',
+                        text: (a.innerText || a.textContent || '').trim().replace(/\\s+/g, ' '),
+                        byline: byline.replace(/\\s+/g, ' ')
+                    };
+                }).filter(x => x.href.includes('/content/research/en/'))"""
             )
         except Exception:
             return []
@@ -211,12 +266,80 @@ class GSMarqueeHarvester(BasePortalHarvester):
             full_url = href if href.startswith("http") else f"https://marquee.gs.com{href}"
             clean_url = _strip_query_fragment(full_url)
             dl_url = f"{clean_url[:-5]}.pdf" if clean_url.lower().endswith(".html") else clean_url
+            authors = _parse_gs_byline(str(item.get("byline") or ""))
             reports.append(DiscoveredReport(
-                portal=self.portal_id, report_id=rid, title=title, authors=[],
+                portal=self.portal_id, report_id=rid, title=title, authors=authors,
                 publication_date=f"{yyyy}-{mm}-{dd}", category=_infer_gs_category(title),
                 download_url_or_selector=dl_url, extra_metadata={"html_url": full_url, "kind": kind},
             ))
         return reports
+
+    def search_reports(
+        self,
+        page: Any,
+        queries: Sequence[str],
+        limit: int = 20,
+    ) -> List[DiscoveredReport]:
+        """Traverse GS Marquee macro/rates/FX/commodities theme pages and optional search URLs."""
+        if _is_mock_page(page) or limit <= 0:
+            return []
+
+        try:
+            cfg = self.rules_engine.get_portal_config(self.portal_id)
+        except Exception:
+            cfg = None
+
+        extra_urls = list(getattr(cfg, "extra_research_urls", None) or _GS_DEFAULT_EXTRA_URLS)
+        search_tmpl = str(getattr(cfg, "search_url_template", "") or "").strip()
+
+        candidate_urls: List[str] = []
+        base_url = self._effective_research_url().rstrip("/")
+        seen_urls: set[str] = {base_url}
+        for u in extra_urls:
+            clean = str(u).strip()
+            if clean and clean.rstrip("/") not in seen_urls:
+                seen_urls.add(clean.rstrip("/"))
+                candidate_urls.append(clean)
+        if search_tmpl and "{query}" in search_tmpl:
+            for q in queries:
+                q_str = str(q).strip()
+                if not q_str:
+                    continue
+                target = search_tmpl.replace("{query}", quote_plus(q_str))
+                if target not in seen_urls:
+                    seen_urls.add(target)
+                    candidate_urls.append(target)
+
+        reports: List[DiscoveredReport] = []
+        seen_ids: set[str] = set()
+        for target_url in candidate_urls[:6]:
+            if len(reports) >= limit:
+                break
+            try:
+                page.goto(target_url, timeout=30000, wait_until="domcontentloaded")
+                if hasattr(page, "wait_for_selector"):
+                    try:
+                        page.wait_for_selector("a[href*='reports/'], a[href*='blogs/']", timeout=12000)
+                    except Exception:
+                        pass
+                if hasattr(page, "wait_for_timeout"):
+                    page.wait_for_timeout(1500)
+                cur = str(getattr(page, "url", "") or "").lower()
+                if any(tok in cur for tok in _GS_BLOCKED_TOKENS):
+                    logger.warning("[%s] Login redirect while scanning theme URL %s", self.portal_id, target_url)
+                    break
+                found = self._discover_live_links(page, limit - len(reports), seen_ids)
+                if not found:
+                    for rep in self._discover_legacy_cards(page, limit - len(reports)):
+                        if rep.report_id not in seen_ids:
+                            seen_ids.add(rep.report_id)
+                            found.append(rep)
+                reports.extend(found)
+            except Exception as exc:
+                logger.debug("[%s] Theme/search URL scan failed (%s): %s", self.portal_id, target_url, exc)
+                continue
+
+        return reports[:limit]
 
     def discover_reports(self, page: Any, limit: int = 20) -> List[DiscoveredReport]:
         """Extract research notes from GS Marquee embedded state, cards, or live report links."""

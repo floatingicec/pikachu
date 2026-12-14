@@ -153,6 +153,8 @@ _TARGET_SYMBOL_MAP = {
 
 # Unmapped composite baskets must NOT silently alias to a single unrelated sovereign bond / pair
 _UNMAPPED_COMPOSITE_TARGETS = {'EM_LOCAL_BOND_BASKET'}
+# Synthetic basket labels computed from constituent pairs already in base_universe (never valid DAO tickers)
+_SYNTHETIC_BASKET_TARGETS = {'EM_FX_BASKET', 'EM_LOCAL_BOND_BASKET'}
 
 
 def _causal_rolling_ols_residual(y: pd.Series, x: pd.Series, window: int) -> pd.Series:
@@ -356,8 +358,15 @@ def render_live_signals(n_clicks=0, strat_filter='ALL', status_filter='ALL'):
     }
     for cfg in signals.values():
         t = cfg.get('target_ticker')
-        if t and t != 'N/A':
-            base_universe.add(_resolve_symbol(t))
+        t_up = str(t or '').strip().upper()
+        if (
+            not t_up
+            or t_up == 'N/A'
+            or t_up in _UNMAPPED_COMPOSITE_TARGETS
+            or t_up in _SYNTHETIC_BASKET_TARGETS
+        ):
+            continue
+        base_universe.add(_resolve_symbol(t))
 
     syms_tuple = tuple(sorted(base_universe))
     cache_key = (start_date, end_date, syms_tuple)
@@ -387,7 +396,24 @@ def render_live_signals(n_clicks=0, strat_filter='ALL', status_filter='ALL'):
             )
             raw = getattr(res, 'data', None)
             if isinstance(raw, pd.DataFrame) and not raw.empty:
-                if {'trade_date', 'symbol', 'close_price'}.issubset(raw.columns):
+                if isinstance(raw.columns, pd.MultiIndex):
+                    lvl0 = set(raw.columns.get_level_values(0))
+                    lvl1 = set(raw.columns.get_level_values(1))
+                    if 'close_price' in lvl1:
+                        px_df = raw.xs('close_price', axis=1, level=1).sort_index()
+                        if 'high_price' in lvl1:
+                            high_df = raw.xs('high_price', axis=1, level=1).sort_index()
+                        if 'low_price' in lvl1:
+                            low_df = raw.xs('low_price', axis=1, level=1).sort_index()
+                    elif 'close_price' in lvl0:
+                        px_df = raw.xs('close_price', axis=1, level=0).sort_index()
+                        if 'high_price' in lvl0:
+                            high_df = raw.xs('high_price', axis=1, level=0).sort_index()
+                        if 'low_price' in lvl0:
+                            low_df = raw.xs('low_price', axis=1, level=0).sort_index()
+                    else:
+                        px_df = raw.copy()
+                elif {'trade_date', 'symbol', 'close_price'}.issubset(raw.columns):
                     raw_dt = raw.assign(trade_date=pd.to_datetime(raw['trade_date']))
                     px_df = raw_dt.pivot_table(index='trade_date', columns='symbol', values='close_price', aggfunc='last').sort_index()
                     if 'high_price' in raw_dt.columns:

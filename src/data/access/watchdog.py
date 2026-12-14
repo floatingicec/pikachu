@@ -72,6 +72,11 @@ def _is_non_daily_or_malformed_symbol(symbol: str) -> bool:
     return False
 
 
+def is_non_daily_symbol(symbol: str) -> bool:
+    """Return True for weekly, monthly, or non-daily macro/positioning series."""
+    return _is_weekly_series(symbol) or _is_non_daily_or_malformed_symbol(symbol)
+
+
 def _dt_to_str(value: datetime) -> str:
     return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
 
@@ -413,6 +418,9 @@ class ProactiveDataWatchdog:
             )
 
         try:
+            resolve_stale = getattr(self._alerts, "resolve_stale_issues", None)
+            if callable(resolve_stale):
+                resolve_stale(max_age_hours=24.0, resolved_at=now)
             universe = self._resolve_universe(tier_norm)
             as_of_end = now.date() - timedelta(days=1)
             gaps = self.scan_gaps(universe, as_of_end=as_of_end)

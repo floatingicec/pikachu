@@ -6,7 +6,7 @@ jpmm:
   enabled: true
   name: J.P. Morgan Markets
   login_url: https://jpmm.com
-  research_url: https://markets.jpmorgan.com/research/CFP?page=home
+  research_url: https://markets.jpmorgan.com/jpmm/research
   min_download_interval_sec: 35.0
   max_download_interval_sec: 180.0
   categories:
@@ -50,6 +50,8 @@ jpmm:
   - Earnings
   max_lookback_days: 14
   max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 3
 citi:
   enabled: true
   name: Citi Velocity
@@ -85,6 +87,8 @@ citi:
   - Asset Allocation Monthly
   max_lookback_days: 14
   max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 3
 gs:
   enabled: true
   name: Goldman Sachs Marquee
@@ -120,6 +124,13 @@ gs:
   - Global Markets Daily
   max_lookback_days: 14
   max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 3
+  extra_research_urls:
+  - https://marquee.gs.com/content/research/themes/homepage-macro-global.html
+  - https://marquee.gs.com/content/research/themes/homepage-rates.html
+  - https://marquee.gs.com/content/research/themes/homepage-fx.html
+  - https://marquee.gs.com/content/research/themes/homepage-commodities.html
 bnp:
   enabled: true
   name: BNP Paribas Markets 360
@@ -157,6 +168,8 @@ bnp:
   - Cross-Asset
   max_lookback_days: 14
   max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 3
 db:
   enabled: true
   name: Deutsche Bank Research
@@ -193,6 +206,8 @@ db:
   - QuantCraft
   max_lookback_days: 14
   max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 3
 ms:
   enabled: true
   name: Morgan Stanley Matrix
@@ -233,3 +248,5 @@ ms:
   - Volatility
   max_lookback_days: 14
   max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 3

@@ -72,7 +72,7 @@ def get_implied_rates(
         1: "USSO1Z Curncy",
         2: "USSO2Z Curncy",
         3: "USSO3Z Curncy",
-        6: "USSO6Z Curncy",
+        6: "USSOF Curncy",
         12: "USSO1 Curncy",
     }
     requested_ois = tuple(ois_tickers[tenor] for tenor in tenors)

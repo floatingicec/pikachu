@@ -1,16 +1,16 @@
 # Pikachu — Quantitative Analytics & Macro Trading Platform
 
-**Version:** V2.7.3  
-**Audit & Governance Status:** 52-Route Institutional Fleet Certified, Zero-Mock Policy Compliant, 3-Track Audit Remediation & Critical Security Hardening + Tier 0 Quantitative Engine Remediation + V2.7.3 Live-Data Integrity, FX Turns/CB-Step Ladder, Delta-Scaled SVI & Event Study Remediation Verified  
+**Version:** V2.8.0  
+**Audit & Governance Status:** 101-Route / 60-Tab Institutional Fleet Certified (`1,014/1,014` active tests passing, `8/8` `verify_issues_eliminated.py`), Zero-Mock Policy Compliant, Four-Pillar Quant Research Suite (Multi-Asset Factor & Carry Basket Lab, Unified 498-Indicator Macro Lead-Lag Signal Factory, Multi-Dealer CTA Consensus & Reversal Radar, Information Capture RAG + Bloomberg Commentary + Google Trends) + DAO/TLS/Alert Hygiene Verified  
 
-Pikachu is an institutional-grade quantitative analytics, pricing, portfolio optimization, and risk management platform designed for macro trading, rates RV, options pricing, systematic backtesting, multi-agent research, and read-only AI/MCP interoperability across 52 dashboard routes and 49 functional tabs.
+Pikachu is an institutional-grade quantitative analytics, pricing, portfolio optimization, and risk management platform designed for macro trading, rates RV, options pricing, systematic backtesting, multi-agent research, and read-only AI/MCP interoperability across `101` dashboard routes (`57` routed targets / `60` tab modules / `218` callbacks).
 
 ---
 
 ## 🏛️ Core Architecture & Subsystems
 
 ```
-Pikachu Platform Architecture (52 Routes / 10 Functional Groups)
+Pikachu Platform Architecture (101 Routes / 60 Tab Modules / 10 Functional Groups)
 ├── 📈 Group 1 & 3: Rates, Curves & Fixed Income (Desk Alpha)
 │   ├── Unified Front-to-Back Rates Curve Engine: Live & DB canonical `1W/ON–30Y` SOFR (`USOSFR*`), HIBOR (`HIHD*`+`HDSW*`), CNY NDIRS (`CNRR007`+`CCSWNI*`), ESTR, SONIA, TONA & SORA shared across `ForwardScanner`, `IRCurve`, `/rates` & `/quantlib`
 │   ├── SOFR/IRS term structures, Key-Rate DV01, OIS bootstrapping (/rates, /curve-hub, /curve-monitor)
@@ -21,19 +21,18 @@ Pikachu Platform Architecture (52 Routes / 10 Functional Groups)
 │   └── Cross-Currency Basis Forward Matrix: 0x3M, 3x6M, 6x9M, 9x12M term structure, basis slope & butterfly curvature (/rates-rv)
 ├── 💱 Group 4: FX Volatility & Cross-Currency Basis (Desk Alpha)
 │   ├── CFETS RMB fixing & PBOC parity predictor with CIX tracking (/cfets)
-│   ├── Bloomberg BFIX snapshot parity & execution pricing (/bfix)
-│   ├── Asian 1M NDF forward point and outright arbitrage (PHP, MYR, KRW, TWD, INR, IDR) (/fx-carry)
-│   ├── Cross-Currency CIP carry, FX Forward Points with LSEG/Academic Turns, OIS Central Bank Meeting Steps & Day-by-Day Points Ladder (/fx-carry)
-│   ├── Central Bank FX Intervention & 25D Risk Reversal Skew Shock Detector (/fxvol)
-│   └── Volatility surface calibration: Garman-Kohlhagen DNS/PA-Delta market-strangle smiles, Hagan SABR, Delta-Scaled Closed-Form Arbitrage-Free SVI (with 25D BF & Cubic Spline rendering), Calendar/Butterfly & Dupire diagnostics (/fxvol, /vol-lab)
+│   ├── Bloomberg BFIX snapshot parity & PBOC 3-Component Parity Predictor with live DAO defaults (/bfix)
+│   ├── Multi-Asset Factor & Carry Basket Lab (FX 16-pair Citi ToT Top-3/Bottom-3, ΔRate-Diff (n,m) Sweeps, 7×5 Aggregation/Sizing Matrix, P&L Cycle Diagnostics across FX/Rates/Equities/Commodities/Credit) + CIP Carry & LSEG FX Turns (/fx-carry, /cross-asset)
+│   ├── Central Bank FX Intervention, Intraday Microstructure Liquidity Profile & 5-Chart Interactive Options Scanner Visual Dashboard (/fxvol)
+│   └── 3D Volatility Surfaces (Gatheral SVI 6×25 mesh + live Bloomberg Equity IV surfaces on /equity), Garman-Kohlhagen DNS/PA-Delta smiles, Hagan SABR, Calendar/Butterfly & Dupire diagnostics (/fxvol, /equity, /vol-lab)
 ├── 📊 Group 2: Equities & Regional Market Microstructure (Desk Beta)
 │   ├── Cash equity monitor, index depth & microstructural imbalance (/equity)
 │   └── Korea market flows: KRX foreign institutional flow, SEIBRO depository holdings, BOK BOP (/korea-flows)
 ├── 🌍 Group 5 & 6: Macro Regime, Risk & Cross-Asset Evidence (Desk Gamma)
-│   ├── Economics & Macro Monitor Board: Fed policy expectations, live TIPS 10Y Real Yield Decomposition (Fisher Identity KPI-to-Chart Parity), inflation metrics, business cycle (/macro-monitor)
+│   ├── Economics & Macro Monitor Board: Orthogonal Academic Cycle Map (69 daily inputs, zero SPX pollution), Unified 498-Indicator PIT Macro Lead-Lag Screener & Signal Factory, live TIPS 10Y Real Yield Decomposition, auto-loading across all 7 Macro & Policy tabs (/macro-monitor)
 │   ├── Macro Surprise Index & China CPI/PPI dislocation monitors (/macro-surprise)
 │   ├── US Nonfarm Payrolls (NFP) Nowcasting & Walk-Forward Calibration: Point-in-time FRED pipeline, dual-track ElasticNet/DFM/3-sector ensemble, Beveridge V/U inflation bridge & direct MSE-loss CSCV PBO audit (/nfp-nowcast)
-│   ├── Central Bank Policy Snapshots: Taylor Rule models (7 variants + Eurozone EZ), meeting distributions (/cb-policy, /macro-scoring)
+│   ├── Central Bank Policy Tracker: Live CME FedWatch FF1..FF12 meeting probabilities, 6-meeting FOMC path, live USD OIS curve fallback, Taylor Rule models & Hawk/Dove classifier (/cb-policy, /macro-scoring)
 │   ├── Cross-Asset Relative Value: Correlation matrices, PCA factor decomposition, Engle-Granger/Johansen VECM & OU half-life pair scanning (/cross-asset)
 │   ├── 3-State Gaussian HMM Volatility Regimes (Baum-Welch EM + Viterbi) & Live Funding-Stress Risk Overlays (src/risk/cross_asset_vol.py, src/strategies/risk_overlays.py)
 │   ├── Multi-Asset Event Study Analyzer: Symmetric [T-X, T+Y] Trajectory Fan Chart, spot/canonical/manual roll attribution & future-date clamping (/event-study)
@@ -46,7 +45,7 @@ Pikachu Platform Architecture (52 Routes / 10 Functional Groups)
 │   ├── Institutional Backtest Validation & Factor Diagnostics: Purged/Embargoed Expanding & Rolling WF CV (`run_walk_forward_backtest`), 1D/2D Parameter Sensitivity & Plateau Stability (`analyze_parameter_sensitivity`), Politis-Romano Block Bootstrapping (`bootstrap_performance_ci`), PSR/DSR, CSCV PBO, Spearman Rank IC/Quantile tearsheets, NumPy Vectorized Sweep, Robustness UI tab & 1-click HTML5 Tearsheet export (/backtest)
 │   ├── Empirical AUD/NZD Double No-Touch (DNT) Barrier Backtester & Knockout Matrix (/backtest)
 │   ├── Seasonality Day-of-Year path overlay, 10Y scanner & monthly win-rate heatmaps (/seasonality)
-│   ├── CTA Momentum & Time-Series Trend models: Fast/medium/slow speeds & positioning extremes (/cta)
+│   ├── Multi-Dealer CTA Positioning & Reversal Risk Radar: UBS Q-Series (22 assets / 5 classes, MC 2W expected signals, exact Signal/Vol flow decomposition, SPX crisis-alpha) + Barclays/SocGen Breakout Flip Triggers + BofA/GS TSMOM + Live CFTC COT + RAG Dealer Context (/cta)
 │   ├── QuantLib Option Strategy Builder & continuous DNT / barrier Greeks pricer (/quantlib, /trade-expression)
 │   ├── Paper/Live OMS Execution Bridge: PaperOMS, IBKROMS (dual-authorized live-port guard), FIX 4.4 FIXOMS & PreTradeRiskGuard kill-switches (src/core/oms*.py)
 │   └── Trade Idea Funnel: Multi-factor scoring, z-score filters, candidate sizing (/funnel, /trade-scanner)
@@ -54,7 +53,7 @@ Pikachu Platform Architecture (52 Routes / 10 Functional Groups)
     ├── Live LangGraph Multi-Agent Trading Debate: 5-node DAO/RAG-grounded Analyst/Bull/Bear/Risk/PM committee (/tagents)
     ├── Read-Only Local MCP Server & OpenBB-Pattern REST/OpenAPI 3.1 Gateway: 22 quant/DAO/RAG/Tier-0 tools + 3 MCP resources (run_gateway.py, src/gateway/)
     ├── Kronos AI Forecast: Amazon Chronos-Bolt, Nixtla StatsForecast, and deep pattern models (/kronos)
-    ├── Research RAG: 25 institutional sources across 6 domains (MSF Institutional Architecture) (/research-rag)
+    ├── Research RAG & Information Capture Hub: 3-Way RRF (BM25 + TF-IDF + DuckDB Dense Embeddings), 1,074+ indexed chunks, Bloomberg Commentary & Dealer Inbox Collector, 7-Basket Google Trends Collector, 25-Source Data Catalog & 6-Dealer Harvester Fleet (/research-rag)
     ├── AI Command Center: Control plane for research runs & hypothesis staging (/ai-command)
     └── Dual-Storage Data Hub: Unified DAO, MariaDB/SQLite fallback & Pip-Scaled Generic Basket Forward Editor (/database)
 ```
@@ -142,7 +141,7 @@ To start the multi-tab Plotly Dash application via the institutional WSGI server
 ```bash
 python pikachu_dash.py
 ```
-The interface is served on `http://127.0.0.1:8050` with 52 routes across 49 specialized quantitative analytics tabs.
+The interface is served on `http://127.0.0.1:8050` via Waitress (`pika start` / `pika restart` via `pika.ps1`) with `101` routes across `60` specialized quantitative analytics tab modules.
 
 To start the local **Read-Only REST/OpenAPI 3.1 Gateway** or **MCP Server (stdio)** for external notebooks and AI agents:
 ```powershell
@@ -158,6 +157,19 @@ python run_gateway.py --mode mcp
 
 ### Verification & Testing
 ```powershell
+# Run V2.8.0 Four-Pillar Wishlist + Error-Log Hygiene Suites (100+ Passing)
+pytest tests/unit/test_factor_basket_lab.py tests/unit/test_macro_lead_lag_signal_factory.py `
+       tests/unit/test_cta_multi_dealer_reversals.py tests/unit/test_rag_information_capture.py `
+       tests/unit/test_cta_ubs_spec.py tests/unit/test_fx_options_scanner_viz.py `
+       tests/unit/test_error_log_hygiene.py tests/data_access/test_public_market_cooldown.py -q
+
+# Run Full Non-Playwright Suite (1,006 Passing in base + 8 Passing in antig = 1,014/1,014)
+pytest tests src/tests --ignore=src/tests/test_tab_latency.py -q --tb=short
+C:\Users\carso\anaconda3\envs\antig\python.exe -m pytest tests/dash_app/test_ag_grid_component.py -q
+
+# Run Platform Defect Elimination Gate (8/8 Passing, 60/60 tabs imported)
+python verify_issues_eliminated.py
+
 # Run Backtest Walk-Forward, Sensitivity, Block Bootstrap, UI & Routes Suites (160 Passing)
 pytest tests/backtest/test_institutional_validation.py tests/backtest/test_walkforward_sensitivity_bootstrap.py `
        tests/backtest/test_tier1_institutional_features.py tests/backtest/test_engine_modes.py `

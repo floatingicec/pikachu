@@ -1,5 +1,5 @@
 import dash
-from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+from dash import html, dcc, Input, Output, State, callback, no_update
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import pandas as pd
@@ -14,6 +14,7 @@ from src.pricing.bfix_engine import (
     load_bfix_from_db,
     load_bfix_history,
     load_bfix_with_fallback,
+    load_pboc_parity_defaults,
     update_bfix_db,
 )
 
@@ -74,25 +75,51 @@ def layout():
                             ], className="mb-3"),
                             dbc.Row([
                                 dbc.Col([
-                                    html.Label("Prev Close (e.g. 7.2000)", className="fw-bold"),
-                                    dbc.Input(id="bfix-prev-close", type="number", value=7.2000, step=0.0001)
+                                    html.Label("Prev Close (Onshore)", className="fw-bold"),
+                                    dbc.Input(
+                                        id="bfix-prev-close",
+                                        type="number",
+                                        value=None,
+                                        placeholder="Loaded from DAO...",
+                                        step=0.0001,
+                                    ),
                                 ], md=6),
                                 dbc.Col([
-                                    html.Label("Prev Mid (e.g. 7.1500)", className="fw-bold"),
-                                    dbc.Input(id="bfix-prev-mid", type="number", value=7.1500, step=0.0001)
-                                ], md=6)
+                                    html.Label("Prev Mid (PBOC Fix)", className="fw-bold"),
+                                    dbc.Input(
+                                        id="bfix-prev-mid",
+                                        type="number",
+                                        value=None,
+                                        placeholder="Loaded from DAO...",
+                                        step=0.0001,
+                                    ),
+                                ], md=6),
                             ], className="mb-3"),
 
                             dbc.Row([
                                 dbc.Col([
-                                    html.Label("CFETS Stable Ref (e.g. 7.1600)", className="fw-bold"),
-                                    dbc.Input(id="bfix-cfets-stable", type="number", value=7.1600, step=0.0001)
+                                    html.Label("CFETS Stable Ref", className="fw-bold"),
+                                    dbc.Input(
+                                        id="bfix-cfets-stable",
+                                        type="number",
+                                        value=None,
+                                        placeholder="Computed from DAO...",
+                                        step=0.0001,
+                                    ),
                                 ], md=6),
                                 dbc.Col([
                                     html.Label("Target Actual Parity (Optional)", className="fw-bold text-info"),
-                                    dbc.Input(id="bfix-target-parity", type="number", value=7.1850, placeholder="To calc CCF...", step=0.0001)
-                                ], md=6)
-                            ], className="mb-3"),
+                                    dbc.Input(
+                                        id="bfix-target-parity",
+                                        type="number",
+                                        value=None,
+                                        placeholder="Loaded from DAO (optional)...",
+                                        step=0.0001,
+                                    ),
+                                ], md=6),
+                            ], className="mb-2"),
+
+                            dcc.Loading(html.Div(id="bfix-dao-provenance", className="mb-3")),
 
                             html.Hr(),
                             html.H6("Model Weights"),
@@ -109,9 +136,18 @@ def layout():
                                     html.Label("Beta"),
                                     dbc.Input(id="bfix-beta", type="number", value=1.0, step=0.1)
                                 ], md=4)
-                            ], className="mb-4"),
+                            ], className="mb-3"),
 
-                            dbc.Button("Calculate Parity", id="bfix-calc-btn", color="primary", className="w-100")
+                            dbc.Row([
+                                dbc.Col(
+                                    dbc.Button("Calculate Parity", id="bfix-calc-btn", color="primary", className="w-100"),
+                                    md=7,
+                                ),
+                                dbc.Col(
+                                    dbc.Button("Load DAO Defaults", id="bfix-load-defaults-btn", color="info", outline=True, className="w-100"),
+                                    md=5,
+                                ),
+                            ], className="g-2")
                         ])
                     ], className="shadow-sm mb-4")
                 ], md=6),
@@ -173,6 +209,78 @@ def layout():
     ])
 
 
+def _render_dao_provenance(defaults: dict) -> dbc.Alert:
+    status = str(defaults.get("status") or "UNAVAILABLE").upper()
+    if status == "UNAVAILABLE":
+        msg = defaults.get("message") or "Canonical DAO CNY/BFIX parity defaults are unavailable."
+        return dbc.Alert(
+            f"DataStatus.UNAVAILABLE: {msg} Enter manual inputs for what-if calculation (no hardcoded fallback values substituted).",
+            color="warning",
+            className="py-2 px-3 mb-0 small",
+        )
+
+    as_of = defaults.get("as_of_date") or "N/A"
+    cov = defaults.get("basket_coverage")
+    cov_str = f"{float(cov) * 100.0:.0f}%" if cov is not None else "N/A"
+    move_bps = defaults.get("basket_move_bps")
+    move_str = f"{float(move_bps):+.1f} bps" if move_bps is not None else "N/A"
+    sources = defaults.get("sources") or {}
+    src_parts = [
+        f"Close: {sources['prev_close']}" if sources.get("prev_close") else None,
+        f"Mid: {sources['prev_mid']}" if sources.get("prev_mid") else None,
+        f"CFETS: {sources['cfets_stable']}" if sources.get("cfets_stable") else None,
+        f"Actual: {sources['target_parity']}" if sources.get("target_parity") else None,
+    ]
+    src_text = " | ".join(p for p in src_parts if p)
+
+    badge_color = "success" if status == "VALID" else "warning"
+    return dbc.Alert(
+        [
+            html.Div([
+                dbc.Badge(f"DAO Defaults · {status}", color=badge_color, className="me-2"),
+                dbc.Badge(f"As-Of {as_of}", color="secondary", className="me-2"),
+                dbc.Badge(f"Basket Cov {cov_str} ({move_str})", color="info"),
+            ], className="mb-1"),
+            html.Small(src_text or (defaults.get("message") or ""), className="d-block text-muted"),
+        ],
+        color="dark",
+        className="border border-secondary py-2 px-3 mb-0 small",
+    )
+
+
+@app.callback(
+    Output("bfix-prev-close", "value"),
+    Output("bfix-prev-mid", "value"),
+    Output("bfix-cfets-stable", "value"),
+    Output("bfix-target-parity", "value"),
+    Output("bfix-dao-provenance", "children"),
+    Input("bfix-load-defaults-btn", "n_clicks"),
+    Input("bfix-load-db-btn", "n_clicks"),
+    Input("bfix-db-date", "value"),
+    prevent_initial_call=False,
+)
+def populate_parity_dao_defaults(defaults_clicks, db_clicks, date_str):
+    """Load canonical DAO default inputs for the 3-Component PBOC Parity Predictor."""
+    try:
+        defaults = load_pboc_parity_defaults(target_date=date_str or None)
+    except Exception as exc:
+        defaults = {
+            "prev_close": None,
+            "prev_mid": None,
+            "cfets_stable": None,
+            "target_parity": None,
+            "status": "UNAVAILABLE",
+            "message": str(exc),
+        }
+    return (
+        defaults.get("prev_close"),
+        defaults.get("prev_mid"),
+        defaults.get("cfets_stable"),
+        defaults.get("target_parity"),
+        _render_dao_provenance(defaults),
+    )
+
+
 @app.callback(
     Output("bfix-res-parity", "children"),
     Output("bfix-res-market", "children"),
@@ -181,18 +289,18 @@ def layout():
     Output("bfix-res-target-note", "children"),
     Input("bfix-calc-btn", "n_clicks"),
     Input("bfix-window-select", "value"),
-    State("bfix-prev-close", "value"),
-    State("bfix-prev-mid", "value"),
-    State("bfix-cfets-stable", "value"),
-    State("bfix-weight-a", "value"),
-    State("bfix-weight-b", "value"),
-    State("bfix-beta", "value"),
-    State("bfix-target-parity", "value"),
-    prevent_initial_call=False
+    Input("bfix-prev-close", "value"),
+    Input("bfix-prev-mid", "value"),
+    Input("bfix-cfets-stable", "value"),
+    Input("bfix-weight-a", "value"),
+    Input("bfix-weight-b", "value"),
+    Input("bfix-beta", "value"),
+    Input("bfix-target-parity", "value"),
+    prevent_initial_call=False,
 )
 def run_parity_prediction(n_clicks, window_mode, prev_close, prev_mid, cfets_stable, wa, wb, beta, target_parity):
     if None in [prev_close, prev_mid, cfets_stable, wa, wb, beta]:
-        return "---", "---", "---", "---", ""
+        return "---", "---", "---", "---", "Awaiting DAO or manual inputs"
 
     try:
         win_factor = 0.85 if window_mode == "PRE" else (1.0 if window_mode == "OPEN" else 0.92)

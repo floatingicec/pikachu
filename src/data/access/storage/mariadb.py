@@ -615,7 +615,11 @@ class MariaDBMarketStore:
                 f"AND (dp.field IN ({fields}) OR dp.field IN ('OHLC', 'value') OR dp.field LIKE 'OHLC%') "
                 "AND (dp.close_price IS NOT NULL OR dp.sett_price IS NOT NULL OR dp.open_price IS NOT NULL)"
                 f"{dp_extra} "
-                "ORDER BY dp.trade_date, dp.symbol, dp.id"
+                "ORDER BY dp.trade_date, dp.symbol, "
+                "CASE WHEN dp.dataset_version IS NOT NULL THEN 1 ELSE 0 END ASC, "
+                "COALESCE(dp.ingested_at, dp.created_at) ASC, "
+                "CASE WHEN dp.field IN ('close_price', 'PX_LAST') THEN 1 ELSE 0 END ASC, "
+                "dp.id ASC"
             )
         id_col = "rowid" if dialect == "sqlite" else "id"
         return (
@@ -772,6 +776,15 @@ class MariaDBMarketStore:
         id_col = "rowid" if dialect == "sqlite" else "id"
         out: dict[str, dict[str, Any]] = {}
         series_by_sym: dict[str, list[tuple[date, float]]] = {}
+        order_clause = (
+            "ORDER BY trade_date ASC, "
+            "CASE WHEN dataset_version IS NOT NULL THEN 1 ELSE 0 END ASC, "
+            "COALESCE(ingested_at, created_at) ASC, "
+            "CASE WHEN field IN ('close_price', 'PX_LAST') THEN 1 ELSE 0 END ASC, "
+            f"{id_col} ASC"
+            if (dialect != "sqlite" and self._resolve_table_name(dataset_id).split(".")[-1] == "daily_prices")
+            else f"ORDER BY trade_date ASC, {id_col} ASC"
+        )
         try:
             with self.engine.connect() as connection:
                 tbl = self._prepare_coverage_table(connection, dataset_id)
@@ -779,7 +792,7 @@ class MariaDBMarketStore:
                     f"SELECT symbol, trade_date, COALESCE(close_price, sett_price) AS px "
                     f"FROM {tbl} WHERE symbol IN ({bound}) "
                     f"AND trade_date BETWEEN :start_dt AND :end_dt "
-                    f"ORDER BY trade_date ASC, {id_col} ASC"
+                    f"{order_clause}"
                 )
                 exec_params = _sqlite_bind_params(params) if dialect == "sqlite" else params
                 for row in connection.execute(text(sql), exec_params).mappings().all():

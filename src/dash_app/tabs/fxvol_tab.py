@@ -28,49 +28,31 @@ from src.dash_app.utils import apply_plotly_theme, add_event_labels, ALL_EVENT_T
 from src.analytics.engines.fxvol_engine import FxVolEngine
 
 def _intraday_symbol_candidates(pair):
-    clean_pair = pair.replace(' Curncy', '').strip().upper()
-    candidates = [f'{clean_pair} Curncy']
-    if clean_pair in {'XAUUSD', 'XAGUSD', 'XAU', 'XAG'}:
-        candidates.append(f'{clean_pair[:3]} Curncy')
-    elif clean_pair.startswith('USD') and len(clean_pair) >= 6:
-        candidates.append(f'{clean_pair[3:]} Curncy')
-    elif clean_pair.endswith('USD') and len(clean_pair) >= 6:
-        candidates.append(f'{clean_pair[:-3]} Curncy')
-    if clean_pair in {'USDCNH', 'USDCNY', 'CNH', 'CNY'}:
-        candidates.extend(['USDCNH Curncy', 'CNH Curncy', 'USDCNY Curncy'])
-    return tuple(dict.fromkeys(candidates))
+    from src.analytics.engines.fx_microstructure_engine import intraday_symbol_candidates
+    return intraday_symbol_candidates(pair)
+
 
 def _load_intraday_microstructure(pair, lookback_days, *, data_access=None, now=None):
-    from src.data import dao, unified_dao
-    data_access = data_access or dao
-    lookback_days = int(lookback_days or 30)
-    if not 1 <= lookback_days <= 90:
-        raise ValueError('Lookback days must be between 1 and 90.')
-    end_time = pd.Timestamp(now or pd.Timestamp.now())
-    start_time = end_time - pd.Timedelta(days=lookback_days)
-    limit = min(10000, lookback_days * 24 * 60)
-    last_error = None
-    for symbol in _intraday_symbol_candidates(pair):
-        try:
-            frame = _safe_data(data_access.datasets.load('market.intraday.recent', filters={'symbol': symbol, 'limit': limit}))
-            required = {'trade_time', 'close_price', 'volume'}
-            missing = sorted(required.difference(frame.columns))
-            if missing:
-                raise RuntimeError('Canonical intraday data is missing required columns: ' + ', '.join(missing))
-            normalized = frame.loc[:, ['trade_time', 'close_price', 'volume']].copy()
-            normalized['trade_time'] = pd.to_datetime(normalized['trade_time'], errors='coerce')
-            normalized['close_price'] = pd.to_numeric(normalized['close_price'], errors='coerce')
-            normalized['volume'] = pd.to_numeric(normalized['volume'], errors='coerce')
-            normalized = normalized.dropna().sort_values('trade_time')
-            normalized = normalized[normalized['trade_time'].between(start_time, end_time)]
-            if normalized.empty:
-                raise RuntimeError(f'No canonical intraday observations are available for {symbol}.')
-            if normalized['volume'].sum() <= 0:
-                raise RuntimeError(f'Canonical intraday volume is unavailable for {symbol}.')
-            return (normalized.set_index('trade_time').rename_axis('datetime'), 'Unified DAO: market.intraday.recent')
-        except Exception as exc:
-            last_error = exc
-    raise RuntimeError(f'Canonical intraday data is unavailable: {last_error}')
+    from src.analytics.engines.fx_microstructure_engine import load_intraday_microstructure_data
+    df, meta = load_intraday_microstructure_data(
+        pair,
+        lookback_days=int(lookback_days or 30),
+        data_access=data_access,
+        now=now,
+    )
+    df.attrs['microstructure_meta'] = dict(meta)
+    return (df, str(meta.get('source_name', 'Unified DAO: market.intraday.recent')))
+
+
+def _format_fx_micro_price(pair, price):
+    val = float(price)
+    if not math.isfinite(val):
+        return 'N/A'
+    if abs(val) >= 200.0:
+        return f'{val:,.2f}'
+    if abs(val) >= 20.0:
+        return f'{val:.3f}'
+    return f'{val:.4f}'
 _analyzer = None
 
 def get_analyzer():
@@ -319,6 +301,72 @@ def _build_default_vol_surface(pair: str = "EURUSD"):
         return go.Figure()
 
 
+def _build_3d_vol_surface(pair: str = "EURUSD") -> go.Figure:
+    """Build an interactive 3D Arbitrage-Free SVI Volatility Surface (Delta x Tenor x IV%)."""
+    clean_pair = str(pair or "EURUSD").replace(' Curncy', '').strip().upper()
+    try:
+        grid = FxVolEngine.build_3d_svi_grid(clean_pair, n_deltas=25)
+        if not grid or grid.get("data_status") != "VALID":
+            fig_empty = go.Figure()
+            fig_empty.add_annotation(
+                text=f"3D Volatility Surface unavailable for {clean_pair}.",
+                xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False,
+                font=dict(color="#ffbe0b", size=14),
+            )
+            fig_empty.update_layout(title=f"{clean_pair} 3D Implied Volatility Surface (Unavailable)", height=460)
+            return apply_plotly_theme(fig_empty)
+
+        tenors = [str(t) for t in grid["tenors"]]
+        deltas = [str(d) for d in grid["deltas"]]
+        z_arr = np.asarray(grid["iv_matrix"], dtype=float)
+        if z_arr.ndim != 2 or z_arr.shape[0] < 2 or z_arr.shape[1] < 2 or not np.isfinite(z_arr).all():
+            raise ValueError(f"Invalid SVI 3D grid matrix shape={z_arr.shape}")
+
+        z_list = [[round(float(v), 4) for v in row] for row in z_arr]
+        fig = go.Figure(
+            data=[
+                go.Surface(
+                    x=deltas,
+                    y=tenors,
+                    z=z_list,
+                    colorscale="Viridis",
+                    colorbar=dict(title="IV (%)", thickness=14, len=0.75),
+                    contours=dict(
+                        z=dict(
+                            show=True,
+                            usecolormap=True,
+                            highlightcolor="#00f5d4",
+                            project_z=True,
+                        )
+                    ),
+                    hovertemplate="Tenor: %{y}<br>Delta: %{x}<br>Implied Vol: %{z:.2f}%<extra></extra>",
+                    name=f"{clean_pair} SVI 3D Surface",
+                )
+            ]
+        )
+        fig.update_layout(
+            title=dict(text=f"{clean_pair} Arbitrage-Free SVI 3D Volatility Surface (Delta × Tenor)", x=0.02),
+            height=520,
+            margin=dict(l=10, r=10, t=55, b=15),
+            scene=dict(
+                xaxis=dict(title="Delta Strike", gridcolor="#263042", backgroundcolor="rgba(12,16,26,0.85)"),
+                yaxis=dict(title="Tenor", gridcolor="#263042", backgroundcolor="rgba(12,16,26,0.85)"),
+                zaxis=dict(title="Implied Vol (%)", gridcolor="#263042", backgroundcolor="rgba(12,16,26,0.85)"),
+                camera=dict(eye=dict(x=1.55, y=-1.65, z=0.85)),
+            ),
+        )
+        return apply_plotly_theme(fig)
+    except Exception as exc:
+        fig_err = go.Figure()
+        fig_err.add_annotation(
+            text=f"3D Volatility Surface unavailable for {clean_pair}: {exc}",
+            xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False,
+            font=dict(color="#ffbe0b", size=13),
+        )
+        fig_err.update_layout(title=f"{clean_pair} 3D Implied Volatility Surface", height=460)
+        return apply_plotly_theme(fig_err)
+
+
 def _build_surface_greeks_panel(pair: str = "EURUSD"):
     clean_pair = str(pair or "EURUSD").replace(' Curncy', '').strip().upper()
     try:
@@ -370,6 +418,7 @@ def render_tab_content(active_tab, pairs, lookback, ev_types=None, handoff=None)
         return dbc.Alert('Select at least one FX pair to begin.', color='info')
     if active_tab == 'tab-vol-mon':
         init_pair = pairs[0] if pairs else 'EURUSD'
+        fig_3d = _build_3d_vol_surface(init_pair)
         fig_bench = _build_default_vol_surface(init_pair)
         greeks_panel = _build_surface_greeks_panel(init_pair)
         init_results = html.Div()
@@ -380,11 +429,12 @@ def render_tab_content(active_tab, pairs, lookback, ev_types=None, handoff=None)
 
         return html.Div([
             html.H5('Volatility Monitor'),
-            html.P('Cross-sectional view of implied vs. realized volatility across tenors.', className='text-muted'),
+            html.P('Interactive 3D Gatheral SVI volatility surface, 2D skew decomposition, and implied vs. realized volatility across tenors.', className='text-muted'),
             html.Div([
                 dbc.Badge("Arbitrage-Free SVI (Breeden-Litzenberger Verified)", color="success", className="me-2 p-2 fw-bold"),
                 dbc.Badge("Castagna & Mercurio Skew Decomposition", color="secondary", className="p-2"),
             ], className="mb-2"),
+            dcc.Graph(id='fxv-3d-surface-graph', figure=fig_3d, className='mb-3'),
             dcc.Graph(id='fxv-bench-term-structure', figure=fig_bench, className='mb-3'),
             html.Div(id='fxv-greeks-panel', children=greeks_panel),
             dbc.Row([
@@ -452,11 +502,39 @@ def render_tab_content(active_tab, pairs, lookback, ev_types=None, handoff=None)
         return html.Div([html.H5('Macro Carry Model'), html.P('OLS Regression using swap rates, CPI, RGDP, and M1 differentials.', className='text-muted'), dbc.Row([dbc.Col([dbc.Switch(id='fxv-macro-lags', label='Include Lagged Features (1-3M)', value=True)], width=4)], className='mb-3'), dbc.Button('📊 Run Regression Model', id='fxv-macro-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(children=init_macro, id='fxv-macro-results'))])
     elif active_tab == 'tab-microstructure':
         init_micro = html.Div()
+        default_pair = pairs[0] if pairs else 'EURUSD'
         try:
-            init_micro = compute_microstructure(1, pairs[0], 30)
+            init_micro = compute_microstructure(1, default_pair, 30)
         except Exception:
             pass
-        return html.Div([html.H5('Microstructure (Liquidity & Order Book)'), dbc.Row([dbc.Col([html.Label('Select Pair'), dcc.Dropdown(id='fxv-micro-pair', options=[{'label': p, 'value': p} for p in pairs], value=pairs[0], className='text-light mb-3')], width=4), dbc.Col([html.Label('Lookback Days'), dbc.Input(id='fxv-micro-lb', type='number', value=30, min=5, max=90)], width=4)]), dbc.Button('📊 Analyze Microstructure', id='fxv-micro-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(children=init_micro, id='fxv-micro-results'))])
+        return html.Div([
+            html.H5('Microstructure (Liquidity & Order Book)'),
+            html.P(
+                'Intraday FX liquidity profile, session VWAPs, and price-level volume distribution '
+                '(automatically derives OHLC Garman-Klass activity proxy when OTC bars report zero volume).',
+                className='text-muted mb-3',
+            ),
+            dbc.Row([
+                dbc.Col([
+                    html.Label('Select Pair'),
+                    dcc.Dropdown(
+                        id='fxv-micro-pair',
+                        options=[{'label': p, 'value': p} for p in pairs],
+                        value=default_pair,
+                        className='text-light mb-3',
+                    ),
+                ], width=4),
+                dbc.Col([
+                    html.Label('Lookback Days'),
+                    dbc.Input(id='fxv-micro-lb', type='number', value=30, min=1, max=90),
+                ], width=4),
+                dbc.Col([
+                    html.Label('\u00a0', className='d-block'),
+                    dbc.Button('📊 Analyze Microstructure', id='fxv-micro-btn', color='primary', className='mb-3'),
+                ], width=4),
+            ]),
+            dcc.Loading(html.Div(children=init_micro, id='fxv-micro-results')),
+        ])
     elif active_tab == 'tab-crowded-trades':
         init_crowd = html.Div()
         try:
@@ -482,6 +560,25 @@ def update_fxv_bench_term_structure(pair):
     if not pair:
         return dash.no_update, dash.no_update
     return _build_default_vol_surface(pair), _build_surface_greeks_panel(pair)
+
+@app.callback(
+    [
+        Output('fxv-3d-surface-graph', 'figure'),
+        Output('fxv-bench-term-structure', 'figure'),
+        Output('fxv-greeks-panel', 'children'),
+    ],
+    Input('fxv-mon-pair', 'value'),
+    prevent_initial_call=True,
+)
+def update_vol_mon_benchmark(selected_pair):
+    if not selected_pair:
+        return dash.no_update, dash.no_update, dash.no_update
+    return (
+        _build_3d_vol_surface(selected_pair),
+        _build_default_vol_surface(selected_pair),
+        _build_surface_greeks_panel(selected_pair),
+    )
+
 
 @app.callback(
     Output('fxv-mon-results', 'children'),
@@ -648,6 +745,563 @@ def compute_vol_cone(n_clicks, pair, lookback):
     except Exception as e:
         return html.Div([dbc.Alert(f'Error building Volatility Cone: {e}', color='danger')])
 
+def _opt_finite(val):
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _opt_df_to_safe_records(df):
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+        return []
+    records = []
+    for rec in df.to_dict('records'):
+        clean = {}
+        for k, v in rec.items():
+            if isinstance(v, (float, np.floating)):
+                fv = float(v)
+                clean[str(k)] = round(fv, 6) if math.isfinite(fv) else None
+            elif pd.isna(v):
+                clean[str(k)] = None
+            else:
+                clean[str(k)] = v
+        records.append(clean)
+    return records
+
+
+def _serialize_scanner_matrices(matrices):
+    if not isinstance(matrices, dict) or not matrices:
+        return {}
+    payload = {
+        'is_stale': bool(matrices.get('is_stale', False)),
+        'stale_message': str(matrices.get('stale_message') or '') if matrices.get('stale_message') else '',
+        'DNT': _opt_df_to_safe_records(matrices.get('DNT')),
+    }
+    for cat in ('Vanilla', 'Digital', 'ERKO', 'RKO'):
+        cat_dict = matrices.get(cat) or {}
+        if isinstance(cat_dict, dict):
+            payload[cat] = {
+                'CALL': _opt_df_to_safe_records(cat_dict.get('CALL')),
+                'PUT': _opt_df_to_safe_records(cat_dict.get('PUT')),
+            }
+        else:
+            payload[cat] = {'CALL': [], 'PUT': []}
+    return payload
+
+
+def _build_options_table_style_rules(columns):
+    """Build per-column conditional highlighting rules for all prefixed *%tile columns."""
+    rules = []
+    for col in columns:
+        col_str = str(col)
+        if col_str.endswith('%tile') and 'chg' not in col_str.lower():
+            rules.append({
+                'if': {'filter_query': f'{{{col_str}}} < 25', 'column_id': col_str},
+                'backgroundColor': 'rgba(0, 200, 83, 0.25)',
+                'color': '#b9f6ca',
+                'fontWeight': 'bold',
+            })
+            rules.append({
+                'if': {'filter_query': f'{{{col_str}}} > 75', 'column_id': col_str},
+                'backgroundColor': 'rgba(255, 23, 68, 0.25)',
+                'color': '#ff8a80',
+                'fontWeight': 'bold',
+            })
+    return rules
+
+
+def _build_options_visual_dashboard(store_data, tenor='3m', side='CALL'):
+    """Build executive KPI cards + 5 institutional Plotly charts strictly from scanner store_data."""
+    if not isinstance(store_data, dict) or not store_data:
+        return dbc.Alert(
+            'Options scanner visual metrics unavailable: no governed scanner matrices loaded.',
+            color='warning',
+            className='mb-3',
+        )
+
+    tenor = str(tenor or '3m').lower()
+    if tenor not in {'3m', '6m', '12m'}:
+        tenor = '3m'
+    side = str(side or 'CALL').upper()
+    if side not in {'CALL', 'PUT'}:
+        side = 'CALL'
+    side_label = 'USD Calls' if side == 'CALL' else 'USD Puts'
+    tenor_label = tenor.upper()
+
+    def _by_ccy(rows, key_col='CCY'):
+        out = {}
+        for r in (rows or []):
+            ccy = str(r.get(key_col) or '').strip()
+            if ccy:
+                out[ccy] = r
+        return out
+
+    van_map = _by_ccy((store_data.get('Vanilla') or {}).get(side), 'CCY')
+    dig_map = _by_ccy((store_data.get('Digital') or {}).get(side), 'CCY')
+    erko_map = _by_ccy((store_data.get('ERKO') or {}).get(side), 'CCY')
+    rko_map = _by_ccy((store_data.get('RKO') or {}).get(side), 'CCY')
+    dnt_map = _by_ccy(store_data.get('DNT'), 'Currency')
+
+    pairs = list(dict.fromkeys(list(van_map.keys()) + list(dnt_map.keys())))
+    if not pairs:
+        return dbc.Alert(
+            'Options scanner visual metrics unavailable: zero currency rows returned.',
+            color='warning',
+            className='mb-3',
+        )
+
+    # Derive exact live spot per pair from DNT symmetric barriers (fallback to Vanilla strike)
+    spot_map = {}
+    for p in pairs:
+        drow = dnt_map.get(p) or {}
+        spot_val = None
+        for dt_t in ('1m', '3m', '12m'):
+            lo = _opt_finite(drow.get(f'{dt_t}_Lower Bar'))
+            hi = _opt_finite(drow.get(f'{dt_t}_Upper Bar'))
+            if lo is not None and hi is not None and (lo + hi) > 0:
+                spot_val = 0.5 * (lo + hi)
+                break
+        if spot_val is None:
+            vrow = van_map.get(p) or {}
+            spot_val = _opt_finite(vrow.get(f'{tenor}_Strike')) or _opt_finite(vrow.get('3m_Strike'))
+        spot_map[p] = spot_val
+
+    rows_m = []
+    for p in pairs:
+        vrow = van_map.get(p) or {}
+        dgrow = dig_map.get(p) or {}
+        erow = erko_map.get(p) or {}
+        rrow = rko_map.get(p) or {}
+        dntrow = dnt_map.get(p) or {}
+        spot = spot_map.get(p)
+
+        pctile = _opt_finite(vrow.get(f'{tenor}_%tile'))
+        pctile_chg = _opt_finite(vrow.get(f'{tenor}_%tile_1m_chg'))
+        van_raw = _opt_finite(vrow.get(f'{tenor}_Price'))
+        erko_raw = _opt_finite(erow.get(f'{tenor}_Price'))
+        rko_raw = _opt_finite(rrow.get(f'{tenor}_Price'))
+        dig_price = _opt_finite(dgrow.get(f'{tenor}_Price'))
+
+        # Normalize Vanilla/ERKO/RKO into apples-to-apples % Notional (raw price is 100 * quote-ccy option value)
+        van_pct = (van_raw / spot) if (van_raw is not None and spot and spot > 0) else None
+        erko_pct = (erko_raw / spot) if (erko_raw is not None and spot and spot > 0) else None
+        rko_pct = (rko_raw / spot) if (rko_raw is not None and spot and spot > 0) else None
+
+        rko_disc = ((1.0 - rko_raw / van_raw) * 100.0) if (rko_raw is not None and van_raw and van_raw > 0) else None
+        erko_disc = ((1.0 - erko_raw / van_raw) * 100.0) if (erko_raw is not None and van_raw and van_raw > 0) else None
+        dig_mult = (100.0 / dig_price) if (dig_price is not None and dig_price > 0) else None
+
+        rows_m.append({
+            'ccy': p,
+            'spot': spot,
+            'strike': _opt_finite(vrow.get(f'{tenor}_Strike')),
+            'barrier': _opt_finite(rrow.get(f'{tenor}_Barrier')) or _opt_finite(erow.get(f'{tenor}_Barrier')),
+            'pctile': pctile,
+            'pctile_chg': pctile_chg,
+            'van_raw': van_raw,
+            'van_pct': van_pct,
+            'erko_raw': erko_raw,
+            'erko_pct': erko_pct,
+            'rko_raw': rko_raw,
+            'rko_pct': rko_pct,
+            'rko_disc': rko_disc,
+            'erko_disc': erko_disc,
+            'dig_price': dig_price,
+            'dig_mult': dig_mult,
+            'van_decay': _opt_finite(vrow.get(f'{tenor}_Halfway_decay')),
+            'erko_roll': _opt_finite(erow.get(f'{tenor}_Monthly roll down')),
+            'rko_roll': _opt_finite(rrow.get(f'{tenor}_Monthly roll down')),
+            'p1m': _opt_finite(dntrow.get('1m_Fly/vol %tile')),
+            'p3m': _opt_finite(vrow.get('3m_%tile')),
+            'p6m': _opt_finite(vrow.get('6m_%tile')),
+            'p12m': _opt_finite(vrow.get('12m_%tile')),
+            'dnt_1m_otms': _opt_finite(dntrow.get('1m_OTMS')),
+            'dnt_3m_otms': _opt_finite(dntrow.get('3m_OTMS')),
+            'dnt_12m_otms': _opt_finite(dntrow.get('12m_OTMS')),
+            'dnt_3m_lo': _opt_finite(dntrow.get('3m_Lower Bar')),
+            'dnt_3m_hi': _opt_finite(dntrow.get('3m_Upper Bar')),
+            'dnt_1m_lo': _opt_finite(dntrow.get('1m_Lower Bar')),
+            'dnt_1m_hi': _opt_finite(dntrow.get('1m_Upper Bar')),
+            'dnt_12m_lo': _opt_finite(dntrow.get('12m_Lower Bar')),
+            'dnt_12m_hi': _opt_finite(dntrow.get('12m_Upper Bar')),
+            'dnt_3m_tile': _opt_finite(dntrow.get('3m_Fly/vol %tile')),
+        })
+
+    # --- 1. Executive KPI Summary Cards (5 Cards) ---
+    valid_pct = [r for r in rows_m if r['pctile'] is not None]
+    cheapest = min(valid_pct, key=lambda r: r['pctile']) if valid_pct else None
+    richest = max(valid_pct, key=lambda r: r['pctile']) if valid_pct else None
+
+    valid_disc = [r for r in rows_m if (r['rko_disc'] is not None or r['erko_disc'] is not None)]
+    steepest = max(
+        valid_disc,
+        key=lambda r: r['rko_disc'] if r['rko_disc'] is not None else (r['erko_disc'] or -999.0),
+    ) if valid_disc else None
+
+    dnt_t_key = '12m' if tenor == '12m' else '3m'
+    valid_dnt = [r for r in rows_m if r[f'dnt_{dnt_t_key}_otms'] is not None]
+    widest_dnt = max(valid_dnt, key=lambda r: r[f'dnt_{dnt_t_key}_otms']) if valid_dnt else None
+
+    valid_dig = [r for r in rows_m if r['dig_mult'] is not None]
+    best_dig = max(valid_dig, key=lambda r: r['dig_mult']) if valid_dig else None
+
+    def _fmt_bar(v):
+        if v is None:
+            return 'N/A'
+        return f'{v:.2f}' if abs(v) >= 20 else f'{v:.4f}'
+
+    kpi_cards = []
+    if cheapest:
+        chg_s = f"{cheapest['pctile_chg']:+.1f}pt 1M" if cheapest['pctile_chg'] is not None else 'N/A'
+        cost_s = f" · Van {cheapest['van_pct']:.2f}%" if cheapest['van_pct'] is not None else ''
+        kpi_cards.append((
+            f'CHEAPEST VOL ({tenor_label})',
+            f"{cheapest['ccy']} · {cheapest['pctile']:.0f}%tile",
+            f'{chg_s}{cost_s}',
+            'text-success',
+        ))
+    else:
+        kpi_cards.append((f'CHEAPEST VOL ({tenor_label})', 'N/A', 'Unavailable', 'text-muted'))
+
+    if richest:
+        chg_s = f"{richest['pctile_chg']:+.1f}pt 1M" if richest['pctile_chg'] is not None else 'N/A'
+        cost_s = f" · Van {richest['van_pct']:.2f}%" if richest['van_pct'] is not None else ''
+        kpi_cards.append((
+            f'RICHEST VOL ({tenor_label})',
+            f"{richest['ccy']} · {richest['pctile']:.0f}%tile",
+            f'{chg_s}{cost_s}',
+            'text-danger',
+        ))
+    else:
+        kpi_cards.append((f'RICHEST VOL ({tenor_label})', 'N/A', 'Unavailable', 'text-muted'))
+
+    if steepest:
+        disc_v = steepest['rko_disc'] if steepest['rko_disc'] is not None else steepest['erko_disc']
+        lbl_t = 'RKO' if steepest['rko_disc'] is not None else 'ERKO'
+        sub_s = (
+            f"{lbl_t} {steepest['rko_pct'] if lbl_t == 'RKO' else steepest['erko_pct']:.2f}% vs Van {steepest['van_pct']:.2f}%"
+            if steepest['van_pct'] is not None and (steepest['rko_pct'] is not None or steepest['erko_pct'] is not None)
+            else f'{lbl_t} discount vs Vanilla'
+        )
+        kpi_cards.append((
+            f'STEEPEST BARRIER DISCOUNT ({tenor_label})',
+            f"{steepest['ccy']} · -{disc_v:.1f}%",
+            sub_s,
+            'text-info',
+        ))
+    else:
+        kpi_cards.append((f'STEEPEST BARRIER DISCOUNT ({tenor_label})', 'N/A', 'Unavailable', 'text-muted'))
+
+    if widest_dnt:
+        otms_v = widest_dnt[f'dnt_{dnt_t_key}_otms']
+        lo_v = widest_dnt[f'dnt_{dnt_t_key}_lo']
+        hi_v = widest_dnt[f'dnt_{dnt_t_key}_hi']
+        kpi_cards.append((
+            f'WIDEST DNT RANGE ({dnt_t_key.upper()} · 10% COST)',
+            f"{widest_dnt['ccy']} · ±{otms_v:.2f}%",
+            f'Range {_fmt_bar(lo_v)} – {_fmt_bar(hi_v)}',
+            'text-warning',
+        ))
+    else:
+        kpi_cards.append(('WIDEST DNT RANGE (10% COST)', 'N/A', 'Unavailable', 'text-muted'))
+
+    if best_dig:
+        kpi_cards.append((
+            f'BEST DIGITAL MULTIPLE ({tenor_label})',
+            f"{best_dig['ccy']} · {best_dig['dig_mult']:.2f}x",
+            f"Digital cost {best_dig['dig_price']:.1f}% ({side_label})",
+            'text-primary',
+        ))
+    else:
+        kpi_cards.append((f'BEST DIGITAL MULTIPLE ({tenor_label})', 'N/A', 'Unavailable', 'text-muted'))
+
+    kpi_row = dbc.Row(
+        [
+            dbc.Col(
+                dbc.Card(
+                    dbc.CardBody([
+                        html.Small(title, className='text-muted d-block', style={'fontSize': '0.72rem'}),
+                        html.H5(val, className=f'{cls} fw-bold mb-0 mt-1'),
+                        html.Small(sub, className='text-muted', style={'fontSize': '0.75rem'}),
+                    ], className='py-2 px-3'),
+                    className='h-100 border-secondary',
+                ),
+                md=True,
+                sm=6,
+                xs=12,
+                className='mb-2',
+            )
+            for title, val, sub, cls in kpi_cards
+        ],
+        className='g-2 mb-3',
+    )
+
+    def _fmt_pct(v, fmt='.2f', suffix='%'):
+        return f'{v:{fmt}}{suffix}' if v is not None else 'N/A'
+
+    # --- 2. Chart 1: Vol Richness vs. 1M Momentum Quadrant ---
+    q_rows = [r for r in rows_m if r['pctile'] is not None and r['pctile_chg'] is not None]
+    fig_quad = go.Figure()
+    if q_rows:
+        van_pcts = [r['van_pct'] if r['van_pct'] is not None else 0.5 for r in q_rows]
+        max_vp = max(van_pcts) if van_pcts else 1.0
+        sizes = [round(12.0 + 22.0 * (vp / max_vp if max_vp > 0 else 0.5), 2) for vp in van_pcts]
+        hovers = [
+            f"<b>{r['ccy']}</b> ({tenor_label} {side_label})<br>"
+            f"Vol %tile: {r['pctile']:.1f} ({r['pctile_chg']:+.1f} 1M)<br>"
+            f"Strike: {_fmt_bar(r['strike'])}<br>"
+            f"Vanilla: {_fmt_pct(r['van_pct'])} | ERKO: {_fmt_pct(r['erko_pct'])} | RKO: {_fmt_pct(r['rko_pct'])}<br>"
+            f"Digital: {(_fmt_pct(r['dig_price'], '.1f') + ' (' + _fmt_pct(r['dig_mult'], '.2f', 'x') + ')') if r['dig_price'] is not None and r['dig_mult'] is not None else 'N/A'}<br>"
+            f"Halfway Decay: {_fmt_pct(r['van_decay'], '.1f')}"
+            for r in q_rows
+        ]
+        fig_quad.add_vrect(x0=0, x1=25, fillcolor='rgba(0, 200, 83, 0.08)', line_width=0, annotation_text='Cheap Vol', annotation_position='top left')
+        fig_quad.add_vrect(x0=75, x1=100, fillcolor='rgba(255, 23, 68, 0.08)', line_width=0, annotation_text='Rich Vol', annotation_position='top right')
+        fig_quad.add_vline(x=50, line_dash='dot', line_color='#475569')
+        fig_quad.add_hline(y=0, line_dash='dot', line_color='#475569')
+        fig_quad.add_trace(go.Scatter(
+            x=[round(r['pctile'], 2) for r in q_rows],
+            y=[round(r['pctile_chg'], 2) for r in q_rows],
+            mode='markers+text',
+            text=[r['ccy'] for r in q_rows],
+            textposition='top center',
+            textfont=dict(size=10, color='#e2e8f0'),
+            marker=dict(
+                size=sizes,
+                color=[round(r['pctile'], 2) for r in q_rows],
+                colorscale='RdYlGn_r',
+                cmin=0,
+                cmax=100,
+                line=dict(width=1.2, color='#0f172a'),
+                colorbar=dict(title='%tile', thickness=10, len=0.75),
+            ),
+            customdata=hovers,
+            hovertemplate='%{customdata}<extra></extra>',
+            name='Pairs',
+        ))
+        fig_quad.update_layout(
+            title=f'Vol Richness vs. 1M Momentum Quadrant ({tenor_label} · {side_label})',
+            xaxis=dict(title=f'{tenor_label} Vol Percentile (0–100)', range=[-3, 103]),
+            yaxis=dict(title='1M Percentile Shift (pts)'),
+            height=380,
+            showlegend=False,
+        )
+    else:
+        fig_quad.add_annotation(text='Vol percentile data unavailable.', xref='paper', yref='paper', x=0.5, y=0.5, showarrow=False)
+        fig_quad.update_layout(title='Vol Richness vs. 1M Momentum Quadrant', height=380)
+    fig_quad = apply_plotly_theme(fig_quad)
+
+    # --- 3. Chart 2: Cross-Structure Cost (% Notional) & RKO Barrier Discount ---
+    cost_rows = [r for r in rows_m if r['van_pct'] is not None]
+    cost_rows.sort(key=lambda r: r['van_pct'], reverse=True)
+    fig_cost = go.Figure()
+    if cost_rows:
+        c_syms = [r['ccy'] for r in cost_rows]
+        fig_cost.add_trace(go.Bar(
+            x=c_syms,
+            y=[round(r['van_pct'], 4) for r in cost_rows],
+            name='Vanilla (% Notional)',
+            marker_color='#4361ee',
+            hovertemplate='%{x}<br>Vanilla: %{y:.2f}% notional<extra></extra>',
+        ))
+        fig_cost.add_trace(go.Bar(
+            x=c_syms,
+            y=[round(r['erko_pct'], 4) if r['erko_pct'] is not None else 0.0 for r in cost_rows],
+            name='ERKO (% Notional)',
+            marker_color='#00d4ff',
+            hovertemplate='%{x}<br>ERKO: %{y:.2f}% notional<extra></extra>',
+        ))
+        fig_cost.add_trace(go.Bar(
+            x=c_syms,
+            y=[round(r['rko_pct'], 4) if r['rko_pct'] is not None else 0.0 for r in cost_rows],
+            name='RKO (% Notional)',
+            marker_color='#00f5d4',
+            hovertemplate='%{x}<br>RKO: %{y:.2f}% notional<extra></extra>',
+        ))
+        disc_hovers = [
+            f"<b>{r['ccy']}</b> ({tenor_label} {side_label})<br>"
+            f"RKO Discount vs Vanilla: {_fmt_pct(r['rko_disc'], '.1f')}<br>"
+            f"ERKO Discount vs Vanilla: {_fmt_pct(r['erko_disc'], '.1f')}<br>"
+            f"Digital Payout Multiple: {(_fmt_pct(r['dig_mult'], '.2f', 'x') + ' (' + _fmt_pct(r['dig_price'], '.1f') + ')') if r['dig_mult'] is not None and r['dig_price'] is not None else 'N/A'}<br>"
+            f"Barrier: {_fmt_bar(r['barrier'])}"
+            for r in cost_rows
+        ]
+        fig_cost.add_trace(go.Scatter(
+            x=c_syms,
+            y=[round(r['rko_disc'], 2) if r['rko_disc'] is not None else None for r in cost_rows],
+            mode='lines+markers',
+            name='RKO Discount vs Vanilla (%)',
+            yaxis='y2',
+            line=dict(color='#ffbe0b', width=2, dash='dot'),
+            marker=dict(size=7, color='#ffbe0b'),
+            customdata=disc_hovers,
+            hovertemplate='%{customdata}<extra></extra>',
+        ))
+        fig_cost.update_layout(
+            title=f'Cross-Structure Premium (% Notional) & RKO Barrier Discount ({tenor_label} · {side_label})',
+            barmode='group',
+            yaxis=dict(title='Option Cost (% Notional)'),
+            yaxis2=dict(title='RKO Discount (%)', overlaying='y', side='right', showgrid=False, range=[0, 105]),
+            height=380,
+            legend=dict(orientation='h', yanchor='bottom', y=1.02, xanchor='right', x=1.0),
+        )
+    else:
+        fig_cost.add_annotation(text='Cross-structure pricing data unavailable.', xref='paper', yref='paper', x=0.5, y=0.5, showarrow=False)
+        fig_cost.update_layout(title='Cross-Structure Cost & Barrier Discount', height=380)
+    fig_cost = apply_plotly_theme(fig_cost)
+
+    # --- 4. Chart 3: Cross-Tenor Vol Richness Heatmap (1M, 3M, 6M, 12M) ---
+    fig_heat = go.Figure()
+    hm_tenors = ['1M', '3M', '6M', '12M']
+    hm_z = []
+    hm_text = []
+    hm_pairs = []
+    for r in rows_m:
+        vals = [r['p1m'], r['p3m'], r['p6m'], r['p12m']]
+        if any(v is not None for v in vals):
+            hm_pairs.append(r['ccy'])
+            hm_z.append([round(v, 1) if v is not None else None for v in vals])
+            hm_text.append([f'{v:.0f}' if v is not None else 'N/A' for v in vals])
+    if hm_pairs:
+        fig_heat.add_trace(go.Heatmap(
+            z=hm_z,
+            x=hm_tenors,
+            y=hm_pairs,
+            colorscale='RdYlGn_r',
+            zmin=0,
+            zmax=100,
+            text=hm_text,
+            texttemplate='%{text}',
+            textfont=dict(size=10),
+            colorbar=dict(title='%tile', thickness=12),
+            hovertemplate='%{y} · %{x}<br>Vol Percentile: %{z:.1f}<extra></extra>',
+        ))
+        fig_heat.update_layout(
+            title='Cross-Tenor Vol Richness Heatmap (Green = Cheap, Red = Rich)',
+            xaxis_title='Tenor',
+            yaxis=dict(autorange='reversed'),
+            height=390,
+        )
+    else:
+        fig_heat.add_annotation(text='Cross-tenor percentile heatmap unavailable.', xref='paper', yref='paper', x=0.5, y=0.5, showarrow=False)
+        fig_heat.update_layout(title='Cross-Tenor Vol Richness Heatmap', height=390)
+    fig_heat = apply_plotly_theme(fig_heat)
+
+    # --- 5. Chart 4: Carry & Roll-Down Comparison ---
+    carry_rows = [r for r in rows_m if any(r[k] is not None for k in ('van_decay', 'erko_roll', 'rko_roll'))]
+    fig_carry = go.Figure()
+    if carry_rows:
+        cy_syms = [r['ccy'] for r in carry_rows]
+        fig_carry.add_trace(go.Bar(
+            x=cy_syms,
+            y=[round(r['van_decay'], 2) if r['van_decay'] is not None else 0.0 for r in carry_rows],
+            name='Vanilla Halfway Decay (%)',
+            marker_color='#ff6b6b',
+        ))
+        fig_carry.add_trace(go.Bar(
+            x=cy_syms,
+            y=[round(r['erko_roll'], 2) if r['erko_roll'] is not None else 0.0 for r in carry_rows],
+            name='ERKO Monthly Roll-Down (%)',
+            marker_color='#00d4ff',
+        ))
+        fig_carry.add_trace(go.Bar(
+            x=cy_syms,
+            y=[round(r['rko_roll'], 2) if r['rko_roll'] is not None else 0.0 for r in carry_rows],
+            name='RKO Monthly Roll-Down (%)',
+            marker_color='#00f5d4',
+        ))
+        fig_carry.update_layout(
+            title=f'Carry & Roll-Down Profile ({tenor_label} · {side_label})',
+            barmode='group',
+            yaxis_title='Decay / Monthly Roll-Down (%)',
+            height=390,
+            legend=dict(orientation='h', yanchor='bottom', y=1.02, xanchor='right', x=1.0),
+        )
+    else:
+        fig_carry.add_annotation(text='Carry & roll-down data unavailable.', xref='paper', yref='paper', x=0.5, y=0.5, showarrow=False)
+        fig_carry.update_layout(title='Carry & Roll-Down Profile', height=390)
+    fig_carry = apply_plotly_theme(fig_carry)
+
+    # --- 6. Chart 5: DNT 10%-Cost Symmetric Range Corridors (1M / 3M / 12M ±OTMS%) ---
+    dnt_rows = [r for r in rows_m if any(r[k] is not None for k in ('dnt_1m_otms', 'dnt_3m_otms', 'dnt_12m_otms'))]
+    dnt_rows.sort(key=lambda r: r['dnt_3m_otms'] if r['dnt_3m_otms'] is not None else 0.0, reverse=True)
+    fig_dnt = go.Figure()
+    if dnt_rows:
+        d_syms = [r['ccy'] for r in dnt_rows]
+        for t_key, lbl, clr in (('1m', '1M ±OTMS%', '#4361ee'), ('3m', '3M ±OTMS%', '#00d4ff'), ('12m', '12M ±OTMS%', '#00f5d4')):
+            d_hovers = [
+                f"<b>{r['ccy']}</b> ({lbl})<br>"
+                f"Symmetric Range: ±{r[f'dnt_{t_key}_otms']:.2f}%<br>"
+                f"Barriers: {_fmt_bar(r[f'dnt_{t_key}_lo'])} – {_fmt_bar(r[f'dnt_{t_key}_hi'])}"
+                if r[f'dnt_{t_key}_otms'] is not None
+                else f"<b>{r['ccy']}</b>: N/A"
+                for r in dnt_rows
+            ]
+            fig_dnt.add_trace(go.Bar(
+                x=d_syms,
+                y=[round(r[f'dnt_{t_key}_otms'], 2) if r[f'dnt_{t_key}_otms'] is not None else 0.0 for r in dnt_rows],
+                name=lbl,
+                marker_color=clr,
+                customdata=d_hovers,
+                hovertemplate='%{customdata}<extra></extra>',
+            ))
+        fig_dnt.add_trace(go.Scatter(
+            x=d_syms,
+            y=[round(r['dnt_3m_tile'], 1) if r['dnt_3m_tile'] is not None else None for r in dnt_rows],
+            mode='lines+markers',
+            name='3M Fly/Vol %tile',
+            yaxis='y2',
+            line=dict(color='#ffbe0b', width=2, dash='dash'),
+            marker=dict(size=7, color='#ffbe0b'),
+            hovertemplate='%{x}<br>3M Fly/Vol %tile: %{y:.1f}<extra></extra>',
+        ))
+        fig_dnt.update_layout(
+            title='DNT 10%-Cost Symmetric Range Corridors (1M / 3M / 12M ±OTMS%) vs. 3M Fly/Vol %tile',
+            barmode='group',
+            yaxis=dict(title='Symmetric Barrier Distance (±OTMS %)'),
+            yaxis2=dict(title='3M Fly/Vol %tile', overlaying='y', side='right', showgrid=False, range=[0, 105]),
+            height=360,
+            legend=dict(orientation='h', yanchor='bottom', y=1.02, xanchor='right', x=1.0),
+        )
+    else:
+        fig_dnt.add_annotation(text='DNT range corridor data unavailable.', xref='paper', yref='paper', x=0.5, y=0.5, showarrow=False)
+        fig_dnt.update_layout(title='DNT 10%-Cost Symmetric Range Corridors', height=360)
+    fig_dnt = apply_plotly_theme(fig_dnt)
+
+    return html.Div([
+        kpi_row,
+        dbc.Row([
+            dbc.Col(dcc.Graph(id='fxv-opt-quadrant-graph', figure=fig_quad), lg=6, xs=12, className='mb-3'),
+            dbc.Col(dcc.Graph(id='fxv-opt-cost-compare-graph', figure=fig_cost), lg=6, xs=12, className='mb-3'),
+        ], className='g-3'),
+        dbc.Row([
+            dbc.Col(dcc.Graph(id='fxv-opt-heatmap-graph', figure=fig_heat), lg=6, xs=12, className='mb-3'),
+            dbc.Col(dcc.Graph(id='fxv-opt-carry-graph', figure=fig_carry), lg=6, xs=12, className='mb-3'),
+        ], className='g-3'),
+        dbc.Row([
+            dbc.Col(dcc.Graph(id='fxv-opt-dnt-graph', figure=fig_dnt), xs=12, className='mb-3'),
+        ], className='g-3'),
+    ])
+
+
+@app.callback(
+    Output('fxv-opt-viz-container', 'children'),
+    Input('fxv-opt-viz-tenor', 'value'),
+    Input('fxv-opt-viz-side', 'value'),
+    State('fxv-options-store', 'data'),
+    prevent_initial_call=True,
+)
+def update_options_scanner_visuals(tenor, side, store_data):
+    """Instantly re-render scanner charts & KPIs on Tenor / Direction toggle from dcc.Store."""
+    if not store_data:
+        return dash.no_update
+    return _build_options_visual_dashboard(store_data, tenor=tenor or '3m', side=side or 'CALL')
+
+
 @app.callback(Output('fxv-options-results', 'children'), Input('fxv-options-btn', 'n_clicks'), State('fxv-pairs', 'value'))
 def compute_options_scanners(n_clicks, pairs):
     if not n_clicks:
@@ -666,7 +1320,7 @@ def compute_options_scanners(n_clicks, pairs):
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fx-options-scan")
         future = executor.submit(scanner.calculate_scanner_metrics, pairs)
         try:
-            matrices = future.result(timeout=3.0)
+            matrices = future.result(timeout=8.0)
         except FutureTimeoutError:
             future.cancel()
             return dbc.Alert(
@@ -681,28 +1335,101 @@ def compute_options_scanners(n_clicks, pairs):
         return dbc.Alert('Not enough data to calculate options pricing metrics.', color='warning')
 
     def build_table(df):
-        if df.empty:
+        if df is None or df.empty:
             return dbc.Alert('No rows available for this option side with the selected pairs.', color='secondary')
         df_disp = df.copy()
         for col in df_disp.columns:
             if col != 'CCY' and 'Dir' not in col and (col != 'Currency'):
                 if 'Price' in col or 'decay' in col or 'roll down' in col or ('%tile' in col) or ('OTMS' in col) or ('range' in col):
-                    df_disp[col] = df_disp[col].round(2)
+                    df_disp[col] = pd.to_numeric(df_disp[col], errors='coerce').round(2)
                 else:
                     try:
-                        df_disp[col] = df_disp[col].round(4)
+                        df_disp[col] = pd.to_numeric(df_disp[col], errors='coerce').round(4)
                     except (TypeError, ValueError):
                         pass
         df_disp = df_disp.replace([np.inf, -np.inf], np.nan)
-        df_disp = df_disp.where(pd.notnull(df_disp), 'N/A')
         cols = []
         for i in df_disp.columns:
-            if df_disp[i].dtype in ['float64', 'float32']:
+            if pd.api.types.is_numeric_dtype(df_disp[i]):
                 cols.append({'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f' if 'Price' not in i and '%tile' not in i else '.2f'}})
             else:
                 cols.append({'name': i, 'id': i})
-        return PerspectiveDataTable(data=df_disp.to_dict('records'), columns=cols, style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222', 'color': 'white'}, style_cell={'backgroundColor': '#111', 'color': 'white'}, style_data_conditional=[{'if': {'filter_query': '{%tile} > 75'}, 'backgroundColor': 'rgba(0,128,0,0.4)'}, {'if': {'filter_query': '{%tile} < 25'}, 'backgroundColor': 'rgba(255,0,0,0.4)'}])
-    panels = []
+        safe_records = []
+        for rec in df_disp.to_dict('records'):
+            clean = {}
+            for k, v in rec.items():
+                if isinstance(v, (float, np.floating)):
+                    clean[k] = float(v) if math.isfinite(float(v)) else 'N/A'
+                elif pd.isna(v):
+                    clean[k] = 'N/A'
+                else:
+                    clean[k] = v
+            safe_records.append(clean)
+        style_rules = _build_options_table_style_rules(list(df_disp.columns))
+        return PerspectiveDataTable(
+            data=safe_records,
+            columns=cols,
+            style_table={'overflowX': 'auto'},
+            style_header={'backgroundColor': '#222', 'color': 'white', 'fontWeight': 'bold'},
+            style_cell={'backgroundColor': '#111', 'color': 'white'},
+            style_data_conditional=style_rules,
+        )
+
+    store_payload = _serialize_scanner_matrices(matrices)
+    panels = [dcc.Store(id='fxv-options-store', data=store_payload, storage_type='session')]
+
+    if matrices.get('is_stale'):
+        stale_msg = matrices.get('stale_message') or 'Options scanner data is stale; refresh market vol & curve snapshots.'
+        panels.append(dbc.Alert(f'Data Freshness Warning: {stale_msg}', color='warning', className='mb-3 py-2 small'))
+
+    # Interactive Tenor / Direction visual control bar (instant re-render via dcc.Store)
+    viz_controls = dbc.Card(
+        dbc.CardBody(
+            dbc.Row([
+                dbc.Col([
+                    html.Span('Options Scanner Visual Analytics', className='fw-bold text-info me-2'),
+                    html.Small('Instant Tenor / Direction slice (from live scanner matrices)', className='text-muted'),
+                ], md=5, xs=12, className='d-flex align-items-center flex-wrap'),
+                dbc.Col([
+                    html.Small('Tenor:', className='text-muted me-2 fw-semibold'),
+                    dbc.RadioItems(
+                        id='fxv-opt-viz-tenor',
+                        options=[
+                            {'label': '3M', 'value': '3m'},
+                            {'label': '6M', 'value': '6m'},
+                            {'label': '12M', 'value': '12m'},
+                        ],
+                        value='3m',
+                        inline=True,
+                        className='d-inline-flex gap-2',
+                    ),
+                ], md=3, xs=6, className='d-flex align-items-center'),
+                dbc.Col([
+                    html.Small('Direction:', className='text-muted me-2 fw-semibold'),
+                    dbc.RadioItems(
+                        id='fxv-opt-viz-side',
+                        options=[
+                            {'label': 'USD Calls', 'value': 'CALL'},
+                            {'label': 'USD Puts', 'value': 'PUT'},
+                        ],
+                        value='CALL',
+                        inline=True,
+                        className='d-inline-flex gap-2',
+                    ),
+                ], md=4, xs=6, className='d-flex align-items-center'),
+            ], className='g-2 align-items-center'),
+            className='py-2 px-3',
+        ),
+        className='bg-dark border-secondary mb-3',
+    )
+    panels.append(viz_controls)
+    panels.append(
+        html.Div(
+            id='fxv-opt-viz-container',
+            children=_build_options_visual_dashboard(store_payload, tenor='3m', side='CALL'),
+        )
+    )
+
     for category in ['Vanilla', 'Digital', 'ERKO', 'RKO']:
         if category in matrices:
             category_key = category.lower()
@@ -890,45 +1617,196 @@ def compute_macro_carry(n_clicks, pairs, use_lags):
     fig_r2.update_layout(template='plotly_dark', title='Model R-Squared by Pair', height=350, yaxis_title='R-Squared')
     return html.Div([table, dcc.Graph(figure=fig_r2, className='mt-4')])
 
-@app.callback(Output('fxv-micro-results', 'children'), Input('fxv-micro-btn', 'n_clicks'), State('fxv-micro-pair', 'value'), State('fxv-micro-lb', 'value'))
+@app.callback(
+    Output('fxv-micro-results', 'children'),
+    Input('fxv-micro-btn', 'n_clicks'),
+    Input('fxv-micro-pair', 'value'),
+    Input('fxv-micro-lb', 'value'),
+)
 def compute_microstructure(n_clicks, pair, lookback_days):
     if not pair:
         return dash.no_update
     try:
-        (df_min, source_name) = _load_intraday_microstructure(pair, lookback_days)
-        df_min['time'] = df_min.index.time
-        df_weekdays = df_min[df_min.index.dayofweek < 5]
-        tod_profile = df_weekdays.groupby('time')['volume'].mean()
+        from src.analytics.engines.fx_microstructure_engine import compute_microstructure_analytics
+
+        lb = int(lookback_days or 30)
+        df_min, source_name = _load_intraday_microstructure(pair, lb)
+        meta = dict(getattr(df_min, 'attrs', {}).get('microstructure_meta') or {})
+        meta.setdefault('source_name', source_name)
+        meta.setdefault('pair', pair)
+
+        analytics = compute_microstructure_analytics(df_min, lookback_days=lb, meta=meta)
+
+        volume_mode = str(analytics['volume_mode'])
+        is_estimated = volume_mode != 'reported'
+        vol_source_label = str(analytics['volume_source_label'])
+        vol_axis_label = (
+            'Estimated Volume Index (OHLC Activity, Mean=100)'
+            if is_estimated
+            else 'Reported Volume / Tick Count'
+        )
+        vwap_basis = 'Est. Vol' if is_estimated else 'Rep. Vol'
+        symbol = str(analytics.get('symbol') or pair)
+        data_source = str(analytics.get('data_source') or source_name)
+        window_start = pd.Timestamp(analytics['window_start']).strftime('%Y-%m-%d %H:%M')
+        window_end = pd.Timestamp(analytics['window_end']).strftime('%Y-%m-%d %H:%M')
+        bar_count = int(analytics['bar_count'])
+        interval_label = str(analytics.get('bar_interval_label') or 'intraday')
+        stale_hours = float(analytics.get('stale_hours', 0.0))
+        is_stale = bool(analytics.get('is_stale_or_weekend', False))
+
+        current_spot = float(analytics['current_spot'])
+        vwap_24h = float(analytics['vwap_24h'])
+        vwap_1w = float(analytics['vwap_1w'])
+        poc_price = float(analytics['poc_price'])
+        peak_window = str(analytics['peak_liquidity_window'])
+        peak_value = float(analytics['peak_liquidity_value'])
+
+        # 1. Data Source & Volume Methodology Banner
+        banner_badges = [
+            dbc.Badge(
+                'Estimated Volume (OHLC Proxy)' if is_estimated else 'Reported Volume',
+                color='warning' if is_estimated else 'success',
+                className='me-2',
+            ),
+            dbc.Badge(f'{symbol} · {bar_count:,} bars ({interval_label})', color='secondary', className='me-2'),
+        ]
+        if is_stale:
+            banner_badges.append(
+                dbc.Badge(f'Weekend / Stale Window ({stale_hours:.1f}h ago)', color='dark', className='border border-warning text-warning')
+            )
+
+        methodology_detail = (
+            f'Volume Methodology: {vol_source_label}. '
+            f'Window: {window_start} → {window_end} | Data Source: {data_source}.'
+        )
+        banner = dbc.Alert(
+            [
+                html.Div(banner_badges, className='mb-1'),
+                html.Small(methodology_detail, className='d-block'),
+            ],
+            color='info',
+            className='mb-3',
+        )
+
+        # 2. 5 Institutional KPI Cards
+        kpi_specs = [
+            ('CURRENT SPOT', _format_fx_micro_price(pair, current_spot), f'{symbol} latest bar'),
+            ('24H VWAP', _format_fx_micro_price(pair, vwap_24h), f'24h {vwap_basis} weighted'),
+            ('1W VWAP', _format_fx_micro_price(pair, vwap_1w), f'7d {vwap_basis} weighted'),
+            ('POINT OF CONTROL (POC)', _format_fx_micro_price(pair, poc_price), f'Peak {vwap_basis} price bin'),
+            ('PEAK ACTIVITY TIME', peak_window, f'Avg {peak_value:.1f} ({vwap_basis})'),
+        ]
+        metrics = dbc.Row(
+            [
+                dbc.Col(
+                    dbc.Card(
+                        dbc.CardBody([
+                            html.Small(title, className='text-muted d-block'),
+                            html.H4(val, className='mb-0 mt-1'),
+                            html.Small(sub, className='text-muted'),
+                        ]),
+                        className='h-100',
+                    ),
+                    md=True,
+                    sm=6,
+                    className='mb-2',
+                )
+                for title, val, sub in kpi_specs
+            ],
+            className='mb-3 g-2',
+        )
+
+        # 3. Chart 1: Time-of-Day Activity Profile
+        tod_df = analytics['tod_profile'].copy()
+        tod_df['avg_volume'] = pd.to_numeric(tod_df['avg_volume'], errors='coerce').replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        tod_colors = ['#00e5ff' if t == peak_window else '#5b7aff' for t in tod_df['time_str']]
         fig_tod = go.Figure()
-        fig_tod.add_trace(go.Bar(x=[t.strftime('%H:%M') for t in tod_profile.index], y=tod_profile.values, marker_color='#5b7aff'))
-        fig_tod.update_layout(title=f'Time-of-Day Activity Profile ({source_name})', xaxis_title='Local Time', yaxis_title='Average Activity', height=350, template='plotly_dark')
-        cur_t = df_weekdays.index[-1]
-        df_24h = df_weekdays[df_weekdays.index >= cur_t - pd.Timedelta('24 hours')]
-        df_1w = df_weekdays[df_weekdays.index >= cur_t - pd.Timedelta('7 days')]
-        vol_sum_24 = df_24h['volume'].sum() if not df_24h.empty else 0
-        vwap_24 = (df_24h['close_price'] * df_24h['volume']).sum() / vol_sum_24 if vol_sum_24 > 0 else 0
-        vol_sum_1w = df_1w['volume'].sum() if not df_1w.empty else 0
-        vwap_1w = (df_1w['close_price'] * df_1w['volume']).sum() / vol_sum_1w if vol_sum_1w > 0 else 0
-        current_spot = df_min['close_price'].iloc[-1]
+        fig_tod.add_trace(
+            go.Bar(
+                x=tod_df['time_str'].tolist(),
+                y=tod_df['avg_volume'].astype(float).tolist(),
+                marker_color=tod_colors,
+                name='Avg Activity',
+                hovertemplate='Time: %{x}<br>Activity: %{y:.2f}<extra></extra>',
+            )
+        )
+        fig_tod.update_layout(
+            title=f'{pair} Time-of-Day Activity Profile ({vol_source_label})',
+            xaxis_title='Local Time (Weekday Bars)',
+            yaxis_title=vol_axis_label,
+            height=360,
+        )
+        fig_tod = apply_plotly_theme(fig_tod)
+
+        # 4. Chart 2: Price vs Key Volume Levels (Last 7 Days)
+        px_df = analytics['price_series_1w'].copy()
+        px_df['close_price'] = pd.to_numeric(px_df['close_price'], errors='coerce').replace([np.inf, -np.inf], np.nan)
+        px_df = px_df.dropna(subset=['close_price'])
         fig_px = go.Figure()
-        fig_px.add_trace(go.Scatter(x=df_1w.index, y=df_1w['close_price'], mode='lines', name='Price', line=dict(color='#a3afbf')))
-        fig_px.add_hline(y=vwap_24, line_dash='dash', line_color='#00e5ff', annotation_text='24h VWAP')
-        fig_px.add_hline(y=vwap_1w, line_dash='dash', line_color='#ffbe0b', annotation_text='1W VWAP')
-        fig_px.update_layout(title='Price vs Key Volume Levels (Last 7 Days)', height=400, template='plotly_dark')
-        df_vp = df_weekdays.copy()
-        df_vp['price_bin'] = pd.cut(df_vp['close_price'], bins=50)
-        vol_profile = df_vp.groupby('price_bin', observed=True)['volume'].sum().reset_index()
-        vol_profile['bin_mid'] = vol_profile['price_bin'].apply(lambda x: x.mid).apply(pd.to_numeric, errors='coerce')
-        poc_idx = vol_profile['volume'].idxmax()
-        poc_price = vol_profile.loc[poc_idx, 'bin_mid']
+        fig_px.add_trace(
+            go.Scatter(
+                x=[ts.isoformat() for ts in px_df.index],
+                y=px_df['close_price'].astype(float).tolist(),
+                mode='lines',
+                name=f'{pair} Price',
+                line=dict(color='#a3afbf', width=2),
+            )
+        )
+        if math.isfinite(vwap_24h):
+            fig_px.add_hline(y=vwap_24h, line_dash='dash', line_color='#00e5ff', annotation_text=f'24h VWAP ({_format_fx_micro_price(pair, vwap_24h)})')
+        if math.isfinite(vwap_1w):
+            fig_px.add_hline(y=vwap_1w, line_dash='dash', line_color='#ffbe0b', annotation_text=f'1W VWAP ({_format_fx_micro_price(pair, vwap_1w)})')
+        if math.isfinite(poc_price):
+            fig_px.add_hline(y=poc_price, line_dash='dot', line_color='#ff1744', annotation_text=f'POC ({_format_fx_micro_price(pair, poc_price)})')
+        fig_px.update_layout(
+            title=f'{pair} Price vs Key Volume Levels (Last 7 Days · {vwap_basis})',
+            xaxis_title='Timestamp',
+            yaxis_title=f'{pair} Spot Price',
+            height=400,
+        )
+        fig_px = apply_plotly_theme(fig_px)
+
+        # 5. Chart 3: Horizontal Volume Profile
+        vp_df = analytics['volume_profile'].copy()
+        vp_df['bin_mid'] = pd.to_numeric(vp_df['bin_mid'], errors='coerce').replace([np.inf, -np.inf], np.nan)
+        vp_df['volume'] = pd.to_numeric(vp_df['volume'], errors='coerce').replace([np.inf, -np.inf], np.nan)
+        vp_df = vp_df.dropna(subset=['bin_mid', 'volume'])
         fig_vp = go.Figure()
-        fig_vp.add_trace(go.Bar(y=vol_profile['bin_mid'], x=vol_profile['volume'], orientation='h', marker_color='rgba(91, 122, 255, 0.6)'))
-        fig_vp.add_hline(y=poc_price, line_dash='solid', line_color='#ff1744', annotation_text='POC')
-        fig_vp.update_layout(title=f'Volume Profile (Last {lookback_days} Days)', xaxis_title='Aggregated Volume', yaxis_title='Price Level', height=400, template='plotly_dark')
-        metrics = dbc.Row([dbc.Col(dbc.Card(dbc.CardBody([html.Small('CURRENT SPOT', className='text-muted'), html.H4(f'{current_spot:.4f}')])), width=4), dbc.Col(dbc.Card(dbc.CardBody([html.Small('24H VWAP', className='text-muted'), html.H4(f'{vwap_24:.4f}')])), width=4), dbc.Col(dbc.Card(dbc.CardBody([html.Small('1W VWAP', className='text-muted'), html.H4(f'{vwap_1w:.4f}')])), width=4)])
-        return html.Div([dbc.Alert(f'Data Source: {source_name}', color='info', className='mb-3'), fig_tod, html.Hr(), metrics, fig_px, html.Hr(), fig_vp])
+        fig_vp.add_trace(
+            go.Bar(
+                y=vp_df['bin_mid'].astype(float).tolist(),
+                x=vp_df['volume'].astype(float).tolist(),
+                orientation='h',
+                marker_color='rgba(91, 122, 255, 0.65)',
+                name='Volume Profile',
+                hovertemplate='Price: %{y:.4f}<br>Volume: %{x:.2f}<extra></extra>',
+            )
+        )
+        if math.isfinite(poc_price):
+            fig_vp.add_hline(y=poc_price, line_dash='solid', line_color='#ff1744', annotation_text=f'POC ({_format_fx_micro_price(pair, poc_price)})')
+        fig_vp.update_layout(
+            title=f'{pair} Volume Profile (Last {lb} Days · {vwap_basis})',
+            xaxis_title=f'Aggregated {vol_axis_label}',
+            yaxis_title='Price Level',
+            height=400,
+        )
+        fig_vp = apply_plotly_theme(fig_vp)
+
+        return html.Div([
+            banner,
+            metrics,
+            dcc.Graph(id='fxv-micro-tod-graph', figure=fig_tod, className='mb-3'),
+            html.Hr(),
+            dcc.Graph(id='fxv-micro-price-graph', figure=fig_px, className='mb-3'),
+            html.Hr(),
+            dcc.Graph(id='fxv-micro-vp-graph', figure=fig_vp),
+        ])
     except Exception as e:
-        return dbc.Alert(f'Microstructure analysis is blocked: {e}. No modeled intraday prices or volumes were substituted.', color='danger')
+        return dbc.Alert(
+            f'Microstructure analysis is blocked: {e}. No modeled intraday prices or volumes were substituted.',
+            color='danger',
+        )
 
 @app.callback(Output('fxv-corr-results', 'children'), Input('fxv-corr-btn', 'n_clicks'), State('fxv-corr-mode', 'value'), State('fxv-pairs', 'value'), State('fxv-lb', 'value'))
 def compute_correlation(n_clicks, mode, pairs, lookback):

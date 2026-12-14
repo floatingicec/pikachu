@@ -621,6 +621,11 @@ class QueryCoordinator:
         else:
             status = DataStatus.VALID
             source = self._format_hybrid_source(has_db_hit, providers_used)
+            healed = sorted(present_cols & set(request.symbols))
+            if healed:
+                resolve_fn = getattr(self._alerts, "resolve_symbol_gaps", None)
+                if callable(resolve_fn):
+                    resolve_fn(request.dataset_id, healed, resolved_at=now)
         as_of = existing_ver.provider_timestamp or existing_ver.available_at if existing_ver is not None else now
         return DataResult(
             data=wide if present_cols else None, status=status, source=source, as_of=as_of,
@@ -830,6 +835,10 @@ class QueryCoordinator:
         has_rows = result.data is not None and not result.data.empty
         if usable:
             job_status = "COMPLETED"
+            if result.status is DataStatus.VALID and symbols:
+                resolve_fn = getattr(self._alerts, "resolve_symbol_gaps", None)
+                if callable(resolve_fn):
+                    resolve_fn(request.dataset_id, list(symbols), resolved_at=self._now())
         elif request.force and has_rows and result.status in {DataStatus.INVALID, DataStatus.UNAVAILABLE} and result.warnings:
             job_status = "COMPLETED_WITH_DEGRADED_FALLBACK"
         else:
@@ -1315,14 +1324,20 @@ class QueryCoordinator:
         contract: DatasetContract,
         correlation_id: str,
     ) -> ValidationReport:
+        calendar = self._calendar(request, contract)
         report = self._quality.validate(
             frame,
             contract,
-            self._calendar(request, contract),
+            calendar,
             requested_symbols=request.symbols,
             correlation_id=correlation_id,
         )
+        # An empty frame is not a data-quality defect when the calendar expected no
+        # observations at all (non-daily macro symbols, weekend/intraday-only windows).
+        no_obs_expected = frame.empty and _calendar_expects_nothing(calendar)
         for issue in report.issues:
+            if no_obs_expected and issue.code == "EMPTY_CANONICAL_FRAME":
+                continue
             self._alerts.record(issue)
         return report
 
@@ -1715,6 +1730,18 @@ def _canonical_slice(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFra
     if set(request.fields).issubset(out.columns):
         out = out.drop_duplicates(subset=["symbol", "trade_date"], keep="last")
     return out
+
+
+def _calendar_expects_nothing(calendar: object) -> bool:
+    """Return True when an expected-observation calendar contains no dates for any symbol."""
+    if calendar is None:
+        return False
+    if isinstance(calendar, Mapping):
+        return all(len(dates) == 0 for dates in calendar.values())
+    try:
+        return len(calendar) == 0  # type: ignore[arg-type]
+    except TypeError:
+        return False
 
 
 def _issue_warnings(report: ValidationReport) -> tuple[DataWarning, ...]:

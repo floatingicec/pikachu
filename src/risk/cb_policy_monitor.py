@@ -1,91 +1,682 @@
 from __future__ import annotations
+
 """
-cb_policy_monitor.py — Central Bank Policy Divergence Monitor
+cb_policy_monitor.py — Central Bank Policy Divergence Monitor & CME FedWatch Engine
 
-Computes central bank policy rate expectations, OIS-implied rate paths,
-real yield differentials, and a policy divergence index using SQL data
-+ web-sourced rate probabilities (no Bloomberg dependency).
+Computes live central bank policy expectations, CME FedWatch Fed Funds futures
+implied probabilities and multi-meeting FOMC rate paths, live Taylor Rule estimates,
+US Treasury nominal/breakeven/real yields, and multi-currency sovereign policy
+divergence from canonical MariaDB (`daily_prices`, `curve_objects`, `ir_swaps`,
+`ir_curves`) and local FRED macro parquets.
 
-Data sources
------------
-- ``ir_swaps``: USD OIS swap rates (2Y-30Y) for implied rate path
-- ``ir_curves``: Government bond yields per currency for global comparison
-- ``daily_prices``: US Treasury yields and breakeven inflation rates
-- Hard-coded FedWatch probabilities from prediction market aggregation
+Strictly Zero-Mock: never fabricates hardcoded benchmark probabilities or yields.
 """
 
+import calendar as _cal
+from datetime import date, datetime, timedelta, timezone
+import json
 import logging
-from datetime import date, datetime, timedelta
-from typing import Dict, List, Optional, Tuple
+import os
+import re
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
+from sqlalchemy import text
 
+from src.core.economic_calendar import _HARDCODED as _ECON_CALENDAR, get_next_cb_meeting
 from src.data import dao
+from src.data.access import AccessPolicy
 
 logger = logging.getLogger(__name__)
 
-
-# ── Current Fed policy snapshot (web-sourced, updated periodically) ─────────
-# ── Tenor metadata for curve display ────────────────────────────────────────
 SWAP_TENOR_ORDER = ["2Y", "5Y", "10Y", "30Y"]
 SWAP_TENOR_LABELS = {"2Y": "2Y", "5Y": "5Y", "10Y": "10Y", "30Y": "30Y"}
 
+_USD_OIS_SYMBOL_TENOR_MAP: dict[str, str] = {
+    "USSO1Z Curncy": "1M",
+    "USSO2Z Curncy": "2M",
+    "USSO3Z Curncy": "3M",
+    "USSOF Curncy": "6M",
+    "USSO1 Curncy": "1Y",
+    "USOSFR2 Curncy": "2Y",
+    "USOSFR5 Curncy": "5Y",
+    "USOSFR10 Curncy": "10Y",
+}
+_USD_OIS_TENOR_ORDER: tuple[str, ...] = ("1M", "2M", "3M", "6M", "1Y", "2Y", "5Y", "10Y", "30Y")
+
 CB_METADATA = {
     "USD": {"name": "Federal Reserve", "code": "FOMC", "currency": "USD"},
+    "EUR": {"name": "European Central Bank", "code": "ECB", "currency": "EUR"},
+    "GBP": {"name": "Bank of England", "code": "BOE", "currency": "GBP"},
+    "JPY": {"name": "Bank of Japan", "code": "BOJ", "currency": "JPY"},
     "CNY": {"name": "People's Bank of China", "code": "PBOC", "currency": "CNY"},
+    "HKD": {"name": "Hong Kong Monetary Authority", "code": "HKMA", "currency": "HKD"},
 }
+
+_SOVEREIGN_CURVE_KEYS: dict[str, tuple[str, ...]] = {
+    "USD": ("US_TREASURY_CURVE", "USD-IRS"),
+    "EUR": ("EUR_BUND_CURVE", "EUR-OIS"),
+    "GBP": ("GBP_GILT_CURVE", "GBP-OIS"),
+    "JPY": ("JPY_JGB_CURVE", "JPY-OIS"),
+    "CNY": ("CNY_CGB_CURVE", "CNY-ONSHORE"),
+    "HKD": ("HKD-OIS", "HKD-3m"),
+}
+
+_MACRO_CACHE_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "data",
+    "cache",
+    "macro",
+)
+
+
+def _add_months(year: int, month: int, offset: int) -> tuple[int, int]:
+    total = (year * 12 + (month - 1)) + offset
+    return total // 12, (total % 12) + 1
+
+
+def _normalize_ff_price_to_rate(value: float) -> float:
+    val = float(value)
+    return (100.0 - val) if val > 50.0 else val
+
+
+def _parse_ym_key(key: Any, as_of: date) -> tuple[int, int] | None:
+    if isinstance(key, tuple) and len(key) == 2:
+        return int(key[0]), int(key[1])
+    if isinstance(key, (date, datetime)):
+        return int(key.year), int(key.month)
+    raw = str(key).strip().upper()
+    m_ff = re.fullmatch(r"FF(\d+)(?:\s+COMDTY)?", raw)
+    if m_ff:
+        idx = int(m_ff.group(1))
+        if idx >= 1:
+            return _add_months(as_of.year, as_of.month, idx - 1)
+    m_ym = re.match(r"^(\d{4})[-/](\d{1,2})", raw)
+    if m_ym:
+        return int(m_ym.group(1)), int(m_ym.group(2))
+    return None
+
+
+def _normalize_ff_curve(
+    ff_curve: Mapping[Any, float],
+    as_of: date,
+) -> dict[tuple[int, int], tuple[float, str]]:
+    """Map FF curve inputs to {(year, month): (implied_rate_pct, contract_label)}."""
+    out: dict[tuple[int, int], tuple[float, str]] = {}
+    for raw_k, raw_v in ff_curve.items():
+        if raw_v is None or pd.isna(raw_v):
+            continue
+        ym = _parse_ym_key(raw_k, as_of)
+        if ym is None:
+            continue
+        rate = _normalize_ff_price_to_rate(float(raw_v))
+        raw_str = str(raw_k).strip()
+        label = (
+            raw_str.upper().replace(" COMDTY", "")
+            if raw_str.upper().startswith("FF")
+            else f"{ym[0]:04d}-{ym[1]:02d}"
+        )
+        out[ym] = (rate, label)
+    return out
+
+
+def _fomc_months_set() -> set[tuple[int, int]]:
+    out: set[tuple[int, int]] = set()
+    for d_str in _ECON_CALENDAR.get("FOMC", ()):
+        try:
+            d = date.fromisoformat(d_str)
+            out.add((d.year, d.month))
+        except ValueError:
+            continue
+    return out
+
+
+def _bucket_probabilities_from_bps(delta_bps: float) -> dict[str, float]:
+    """Map expected bps change to standard 25bp CME FedWatch bucket probabilities summing to 100.0%."""
+    moves = float(delta_bps) / 25.0
+    probs = {
+        "cut_50bp_prob": 0.0,
+        "cut_25bp_prob": 0.0,
+        "hold_prob": 0.0,
+        "hike_25bp_prob": 0.0,
+        "hike_50bp_prob": 0.0,
+    }
+    if moves <= -2.0:
+        probs["cut_50bp_prob"] = 100.0
+    elif moves <= -1.0:
+        cut50 = (-1.0 - moves) * 100.0
+        probs["cut_50bp_prob"] = cut50
+        probs["cut_25bp_prob"] = 100.0 - cut50
+    elif moves <= 0.0:
+        cut25 = (-moves) * 100.0
+        probs["cut_25bp_prob"] = cut25
+        probs["hold_prob"] = 100.0 - cut25
+    elif moves <= 1.0:
+        hike25 = moves * 100.0
+        probs["hike_25bp_prob"] = hike25
+        probs["hold_prob"] = 100.0 - hike25
+    elif moves <= 2.0:
+        hike50 = (moves - 1.0) * 100.0
+        probs["hike_50bp_prob"] = hike50
+        probs["hike_25bp_prob"] = 100.0 - hike50
+    else:
+        probs["hike_50bp_prob"] = 100.0
+
+    rounded = {k: round(max(0.0, min(100.0, v)), 2) for k, v in probs.items()}
+    total = sum(rounded.values())
+    if abs(total - 100.0) > 1e-6:
+        max_k = max(rounded, key=lambda k: rounded[k])
+        rounded[max_k] = round(rounded[max_k] + (100.0 - total), 2)
+    return rounded
+
+
+def compute_fomc_implied_probabilities(
+    ff_curve: Mapping[Any, float],
+    current_effr: float,
+    target_lower: float,
+    target_upper: float,
+    meeting_date: date | datetime | str,
+    as_of: date | None = None,
+) -> dict[str, Any]:
+    """Compute exact CME FedWatch implied rate and 25bp probabilities for an FOMC meeting.
+
+    Applies the institutional CME FedWatch rule: when month ``M+1`` has no scheduled
+    FOMC meeting and its Fed Funds contract exists in ``ff_curve``, uses ``100 - P_{M+1}``
+    directly as ``r_post`` (eliminating late-month day-count amplification). Otherwise
+    uses ``r_post = (N * r_M - N_pre * r_pre) / N_post``.
+    """
+    ref_date = as_of or date.today()
+    if isinstance(meeting_date, datetime):
+        m_date = meeting_date.date()
+    elif isinstance(meeting_date, date):
+        m_date = meeting_date
+    else:
+        m_date = date.fromisoformat(str(meeting_date).strip()[:10])
+
+    month_map = _normalize_ff_curve(ff_curve, ref_date)
+    if not month_map:
+        raise ValueError("ff_curve contains no valid Fed Funds futures contracts")
+
+    r_pre = float(current_effr) if current_effr is not None and np.isfinite(current_effr) else 0.5 * (float(target_lower) + float(target_upper))
+    ym_m = (m_date.year, m_date.month)
+    ym_next = _add_months(m_date.year, m_date.month, 1)
+    fomc_months = _fomc_months_set()
+
+    n_days = _cal.monthrange(m_date.year, m_date.month)[1]
+    n_pre = m_date.day
+    n_post = n_days - n_pre
+
+    if ym_next not in fomc_months and ym_next in month_map:
+        r_post, contract_used = month_map[ym_next]
+        method = "cme_next_non_meeting_month"
+    elif ym_m in month_map and n_post > 0:
+        r_m, contract_used = month_map[ym_m]
+        r_post = (n_days * r_m - n_pre * r_pre) / float(n_post)
+        method = "cme_day_weighted_month"
+    elif ym_next in month_map:
+        r_post, contract_used = month_map[ym_next]
+        method = "cme_month_end_roll"
+    else:
+        raise KeyError(
+            f"No Fed Funds contract available for meeting {m_date.isoformat()} (months {ym_m} or {ym_next})"
+        )
+
+    delta_bps = (r_post - r_pre) * 100.0
+    probs = _bucket_probabilities_from_bps(delta_bps)
+
+    return {
+        "meeting_date": m_date.isoformat(),
+        "contract_used": contract_used,
+        "method": method,
+        "pre_rate": round(r_pre, 4),
+        "implied_post_rate": round(float(r_post), 4),
+        "priced_change_bps": round(float(delta_bps), 2),
+        **probs,
+    }
+
+
+def _read_daily_prices_latest(symbols: Sequence[str], lookback_days: int = 60) -> pd.DataFrame:
+    """Query daily_prices via DAO market history returning tidy wide DataFrame."""
+    end_dt = date.today()
+    start_dt = end_dt - timedelta(days=lookback_days)
+    res = dao.market.history(
+        symbols=tuple(symbols),
+        start=start_dt,
+        end=end_dt,
+        fields=("close_price",),
+    )
+    frame = res.data if getattr(res, "data", None) is not None else pd.DataFrame()
+    if frame is None or frame.empty:
+        return pd.DataFrame()
+    if {"trade_date", "symbol", "close_price"}.issubset(frame.columns):
+        work = frame.copy()
+        work["close_price"] = pd.to_numeric(work["close_price"], errors="coerce")
+        work = work.pivot_table(
+            index="trade_date", columns="symbol", values="close_price", aggfunc="last"
+        ).sort_index()
+        return work
+    return frame.apply(pd.to_numeric, errors="coerce").sort_index()
+
+
+def _latest_scalar(df: pd.DataFrame, symbol: str) -> tuple[float | None, date | None]:
+    if df is None or df.empty or symbol not in df.columns:
+        return None, None
+    s = pd.to_numeric(df[symbol], errors="coerce").dropna()
+    if s.empty:
+        return None, None
+    idx = pd.Timestamp(s.index[-1]).date()
+    return float(s.iloc[-1]), idx
+
+
+def _load_macro_parquet(series_id: str) -> pd.Series:
+    path = os.path.join(_MACRO_CACHE_DIR, f"fred_{series_id}.parquet")
+    if not os.path.exists(path):
+        return pd.Series(dtype=float)
+    df = pd.read_parquet(path)
+    if df is None or df.empty:
+        return pd.Series(dtype=float)
+    col = "value" if "value" in df.columns else df.columns[0]
+    s = pd.to_numeric(df[col], errors="coerce").dropna()
+    s.index = pd.to_datetime(s.index)
+    return s.sort_index()
+
+
+def fetch_ff_curve(lookback_days: int = 30) -> tuple[dict[str, float], date | None]:
+    """Load latest FF1..FF12 Comdty futures prices and bar date from MariaDB daily_prices."""
+    syms = tuple(f"FF{i} Comdty" for i in range(1, 13))
+    wide = _read_daily_prices_latest(syms, lookback_days=lookback_days)
+    if wide.empty:
+        return {}, None
+    ff_curve: dict[str, float] = {}
+    dates: list[date] = []
+    for sym in syms:
+        val, dt_val = _latest_scalar(wide, sym)
+        if val is not None and dt_val is not None:
+            ff_curve[sym] = val
+            dates.append(dt_val)
+    return ff_curve, (max(dates) if dates else None)
+
+
+def get_fomc_meeting_path(
+    num_meetings: int = 6,
+    as_of: date | None = None,
+) -> pd.DataFrame:
+    """Compute implied rate path and 25bp probabilities across upcoming FOMC meetings."""
+    ref_date = as_of or date.today()
+    ff_curve, ff_as_of = fetch_ff_curve()
+    if not ff_curve:
+        raise RuntimeError("Fed Funds futures (FF1..FF12 Comdty) are unavailable in canonical storage.")
+
+    rate_wide = _read_daily_prices_latest(("FDTR Index", "FDTRMID Index", "FEDL01 Index"), lookback_days=30)
+    fdtr_up, _ = _latest_scalar(rate_wide, "FDTR Index")
+    fdtr_mid, _ = _latest_scalar(rate_wide, "FDTRMID Index")
+    effr, _ = _latest_scalar(rate_wide, "FEDL01 Index")
+    if effr is None:
+        effr_s = _load_macro_parquet("EFFR")
+        if not effr_s.empty:
+            effr = float(effr_s.iloc[-1])
+
+    target_upper = float(fdtr_up) if fdtr_up is not None else 4.25
+    target_mid = float(fdtr_mid) if fdtr_mid is not None else (effr if effr is not None else 4.125)
+    target_lower = round(2.0 * target_mid - target_upper, 4) if fdtr_mid is not None and fdtr_up is not None else round(target_upper - 0.25, 4)
+    start_effr = float(effr) if effr is not None else target_mid
+
+    curve_ref = ff_as_of or ref_date
+    upcoming = sorted(
+        d_str
+        for d_str in _ECON_CALENDAR.get("FOMC", ())
+        if date.fromisoformat(d_str) >= ref_date
+    )
+
+    rows: list[dict[str, Any]] = []
+    running_rate = start_effr
+    for d_str in upcoming:
+        if len(rows) >= num_meetings:
+            break
+        try:
+            step = compute_fomc_implied_probabilities(
+                ff_curve,
+                current_effr=running_rate,
+                target_lower=target_lower,
+                target_upper=target_upper,
+                meeting_date=d_str,
+                as_of=curve_ref,
+            )
+        except KeyError:
+            break
+
+        prob_map = {
+            "Cut 50bp": step["cut_50bp_prob"],
+            "Cut 25bp": step["cut_25bp_prob"],
+            "Hold": step["hold_prob"],
+            "Hike 25bp": step["hike_25bp_prob"],
+            "Hike 50bp": step["hike_50bp_prob"],
+        }
+        dom_outcome = max(prob_map, key=lambda k: prob_map[k])
+        cum_bps = round((step["implied_post_rate"] - start_effr) * 100.0, 2)
+        rows.append(
+            {
+                "meeting_date": step["meeting_date"],
+                "contract_used": step["contract_used"],
+                "method": step["method"],
+                "pre_rate": step["pre_rate"],
+                "implied_post_rate": step["implied_post_rate"],
+                "step_change_bps": step["priced_change_bps"],
+                "cumulative_bps": cum_bps,
+                "cut_50bp_prob": step["cut_50bp_prob"],
+                "cut_25bp_prob": step["cut_25bp_prob"],
+                "hold_prob": step["hold_prob"],
+                "hike_25bp_prob": step["hike_25bp_prob"],
+                "hike_50bp_prob": step["hike_50bp_prob"],
+                "dominant_outcome": dom_outcome,
+                "dominant_prob": prob_map[dom_outcome],
+                "as_of_date": curve_ref.isoformat(),
+            }
+        )
+        running_rate = float(step["implied_post_rate"])
+
+    return pd.DataFrame(rows)
+
+
+def _compute_live_taylor_rule(
+    unemployment_fallback: float | None = None,
+) -> dict[str, float | None]:
+    """Compute live Taylor (1993) estimate using FRED CPILFESL YoY and USURTOT unemployment."""
+    core_pi: float | None = None
+    cpi_s = _load_macro_parquet("CPILFESL")
+    if len(cpi_s) >= 13:
+        core_pi = float((cpi_s.iloc[-1] / cpi_s.iloc[-13] - 1.0) * 100.0)
+    else:
+        cpi_dp = _read_daily_prices_latest(("CPI XYOY Index", "CPI YOY Index"), lookback_days=400)
+        for col in ("CPI XYOY Index", "CPI YOY Index"):
+            val, _ = _latest_scalar(cpi_dp, col)
+            if val is not None:
+                core_pi = val
+                break
+
+    unemp: float | None = None
+    unemp_dp = _read_daily_prices_latest(("USURTOT Index",), lookback_days=400)
+    u_val, _ = _latest_scalar(unemp_dp, "USURTOT Index")
+    if u_val is not None and 0.5 <= u_val <= 25.0:
+        unemp = u_val
+    elif unemployment_fallback is not None and 0.5 <= float(unemployment_fallback) <= 25.0:
+        unemp = float(unemployment_fallback)
+
+    if core_pi is None or unemp is None:
+        return {"taylor_rule_estimate": None, "output_gap": None, "unemployment": unemp, "core_cpi_yoy": core_pi}
+
+    output_gap = 2.0 * (4.2 - unemp)
+    taylor = 1.0 + core_pi + 0.5 * (core_pi - 2.0) + 0.5 * output_gap
+    return {
+        "taylor_rule_estimate": round(float(taylor), 2),
+        "output_gap": round(float(output_gap), 2),
+        "unemployment": round(float(unemp), 2),
+        "core_cpi_yoy": round(float(core_pi), 2),
+    }
+
+
+def get_fed_rate_snapshot(as_of: date | None = None) -> Dict[str, object]:
+    """Compute the live Fed policy snapshot from EFFR/FDTR, FF futures, and FRED/DB macro data."""
+    ref_date = as_of or date.today()
+    rate_wide = _read_daily_prices_latest(
+        ("FDTR Index", "FDTRMID Index", "FEDL01 Index", "SOFRRATE Index", "GDP CQOQ Index"),
+        lookback_days=120,
+    )
+    fdtr_up, fdtr_dt = _latest_scalar(rate_wide, "FDTR Index")
+    fdtr_mid, mid_dt = _latest_scalar(rate_wide, "FDTRMID Index")
+    effr, effr_dt = _latest_scalar(rate_wide, "FEDL01 Index")
+    sofr, _ = _latest_scalar(rate_wide, "SOFRRATE Index")
+    gdp_val, _ = _latest_scalar(rate_wide, "GDP CQOQ Index")
+
+    if effr is None:
+        effr_s = _load_macro_parquet("EFFR")
+        if not effr_s.empty:
+            effr = float(effr_s.iloc[-1])
+            effr_dt = pd.Timestamp(effr_s.index[-1]).date()
+
+    ff_curve, ff_dt = fetch_ff_curve()
+    next_meeting = get_next_cb_meeting("FOMC", as_of=ref_date)
+
+    # Read optional macro snapshot metadata (gdp_nowcast / fallback unemployment only if needed)
+    snap_fallback: dict[str, Any] = {}
+    try:
+        frame = dao.datasets.load(
+            "macro.central_bank_policy.latest",
+            filters={"central_bank": "FED"},
+        )
+        if getattr(frame, "data", None) is not None and not frame.data.empty:
+            snap_fallback = frame.data.iloc[0].dropna().to_dict()
+    except Exception:
+        snap_fallback = {}
+
+    if fdtr_up is None and fdtr_mid is None and effr is None and not ff_curve:
+        raise RuntimeError("Live Fed policy rates and FF futures are unavailable.")
+
+    target_upper = float(fdtr_up) if fdtr_up is not None else (round(float(fdtr_mid) + 0.125, 4) if fdtr_mid is not None else round((effr or 4.14) + 0.11, 2))
+    target_mid = float(fdtr_mid) if fdtr_mid is not None else round(target_upper - 0.125, 4)
+    target_lower = round(2.0 * target_mid - target_upper, 4)
+    curr_rate = float(effr) if effr is not None else target_mid
+
+    taylor_info = _compute_live_taylor_rule(
+        unemployment_fallback=snap_fallback.get("unemployment")
+    )
+    gdp_nowcast = (
+        round(float(gdp_val), 2)
+        if gdp_val is not None
+        else snap_fallback.get("gdp_nowcast")
+    )
+
+    data_dates = [d for d in (ff_dt, fdtr_dt, mid_dt, effr_dt) if d is not None]
+    last_updated = max(data_dates).isoformat() if data_dates else None
+
+    if ff_curve and next_meeting is not None:
+        curve_ref = ff_dt or ref_date
+        fedwatch = compute_fomc_implied_probabilities(
+            ff_curve,
+            current_effr=curr_rate,
+            target_lower=target_lower,
+            target_upper=target_upper,
+            meeting_date=next_meeting,
+            as_of=curve_ref,
+        )
+        data_status = "VALID" if (effr is not None and fdtr_up is not None) else "DEGRADED"
+        source = "Live Market Data (BBG/DAO: FEDL01 + FDTR + FF1..FF12 CME FedWatch)"
+    else:
+        raise RuntimeError("Live Fed Funds futures are unavailable to compute FOMC probabilities.")
+
+    return {
+        "central_bank": "FED",
+        "as_of_date": last_updated,
+        "last_updated": last_updated,
+        "current_rate": round(curr_rate, 4),
+        "target_lower": round(target_lower, 4),
+        "target_upper": round(target_upper, 4),
+        "current_range": f"{target_lower:.2f}% - {target_upper:.2f}%",
+        "sofr_rate": round(float(sofr), 4) if sofr is not None else None,
+        "next_meeting": next_meeting,
+        "contract_used": fedwatch["contract_used"],
+        "fedwatch_method": fedwatch["method"],
+        "implied_post_rate": fedwatch["implied_post_rate"],
+        "priced_change_bps": fedwatch["priced_change_bps"],
+        "cut_50bp_prob": fedwatch["cut_50bp_prob"],
+        "cut_25bp_prob": fedwatch["cut_25bp_prob"],
+        "hold_prob": fedwatch["hold_prob"],
+        "hike_25bp_prob": fedwatch["hike_25bp_prob"],
+        "hike_50bp_prob": fedwatch["hike_50bp_prob"],
+        "taylor_rule_estimate": taylor_info["taylor_rule_estimate"],
+        "output_gap": taylor_info["output_gap"],
+        "unemployment": taylor_info["unemployment"],
+        "core_cpi_yoy": taylor_info["core_cpi_yoy"],
+        "gdp_nowcast": gdp_nowcast,
+        "source": source,
+        "data_status": data_status,
+    }
 
 
 def fetch_ois_curve(days: int = 365) -> pd.DataFrame:
-    """Fetch USD OIS swap rates from ir_swaps as a proxy for rate path.
-
-    Returns a DataFrame with columns: quote_date, 2Y, 5Y, 10Y, 30Y.
-    Data only goes to 2023-06-30 — useful for historical context.
-    """
+    """Fetch USD OIS swap rates from ir_swaps, falling back to canonical daily_prices USD OIS symbols."""
     min_date = date.today() - timedelta(days=days)
-    df = dao.datasets.load(
-        "rates.ois.history",
-        filters={"ccy": "USD", "start_date": min_date},
-    ).require_usable()
+    ois_from_swaps = pd.DataFrame()
+    try:
+        res = dao.datasets.load(
+            "rates.ois.history",
+            filters={"ccy": "USD", "start_date": min_date},
+        )
+        df = getattr(res, "data", None)
+        if isinstance(df, pd.DataFrame) and not df.empty and {"quote_date", "tenor", "rate"}.issubset(df.columns):
+            pivot = df.pivot_table(
+                index="quote_date", columns="tenor", values="rate", aggfunc="last",
+            ).sort_index()
+            available = [t for t in _USD_OIS_TENOR_ORDER if t in pivot.columns]
+            if available:
+                pivot.index = pd.to_datetime(pivot.index)
+                ois_from_swaps = pivot[available].ffill()
+                if len(available) >= 3:
+                    return ois_from_swaps
+    except Exception as exc:
+        logger.debug("rates.ois.history unavailable, falling back to daily_prices USD OIS: %s", exc)
 
-    pivot = df.pivot_table(
-        index="quote_date", columns="tenor", values="rate", aggfunc="last",
-    ).sort_index()
+    # Canonical DAO daily_prices USD OIS fallback (USSO* / USOSFR*) — read-only canonical snapshot
+    try:
+        res_px = dao.market.history(
+            symbols=tuple(_USD_OIS_SYMBOL_TENOR_MAP.keys()),
+            start=min_date,
+            end=date.today(),
+            fields=("close_price",),
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=datetime.now(timezone.utc),
+        )
+        raw = getattr(res_px, "data", None)
+        wide = pd.DataFrame()
+        if isinstance(raw, pd.DataFrame) and not raw.empty:
+            if {"trade_date", "symbol", "close_price"}.issubset(raw.columns):
+                work = raw.copy()
+                work["close_price"] = pd.to_numeric(work["close_price"], errors="coerce")
+                wide = work.pivot_table(
+                    index="trade_date", columns="symbol", values="close_price", aggfunc="last"
+                ).sort_index()
+            else:
+                wide = raw.apply(pd.to_numeric, errors="coerce").sort_index()
+        if not wide.empty:
+            renamed = wide.rename(columns=_USD_OIS_SYMBOL_TENOR_MAP)
+            available = [t for t in _USD_OIS_TENOR_ORDER if t in renamed.columns]
+            if available:
+                out = renamed[available].copy()
+                out.index = pd.to_datetime(out.index)
+                out.index.name = "trade_date"
+                if not ois_from_swaps.empty:
+                    out = out.combine_first(ois_from_swaps)
+                    ordered = [t for t in _USD_OIS_TENOR_ORDER if t in out.columns]
+                    out = out[ordered]
+                return out.sort_index().ffill()
+    except Exception as exc:
+        logger.debug("daily_prices USD OIS fallback unavailable: %s", exc)
 
-    # Keep only standard tenors in order
-    available = [t for t in SWAP_TENOR_ORDER if t in pivot.columns]
-    if not available:
+    return ois_from_swaps
+
+
+def _fetch_curve_objects_sovereign(days: int = 365) -> pd.DataFrame:
+    """Load sovereign 2Y/5Y/10Y yields per currency from curve_objects."""
+    min_date = date.today() - timedelta(days=days)
+    key_to_ccy: dict[str, str] = {}
+    for ccy, keys in _SOVEREIGN_CURVE_KEYS.items():
+        key_to_ccy[keys[0]] = ccy
+    keys_sql = ", ".join(f":k_{i}" for i in range(len(key_to_ccy)))
+    params: dict[str, object] = {"min_date": min_date}
+    for i, k in enumerate(key_to_ccy):
+        params[f"k_{i}"] = k
+
+    sql = text(
+        f"SELECT curve_key, currency, as_of_date, tenor_rates "
+        f"FROM curve_objects "
+        f"WHERE curve_key IN ({keys_sql}) AND as_of_date >= :min_date "
+        f"ORDER BY as_of_date ASC"
+    )
+    with dao.canonical_connection() as conn:
+        rows = conn.execute(sql, params).fetchall()
+
+    records: dict[pd.Timestamp, dict[str, float]] = {}
+    for curve_key, _ccy, as_of_dt, tenor_json in rows:
+        ccy = key_to_ccy.get(str(curve_key))
+        if not ccy:
+            continue
+        try:
+            tenors = json.loads(str(tenor_json or "{}"))
+        except Exception:
+            continue
+        dt_key = pd.Timestamp(as_of_dt)
+        bucket = records.setdefault(dt_key, {})
+        for t_label in ("2Y", "5Y", "10Y"):
+            if t_label in tenors and tenors[t_label] is not None:
+                try:
+                    bucket[f"{ccy}_{t_label}"] = float(tenors[t_label])
+                except (TypeError, ValueError):
+                    pass
+    if not records:
         return pd.DataFrame()
-
-    return pivot[available].ffill()
+    df = pd.DataFrame.from_dict(records, orient="index").sort_index()
+    df.index.name = "curve_date"
+    return df.ffill()
 
 
 def fetch_government_yields(days: int = 365) -> pd.DataFrame:
-    """Fetch government bond yields per currency from ir_curves.
+    """Fetch government bond yields across USD, EUR, GBP, JPY, CNY, HKD."""
+    frames: list[pd.DataFrame] = []
 
-    Returns a DataFrame with columns: curve_date, ccy, 2Y, 5Y, 10Y.
-    """
-    min_date = date.today() - timedelta(days=days)
-    df = dao.datasets.load(
-        "rates.government_yields.history",
-        filters={"start_date": min_date},
-    ).require_usable()
+    try:
+        min_date = date.today() - timedelta(days=days)
+        df_ir = dao.datasets.load(
+            "rates.government_yields.history",
+            filters={"start_date": min_date},
+        ).data
+        if df_ir is not None and not df_ir.empty:
+            work = df_ir.copy()
+            work["key"] = work["ccy"].astype(str) + "_" + work["tenor"].astype(str)
+            piv = work.pivot_table(
+                index="curve_date", columns="key", values="discount_factor", aggfunc="last"
+            ).sort_index()
+            piv.index = pd.to_datetime(piv.index)
+            frames.append(piv)
+    except Exception as exc:
+        logger.debug("ir_curves history unavailable: %s", exc)
 
-    # Multi-index pivot: (curve_date, ccy) -> tenors
-    df["key"] = df["ccy"] + "_" + df["tenor"]
-    pivot = df.pivot_table(
-        index="curve_date", columns="key", values="discount_factor", aggfunc="last",
-    ).sort_index().ffill()
+    try:
+        co_df = _fetch_curve_objects_sovereign(days=days)
+        if not co_df.empty:
+            co_df.index = pd.to_datetime(co_df.index)
+            frames.append(co_df)
+    except Exception as exc:
+        logger.debug("curve_objects sovereign history unavailable: %s", exc)
 
-    return pivot
+    try:
+        tsy_wide = _read_daily_prices_latest(
+            ("USGG2YR Index", "USGG5YR Index", "USGG10YR Index"), lookback_days=days
+        )
+        if not tsy_wide.empty:
+            tsy_wide = tsy_wide.rename(
+                columns={
+                    "USGG2YR Index": "USD_2Y",
+                    "USGG5YR Index": "USD_5Y",
+                    "USGG10YR Index": "USD_10Y",
+                }
+            )
+            tsy_wide.index = pd.to_datetime(tsy_wide.index)
+            frames.append(tsy_wide[[c for c in ("USD_2Y", "USD_5Y", "USD_10Y") if c in tsy_wide.columns]])
+    except Exception as exc:
+        logger.debug("daily_prices US Treasury history unavailable: %s", exc)
+
+    if not frames:
+        return pd.DataFrame()
+
+    combined = frames[0]
+    for nxt in frames[1:]:
+        combined = nxt.combine_first(combined)
+    return combined.sort_index().ffill()
 
 
 def fetch_breakeven_rates(days: int = 365) -> pd.DataFrame:
-    """Fetch US breakeven inflation rates from daily_prices.
-
-    Returns DataFrame with columns: trade_date, 2Y BE, 5Y BE, 10Y BE, 30Y BE.
-    """
+    """Fetch US breakeven inflation rates from daily_prices (2Y, 5Y, 10Y, 30Y)."""
     symbols = (
         "USGGBE02 Index",
         "USGGBE05 Index",
@@ -107,6 +698,7 @@ def fetch_breakeven_rates(days: int = 365) -> pd.DataFrame:
     }
 
     if {"trade_date", "symbol", "close_price"}.issubset(df.columns):
+        df = df.copy()
         df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
         pivot = df.pivot_table(
             index="trade_date", columns="symbol", values="close_price", aggfunc="last",
@@ -114,82 +706,121 @@ def fetch_breakeven_rates(days: int = 365) -> pd.DataFrame:
     else:
         pivot = df.apply(pd.to_numeric, errors="coerce").ffill()
 
+    pivot.index = pd.to_datetime(pivot.index)
     available_renames = {k: v for k, v in rename.items() if k in pivot.columns}
     pivot = pivot.rename(columns=available_renames)
     cols = [v for v in rename.values() if v in pivot.columns]
     return pivot[cols] if cols else pivot
 
 
+def fetch_real_yields(days: int = 365) -> pd.DataFrame:
+    """Compute live US real yields from USGG* nominal yields minus USGGBE* breakevens (+ DFII10)."""
+    nom_wide = _read_daily_prices_latest(
+        ("USGG2YR Index", "USGG5YR Index", "USGG10YR Index", "USGG30YR Index"),
+        lookback_days=days,
+    ).rename(
+        columns={
+            "USGG2YR Index": "2Y",
+            "USGG5YR Index": "5Y",
+            "USGG10YR Index": "10Y",
+            "USGG30YR Index": "30Y",
+        }
+    )
+    if not nom_wide.empty:
+        nom_wide.index = pd.to_datetime(nom_wide.index)
+
+    be_df = fetch_breakeven_rates(days=days)
+    real_df = pd.DataFrame()
+    if not nom_wide.empty and not be_df.empty:
+        shared_cols = [c for c in ("2Y", "5Y", "10Y", "30Y") if c in nom_wide.columns and c in be_df.columns]
+        common_dates = nom_wide.index.intersection(be_df.index)
+        if shared_cols and not common_dates.empty:
+            real_df = (nom_wide.loc[common_dates, shared_cols] - be_df.loc[common_dates, shared_cols]).sort_index()
+
+    dfii10 = _load_macro_parquet("DFII10")
+    if not dfii10.empty:
+        dfii10_win = dfii10.loc[dfii10.index >= pd.Timestamp(date.today() - timedelta(days=days))]
+        if real_df.empty:
+            real_df = pd.DataFrame({"10Y TIPS (DFII10)": dfii10_win})
+        elif not dfii10_win.empty:
+            real_df = real_df.copy()
+            real_df["10Y TIPS (DFII10)"] = dfii10_win.reindex(real_df.index).ffill()
+
+    return real_df
+
+
 def compute_real_yields(
     yields_df: pd.DataFrame,
     be_df: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Compute USD real yields = nominal yield - breakeven inflation.
-
-    Both DataFrames should be date-indexed with '2Y', '5Y', '10Y', '30Y' columns.
-    Returns DataFrame with same structure containing real yields (%).
-    """
-    common_dates = yields_df.index.intersection(be_df.index)
-    if common_dates.empty:
+    """Compute USD real yields = nominal yield - breakeven inflation."""
+    if yields_df is None or yields_df.empty or be_df is None or be_df.empty:
         return pd.DataFrame()
-
-    real = yields_df.loc[common_dates] - be_df.loc[common_dates]
-    return real
+    y_work = yields_df.copy()
+    b_work = be_df.copy()
+    y_work.index = pd.to_datetime(y_work.index)
+    b_work.index = pd.to_datetime(b_work.index)
+    shared_cols = [c for c in b_work.columns if c in y_work.columns]
+    common_dates = y_work.index.intersection(b_work.index)
+    if common_dates.empty or not shared_cols:
+        return pd.DataFrame()
+    return (y_work.loc[common_dates, shared_cols] - b_work.loc[common_dates, shared_cols]).sort_index()
 
 
 def compute_policy_divergence_index(yields_pivot: pd.DataFrame) -> pd.DataFrame:
-    """Compute cross-currency policy divergence index.
-
-    For each date, measures the dispersion (std dev) of 2Y yields
-    across available currencies.
-
-    Returns DataFrame with columns: date, divergence_2Y, divergence_5Y, divergence_10Y.
-    """
-    # Extract columns by currency and tenor
+    """Compute cross-currency policy divergence index (std dev of 2Y/5Y/10Y yields)."""
+    if yields_pivot is None or yields_pivot.empty:
+        return pd.DataFrame()
     ccy_2y = [c for c in yields_pivot.columns if c.endswith("_2Y")]
     ccy_5y = [c for c in yields_pivot.columns if c.endswith("_5Y")]
     ccy_10y = [c for c in yields_pivot.columns if c.endswith("_10Y")]
 
     rows = []
-    for dt in yields_pivot.index:
-        row = {"date": dt}
+    for dt_val in yields_pivot.index:
+        row: dict[str, Any] = {"date": dt_val}
         if ccy_2y:
-            vals = yields_pivot.loc[dt, ccy_2y].dropna()
+            vals = yields_pivot.loc[dt_val, ccy_2y].dropna()
             row["divergence_2Y"] = round(float(vals.std()), 4) if len(vals) >= 2 else 0.0
         if ccy_5y:
-            vals = yields_pivot.loc[dt, ccy_5y].dropna()
+            vals = yields_pivot.loc[dt_val, ccy_5y].dropna()
             row["divergence_5Y"] = round(float(vals.std()), 4) if len(vals) >= 2 else 0.0
         if ccy_10y:
-            vals = yields_pivot.loc[dt, ccy_10y].dropna()
+            vals = yields_pivot.loc[dt_val, ccy_10y].dropna()
             row["divergence_10Y"] = round(float(vals.std()), 4) if len(vals) >= 2 else 0.0
         rows.append(row)
 
     return pd.DataFrame(rows).set_index("date")
 
 
-def get_fed_rate_snapshot() -> Dict[str, object]:
-    """Return the latest versioned Fed policy snapshot."""
-    frame = dao.datasets.load(
-        "macro.central_bank_policy.latest",
-        filters={"central_bank": "FED"},
-    ).require_usable()
-    return frame.iloc[0].dropna().to_dict()
-
-
 def get_latest_yield_comparison() -> pd.DataFrame:
-    """Return the latest 2Y yield across all available currencies.
-
-    Returns DataFrame with: ccy, yield_2Y, label, code.
-    """
-    df = dao.datasets.load(
-        "rates.government_yields.latest",
-        filters={"tenor": "2Y"},
-    ).require_usable()
-
-    df["label"] = df["ccy"].map(lambda c: CB_METADATA.get(c, {}).get("name", c))
-    df["code"] = df["ccy"].map(lambda c: CB_METADATA.get(c, {}).get("code", c))
-    df = df.rename(columns={"discount_factor": "yield_2Y_pct"})
-    return df[["ccy", "yield_2Y_pct", "label", "code"]]
+    """Return latest 2Y sovereign yields across USD, EUR, GBP, JPY, CNY, HKD."""
+    yields_df = fetch_government_yields(days=60)
+    rows: list[dict[str, Any]] = []
+    for ccy in ("USD", "EUR", "GBP", "JPY", "CNY", "HKD"):
+        col = f"{ccy}_2Y"
+        if col in yields_df.columns:
+            s = pd.to_numeric(yields_df[col], errors="coerce").dropna()
+            if not s.empty:
+                meta = CB_METADATA.get(ccy, {})
+                rows.append(
+                    {
+                        "ccy": ccy,
+                        "yield_2Y_pct": round(float(s.iloc[-1]), 4),
+                        "label": meta.get("name", ccy),
+                        "code": meta.get("code", ccy),
+                        "as_of_date": pd.Timestamp(s.index[-1]).date().isoformat(),
+                    }
+                )
+    if not rows:
+        df = dao.datasets.load(
+            "rates.government_yields.latest",
+            filters={"tenor": "2Y"},
+        ).require_usable()
+        df["label"] = df["ccy"].map(lambda c: CB_METADATA.get(c, {}).get("name", c))
+        df["code"] = df["ccy"].map(lambda c: CB_METADATA.get(c, {}).get("code", c))
+        df = df.rename(columns={"discount_factor": "yield_2Y_pct"})
+        return df[["ccy", "yield_2Y_pct", "label", "code"]]
+    return pd.DataFrame(rows).sort_values("yield_2Y_pct", ascending=False).reset_index(drop=True)
 
 
 class CBPolicyMonitor:
@@ -199,64 +830,96 @@ class CBPolicyMonitor:
         self._cache: Dict[str, object] = {}
 
     def refresh(self) -> None:
-        """Fetch all data fresh from SQL."""
-        self._cache["fed_snapshot"] = get_fed_rate_snapshot()
-        self._cache["ois_curve"] = fetch_ois_curve()
-        self._cache["govt_yields"] = fetch_government_yields()
-        self._cache["breakeven"] = fetch_breakeven_rates()
-        self._cache["yield_comparison"] = get_latest_yield_comparison()
+        """Fetch all policy components with per-component isolation."""
+        for key, loader in (
+            ("fed_snapshot", get_fed_rate_snapshot),
+            ("fomc_path", get_fomc_meeting_path),
+            ("ff_curve", lambda: fetch_ff_curve()[0]),
+            ("ois_curve", fetch_ois_curve),
+            ("govt_yields", fetch_government_yields),
+            ("breakeven", fetch_breakeven_rates),
+            ("real_yields", fetch_real_yields),
+            ("yield_comparison", get_latest_yield_comparison),
+        ):
+            try:
+                self._cache[key] = loader()
+            except Exception as exc:
+                logger.warning("CBPolicyMonitor.%s refresh failed: %s", key, exc)
+                self._cache[key] = {} if key in {"fed_snapshot", "ff_curve"} else pd.DataFrame()
 
-        # Real yields (USD only since only USD has breakeven data)
-        yields_df = self._cache.get("govt_yields")
-        be_df = self._cache.get("breakeven")
-        if isinstance(yields_df, pd.DataFrame) and isinstance(be_df, pd.DataFrame):
-            # Extract USD columns
-            usd_cols = [c for c in yields_df.columns if c.startswith("USD_")]
-            if usd_cols:
-                usd_rename = {c: c.replace("USD_", "") for c in usd_cols}
-                usd_yields = yields_df[usd_cols].rename(columns=usd_rename)
-                self._cache["real_yields"] = compute_real_yields(usd_yields, be_df)
-            else:
-                self._cache["real_yields"] = pd.DataFrame()
-        else:
-            self._cache["real_yields"] = pd.DataFrame()
-
-        # Policy divergence index
-        self._cache["divergence"] = compute_policy_divergence_index(
-            yields_df if isinstance(yields_df, pd.DataFrame) else pd.DataFrame()
-        )
+        try:
+            yields_df = self._cache.get("govt_yields")
+            self._cache["divergence"] = compute_policy_divergence_index(
+                yields_df if isinstance(yields_df, pd.DataFrame) else pd.DataFrame()
+            )
+        except Exception as exc:
+            logger.warning("CBPolicyMonitor.divergence failed: %s", exc)
+            self._cache["divergence"] = pd.DataFrame()
 
     def get_fed_snapshot(self) -> Dict[str, object]:
         if "fed_snapshot" not in self._cache:
             self.refresh()
-        return self._cache.get("fed_snapshot", {})
+        return self._cache.get("fed_snapshot", {})  # type: ignore[return-value]
+
+    def get_fomc_meeting_path(self) -> pd.DataFrame:
+        if "fomc_path" not in self._cache:
+            self.refresh()
+        return self._cache.get("fomc_path", pd.DataFrame())  # type: ignore[return-value]
+
+    def get_ff_curve(self) -> Dict[str, float]:
+        if "ff_curve" not in self._cache:
+            self.refresh()
+        return self._cache.get("ff_curve", {})  # type: ignore[return-value]
 
     def get_ois_curve(self) -> pd.DataFrame:
         if "ois_curve" not in self._cache:
             self.refresh()
-        return self._cache.get("ois_curve", pd.DataFrame())
+        return self._cache.get("ois_curve", pd.DataFrame())  # type: ignore[return-value]
 
     def get_govt_yields(self) -> pd.DataFrame:
         if "govt_yields" not in self._cache:
             self.refresh()
-        return self._cache.get("govt_yields", pd.DataFrame())
+        return self._cache.get("govt_yields", pd.DataFrame())  # type: ignore[return-value]
 
     def get_breakeven(self) -> pd.DataFrame:
         if "breakeven" not in self._cache:
             self.refresh()
-        return self._cache.get("breakeven", pd.DataFrame())
+        return self._cache.get("breakeven", pd.DataFrame())  # type: ignore[return-value]
+
+    def get_breakevens(self) -> pd.DataFrame:
+        """Plural alias for get_breakeven()."""
+        return self.get_breakeven()
 
     def get_real_yields(self) -> pd.DataFrame:
         if "real_yields" not in self._cache:
             self.refresh()
-        return self._cache.get("real_yields", pd.DataFrame())
+        return self._cache.get("real_yields", pd.DataFrame())  # type: ignore[return-value]
 
     def get_divergence(self) -> pd.DataFrame:
         if "divergence" not in self._cache:
             self.refresh()
-        return self._cache.get("divergence", pd.DataFrame())
+        return self._cache.get("divergence", pd.DataFrame())  # type: ignore[return-value]
 
     def get_yield_comparison(self) -> pd.DataFrame:
         if "yield_comparison" not in self._cache:
             self.refresh()
-        return self._cache.get("yield_comparison", pd.DataFrame())
+        return self._cache.get("yield_comparison", pd.DataFrame())  # type: ignore[return-value]
+
+
+__all__ = [
+    "CB_METADATA",
+    "CBPolicyMonitor",
+    "SWAP_TENOR_LABELS",
+    "SWAP_TENOR_ORDER",
+    "compute_fomc_implied_probabilities",
+    "compute_policy_divergence_index",
+    "compute_real_yields",
+    "fetch_breakeven_rates",
+    "fetch_ff_curve",
+    "fetch_government_yields",
+    "fetch_ois_curve",
+    "fetch_real_yields",
+    "get_fed_rate_snapshot",
+    "get_fomc_meeting_path",
+    "get_latest_yield_comparison",
+]

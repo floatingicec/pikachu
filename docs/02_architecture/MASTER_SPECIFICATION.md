@@ -8,21 +8,21 @@
 
 ## 1. System Overview & Technology Stack
 
-## Institutional Standards (V2.2.0)
-- **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council across 51 routes.
-- **Strict Zero-Mock Policy**: Strictly enforced across all 51 dashboard routes / 48 functional tabs and backend calculation engines. When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
-- **Dual Storage Dialect Neutrality**: Primary production uses MariaDB (`pikachu_v2`), with zero-config standalone fallback to SQLite (`data/db/market.db`). Staging queries bind `id_col = "rowid" if dialect == "sqlite" else "id"`.
+## Institutional Standards (V2.8.0)
+- **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council across `101` routes (`57` routed targets / `60` tab modules / `218` callbacks).
+- **Strict Zero-Mock Policy**: Strictly enforced across all `101` dashboard routes / `60` tab modules and backend calculation engines. When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
+- **Dual Storage Dialect Neutrality**: Primary production uses MariaDB (`pikachu_v2` on `192.168.8.113:3307`), with zero-config standalone fallback to SQLite (`data/db/market.db`). Staging queries bind `id_col = "rowid" if dialect == "sqlite" else "id"`, and MariaDB reads order by canonical authority & freshness (`dataset_version IS NOT NULL`, `COALESCE(ingested_at, created_at)`, `close_price`, `id`).
 - **PyArrow Pushdown Filtering**: PyArrow dataset filters on `date32[day]` columns require Python `datetime.date` objects, bypassing DuckDB random seek latency over SMB/network shares.
 - **Router Hot-Reload Safety**: Guard `importlib.reload()` behind `if os.environ.get("DASH_HOT_RELOAD") == "1":` to maintain $<1\text{ms}$ routing.
-- **TDD (Test-Driven Development)**: Mandatory; every fix must have a reproducing test.
-- **Path Portability**: Use 'PROJECT_ROOT' and 'pathlib'. No hardcoded absolute paths.
-- **Circuit Breakers**: Mandatory for all DAO calls to prevent UI cascades.
-- **Ticker Registry**: All assets resolved via 'src/core/dao/registry.py'.
+- **TDD (Test-Driven Development)**: Mandatory; every fix must have a reproducing test (`1,014/1,014` active tests passing, `8/8` `verify_issues_eliminated.py`).
+- **Path Portability**: Use `PROJECT_ROOT` (`C:\PythonN`) and `pathlib`. No hardcoded absolute or SMB paths.
+- **Circuit Breakers & TLS Hygiene**: Mandatory for all DAO calls; public HTTP fetchers (`CFTC`, `FRED`, `Yahoo`) use `requests.get(..., verify=True)` (`certifi` TLS) with per-host negative-cache cooldowns and zero `verify=False` bypasses.
+- **Ticker Registry**: All assets resolved via `src/core/dao/registry.py`.
 
-Pikachu is an institutional-grade quantitative platform designed for macro trading, FX/Rates options pricing, risk management, and portfolio backtesting across 51 dashboard routes and 48 functional tabs.
+Pikachu is an institutional-grade quantitative platform designed for macro trading, FX/Rates options pricing, multi-asset factor research, risk management, and portfolio backtesting across `101` dashboard routes and `60` tab modules.
 
 ### Technology Stack
-- **Core Language**: Python 3.12+
+- **Core Language**: Python 3.13 (`base` / `antig` conda environment)
 - **Quantitative Engine**: QuantLib (SWIG Python bindings)
 - **Currency Basket & Pricing Engines**: Multi-Currency Geometric Basket Engine (`src/analytics/engines/currency_basket_engine.py`), PBOC Fixing Predictor (`src/pricing/bfix_engine.py`), Anchor FX Cross Triangulation & Forward CIP Curves (`CFETS`, `SGD`, `THB`, `TWD`, Custom)
 - **AI & Time-Series Foundation Models**: Amazon Chronos-Bolt, Nixtla StatsForecast, Kronos Foundation Model
@@ -40,7 +40,7 @@ Pikachu is an institutional-grade quantitative platform designed for macro tradi
 ## 2. System Architecture & Directory Map
 
 ```
-u:\PythonN\
+C:\PythonN\
 ├── fin_workflow.md             # Master Financial Practitioner Workflows (mirrors docs/04_workflows/financial_workflows.md)
 ├── workflow.md                 # Master System Integrity, UAT & Database Health Guide (mirrors docs/04_workflows/operational_uat.md)
 ├── TODO.md                     # Project backlog & roadmap enhancements (mirrors docs/01_product/ROADMAP.md)
@@ -651,9 +651,25 @@ pip install QuantLib pandas numpy scipy plotly dash dash-bootstrap-components da
 ### Step 3: Verification Test Execution
 Run the verification test suites:
 ```powershell
-# Active & Backup AI profile verification
-.\.venv312\Scripts\python.exe u:\PythonN\run_profile_tests.py
+# Full non-Playwright suite (1,006 passing in base + 8 passing in antig = 1,014/1,014)
+pytest tests src/tests --ignore=src/tests/test_tab_latency.py -q --tb=short
+C:\Users\carso\anaconda3\envs\antig\python.exe -m pytest tests/dash_app/test_ag_grid_component.py -q
 
-# Full Institutional RAG & DAO test suite
-.\.venv312\Scripts\python.exe u:\PythonN\run_rag_tests.py
+# Platform defect elimination & 60-tab import gate (8/8 passing)
+python verify_issues_eliminated.py
 ```
+
+---
+
+## 10. V2.8.0 Four-Pillar Quant Research Extensions (December 2026)
+
+1. **Multi-Asset Factor & Carry Basket Lab (`src/data/fx_tot_loader.py`, `src/data/factor_panel_adapters.py`, `src/analytics/engines/factor_basket_lab.py`, `src/dash_app/components/factor_basket_lab_view.py`)**:
+   - Ingests 5Y daily live Bloomberg Citi Terms of Trade (`18` `CTOT* Index` series) and normalizes `FX` (`16`), `Rates` (`11`), `Equities` (`15`), `Commodities` (`10`), `Credit / Cross-Asset` (`13`), and custom universes into a uniform `AssetFactorPanel`.
+   - Executes strictly causal (`t-1`) ranked Top-*n*/Bottom-*m* baskets, vectorized 25-cell `(n, m)` sweeps, `7×5` Signal Aggregation × Position Sizing comparisons, and 4-regime P&L Cycle Diagnostics mounted in `/fx-carry` and `/cross-asset`.
+2. **Unified Global Macro Lead-Lag Panel & Signal Factory (`src/analytics/lead_lag/macro_panel.py`, `src/analytics/lead_lag/signal_factory.py`, `src/dash_app/components/lead_lag_signal_factory_view.py`)**:
+   - Dynamically discovers `852` PIT-aligned specs (`498` usable weekly indicators across `daily_prices`, `macro_data`, 30 FRED parquets, China property/fiscal, `korea_flows.duckdb`, 18 `CTOT` indices, and optional Google Trends cache).
+   - Runs 2-stage `All → Target` screening (vectorized CCF + Newey-West HAC, bidirectional Granger, BH-FDR, expanding OOS $R^2$, block bootstrap CI) and synthesizes causal OOS composite signals (`ic_weighted`, `equal`, `ridge_oos`).
+3. **Multi-Dealer CTA Positioning Consensus & Reversal Risk Radar (`src/risk/cta_momentum_engine.py`, `src/risk/cta_multi_dealer_engine.py`, `src/dash_app/tabs/cta_analysis_tab.py`)**:
+   - Combines full UBS Q-Series EWMA (`22` assets across `5` asset classes, MC 2W expected signals, exact additive Signal vs. Vol flow decomposition, SPX crisis-alpha regime) with Barclays/SocGen Breakout & Multi-MA Flip Triggers (`Fast`/`Med` prices & ATR distance), BofA/GS TSMOM, live CFTC COT (`14/22` mapped), and RAG Dealer CTA Extracts into a `0–100` Reversal Risk Score & radar UI.
+4. **Information Capture RAG, Bloomberg Commentary & Google Trends (`src/rag/ingestion/collectors/`, `src/rag/retrieval/`, `scripts/ingest_rag_corpus.py`, `src/dash_app/tabs/research_rag_tab.py`)**:
+   - SHA-256 deduplicated Bloomberg Commentary & Research Inbox collector (with structured `dealer_cta_mentions` extraction wired to Pillar 3), 7-basket Google Trends collector (dual-output to `UnifiedMacroPanel` + RAG), DuckDB `embedding DOUBLE[]` 3-Way RRF (BM25 + TF-IDF + Dense Cosine), `1,074` seeded chunks across `15` methodology docs, and 8th tab `Information Capture Hub`.

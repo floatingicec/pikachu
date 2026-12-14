@@ -540,20 +540,15 @@ def update_radar(country_a, country_b, data):
 
 
 def layout():
-    try:
-        _, initial_data = fetch_macro_scores(1)
-    except Exception:
-        initial_data = None
-    
     return html.Div([
         html.H3("🌎 9-Angle Macro Scoring Framework"),
         html.P("Comprehensive fundamental evaluation across 19 global economies (Asia + G7)"),
         html.Hr(),
-        
+
         dbc.Button("Load / Refresh Scores", id="macro-scoring-refresh", color="primary", className="mb-3"),
         dcc.Loading(html.Div(id="macro-scoring-status", className="mb-3")),
-        dcc.Store(id="macro-scoring-store", data=initial_data),
-        
+        dcc.Store(id="macro-scoring-store", data=None),
+
         dbc.Tabs([
             dbc.Tab(label="🌐 Hedge Fund PM Macro", tab_id="tab-regional-regimes"),
             dbc.Tab(label="🏆 Global Leaderboard", tab_id="tab-leaderboard"),
@@ -561,8 +556,8 @@ def layout():
             dbc.Tab(label="⚖️ Framework Weights", tab_id="tab-weights"),
             dbc.Tab(label="📊 Detailed Breakdown", tab_id="tab-details"),
         ], id="macro-scoring-tabs", active_tab="tab-regional-regimes"),
-        
-        dcc.Loading(html.Div(id="macro-scoring-tab-content", children=render_tab_content("tab-regional-regimes", initial_data), className="mt-4"))
+
+        dcc.Loading(html.Div(id="macro-scoring-tab-content", className="mt-4"))
     ])
 
 

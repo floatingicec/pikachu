@@ -601,7 +601,11 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         return html.Div([
             html.H4("Howard Marks-Style Cycle Map"),
             html.P(
-                "Maps available macro, credit, liquidity, policy, valuation, psychology and capital-market proxies into comparable cycle scores.",
+                "Orthogonal 7-cycle framework scoring macro activity & yield-curve slope (Business), real policy stance & "
+                "Fed Funds / local curves (Policy), corporate OAS, Fed SLOOS & NFCI Credit (Credit), Fed Net Liquidity, "
+                "NFCI & FX (Liquidity), 10Y real-yield & OAS valuation (Valuation: + cheap/supportive, - stretched/tightening), "
+                "multi-asset vol & equity breadth (Risk Appetite), and NFCI leverage/risk, 30Y mortgage & HY/IG funding windows "
+                "(Capital Markets) on a comparable [-2, +2] scale.",
                 className="text-muted"
             ),
             dbc.Row([
@@ -611,7 +615,8 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             html.H5("Cycle Evidence"),
             table,
             html.P(
-                "Low-confidence cycles use indirect proxies until dedicated issuance, defaults, earnings or sentiment series are added.",
+                "Confidence reflects orthogonal primary feed coverage: High (>=2 dedicated macro/rates/credit/liquidity/vol series), "
+                "Medium (partial regional proxies), and Low (FCI-only fallback when regional market feeds are unavailable).",
                 className="mt-2 text-muted"
             )
         ])
@@ -703,7 +708,6 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         ])
         
     elif active_tab == "tab-attribution":
-        default_status, default_fig, default_table = decompose_drivers(1, "USDKRW Curncy", 60)
         return html.Div([
             html.H4("🧠 Market Driver Attribution"),
             html.P("Decompose daily asset movements into macroeconomic drivers using ElasticNet regression.", className="text-muted"),
@@ -721,11 +725,11 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                     dbc.Button("Decompose Drivers", id="attribution-btn", color="primary", className="w-100 mt-4")
                 ], md=3)
             ]),
-            html.Div(default_status, id="attribution-status", className="mt-3"),
             dcc.Loading(html.Div([
-                dcc.Graph(id="attribution-chart", figure=default_fig, className="mt-4", style={"height": "420px", "width": "100%", "minHeight": "0"}),
+                html.Div(id="attribution-status", className="mt-3"),
+                dcc.Graph(id="attribution-chart", figure=go.Figure(), className="mt-4", style={"height": "420px", "width": "100%", "minHeight": "0"}),
                 html.H5("Latest Attribution Snapshot", className="mt-4"),
-                html.Div(default_table, id="attribution-table")
+                html.Div(id="attribution-table")
             ]))
         ])
 
@@ -736,11 +740,11 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
     [Output("attribution-status", "children"), Output("attribution-chart", "figure"), Output("attribution-table", "children")],
     [Input("attribution-btn", "n_clicks")],
     [State("attribution-target", "value"), State("attribution-window", "value")],
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
-def decompose_drivers(n_clicks, target_asset, window_size):
-    if not n_clicks or not target_asset:
-        return dash.no_update, dash.no_update, dash.no_update
+def decompose_drivers(n_clicks, target_asset="USDKRW Curncy", window_size=60):
+    target_asset = (target_asset or "USDKRW Curncy").strip()
+    window_size = int(window_size or 60)
         
     try:
         decomposition_df = cached_compute_market_drivers(target_asset, window_size)

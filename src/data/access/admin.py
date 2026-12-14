@@ -44,6 +44,13 @@ class _StoreAdapter(Protocol):
 class _AlertAdapter(Protocol):
     def get_quality_report(self, dataset_id: str | None = None) -> ValidationReport: ...
     def acknowledge_issue(self, issue_id: str, actor: str) -> DataIssue: ...
+    def resolve_stale_issues(
+        self,
+        max_age_hours: float = 24.0,
+        *,
+        dataset_id: str | None = None,
+        resolved_at: datetime | None = None,
+    ) -> int: ...
 
 
 class _QueryAdapter(Protocol):
@@ -95,6 +102,20 @@ class AdminService:
     def acknowledge_issue(self, issue_id: str, actor: str) -> DataIssue:
         """Record an explicit acknowledgement of an active quality issue."""
         return self._alerts.acknowledge_issue(issue_id, actor)
+
+    def resolve_stale_alerts(
+        self,
+        max_age_hours: float = 24.0,
+        *,
+        dataset_id: str | None = None,
+    ) -> int:
+        """Resolve open alerts older than ``max_age_hours`` without deleting history."""
+        return int(
+            self._alerts.resolve_stale_issues(
+                max_age_hours=max_age_hours,
+                dataset_id=dataset_id,
+            )
+        )
 
     def refresh(
         self,

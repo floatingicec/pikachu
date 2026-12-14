@@ -1,27 +1,30 @@
 # Platform Deployment, Runtime & Operations Guide
 ## Pikachu Quantitative Analytics Platform
 
-**Document Version:** 2.0.0  
-**Scope:** Production WSGI Hosting, Daemon Management, Environment Variables, and Health Probes
+**Document Version:** 2.8.0  
+**Scope:** Production WSGI Hosting (`pika.ps1` / `pika.cmd`), Daemon Management, Environment Variables, and Health Probes
 
 ---
 
-## 1. Quick Process Management via `pika.cmd`
+## 1. Quick Process Management via `pika` (`C:\PythonN\pika.ps1`)
 
-Pikachu uses a managed background daemon on Windows hosts running an institutional WSGI server (`Waitress`).
+Pikachu uses a managed background daemon on Windows hosts running Waitress WSGI inside the local `antig` conda environment (`C:\Users\carso\anaconda3\envs\antig\python.exe`, `PYTHONPATH=C:\PythonN`). The global shim `C:\Users\carso\.local\bin\pika.cmd` delegates directly to `C:\PythonN\pika.ps1`.
 
-```bat
-:: Check platform status and port availability
-.\pika.cmd status
+```powershell
+# Check platform status and port availability
+pika status
 
-:: Start the platform in daemon mode
-.\pika.cmd start
+# Start the platform in daemon mode
+pika start
 
-:: Stop running background daemons
-.\pika.cmd stop
+# Stop running background daemons
+pika stop
 
-:: Gracefully restart the WSGI server
-.\pika.cmd restart
+# Gracefully restart the WSGI server (Waitress :8050)
+pika restart
+
+# Inspect recent stdout/stderr logs (dash_out.log / dash_err.log)
+pika logs
 ```
 
 ---
@@ -30,21 +33,21 @@ Pikachu uses a managed background daemon on Windows hosts running an institution
 
 | Service | Host | Port | Protocol | Purpose |
 | :--- | :--- | :---: | :---: | :--- |
-| **Pikachu Dash UI** | `localhost` / `0.0.0.0` | **`8050`** | HTTP | Primary interactive Dash platform (48 tabs) |
-| **Bloomberg API** | `127.0.0.1` | **`8194`** | TCP | Bloomberg Desktop API (B-PIPE / Terminal) |
-| **MariaDB (Canonical Store)** | `192.168.8.113` | **`3306`** | MySQL/MariaDB | Primary operational database (`pikachu_v2`) |
-| **Audit Log Viewer Server** | `localhost` | **`8055`** | HTTP | Real-time system log streaming |
+| **Pikachu Dash UI** | `localhost` / `0.0.0.0` | **`8050`** | HTTP | Primary interactive Dash platform (`101` routes / `60` tab modules / `218` callbacks) |
+| **Bloomberg API** | `127.0.0.1` | **`8194`** | TCP | Bloomberg Desktop API (`//blp/refdata`, `//blp/bqlsvc`, `//blp/mktdata`) |
+| **MariaDB (Canonical Store)** | `192.168.8.113` | **`3307`** | MySQL/MariaDB | Primary operational database (`pikachu_v2`) |
+| **Read-Only REST/MCP Gateway** | `127.0.0.1` | **`8060`** | HTTP / stdio | Optional local OpenAPI 3.1 REST / MCP server (`python run_gateway.py`) |
 
 ---
 
 ## 3. Environment Variables & Credentials
 
-Create or verify a `.env` file in the project root:
+Create or verify a `.env` file in the project root (`C:\PythonN\.env`):
 
 ```env
 # Database Credentials
 MARIADB_HOST=192.168.8.113
-MARIADB_PORT=3306
+MARIADB_PORT=3307
 MARIADB_USER=pikachu_user
 MARIADB_PASSWORD=********
 MARIADB_DATABASE=pikachu_v2
@@ -53,14 +56,16 @@ MARIADB_DATABASE=pikachu_v2
 BLOOMBERG_HOST=127.0.0.1
 BLOOMBERG_PORT=8194
 
-# AI Model Gateway
+# AI Model Gateway & Optional RAG Embeddings
 OPENAI_API_KEY=********
 ANTHROPIC_API_KEY=********
 GEMINI_API_KEY=********
 LITELLM_LOG_LEVEL=INFO
+RAG_ENABLE_EMBEDDINGS=0
 
-# Application Logging
-LOG_LEVEL=INFO
+# Application Logging (default INFO; noisy third-party loggers capped at WARNING)
+PIKACHU_LOG_LEVEL=INFO
+PIKACHU_STDERR_LOG_LEVEL=INFO
 LOG_FILE_PATH=outputs/system_audit.log
 ```
 
@@ -69,13 +74,17 @@ LOG_FILE_PATH=outputs/system_audit.log
 ## 4. Health Checks & Verification
 
 ### HTTP Health Probe
-```bash
-curl -I http://localhost:8050/
+```powershell
+curl.exe -I http://127.0.0.1:8050/
 # Expected: HTTP/1.1 200 OK
 ```
 
-### Pytest Verification Suite
-```bash
-# Run comprehensive platform unit & regression tests
-pytest tests/ -q
+### Pytest & Platform Verification Suite
+```powershell
+# Run full non-Playwright suite (1,006 passing in base + 8 passing in antig = 1,014/1,014)
+pytest tests src/tests --ignore=src/tests/test_tab_latency.py -q --tb=short
+C:\Users\carso\anaconda3\envs\antig\python.exe -m pytest tests/dash_app/test_ag_grid_component.py -q
+
+# Run platform defect elimination gate (8/8 passing, 60/60 tabs imported)
+python verify_issues_eliminated.py
 ```

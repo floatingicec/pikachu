@@ -23,13 +23,18 @@ class BNPParibasHarvester(ConfigurableWebHarvester):
     )
     blocked_url_tokens = (
         "ssologin.bnpparibas.com",
+        "cib.bnpparibas/login",
         "/welcome/login",
         "/login",
         "/signin",
+        "/sign-in",
         "/sso",
         "/oauth",
         "/auth/",
         "/saml",
+        "/register",
+        "/registration",
+        "/public/",
     )
     live_link_substrings = (
         ".pdf",

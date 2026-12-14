@@ -9,9 +9,11 @@ import json
 import logging
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
+from urllib.parse import urlparse
 
 from src.rag.ingestion.harvesters.base import BasePortalHarvester, DiscoveredReport
+from src.rag.ingestion.portal_auth import AUTH_HOST_PREFIXES
 
 logger = logging.getLogger(__name__)
 
@@ -57,14 +59,29 @@ class CitiVelocityHarvester(BasePortalHarvester):
     login_url = "https://www.citivelocity.com/"
     research_url = "https://www.citivelocity.com/cv2/go/Content"
 
+    def _effective_research_url(self) -> str:
+        try:
+            cfg = self.rules_engine.get_portal_config(self.portal_id)
+            if cfg and cfg.research_url:
+                return cfg.research_url
+        except Exception:
+            pass
+        return self.research_url
+
     def _wait_for_citi_feed(
-        self, page: Any, feed_bucket: List[Dict[str, Any]], max_wait_ms: int = 30000
+        self,
+        page: Any,
+        feed_bucket: List[Dict[str, Any]],
+        auth_state: Dict[str, bool],
+        max_wait_ms: int = 30000,
     ) -> None:
-        """Poll until MarketBuzz feed JSON arrives (or timeout), dismissing OneTrust if shown."""
+        """Poll until MarketBuzz feed JSON arrives (or auth rejection / timeout), dismissing OneTrust if shown."""
         step_ms = 2000
         elapsed = 0
         dismissed_banner = False
         while elapsed < max_wait_ms:
+            if auth_state.get("rejected"):
+                return
             page.wait_for_timeout(step_ms)
             elapsed += step_ms
             if not dismissed_banner and hasattr(page, "query_selector"):
@@ -79,11 +96,32 @@ class CitiVelocityHarvester(BasePortalHarvester):
                 page.wait_for_timeout(2500)
                 return
 
+    @staticmethod
+    def _has_unauthenticated_shell(page: Any) -> bool:
+        """Detect Citi SPA unauthenticated login prompt when URL stays on /cv2/go/Content."""
+        try:
+            return bool(
+                page.evaluate(
+                    """() => {
+                        if (document.querySelector("input[type='password']")) return true;
+                        const txt = (document.body?.innerText || '').toLowerCase();
+                        return txt.includes('sign in to citi velocity')
+                            || txt.includes('log in to citi velocity')
+                            || txt.includes('session has expired')
+                            || txt.includes('please log in');
+                    }"""
+                )
+            )
+        except Exception:
+            return False
+
     def navigate_to_research(self, page: Any) -> bool:
         """Navigate to Citi Velocity Content portal, accept OneTrust if shown, and capture feed JSON."""
+        target_url = self._effective_research_url()
         try:
-            logger.info("[%s] Navigating to %s", self.portal_id, self.research_url)
+            logger.info("[%s] Navigating to %s", self.portal_id, target_url)
             feed_bucket: List[Dict[str, Any]] = []
+            auth_state: Dict[str, bool] = {"rejected": False}
             self._last_feed_items: List[Dict[str, Any]] = feed_bucket
             if not _is_mock_page(page) and hasattr(page, "on"):
                 try:
@@ -92,20 +130,33 @@ class CitiVelocityHarvester(BasePortalHarvester):
                     pass
 
                 def _on_resp(resp: Any) -> None:
-                    if "marketbuzz-content-service/content/feeds/" in getattr(resp, "url", "") and resp.status == 200:
-                        try:
-                            feed_bucket.extend(resp.json().get("rsItems") or [])
-                        except Exception:
-                            pass
+                    r_url = getattr(resp, "url", "") or ""
+                    r_status = getattr(resp, "status", 0)
+                    if "marketbuzz-content-service/content/feeds/" in r_url:
+                        if r_status in (401, 403):
+                            auth_state["rejected"] = True
+                            return
+                        if r_status == 200:
+                            try:
+                                feed_bucket.extend(resp.json().get("rsItems") or [])
+                            except Exception:
+                                pass
 
                 page.on("response", _on_resp)
-            page.goto(self.research_url, timeout=45000, wait_until="domcontentloaded")
+            page.goto(target_url, timeout=45000, wait_until="domcontentloaded")
             current_url = getattr(page, "url", "") or ""
-            if "/login" in current_url:
+            parsed = urlparse(current_url.lower())
+            host = parsed.hostname or ""
+            path = parsed.path or ""
+            blocked = ("/login", "/signin", "/sign-in", "/sso", "/oauth", "/register")
+            if any(host.startswith(pfx) for pfx in AUTH_HOST_PREFIXES) or any(tok in path for tok in blocked):
                 logger.warning("[%s] Redirected to login: %s", self.portal_id, current_url)
                 return False
             if not _is_mock_page(page) and hasattr(page, "wait_for_timeout"):
-                self._wait_for_citi_feed(page, feed_bucket, max_wait_ms=30000)
+                self._wait_for_citi_feed(page, feed_bucket, auth_state, max_wait_ms=30000)
+                if auth_state.get("rejected") or (not feed_bucket and self._has_unauthenticated_shell(page)):
+                    logger.warning("[%s] Citi Velocity session expired or unauthenticated SPA shell detected.", self.portal_id)
+                    return False
             return True
         except Exception as exc:
             logger.error("[%s] Navigation error to Citi Velocity: %s", self.portal_id, exc)
@@ -193,32 +244,173 @@ class CitiVelocityHarvester(BasePortalHarvester):
         except Exception:
             return None
 
+    def _parse_citi_item(
+        self,
+        item: Dict[str, Any],
+        seen_ids: set[str],
+        *,
+        source: str = "feed",
+    ) -> Optional[DiscoveredReport]:
+        """Parse a single Citi MarketBuzz ``rsItems`` / search item dict."""
+        if not isinstance(item, dict) or item.get("fdContentType") == "Events" or item.get("isVideo"):
+            return None
+        rid = str(item.get("id") or item.get("pubId") or item.get("docId") or "").strip()
+        title = str(item.get("headline") or item.get("title") or "").strip()
+        if not rid or not title or rid in seen_ids:
+            return None
+        seen_ids.add(rid)
+        raw_auth = item.get("authorName") or item.get("authors") or ""
+        if isinstance(raw_auth, list):
+            authors = [str(a).strip() for a in raw_auth if str(a).strip()]
+        else:
+            authors = [a.strip() for a in str(raw_auth).split(",") if a.strip()]
+        pub_date = str(item.get("pubTimeInDate") or item.get("pubDate") or item.get("time") or "")[:10]
+        assets = [str(x) for x in (item.get("assetClasses") or [])]
+        dl_url = f"https://www.citivelocity.com/cv2/smartlink/research/{rid}?menuCode=Content"
+        return DiscoveredReport(
+            portal=self.portal_id,
+            report_id=rid,
+            title=title,
+            authors=authors,
+            publication_date=pub_date,
+            category=_map_citi_category(assets, title),
+            download_url_or_selector=dl_url,
+            extra_metadata={
+                "pubId": item.get("pubId"),
+                "app": item.get("app", "CIR"),
+                "discovery_source": source,
+            },
+        )
+
+    def _parse_citi_payload(
+        self,
+        payload: Any,
+        limit: int,
+        seen_ids: set[str],
+        *,
+        source: str = "search",
+    ) -> List[DiscoveredReport]:
+        """Parse Citi MarketBuzz content/search JSON payloads into DiscoveredReport items."""
+        if isinstance(payload, list):
+            items = payload
+        elif isinstance(payload, dict):
+            items = (
+                payload.get("rsItems")
+                or payload.get("items")
+                or payload.get("results")
+                or payload.get("documents")
+                or []
+            )
+        else:
+            return []
+        reports: List[DiscoveredReport] = []
+        for item in items:
+            if len(reports) >= limit:
+                break
+            parsed = self._parse_citi_item(item, seen_ids, source=source)
+            if parsed is not None:
+                reports.append(parsed)
+        return reports
+
     def _discover_live_feed(self, page: Any, limit: int, seen_ids: set[str]) -> List[DiscoveredReport]:
         if _is_mock_page(page):
             return []
-        reports: List[DiscoveredReport] = []
         feed_items = getattr(page, "_citi_feed_items", None) or getattr(self, "_last_feed_items", None) or []
-        for item in feed_items:
-            if len(reports) >= limit:
-                break
-            if not isinstance(item, dict) or item.get("fdContentType") == "Events" or item.get("isVideo"):
-                continue
-            rid = str(item.get("id") or item.get("pubId") or "").strip()
-            title = str(item.get("headline") or item.get("title") or "").strip()
-            if not rid or not title or rid in seen_ids:
-                continue
-            seen_ids.add(rid)
-            raw_auth = str(item.get("authorName") or "")
-            authors = [a.strip() for a in raw_auth.split(",") if a.strip()]
-            pub_date = str(item.get("pubTimeInDate") or item.get("time") or "")[:10]
-            assets = [str(x) for x in (item.get("assetClasses") or [])]
-            dl_url = f"https://www.citivelocity.com/cv2/smartlink/research/{rid}?menuCode=Content"
-            reports.append(DiscoveredReport(
-                portal=self.portal_id, report_id=rid, title=title, authors=authors,
-                publication_date=pub_date, category=_map_citi_category(assets, title),
-                download_url_or_selector=dl_url, extra_metadata={"pubId": item.get("pubId"), "app": item.get("app", "CIR")},
-            ))
-        return reports
+        return self._parse_citi_payload(feed_items, limit, seen_ids, source="feed")
+
+    def search_reports(
+        self,
+        page: Any,
+        queries: Sequence[str],
+        limit: int = 20,
+    ) -> List[DiscoveredReport]:
+        """Drive Citi Velocity's Content search bar and intercept MarketBuzz JSON search responses."""
+        if _is_mock_page(page) or not queries or limit <= 0:
+            return []
+
+        reports: List[DiscoveredReport] = []
+        seen_ids: set[str] = set()
+        captured_payloads: List[Any] = []
+
+        def _on_resp(resp: Any) -> None:
+            r_url = str(getattr(resp, "url", "") or "").lower()
+            if "marketbuzz-content-service" not in r_url and "/search" not in r_url:
+                return
+            if getattr(resp, "status", 0) != 200:
+                return
+            try:
+                data = resp.json()
+                if isinstance(data, (dict, list)):
+                    captured_payloads.append(data)
+            except Exception:
+                pass
+
+        attached = False
+        if hasattr(page, "on"):
+            try:
+                page.on("response", _on_resp)
+                attached = True
+            except Exception:
+                pass
+
+        search_sel = "input[type='search'], input[placeholder*='Search' i], input[aria-label*='Search' i]"
+        try:
+            for query in queries:
+                if len(reports) >= limit:
+                    break
+                q = str(query).strip()
+                if not q:
+                    continue
+                before_cnt = len(captured_payloads)
+                search_box = None
+                contexts = [page]
+                try:
+                    contexts.extend(getattr(page, "frames", []) or [])
+                except Exception:
+                    pass
+                for ctx in contexts:
+                    try:
+                        for cand in ctx.query_selector_all(search_sel) or []:
+                            if not hasattr(cand, "is_visible") or cand.is_visible():
+                                search_box = cand
+                                break
+                    except Exception:
+                        continue
+                    if search_box is not None:
+                        break
+                if search_box is None:
+                    logger.debug("[%s] No visible Citi search input found for query '%s'", self.portal_id, q)
+                    break
+                try:
+                    if hasattr(search_box, "click"):
+                        search_box.click()
+                    search_box.fill(q)
+                    if hasattr(search_box, "press"):
+                        search_box.press("Enter")
+                    elif hasattr(page, "keyboard"):
+                        page.keyboard.press("Enter")
+                    waited = 0
+                    while waited < 4000 and len(captured_payloads) == before_cnt:
+                        if hasattr(page, "wait_for_timeout"):
+                            page.wait_for_timeout(500)
+                        waited += 500
+                    for payload in captured_payloads[before_cnt:]:
+                        reports.extend(
+                            self._parse_citi_payload(payload, limit - len(reports), seen_ids, source="search")
+                        )
+                        if len(reports) >= limit:
+                            break
+                except Exception as exc:
+                    logger.debug("[%s] Citi search failed for '%s': %s", self.portal_id, q, exc)
+                    continue
+        finally:
+            if attached and hasattr(page, "remove_listener"):
+                try:
+                    page.remove_listener("response", _on_resp)
+                except Exception:
+                    pass
+
+        return reports[:limit]
 
     def discover_reports(self, page: Any, limit: int = 20) -> List[DiscoveredReport]:
         """Extract research publications from Citi Velocity feed API or DOM."""

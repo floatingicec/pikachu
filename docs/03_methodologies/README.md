@@ -6,12 +6,16 @@ This directory contains key institutional research and methodology documents tha
 *   [BNP_MarFA Macro.md](BNP_MarFA%20Macro.md) - Methodology for BNP Paribas's Macro Regime Identification (underpins Macro Monitor).
 *   [BNP_MarFA Macro.pdf](BNP_MarFA%20Macro.pdf) - Original source PDF for the BNP Macro methodology.
 *   [NFP_Nowcasting_Methodology.md](NFP_Nowcasting_Methodology.md) - Point-in-time US Nonfarm Payrolls nowcasting, dual-track ElasticNet/DFM/sectoral calibration, Beveridge curve inflation bridge, and direct MSE-loss CSCV validation (`/nfp-nowcast`).
+*   **Orthogonal Howard Marks Cycle Map (`src/data/cycle_map_inputs.py`, `src/analytics/engines/macro_monitor_engine.py`)**: 5-axis macro cycle gauge (`Policy`, `Credit`, `Liquidity`, `Business`, `Valuation`) built on 69 daily-aligned orthogonal inputs separating equity price shocks from macro/credit/liquidity dimensions.
+*   **Unified PIT Macro Lead-Lag & Signal Factory (`src/analytics/lead_lag/macro_panel.py`, `signal_factory.py`)**: Systematic two-stage `All → Target` screening across `498` PIT-aligned indicators (Newey-West HAC, bidirectional Granger, BH-FDR, expanding OOS $R^2$) converted into causal OOS composite signals.
 
 ## Systematic Trend & Momentum
-*   [UBS_CTA.md](UBS_CTA.md) - Replicates the UBS Q-Series CTA momentum model (CTAs: How $375 bln Influences Global Assets).
+*   [UBS_CTA.md](UBS_CTA.md) - Replicates the UBS Q-Series CTA momentum model (CTAs: How $375 bln Influences Global Assets) across 22 assets / 5 asset classes with Baz et al. (2015) random-walk spread scaling, seeded Monte Carlo 2W expected signals, exact additive Signal vs. Vol flow decomposition, and SPX crisis-alpha regime analytics (`src/risk/cta_momentum_engine.py`).
+*   **Multi-Dealer CTA Consensus & Reversal Risk Radar (`src/risk/cta_multi_dealer_engine.py`)**: Aggregates UBS Q-Series EWMA, Barclays/SocGen-style Donchian/SMA breakout with exact flip trigger levels, BofA/GS vol-adjusted TSMOM, live CFTC COT crowding, and RAG dealer commentary extracts into a `0–100` composite reversal risk score.
 *   [DB_QC_TSM_MR.md](DB_QC_TSM_MR.md) - Deutsche Bank strategy note on Time Series Momentum (TSM) and Mean Reversion.
 
 ## Statistical Arbitrage & Factors
+*   **Multi-Asset Factor & Carry Basket Lab (`src/data/fx_tot_loader.py`, `src/data/factor_panel_adapters.py`, `src/analytics/engines/factor_basket_lab.py`)**: Cross-sectional ranked baskets across `FX` (18-CCY Citi Terms of Trade `CTOT*` + Δ-Rate-Diff `(n, m)` sweeps), `Rates`, `Equities`, `Commodities`, and `Credit / Cross-Asset`, comparing `7×5` signal aggregation × position sizing schemes and 4-regime P&L cycle diagnostics.
 *   [Backtest_Robustness_Methodology.md](Backtest_Robustness_Methodology.md) - Purged expanding/rolling walk-forward CV, 1D/2D parameter sensitivity plateau scoring (DSR & CSCV PBO), and Politis-Romano block bootstrapping (`/backtest`).
 *   [DB_QC_meanreversion.md](DB_QC_meanreversion.md) - Deutsche Bank methodology covering mean reversion strategies and market impact models.
 *   [DB_QC_Factors_Monitor.md](DB_QC_Factors_Monitor.md) - Deutsche Bank guide on tracking quantitative factors and cross-asset factor monitoring.

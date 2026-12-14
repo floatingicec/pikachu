@@ -52,9 +52,35 @@ PORTALS = [
         "name": "Goldman Sachs Marquee",
         "code": "GS",
         "icon": "carbon:analytics",
-        "url": "https://marquee.gs.com/research",
+        "url": "https://marquee.gs.com/content/research/themes/homepage.html",
+    },
+    {
+        "id": "bnp",
+        "name": "BNP Paribas Markets 360",
+        "code": "BNP",
+        "icon": "carbon:globe",
+        "url": "https://markets360.bnpparibas.com/",
+    },
+    {
+        "id": "db",
+        "name": "Deutsche Bank Research",
+        "code": "DB",
+        "icon": "carbon:chart-line-data",
+        "url": "https://research.db.com/Research/",
+    },
+    {
+        "id": "ms",
+        "name": "Morgan Stanley Matrix",
+        "code": "MS",
+        "icon": "carbon:portfolio",
+        "url": "https://ny.matrix.ms.com/eqr/research/portal/home/global",
     },
 ]
+
+_PORTAL_IDS = tuple(p["id"] for p in PORTALS)
+_HARVEST_BTN_IDS = frozenset(f"btn-harvest-{pid}" for pid in _PORTAL_IDS)
+_LOGIN_BTN_IDS = frozenset(f"btn-login-{pid}" for pid in _PORTAL_IDS)
+_IMPORT_COOKIE_BTN_IDS = frozenset(f"btn-import-cookies-{pid}" for pid in _PORTAL_IDS)
 
 SPAN_DISPLAY_MAP = {
     "source_acquisition": ("Source Acquisition", "info"),
@@ -85,7 +111,8 @@ def render_harvester_fleet_view() -> html.Div:
                             "Research Harvester Fleet & Ingestion Tracing"
                         ], className="fw-bold mb-1", style={"color": "#f8fafc"}),
                         html.P(
-                            "Multi-dealer automated research acquisition (JPMM, Citi Velocity, GS Marquee) "
+                            "Multi-dealer automated research acquisition (JPMM, Citi Velocity, GS Marquee, "
+                            "BNP Paribas Markets 360, Deutsche Bank Research, Morgan Stanley Matrix) "
                             "with waterfall execution telemetry, SHA-256 deduplication manifests, and audit logging.",
                             className="small mb-0",
                             style={"color": "#cbd5e1"},
@@ -215,6 +242,9 @@ def render_harvester_fleet_view() -> html.Div:
 
         # JSON Payload Inspection Modal
         render_audit_modal(),
+
+        # Manual Session Cookie / cURL Import Modal (no popup browser required)
+        render_cookie_import_modal(),
     ])
 
 
@@ -222,10 +252,48 @@ def render_harvester_fleet_view() -> html.Div:
 # SECTION 1: PORTAL HEALTH CARDS
 # =============================================================================
 
+def _get_last_sync_by_portal() -> Dict[str, str]:
+    """Return latest harvest/download ISO timestamp per portal from traces & manifest."""
+    latest: Dict[str, str] = {}
+
+    # 1. Check recent HARVEST traces (JSONL avoids DuckDB lock contention)
+    traces_path = Path("data/logs/rag_job_traces.jsonl")
+    if traces_path.is_file():
+        try:
+            for line in traces_path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                if rec.get("job_type") != "HARVEST":
+                    continue
+                pid = (rec.get("source") or "").lower()
+                ts = rec.get("end_time") or rec.get("start_time") or ""
+                if pid and ts and ts > latest.get(pid, ""):
+                    latest[pid] = ts
+        except Exception:
+            pass
+
+    # 2. Check ManifestStore latest download per portal
+    manifest_path = Path("data/raw_research/.manifest.json")
+    if manifest_path.is_file():
+        try:
+            mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+            for rep in mdata.get("reports", []):
+                pid = (rep.get("portal") or "").lower()
+                ts = rep.get("downloaded_at") or ""
+                if pid and ts and ts > latest.get(pid, ""):
+                    latest[pid] = ts
+        except Exception:
+            pass
+
+    return latest
+
+
 def render_portal_health_cards(browser_label: str = "Chrome") -> dbc.Row:
-    """Renders the 3 Dealer Portal Health cards (JPMM, Citi, GS)."""
+    """Renders the Dealer Portal Health cards (JPMM, Citi, GS, BNP, DB, MS)."""
     auth_mgr = PortalAuthManager()
     rules_engine = HarvesterRulesEngine()
+    last_sync_map = _get_last_sync_by_portal()
 
     cards = []
     for p in PORTALS:
@@ -260,7 +328,15 @@ def render_portal_health_cards(browser_label: str = "Chrome") -> dbc.Row:
         author_count = len(pcfg.author_watchlist) if pcfg else 0
         kw_count = len(pcfg.keyword_watchlist) if pcfg else 0
 
-        last_sync_str = last_mod[:19].replace("T", " ") if last_mod else "Never"
+        raw_sync = last_sync_map.get(pid) or last_mod
+        if raw_sync:
+            try:
+                dt_utc = datetime.fromisoformat(raw_sync.replace("Z", "+00:00"))
+                last_sync_str = dt_utc.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+            except Exception:
+                last_sync_str = raw_sync[:19].replace("T", " ")
+        else:
+            last_sync_str = "Never"
 
         card = dbc.Col([
             dbc.Card([
@@ -321,6 +397,14 @@ def render_portal_health_cards(browser_label: str = "Chrome") -> dbc.Row:
                         color="secondary",
                         outline=True,
                         size="sm",
+                        className="w-100 mb-2",
+                    ),
+                    dbc.Button(
+                        [DashIconify(icon="carbon:password", className="me-1"), "Import Cookies / cURL"],
+                        id=f"btn-import-cookies-{pid}",
+                        color="info",
+                        outline=True,
+                        size="sm",
                         className="w-100",
                     ),
                 ], className="py-3"),
@@ -336,10 +420,84 @@ def render_portal_health_cards(browser_label: str = "Chrome") -> dbc.Row:
 # SECTION 2: EXECUTION WATERFALL & TRACE EXPLORER
 # =============================================================================
 
+def _load_traces_from_jsonl(jsonl_path: Path, limit: int = 10) -> List[Dict[str, Any]]:
+    """Fallback trace reader when DuckDB is temporarily locked by another writer."""
+    if not jsonl_path.is_file():
+        return []
+    records: List[Dict[str, Any]] = []
+    try:
+        for line in jsonl_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+                if isinstance(rec, dict):
+                    records.append(rec)
+            except Exception:
+                continue
+    except OSError:
+        return []
+    records.sort(key=lambda r: r.get("start_time") or "", reverse=True)
+    return records[:limit]
+
+
+def _load_audit_from_jsonl(
+    jsonl_path: Path,
+    limit: int = 50,
+    source_id: Optional[str] = None,
+    status: Optional[str] = None,
+    action_type: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Fallback audit reader when DuckDB is temporarily locked by another writer."""
+    if not jsonl_path.is_file():
+        return []
+    records: List[Dict[str, Any]] = []
+    try:
+        for line in jsonl_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            if source_id and rec.get("source_id") != source_id:
+                continue
+            if status and rec.get("status") != status:
+                continue
+            if action_type and rec.get("action_type") != action_type:
+                continue
+            records.append(rec)
+    except OSError:
+        return []
+    records.sort(key=lambda r: r.get("timestamp") or "", reverse=True)
+    return records[:limit]
+
+
+def _safe_render_section(section_label: str, render_fn):
+    """Render a harvester UI section without crashing the whole refresh callback."""
+    try:
+        return render_fn()
+    except Exception as exc:
+        logger.warning("Harvester section '%s' failed to render: %s", section_label, exc)
+        return dbc.Alert(
+            f"Unable to refresh {section_label} right now ({type(exc).__name__}: {exc}).",
+            color="warning",
+            className="small mb-2",
+        )
+
+
 def render_waterfall_explorer() -> html.Div:
     """Renders the Execution Waterfall & Job Trace Explorer."""
     tracer = RAGTracer()
-    traces = tracer.get_recent_traces(limit=10)
+    used_jsonl_fallback = False
+    try:
+        traces = tracer.get_recent_traces(limit=10)
+    except Exception as exc:
+        logger.warning("DuckDB trace read unavailable (%s); falling back to JSONL.", exc)
+        traces = _load_traces_from_jsonl(tracer.jsonl_path, limit=10)
+        used_jsonl_fallback = True
 
     if not traces:
         return dbc.Card([
@@ -366,7 +524,13 @@ def render_waterfall_explorer() -> html.Div:
         start_time = tr.get("start_time", "")
         artifacts = tr.get("artifacts_created") or []
 
-        spans = tracer.get_trace_spans(trace_id)
+        if used_jsonl_fallback:
+            spans = tr.get("spans") or []
+        else:
+            try:
+                spans = tracer.get_trace_spans(trace_id)
+            except Exception:
+                spans = tr.get("spans") or []
 
         # Status badge
         if status == "SUCCESS":
@@ -543,6 +707,9 @@ def render_manifest_blotter() -> html.Div:
             {"if": {"column_id": "Portal", "filter_query": "{Portal} eq 'JPMM'"}, "color": "#60a5fa", "fontWeight": "bold"},
             {"if": {"column_id": "Portal", "filter_query": "{Portal} eq 'CITI'"}, "color": "#38bdf8", "fontWeight": "bold"},
             {"if": {"column_id": "Portal", "filter_query": "{Portal} eq 'GS'"}, "color": "#fbbf24", "fontWeight": "bold"},
+            {"if": {"column_id": "Portal", "filter_query": "{Portal} eq 'BNP'"}, "color": "#34d399", "fontWeight": "bold"},
+            {"if": {"column_id": "Portal", "filter_query": "{Portal} eq 'DB'"}, "color": "#818cf8", "fontWeight": "bold"},
+            {"if": {"column_id": "Portal", "filter_query": "{Portal} eq 'MS'"}, "color": "#f472b6", "fontWeight": "bold"},
         ],
     )
 
@@ -558,7 +725,17 @@ def render_audit_console(source_filter: Optional[str] = None, status_filter: Opt
     st = None if status_filter in (None, "all") else status_filter
     act = None if action_filter in (None, "all") else action_filter
 
-    events = audit_logger.get_recent_audit_logs(limit=50, source_id=src, status=st, action_type=act)
+    try:
+        events = audit_logger.get_recent_audit_logs(limit=50, source_id=src, status=st, action_type=act)
+    except Exception as exc:
+        logger.warning("DuckDB audit read unavailable (%s); falling back to JSONL.", exc)
+        events = _load_audit_from_jsonl(
+            audit_logger.jsonl_path,
+            limit=50,
+            source_id=src,
+            status=st,
+            action_type=act,
+        )
 
     # Format table data
     table_rows = []
@@ -590,9 +767,10 @@ def render_audit_console(source_filter: Optional[str] = None, status_filter: Opt
                 id="audit-filter-source",
                 options=[
                     {"label": "All Portals", "value": "all"},
-                    {"label": "J.P. Morgan Markets (JPMM)", "value": "jpmm"},
-                    {"label": "Citi Velocity (CITI)", "value": "citi"},
-                    {"label": "Goldman Sachs Marquee (GS)", "value": "gs"},
+                    *[
+                        {"label": f"{p['name']} ({p['id'].upper()})", "value": p["id"]}
+                        for p in PORTALS
+                    ],
                 ],
                 value=source_filter or "all",
                 size="sm",
@@ -688,53 +866,52 @@ def render_audit_modal() -> dbc.Modal:
 # =============================================================================
 
 @callback(
-    Output("btn-login-jpmm", "children"),
-    Output("btn-login-citi", "children"),
-    Output("btn-login-gs", "children"),
+    [Output(f"btn-login-{p['id']}", "children") for p in PORTALS],
     Input("harvester-browser-choice", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=True,
 )
 def update_login_button_labels(browser_choice: str):
     """Updates the login button labels to reflect the selected browser engine."""
     bname = "Chrome" if browser_choice == "chrome" else "Edge"
-    return (
-        [DashIconify(icon="carbon:login", className="me-1"), f"Login: JPMM ({bname})"],
-        [DashIconify(icon="carbon:login", className="me-1"), f"Login: Citi ({bname})"],
-        [DashIconify(icon="carbon:login", className="me-1"), f"Login: GS ({bname})"],
+    return tuple(
+        [DashIconify(icon="carbon:login", className="me-1"), f"Login: {p['code']} ({bname})"]
+        for p in PORTALS
     )
 
 
 @callback(
-    Output("harvester-execution-status-banner", "children"),
-    Output("harvester-health-cards-container", "children"),
-    Output("harvester-waterfall-container", "children"),
-    Output("harvester-manifest-container", "children"),
-    Output("harvester-audit-container", "children"),
-    Input("btn-run-harvester-fleet", "n_clicks"),
-    Input("btn-harvest-jpmm", "n_clicks"),
-    Input("btn-harvest-citi", "n_clicks"),
-    Input("btn-harvest-gs", "n_clicks"),
-    Input("btn-login-jpmm", "n_clicks"),
-    Input("btn-login-citi", "n_clicks"),
-    Input("btn-login-gs", "n_clicks"),
-    Input("btn-refresh-harvester-status", "n_clicks"),
-    State("harvester-browser-choice", "value"),
-    State("harvester-auto-ingest-toggle", "value"),
-    prevent_initial_call=True
+    [
+        Output("harvester-execution-status-banner", "children"),
+        Output("harvester-health-cards-container", "children"),
+        Output("harvester-waterfall-container", "children"),
+        Output("harvester-manifest-container", "children"),
+        Output("harvester-audit-container", "children"),
+    ],
+    [
+        Input("btn-run-harvester-fleet", "n_clicks"),
+        *[Input(f"btn-harvest-{pid}", "n_clicks") for pid in _PORTAL_IDS],
+        *[Input(f"btn-login-{pid}", "n_clicks") for pid in _PORTAL_IDS],
+        Input("btn-refresh-harvester-status", "n_clicks"),
+    ],
+    [
+        State("harvester-browser-choice", "value"),
+        State("harvester-auto-ingest-toggle", "value"),
+    ],
+    prevent_initial_call=True,
 )
-def handle_harvester_actions(
-    n_run_fleet,
-    n_h_jpmm, n_h_citi, n_h_gs,
-    n_l_jpmm, n_l_citi, n_l_gs,
-    n_refresh,
-    browser_choice,
-    auto_ingest,
-):
+def handle_harvester_actions(*args):
     """Handles all execution actions (Run fleet, harvest individual, login bootstrap, refresh)."""
-    trigger_id = ctx.triggered_id
+    triggered = [t for t in (ctx.triggered or []) if t.get("value")]
+    if not triggered:
+        return no_update, no_update, no_update, no_update, no_update
+
+    prop_id = str(triggered[0].get("prop_id") or "")
+    trigger_id = prop_id.split(".")[0] if "." in prop_id else ctx.triggered_id
     if not trigger_id:
         return no_update, no_update, no_update, no_update, no_update
 
+    browser_choice = args[-2] if len(args) >= 2 else "chrome"
+    auto_ingest = args[-1] if len(args) >= 2 else True
     b_choice = browser_choice or "chrome"
     b_label = "Chrome" if b_choice == "chrome" else "Edge"
     should_auto_ingest = bool(auto_ingest)
@@ -759,7 +936,7 @@ def handle_harvester_actions(
         except Exception as e:
             alert_banner = dbc.Alert(f"Harvester Fleet run failed: {str(e)}", color="danger", dismissable=True)
 
-    elif trigger_id in ("btn-harvest-jpmm", "btn-harvest-citi", "btn-harvest-gs"):
+    elif trigger_id in _HARVEST_BTN_IDS:
         portal_id = trigger_id.replace("btn-harvest-", "")
         try:
             mgr = HarvestManager()
@@ -777,7 +954,7 @@ def handle_harvester_actions(
         except Exception as e:
             alert_banner = dbc.Alert(f"Harvest failed for {portal_id}: {str(e)}", color="danger", dismissable=True)
 
-    elif trigger_id in ("btn-login-jpmm", "btn-login-citi", "btn-login-gs"):
+    elif trigger_id in _LOGIN_BTN_IDS:
         portal_id = trigger_id.replace("btn-login-", "")
         p_name = next((p["name"] for p in PORTALS if p["id"] == portal_id), portal_id.upper())
 
@@ -785,7 +962,7 @@ def handle_harvester_actions(
         def _bg_login(target_portal: str, ch: str):
             try:
                 auth_mgr = PortalAuthManager()
-                auth_mgr.launch_interactive_login(target_portal, browser_choice=ch, timeout_seconds=120)
+                auth_mgr.launch_interactive_login(target_portal, browser_choice=ch, timeout_seconds=300)
             except Exception as exc:
                 logger.error(f"Interactive login error for {target_portal}: {exc}")
 
@@ -798,13 +975,22 @@ def handle_harvester_actions(
         ], color="info", dismissable=True)
 
     elif trigger_id == "btn-refresh-harvester-status":
-        alert_banner = dbc.Alert("Fleet status, traces, and audit logs refreshed.", color="secondary", duration=3000, dismissable=True)
+        refreshed_at = datetime.now().strftime("%H:%M:%S")
+        alert_banner = dbc.Alert(
+            f"Fleet status, traces, and audit logs refreshed at {refreshed_at}.",
+            color="secondary",
+            duration=3500,
+            dismissable=True,
+        )
 
-    # Re-render all views
-    refreshed_cards = render_portal_health_cards(browser_label=b_label)
-    refreshed_waterfall = render_waterfall_explorer()
-    refreshed_manifest = render_manifest_blotter()
-    refreshed_audit = render_audit_console()
+    # Re-render all views safely so a transient lock in one panel cannot break refresh
+    refreshed_cards = _safe_render_section(
+        "portal health cards",
+        lambda: render_portal_health_cards(browser_label=b_label),
+    )
+    refreshed_waterfall = _safe_render_section("execution waterfall", render_waterfall_explorer)
+    refreshed_manifest = _safe_render_section("manifest blotter", render_manifest_blotter)
+    refreshed_audit = _safe_render_section("audit console", render_audit_console)
 
     return alert_banner, refreshed_cards, refreshed_waterfall, refreshed_manifest, refreshed_audit
 
@@ -823,7 +1009,17 @@ def filter_audit_console_table(src_val, status_val, act_val):
     st = None if status_val in (None, "all") else status_val
     act = None if act_val in (None, "all") else act_val
 
-    events = audit_logger.get_recent_audit_logs(limit=50, source_id=src, status=st, action_type=act)
+    try:
+        events = audit_logger.get_recent_audit_logs(limit=50, source_id=src, status=st, action_type=act)
+    except Exception as exc:
+        logger.warning("DuckDB audit read unavailable (%s); falling back to JSONL.", exc)
+        events = _load_audit_from_jsonl(
+            audit_logger.jsonl_path,
+            limit=50,
+            source_id=src,
+            status=st,
+            action_type=act,
+        )
 
     table_rows = []
     for ev in events:
@@ -948,3 +1144,129 @@ def toggle_audit_payload_modal(active_cell, n_close, table_data, is_open):
         return True, body
 
     return False, no_update
+
+
+def render_cookie_import_modal() -> html.Div:
+    """Renders modal allowing analysts to import session cookies without spawning a popup window."""
+    return html.Div([
+        dcc.Store(id="cookie-import-portal-store", data="gs"),
+        dbc.Modal([
+            dbc.ModalHeader(
+                dbc.ModalTitle(id="cookie-import-modal-title", children="Import Session Cookies"),
+                close_button=True,
+                className="bg-dark text-light border-secondary",
+            ),
+            dbc.ModalBody([
+                html.P(
+                    "Use this when you are already signed in using your desktop browser or when a popup Chrome window "
+                    "cannot appear. Raw cookie values are written only to the git-ignored config/browser_state/ file "
+                    "and are never written to audit logs.",
+                    className="small text-muted mb-2",
+                ),
+                html.Div([
+                    html.Strong("Accepted formats:", className="small text-info d-block mb-1"),
+                    html.Ul([
+                        html.Li("DevTools → Network → right-click any authenticated request → Copy as cURL (captures HttpOnly cookies)", className="small text-light"),
+                        html.Li("Raw Cookie: header string (name1=val1; name2=val2)", className="small text-light"),
+                        html.Li("Cookie-Editor JSON array or Playwright storage_state JSON", className="small text-light"),
+                    ], className="mb-2 ps-3"),
+                ], className="p-2 mb-3 rounded bg-black bg-opacity-50 border border-secondary border-opacity-25"),
+                dbc.Textarea(
+                    id="cookie-import-textarea",
+                    placeholder="Paste Copy-as-cURL command, Cookie: header, or JSON export here...",
+                    rows=7,
+                    className="font-monospace small bg-black text-light border-secondary mb-2",
+                ),
+                html.Div(id="cookie-import-feedback"),
+            ], className="bg-dark text-light"),
+            dbc.ModalFooter([
+                dbc.Button("Cancel", id="btn-close-cookie-import", color="secondary", outline=True, size="sm"),
+                dbc.Button(
+                    [DashIconify(icon="carbon:save", className="me-1"), "Save Session"],
+                    id="btn-save-cookie-import",
+                    color="info",
+                    size="sm",
+                    className="fw-semibold",
+                ),
+            ], className="bg-dark border-secondary"),
+        ], id="harvester-cookie-import-modal", is_open=False, size="lg", centered=True),
+    ])
+
+
+@callback(
+    [
+        Output("harvester-cookie-import-modal", "is_open"),
+        Output("cookie-import-portal-store", "data"),
+        Output("cookie-import-modal-title", "children"),
+        Output("cookie-import-feedback", "children"),
+        Output("cookie-import-textarea", "value"),
+    ],
+    [
+        *[Input(f"btn-import-cookies-{pid}", "n_clicks") for pid in _PORTAL_IDS],
+        Input("btn-close-cookie-import", "n_clicks"),
+    ],
+    prevent_initial_call=True,
+)
+def toggle_cookie_import_modal(*_args):
+    """Opens or closes the manual session cookie import modal."""
+    triggered = [t for t in (ctx.triggered or []) if t.get("value")]
+    if not triggered:
+        return no_update, no_update, no_update, no_update, no_update
+
+    prop_id = str(triggered[0].get("prop_id") or "")
+    trig = prop_id.split(".")[0] if "." in prop_id else ctx.triggered_id
+    if trig == "btn-close-cookie-import":
+        return False, no_update, no_update, None, ""
+
+    if trig in _IMPORT_COOKIE_BTN_IDS:
+        pid = trig.replace("btn-import-cookies-", "")
+        pname = next((p["name"] for p in PORTALS if p["id"] == pid), pid.upper())
+        return True, pid, f"🔑 Import Session Cookies — {pname}", None, ""
+
+    return no_update, no_update, no_update, no_update, no_update
+
+
+@callback(
+    Output("harvester-cookie-import-modal", "is_open", allow_duplicate=True),
+    Output("cookie-import-feedback", "children", allow_duplicate=True),
+    Output("cookie-import-textarea", "value", allow_duplicate=True),
+    Output("harvester-execution-status-banner", "children", allow_duplicate=True),
+    Output("harvester-health-cards-container", "children", allow_duplicate=True),
+    Output("harvester-audit-container", "children", allow_duplicate=True),
+    Input("btn-save-cookie-import", "n_clicks"),
+    State("cookie-import-portal-store", "data"),
+    State("cookie-import-textarea", "value"),
+    State("harvester-browser-choice", "value"),
+    prevent_initial_call=True,
+)
+def save_imported_session_cookies(n_clicks, portal_id, raw_input, browser_choice):
+    """Validates and persists pasted session cookies, clearing textarea on success."""
+    if not n_clicks or not portal_id:
+        return no_update, no_update, no_update, no_update, no_update, no_update
+
+    auth_mgr = PortalAuthManager()
+    res = auth_mgr.import_session_cookies(portal_id, raw_input or "")
+    pname = next((p["name"] for p in PORTALS if p["id"] == portal_id), str(portal_id).upper())
+
+    if not res.get("success"):
+        err_alert = dbc.Alert(f"⚠️ Import failed: {res.get('error', 'Invalid input')}", color="danger", className="small mb-0 mt-2")
+        return True, err_alert, no_update, no_update, no_update, render_audit_console()
+
+    b_label = "Chrome" if (browser_choice or "chrome") == "chrome" else "Edge"
+    banner = dbc.Alert(
+        [
+            html.Strong(f"✅ {pname} Session Imported: "),
+            f"Saved {res['cookie_count']} cookies ({res['valid_cookie_count']} auth cookies, format: {res['format']}). "
+            f"Status: {res['session_status'].get('status')} ({res['session_status'].get('hours_remaining', 0):.1f} hrs valid).",
+        ],
+        color="success",
+        dismissable=True,
+    )
+    return (
+        False,
+        None,
+        "",
+        banner,
+        render_portal_health_cards(browser_label=b_label),
+        render_audit_console(),
+    )

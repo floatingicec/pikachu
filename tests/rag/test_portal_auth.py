@@ -321,7 +321,11 @@ def test_tracking_cookies_excluded_and_hours_capped(tmp_path):
 
 
 def test_launch_interactive_login_closed_window_captures_cookies(tmp_path):
-    mgr = PortalAuthManager(browser_state_dir=tmp_path)
+    audit_logger = ExternalSourceAuditLogger(
+        jsonl_path=tmp_path / "audit.jsonl",
+        db_path=tmp_path / "audit.duckdb",
+    )
+    mgr = PortalAuthManager(browser_state_dir=tmp_path, audit_logger=audit_logger)
     state_file = mgr.get_storage_state_path("jpmm")
 
     mock_page = MagicMock()
@@ -359,7 +363,11 @@ def test_launch_interactive_login_closed_window_captures_cookies(tmp_path):
 
 def test_gs_prelogin_bot_cookies_do_not_report_active_or_timeout_success(tmp_path):
     """Pre-login Akamai/PerimeterX/PingFederate cookies on idfs.gs.com must never mark GS ACTIVE."""
-    mgr = PortalAuthManager(browser_state_dir=tmp_path)
+    audit_logger = ExternalSourceAuditLogger(
+        jsonl_path=tmp_path / "audit.jsonl",
+        db_path=tmp_path / "audit.duckdb",
+    )
+    mgr = PortalAuthManager(browser_state_dir=tmp_path, audit_logger=audit_logger)
     state_file = mgr.get_storage_state_path("gs")
     future = time.time() + 7200
     prelogin_cookies = [

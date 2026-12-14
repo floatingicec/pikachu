@@ -1,8 +1,8 @@
 # Data Ingestion & Market Feed Dictionary
 ## Pikachu Quantitative Analytics Platform
 
-**Document Version:** 2.4.0  
-**Scope:** Canonical Data Ingestion, Feeds, Schedules, Fallback Priorities, Dual Storage Dialects, Schema Contracts, Sell-Side Research Harvester Fleet, and Real-Time SLA Lineage Governance
+**Document Version:** 2.8.0  
+**Scope:** Canonical Data Ingestion, Feeds, Schedules, Fallback Priorities, Dual Storage Dialects, Proactive DAO Watchdog, Alert Lifecycle, TLS Hygiene, Information Capture Collectors (Bloomberg Commentary & Google Trends), and Real-Time SLA Lineage Governance
 
 ---
 
@@ -36,7 +36,7 @@ Pikachu enforces a strict **DAO-First & Transparency-of-Failure** regime.
 ```
 
 ### 1.1 Dual Storage Engine Architecture (`MariaDBMarketStore`)
-The storage abstraction layer in [`src/data/access/storage/mariadb.py`](file:///u:/PythonN/src/data/access/storage/mariadb.py) operates interchangeably across two database engines without client code changes:
+The storage abstraction layer in [`src/data/access/storage/mariadb.py`](file:///c:/PythonN/src/data/access/storage/mariadb.py) operates interchangeably across two database engines without client code changes:
 1. **Production Engine (MariaDB 10.11+)**: Deployed on Synology NAS (`Hanazono: 192.168.8.113:3307`, schema `pikachu_v2`), using native MariaDB C-connector driver (`mariadb+mariadbconnector://`). Employs composite indexes (`idx_symbol_date_field`), page compression, and staging tables.
 2. **Zero-Config Standalone Engine (SQLite 3)**: Automatically activated in local/offline environments (`data/db/market.db` via `sqlite:///{path}`).
 
@@ -319,6 +319,22 @@ The **"🔄 Force Ingestion Sync"** button (`id="dp-pipeline-freshness-btn"`) co
 3. **Background Auto-Sync**: In addition to button clicks, `dcc.Interval(id="readiness-interval")` probes the cluster every 30 seconds and on initial page navigation (`prevent_initial_call=False`), ensuring zero stale initial states.
 
 ### 5.3 SLA Engine Policy (`FeedSLAPolicy`)
+
+---
+
+## 6. V2.8.0 Provider Routing, Proactive Watchdog, Alert Lifecycle & Alternative Collectors
+
+- **Provider Routing & TLS Hygiene (`src/data/access/providers/bloomberg.py`, `public_market.py`)**:
+  - CFTC-only positioning symbols (`IMM0*`, `CFTCGCNL`, `CFTCSINL`, `CFTCCLNL`, `CFTCHGNL`) are filtered out of `BloombergProvider.fetch_history()` so `xbbg` never sends invalid tickers (`BAD_SEC code=15`), routing them directly to `PublicMarketProvider`.
+  - All `PublicMarketProvider` HTTP feeds (`CFTC Socrata`, `FRED CSV`, `Yahoo Chart`) use `requests.get(..., timeout=(5, 15), verify=True)` (`certifi` TLS verified; zero `curl.exe` schannel failures, zero `verify=False` bypasses) with isolated per-host negative-cache cooldowns. `FRED_TICKER_MAP` includes `FDTR`/`FDTRMID` → `DFEDTARU`, `FEDL01` → `DFF`, and `GDP CQOQ` → `A191RL1Q225SBEA`.
+- **Canonical Read Ordering & Intraday Calendar Governance (`mariadb.py`, `bootstrap.py`, `query.py`, `watchdog.py`)**:
+  - `MariaDBMarketStore._build_read_rows_sql()` and `read_latest_quotes()` order rows by `dataset_version IS NOT NULL`, `COALESCE(ingested_at, created_at)`, `field IN ('close_price', 'PX_LAST')`, `id` so `keep='last'` always selects the freshest canonical observation over legacy `OHLC` rows.
+  - `_business_calendar()` caps daily EOD expectations to yesterday while `utc_now.hour < 22`, and `_validate_frame()` skips `EMPTY_CANONICAL_FRAME` when a symbol's calendar expects zero observations (e.g. monthly macro prints).
+  - Non-destructive alert auto-resolution (`resolve_symbols()` / `resolve_stale_issues(max_age_hours=24.0)`) clears resolved transient alerts without deleting audit history.
+- **V2.8.0 New Live Feeds & Collectors**:
+  - **Citi Terms of Trade (`src/data/fx_tot_loader.py`)**: 5Y daily history across all 18 live Bloomberg `CTOT* Index` series (`CTOTUSD`..`CTOTTWD`).
+  - **Bloomberg FX Vol Cuts & 15m Intraday Bars**: Dual `TKY_1500` / `NYC_1000` FX vol cuts (`src/data/fx_vol_cuts.py`) and 90-day 15m intraday bars across 15 FX pairs (`minute_prices`, `volume=numEvents`).
+  - **Bloomberg Commentary & Google Trends Collectors (`src/rag/ingestion/collectors/`)**: SHA-256 deduplicated `.pdf`/`.txt`/`.md`/`.eml` inbox/paste collector (`data/inbox/bloomberg/`, `data/inbox/research/`) + 7-basket Google Trends collector (`data/cache/google_trends/`), seeded via `scripts/ingest_rag_corpus.py`.
 SLA compliance is governed by `src/data/access/freshness.py`:
 - `market.daily_prices`: `frequency="BUSINESS_DAILY"`, `tz_name="America/New_York"`, `cutoff_time=16:30`, `grace_period_minutes=45`.
 - Prior to market close + grace period, the policy expects the previous business day's close.

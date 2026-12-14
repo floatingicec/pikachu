@@ -135,37 +135,36 @@ _DATASET_QUERIES = {
         ORDER BY country_code
     """,
     "fx_forwards.records": """
-        SELECT pair, COUNT(DISTINCT val_date) AS snapshots,
-               MAX(val_date) AS latest_date
+        SELECT pair, COUNT(DISTINCT quote_date) AS snapshots,
+               MAX(quote_date) AS latest_date
         FROM fx_forwards
         GROUP BY pair
         ORDER BY pair
     """,
     "fx_forwards.dates": """
-        SELECT DISTINCT val_date AS as_of_date
+        SELECT DISTINCT quote_date AS as_of_date
         FROM fx_forwards
         WHERE pair = :pair
-        ORDER BY val_date DESC
+        ORDER BY quote_date DESC
     """,
     "fx_forwards.snapshot": """
-        SELECT pair, val_date, tenor, forward_points, forward_rate
+        SELECT pair, quote_date AS val_date, tenor,
+               fwd_points AS forward_points, outright AS forward_rate
         FROM fx_forwards
-        WHERE pair = :pair AND val_date = :as_of_date
+        WHERE pair = :pair AND quote_date = :as_of_date
         ORDER BY tenor
     """,
     "fx_forwards.history": """
-        SELECT val_date AS quote_date, tenor, spot_rate,
-               forward_points AS fwd_points, forward_rate AS outright
+        SELECT quote_date, tenor, fwd_points, outright
         FROM fx_forwards
-        WHERE pair = :pair AND val_date >= :start_date
-        ORDER BY val_date, tenor
+        WHERE pair = :pair AND quote_date >= :start_date
+        ORDER BY quote_date, tenor
     """,
     "fx_forwards.history_all": """
-        SELECT pair, val_date AS quote_date, tenor, spot_rate,
-               forward_points AS fwd_points, forward_rate AS outright
+        SELECT pair, quote_date, tenor, fwd_points, outright
         FROM fx_forwards
-        WHERE val_date >= :start_date
-        ORDER BY val_date, pair, tenor
+        WHERE quote_date >= :start_date
+        ORDER BY quote_date, pair, tenor
     """,
     "fx.vol_surfaces.history": """
         SELECT pair, tenor, surface_date, atm_vol, rr_25_vol, bf_25_vol
@@ -176,15 +175,14 @@ _DATASET_QUERIES = {
     """,
     "fx_forwards.latest_all": """
         WITH ranked AS (
-            SELECT pair, tenor, val_date, spot_rate, forward_points,
-                   forward_rate,
+            SELECT pair, tenor, quote_date, fwd_points, outright,
                    ROW_NUMBER() OVER (
-                       PARTITION BY pair, tenor ORDER BY val_date DESC
+                       PARTITION BY pair, tenor ORDER BY quote_date DESC
                    ) AS rn
             FROM fx_forwards
         )
-        SELECT pair, tenor, val_date AS quote_date, spot_rate,
-               forward_points, forward_rate
+        SELECT pair, tenor, quote_date,
+               fwd_points AS forward_points, outright AS forward_rate
         FROM ranked
         WHERE rn = 1
         ORDER BY pair, tenor
@@ -857,8 +855,13 @@ class SQLDatasetRepository:
         elif request.dataset_id == "macro.taylor.inputs.history":
             params["country_code"] = _required_filter(request, "country_code")
             params["start_date"] = _required_filter(request, "start_date")
+        elif request.dataset_id == "market.intraday.recent":
+            params["symbol"] = _required_filter(request, "symbol")
+            params["limit"] = _bounded_limit(
+                request.filters.get("limit", 10_000),
+                max_limit=100_000,
+            )
         elif request.dataset_id in {
-            "market.intraday.recent",
             "bonds.issuance.calendar",
             "bonds.issuance.volume",
             "equity.china.connect_flows",

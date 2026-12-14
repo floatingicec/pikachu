@@ -1,4 +1,21 @@
-# Project TODO List
+# Project Roadmap & Completed Institutional Upgrades
+
+## Completed Institutional Upgrades: Four-Pillar Quant Research Suite & Platform Hardening (V2.8.0 — December 2026)
+- [x] **P0: Multi-Asset Factor & Carry Basket Lab (`src/data/fx_tot_loader.py`, `src/data/factor_panel_adapters.py`, `src/analytics/engines/factor_basket_lab.py`, `src/dash_app/components/factor_basket_lab_view.py`)**:
+  - Ingested 5Y daily history (`1,307` bars) across all 18 live Bloomberg Citi Terms of Trade indices (`CTOTUSD`..`CTOTTWD Index`) + extended G10/EM FX spot/3M swaps, sovereign yields, and bond ETFs.
+  - Built pluggable `AssetFactorPanel` adapters supporting `FX` (16), `Rates` (11), `Equities` (15), `Commodities` (10), `Credit / Cross-Asset` (13), and custom baskets with universal strictly causal (`t-1`) ranked Top-3/Bottom-3 baskets, 25-cell `(n, m)` sweeps, `7×5` Signal Aggregation × Position Sizing comparisons, and 4-regime P&L Cycle Diagnostics mounted in `/fx-carry` and `/cross-asset`.
+- [x] **P0: Unified Global Macro Lead-Lag Panel & Signal Factory (`src/analytics/lead_lag/macro_panel.py`, `src/analytics/lead_lag/signal_factory.py`, `src/dash_app/components/lead_lag_signal_factory_view.py`)**:
+  - `UnifiedMacroPanel` dynamically discovers `852` PIT-aligned specs (`498` usable weekly stationary indicators across `daily_prices`, `macro_data`, 30 FRED parquets, China property/fiscal, `korea_flows.duckdb`, 18 `CTOT` indices, and optional Google Trends cache).
+  - Screens `~497` indicators per target in `< 2.1s` (vectorized CCF + Newey-West HAC, bidirectional Granger, BH-FDR, expanding OOS $R^2$, block bootstrap CI) and builds causal OOS composite signals (`ic_weighted`, `equal`, `ridge_oos`) mounted in `lead_lag_view.py`.
+- [x] **P0: UBS Q-Series CTA + Multi-Dealer Consensus & Reversal Risk Radar (`src/risk/cta_momentum_engine.py`, `src/risk/cta_multi_dealer_engine.py`, `src/dash_app/tabs/cta_analysis_tab.py`)**:
+  - Upgraded UBS Q-Series engine to `22` assets across `5` asset classes (random-walk de-saturated EWMA, Monte Carlo 2W expected signals, exact additive Signal vs. Vol flow decomposition, 3Y covariance vol scale, SPX crisis-alpha regime).
+  - Added Multi-Dealer Consensus Engine combining UBS EWMA + Barclays/SocGen Breakout & Multi-MA (exact Fast/Med Flip Trigger Prices & ATR distances) + BofA/GS TSMOM + live CFTC COT (`14/22`) + RAG Dealer CTA Extracts into a `0–100` Reversal Risk Radar.
+- [x] **P0: Information Capture RAG, Bloomberg Commentary & Google Trends (`src/rag/ingestion/collectors/`, `src/rag/retrieval/`, `scripts/ingest_rag_corpus.py`, `src/dash_app/tabs/research_rag_tab.py`)**:
+  - Built SHA-256 deduplicated Bloomberg Commentary & Research Inbox collector (with structured `dealer_cta_mentions` extraction wired into CTA Reversal Radar) and 7-basket Google Trends collector (cached time series wired into `UnifiedMacroPanel` + surge narratives into RAG).
+  - Upgraded DuckDB `chunks` with nullable `embedding DOUBLE[]` and 3-Way RRF (BM25 + TF-IDF + Dense Cosine), seeded `1,074` live chunks across `15` methodology docs, and added 8th tab `Information Capture Hub` (`layout() < 5 ms`).
+- [x] **P0: Analytical Fleet Upgrades, DAO Watchdog & Error-Log Remediation**:
+  - Delivered Orthogonal Academic Cycle Map (`69` daily inputs), FX `/fxvol` Microstructure intraday volume proxy (90d live 15m Bloomberg bars), 3D SVI & live Bloomberg Equity Vol Surfaces, 5-KPI/5-chart FX Options Scanner visual dashboard, live CME FedWatch `FF1..FF12` CB Policy Tracker with `daily_prices` USD OIS fallback, auto-loading across all 7 Macro & Policy tabs, PBOC Parity 3-Component DAO defaults, and local `C:\PythonN\pika.ps1` CLI.
+  - Eliminated live log/alert root causes: routed CFTC-only `IMM0*` out of `BloombergProvider`, migrated CFTC/FRED/Yahoo fetchers to `requests.get(..., verify=True)`, fixed `MariaDBMarketStore` canonical ordering & healed `239` corrupted 2026 `OHLC` rows, fixed intraday unclosed-today calendar false positives and boot `EMPTY_CANONICAL_FRAME`, and certified **`1,014/1,014` active tests green** + **`8/8` `verify_issues_eliminated.py` (`60/60` tabs)**.
 
 ## Completed Institutional Upgrades: Authenticated Research Harvester Fleet, Watchlist Editor & Human-Like Pacing (V2.5.0 — October 2026 Audit)
 - [x] **P0: Authenticated Multi-Dealer Research Harvester Fleet (JPMM, Citi Velocity, GS Marquee)**:

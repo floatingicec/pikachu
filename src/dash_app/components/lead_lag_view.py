@@ -25,6 +25,10 @@ from src.analytics.lead_lag.registry import (
     PRESET_UNIVERSES,
     list_series_options,
 )
+from src.dash_app.components.lead_lag_signal_factory_view import (
+    build_signal_factory_layout,
+    register_signal_factory_callbacks,
+)
 from src.data.access.types import DataStatus
 
 logger = logging.getLogger(__name__)
@@ -107,7 +111,7 @@ def build_status_banner(status: str, warnings: Optional[list[str]] = None) -> ht
     """Render fail-closed DataStatus alert banner."""
     st = str(status or "READY").upper()
     if st == "READY":
-        return html.Div(dbc.Alert("Select a preset universe or custom pair and click Run Screener / Inspect Pair.", color="secondary", className="py-2 mb-2 small"))
+        return html.Div(dbc.Alert("Running Lead-Lag Screener automatically for default preset universe...", color="secondary", className="py-2 mb-2 small"))
     if st == "VALID" and not warnings:
         return html.Div(dbc.Alert("DataStatus.VALID — All screened pairs passed PIT & timestamp alignment checks.", color="success", className="py-2 mb-2 small"))
     color = "danger" if "UNAVAILABLE" in st else ("warning" if "DEGRADED" in st else "info")
@@ -301,11 +305,7 @@ def _build_controls_card() -> dbc.Card:
 
 def render_lead_lag_tab() -> html.Div:
     """Render the ``Lead-Lag Discovery`` sub-tab layout (zero arguments, fast initial paint)."""
-    return html.Div([
-        html.Div([
-            html.H5("Timestamp-Aware Lead-Lag Discovery Engine", className="text-info fw-bold mb-0"),
-            html.Small("BFIX close-clock synchronization, PIT publication-lag shifting, HAC/Granger/Jordà LP/VECM price discovery, and 5-method robustness validation (synthetic fx_forwards excluded).", className="text-muted"),
-        ], className="mb-2"),
+    preset_view = html.Div([
         _build_controls_card(),
         html.Div(build_status_banner("READY"), id="ll-status-banner"),
         html.Div(build_kpi_strip(None), id="ll-kpi-strip"),
@@ -316,6 +316,20 @@ def render_lead_lag_tab() -> html.Div:
         ], className="g-2 mb-2"),
         dbc.Row([dbc.Col(dcc.Graph(id="ll-rolling-chart", figure=build_rolling_figure(None), config={"displayModeBar": False}), xs=12)], className="g-2 mb-2"),
         html.Div(build_validation_cards(None), id="ll-validation-cards"),
+    ], className="pt-2")
+    return html.Div([
+        html.Div([
+            html.H5("Timestamp-Aware Lead-Lag Discovery Engine", className="text-info fw-bold mb-0"),
+            html.Small("BFIX close-clock synchronization, PIT publication-lag shifting, HAC/Granger/Jordà LP/VECM price discovery, and Systematic All-Macro Signal Factory.", className="text-muted"),
+        ], className="mb-2"),
+        dbc.Tabs(
+            [
+                dbc.Tab(label="Preset Universe & Pair Inspector", tab_id="ll-tab-presets", children=[preset_view]),
+                dbc.Tab(label="Systematic All-Macro Screener & Signal Factory", tab_id="ll-tab-signal-factory", children=[build_signal_factory_layout()]),
+            ],
+            id="ll-inner-tabs",
+            active_tab="ll-tab-presets",
+        ),
     ], className="p-2")
 
 
@@ -334,16 +348,14 @@ def _register_preset_callback(dash_app: Any) -> None:
 
 
 def _register_screener_callback(dash_app: Any, get_eng: Callable[[], LeadLagEngine]) -> None:
-    """Register universe screener execution callback."""
+    """Register universe screener execution callback (auto-runs on tab mount)."""
     @dash_app.callback(
         [Output("ll-status-banner", "children"), Output("ll-kpi-strip", "children"), Output("ll-screener-grid", "rowData"), Output("ll-ccf-chart", "figure"), Output("ll-irf-chart", "figure"), Output("ll-rolling-chart", "figure"), Output("ll-validation-cards", "children")],
         Input("ll-run-btn", "n_clicks"),
         [State("ll-preset", "value"), State("ll-freq", "value"), State("ll-bfix-cut", "value"), State("ll-max-lag", "value"), State("ll-lookback", "value"), State("ll-sync-only", "value")],
-        prevent_initial_call=True,
+        prevent_initial_call=False,
     )
-    def _run_screener(n_clicks: int, preset: str, freq: str, cut: str, max_lag: int, lookback: int, sync_only: bool):
-        if not n_clicks:
-            return (no_update,) * 7
+    def _run_screener(n_clicks: int | None, preset: str, freq: str, cut: str, max_lag: int, lookback: int, sync_only: bool):
         cut_arg = None if (not cut or cut == "EOD") else cut
         res = get_eng().screen_universe(preset or "cross_asset_daily", freq=freq, max_lag=int(max_lag or 10), lookback_days=int(lookback if lookback is not None else 1825), bfix_cut=cut_arg, sync_only=bool(sync_only))
         rows = [_json_safe_row(r) for r in res.get("rows", [])]
@@ -401,6 +413,7 @@ def register_lead_lag_callbacks(dash_app: Any, engine_factory: Optional[Callable
     _register_preset_callback(dash_app)
     _register_screener_callback(dash_app, get_eng)
     _register_pair_callback(dash_app, get_eng)
+    register_signal_factory_callbacks(dash_app)
 
 
 try:

@@ -9,7 +9,9 @@ import time
 from typing import Mapping
 import urllib.parse
 import uuid
+
 import pandas as pd
+import requests
 from src.data.access.requests import HistoryRequest
 from src.data.access.providers.base import (
     MarketDataProvider,
@@ -115,6 +117,10 @@ FRED_TICKER_MAP = {
     'USURTOT INDEX': 'UNRATE',
     'DFF': 'DFF',
     'FEDFUNDS': 'DFF',
+    'FDTR INDEX': 'DFEDTARU',
+    'FDTRMID INDEX': 'DFEDTARU',
+    'FEDL01 INDEX': 'DFF',
+    'GDP CQOQ INDEX': 'A191RL1Q225SBEA',
     'GVSK10YR INDEX': 'IRLTLT01KRM156N',
     'GVSK10YR': 'IRLTLT01KRM156N',
     'KTB10Y': 'IRLTLT01KRM156N',
@@ -225,17 +231,9 @@ def _fetch_cftc_cot_series(contract_code: str, metric: str, start_str: str, end_
             "&$order=report_date_as_yyyy_mm_dd%20ASC"
             "&$limit=2000"
         )
-        proc = subprocess.run(
-            ['curl.exe', '-sS', '--connect-timeout', '3', '--max-time', '6', url],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=8,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-        )
-        if not proc.stdout:
-            return pd.DataFrame()
-        records = json.loads(proc.stdout)
+        resp = requests.get(url, timeout=(5, 15), verify=True)
+        resp.raise_for_status()
+        records = resp.json()
         if not isinstance(records, list) or not records:
             return pd.DataFrame()
 
@@ -268,13 +266,7 @@ def _fetch_cftc_cot_series(contract_code: str, metric: str, start_str: str, end_
             'date_str': [d.strftime('%Y-%m-%d') for d in aligned.index],
             'value': aligned.values.astype(float),
         })
-    except subprocess.CalledProcessError as exc:
-        if exc.returncode in _TRANSIENT_CURL_EXIT_CODES:
-            _mark_host_unavailable('cftc', f'curl exit {exc.returncode}')
-        else:
-            logger.warning('Failed to fetch CFTC COT series %s/%s: %s', contract_code, metric, exc)
-        return pd.DataFrame()
-    except (subprocess.TimeoutExpired, OSError) as exc:
+    except (requests.exceptions.RequestException, OSError) as exc:
         _mark_host_unavailable('cftc', str(exc))
         return pd.DataFrame()
     except Exception as exc:
@@ -288,15 +280,12 @@ def _fetch_fred_csv(fred_id: str) -> pd.DataFrame:
         return pd.DataFrame()
     url = f'https://fred.stlouisfed.org/graph/fredgraph.csv?id={fred_id}'
     try:
-        proc = subprocess.run(
-            ['curl.exe', '-sS', '--connect-timeout', '3', '--max-time', '6', url],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=8,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-        )
-        content = proc.stdout
+        resp = requests.get(url, timeout=(5, 15), verify=True)
+        if resp.status_code == 429 or resp.status_code >= 500:
+            _mark_host_unavailable('fred', f'HTTP {resp.status_code}')
+            return pd.DataFrame()
+        resp.raise_for_status()
+        content = resp.text
         if not content or 'observation_date' not in content:
             raise RuntimeError(f'Invalid FRED response for {fred_id}')
         
@@ -308,13 +297,7 @@ def _fetch_fred_csv(fred_id: str) -> pd.DataFrame:
         df['value'] = pd.to_numeric(df['value'], errors='coerce')
         df = df.dropna().reset_index(drop=True)
         return df
-    except subprocess.CalledProcessError as exc:
-        if exc.returncode in _TRANSIENT_CURL_EXIT_CODES:
-            _mark_host_unavailable('fred', f'curl exit {exc.returncode}')
-        else:
-            logger.warning('Failed to fetch FRED series %s: %s', fred_id, exc)
-        return pd.DataFrame()
-    except (subprocess.TimeoutExpired, OSError) as exc:
+    except (requests.exceptions.RequestException, OSError) as exc:
         _mark_host_unavailable('fred', str(exc))
         return pd.DataFrame()
     except Exception as exc:
@@ -329,20 +312,15 @@ def _fetch_yahoo_chart(symbol_yf: str, start: object = None, end: object = None)
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol_enc}?interval=1d&range=3mo"
 
     try:
-        proc = subprocess.run(
-            ['curl.exe', '-sS', '-A', 'Mozilla/5.0', '--connect-timeout', '2', '--max-time', '3', url],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=5,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+        resp = requests.get(
+            url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=(5, 15), verify=True,
         )
-        if proc.returncode in _TRANSIENT_CURL_EXIT_CODES:
-            _mark_host_unavailable('yahoo', f'curl exit {proc.returncode}')
+        if resp.status_code == 429 or resp.status_code >= 500:
+            _mark_host_unavailable('yahoo', f'HTTP {resp.status_code}')
             return pd.DataFrame()
-        if not proc.stdout:
+        if resp.status_code >= 400 or not resp.text:
             return pd.DataFrame()
-        data = json.loads(proc.stdout)
+        data = resp.json()
         chart_res = data.get('chart', {}).get('result')
         if not chart_res:
             return pd.DataFrame()
@@ -367,7 +345,7 @@ def _fetch_yahoo_chart(symbol_yf: str, start: object = None, end: object = None)
                     'volume': float(v or 1000.0),
                 })
         return pd.DataFrame(rows)
-    except (subprocess.TimeoutExpired, OSError) as exc:
+    except (requests.exceptions.RequestException, OSError) as exc:
         _mark_host_unavailable('yahoo', str(exc))
         return pd.DataFrame()
     except Exception as exc:

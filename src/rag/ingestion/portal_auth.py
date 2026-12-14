@@ -113,12 +113,27 @@ TRACKING_COOKIE_PREFIXES: Tuple[str, ...] = (
     "pxcts",
     "_px",
     "Optanon",
+    "wt_",
+    "wt3_",
+    "_cls_",
+    "_pk_",
+    "_evga_",
+    "_sfid_",
+    "kndctr_",
+    "_mkto_",
+    "demdex",
+    "v1st",
+    "mbox",
 )
 
 NON_AUTH_COOKIE_EXACT: Tuple[str, ...] = (
     "pf",
     "aka_a2",
     "cookiebannerrequired",
+    "gzip",
+    "eyestatus",
+    "cv_device_id",
+    "cp-rememberme",
 )
 
 AUTH_HOST_PREFIXES: Tuple[str, ...] = (
@@ -135,7 +150,10 @@ AUTH_HOST_PREFIXES: Tuple[str, ...] = (
 
 MAX_PORTAL_SESSION_HOURS: float = 24.0
 
-DEFAULT_BROWSER_STATE_DIR = Path("config/browser_state")
+try:
+    from src.core.config import BROWSER_STATE_DIR as DEFAULT_BROWSER_STATE_DIR
+except Exception:
+    DEFAULT_BROWSER_STATE_DIR = Path("config/browser_state")
 
 
 class BrowserChannel(str, Enum):
@@ -252,7 +270,15 @@ class PortalAuthManager:
         canon = self._normalize_portal(portal)
 
         if canon == "citi":
-            return "/login" not in current_url and "citivelocity.com" in current_url
+            parsed = urlparse(current_url)
+            host = (parsed.hostname or "").lower()
+            path = (parsed.path or "").lower()
+            if not host or "citivelocity.com" not in host:
+                return False
+            if any(host.startswith(pfx) for pfx in AUTH_HOST_PREFIXES):
+                return False
+            blocked_citi = ("/login", "/signin", "/sign-in", "/sso", "/oauth", "/auth/", "/register")
+            return not any(bp in path for bp in blocked_citi)
         elif canon == "gs":
             parsed = urlparse(current_url)
             host = (parsed.hostname or "").lower()
@@ -263,19 +289,24 @@ class PortalAuthManager:
             auth_host_prefixes = ("sso.", "login.", "auth.", "id.", "idfs.", "idp.", "signin.", "accounts.")
             if any(host.startswith(pfx) for pfx in auth_host_prefixes):
                 return False
-            blocked_paths = ("/welcome/login", "/login", "/signin", "/sso", "/oauth", "/auth/")
+            blocked_paths = ("/welcome/login", "/login", "/signin", "/sso", "/oauth", "/auth/", "/register")
             if any(bp in path for bp in blocked_paths):
                 return False
             return True
         elif canon == "jpmm":
-            is_jpmm_domain = any(d in current_url for d in ["jpmm.com", "jpmorgan.com", "jpmorganmarkets.com"])
-            landing_indicators = ["/research", "/portal", "/dashboard", "/home"]
-            has_indicator = any(ind in current_url for ind in landing_indicators)
+            parsed = urlparse(current_url)
+            host = (parsed.hostname or "").lower()
+            path = (parsed.path or "").lower()
+            is_jpmm_domain = any(d in host for d in ("jpmm.com", "jpmorgan.com", "jpmorganmarkets.com"))
+            if not is_jpmm_domain or any(host.startswith(pfx) for pfx in AUTH_HOST_PREFIXES):
+                return False
+            landing_indicators = ("/research", "/portal", "/dashboard", "/home")
+            has_indicator = any(ind in path for ind in landing_indicators)
+            blocked_jpmm = ("/login", "/signin", "/sso", "/oauth", "/register", "/saml")
             return (
-                is_jpmm_domain
-                and has_indicator
+                has_indicator
                 and "URI=" not in current_url
-                and "/login" not in current_url
+                and not any(bp in path for bp in blocked_jpmm)
             )
         elif canon in ("bnp", "db", "ms"):
             parsed = urlparse(current_url)
@@ -298,6 +329,9 @@ class PortalAuthManager:
                 "/auth/",
                 "/saml",
                 "/adfs",
+                "/register",
+                "/registration",
+                "/enroll",
             )
             if any(bp in path for bp in blocked_paths):
                 return False

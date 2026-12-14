@@ -8,6 +8,10 @@ import plotly.graph_objects as go
 
 from src.dash_app.app import app, cache
 from src.dash_app.components.ag_grid import create_ag_grid
+from src.dash_app.components.factor_basket_lab_view import (
+    build_factor_basket_lab_layout,
+    register_factor_basket_lab_callbacks,
+)
 from src.dash_app.components.tv_chart import build_line_records, create_tv_chart
 from src.analytics.engines.fx_carry_engine import FXCarryEngine
 from src.dash_app.utils import apply_plotly_theme
@@ -112,30 +116,50 @@ def layout():
     ts_fig = go.Figure()
     dd_fig = html.Div()
     table_el = html.Div()
-    return html.Div([
-        html.H3("FX Carry Model"),
-        html.P("CIP-implied 3M forward carry (bps p.a.), carry-to-vol efficiency, and lagged Long Top-3 / Short Bottom-3 realized drawdown", className="text-muted"),
-        html.Hr(),
-        dbc.Button("Refresh Data", id="fx-carry-refresh", color="primary", className="mb-3"),
+
+    overview_view = html.Div([
+        dbc.Button("Refresh Data", id="fx-carry-refresh", color="primary", className="mb-3 mt-3"),
         dcc.Store(id="fx-carry-load-trigger", data=True),
         html.Div(id="fx-carry-status-msg", children=init_status, className="mb-3"),
-        
+
         html.H4("Key Metrics (Annualized Carry bps & Carry/Vol Ratio)"),
         html.Div(id="fx-carry-kpi-container", children=init_kpis, className="row mb-4"),
         html.Hr(),
-        
+
         html.Div([
             html.Div([dcc.Graph(id="fx-carry-zscore-bar", figure=bar_fig)], className="col-md-6"),
             html.Div([dcc.Graph(id="fx-carry-zscore-ts", figure=ts_fig)], className="col-md-6"),
         ], className="row mb-4"),
-        
+
         html.Hr(),
         html.Div(id="fx-carry-drawdown-container", children=dd_fig, className="mb-4"),
-        
+
         html.Hr(),
         html.H4("FX Carry & 3M Forward Ladder / History"),
-        html.Div(id="fx-carry-table-container", children=table_el)
+        html.Div(id="fx-carry-table-container", children=table_el),
     ])
+
+    lab_view = html.Div(
+        build_factor_basket_lab_layout("fx-fbl", default_asset_class="FX"),
+        className="pt-3",
+    )
+
+    return html.Div([
+        html.H3("FX Carry Model & Factor Basket Lab"),
+        html.P("CIP-implied 3M forward carry (bps p.a.), carry-to-vol efficiency, lagged carry drawdown, and multi-asset Citi ToT / Carry factor research lab", className="text-muted"),
+        html.Hr(),
+        dbc.Tabs(
+            [
+                dbc.Tab(label="💱 Overview & Live Carry", tab_id="fx-carry-overview-tab", children=[overview_view]),
+                dbc.Tab(label="🧪 Factor & Carry Basket Lab", tab_id="fx-carry-lab-tab", children=[lab_view]),
+            ],
+            id="fx-carry-main-tabs",
+            active_tab="fx-carry-overview-tab",
+        ),
+    ])
+
+
+register_factor_basket_lab_callbacks(app, "fx-fbl")
 
 @app.callback(
     [

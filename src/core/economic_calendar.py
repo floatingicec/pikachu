@@ -138,9 +138,10 @@ _HARDCODED: dict[str, list[str]] = {
         "2025-07-30", "2025-09-17", "2025-10-29", "2025-12-10",
         # 2026
         "2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17",
-        "2026-07-29", "2026-09-16", "2026-11-04", "2026-12-16",
+        "2026-07-29", "2026-09-16", "2026-11-04", "2026-12-09",
         # 2027
         "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-16",
+        "2027-07-28", "2027-09-22", "2027-11-03", "2027-12-15",
     ],
     "NFP": [
         # 2024 (first Friday of each month)
@@ -536,6 +537,32 @@ def _supplement_from_bloomberg(
             logger.debug(f"Added FOMC date from Bloomberg: {next_date}")
     except Exception as exc:
         logger.debug(f"Bloomberg FOMC lookup: {exc}")
+
+
+def get_next_cb_meeting(
+    event_type: str = "FOMC",
+    as_of: Optional[Union[_dt.date, _dt.datetime, str]] = None,
+) -> Optional[str]:
+    """Return the ISO YYYY-MM-DD date of the next scheduled central bank meeting."""
+    if as_of is None:
+        ref_date = _dt.date.today()
+    elif isinstance(as_of, _dt.datetime):
+        ref_date = as_of.date()
+    elif isinstance(as_of, _dt.date):
+        ref_date = as_of
+    else:
+        ref_date = _dt.date.fromisoformat(str(as_of).strip()[:10])
+
+    key = str(event_type or "FOMC").strip().upper()
+    dates = sorted(set(_HARDCODED.get(key, ())))
+    for d_str in dates:
+        try:
+            d_val = _dt.date.fromisoformat(d_str)
+        except ValueError:
+            continue
+        if d_val >= ref_date:
+            return d_val.isoformat()
+    return None
 
 
 def events_to_dataframe(events: List[EconEvent]) -> pd.DataFrame:

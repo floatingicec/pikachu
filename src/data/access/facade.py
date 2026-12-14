@@ -475,6 +475,20 @@ class _AdminNamespace:
         """Record an explicit acknowledgement of an active quality issue."""
         return self._get_admin().acknowledge_issue(issue_id, actor)
 
+    def resolve_stale_alerts(
+        self,
+        max_age_hours: float = 24.0,
+        *,
+        dataset_id: str | None = None,
+    ) -> int:
+        """Resolve open alerts older than ``max_age_hours`` without deleting history."""
+        return int(
+            self._get_admin().resolve_stale_alerts(
+                max_age_hours=max_age_hours,
+                dataset_id=dataset_id,
+            )
+        )
+
     def refresh(
         self,
         request: RefreshRequest | None = None,

@@ -11,8 +11,8 @@ import json
 import logging
 from pathlib import Path
 import re
-from typing import Any, List, Optional, Pattern, Tuple
-from urllib.parse import urljoin, urlparse
+from typing import Any, List, Optional, Pattern, Sequence, Tuple
+from urllib.parse import quote_plus, urljoin, urlparse
 
 from src.rag.ingestion.harvesters.base import BasePortalHarvester, DiscoveredReport
 from src.rag.ingestion.portal_auth import AUTH_HOST_PREFIXES
@@ -343,6 +343,110 @@ class ConfigurableWebHarvester(BasePortalHarvester):
         if len(reports) >= limit:
             return reports[:limit]
         reports.extend(self._discover_live_links(page, limit - len(reports), seen))
+        return reports[:limit]
+
+    def search_reports(
+        self,
+        page: Any,
+        queries: Sequence[str],
+        limit: int = 20,
+    ) -> List[DiscoveredReport]:
+        """Traverse YAML ``extra_research_urls`` and ``search_url_template`` (or visible search box)."""
+        if is_mock_page(page) or limit <= 0:
+            return []
+
+        try:
+            cfg = self.rules_engine.get_portal_config(self.portal_id)
+        except Exception:
+            cfg = None
+
+        extra_urls = list(getattr(cfg, "extra_research_urls", None) or [])
+        search_tmpl = str(getattr(cfg, "search_url_template", "") or "").strip()
+
+        candidate_urls: List[str] = []
+        seen_urls: set[str] = {self._effective_research_url().rstrip("/")}
+        for u in extra_urls:
+            clean = str(u).strip()
+            if clean and clean.rstrip("/") not in seen_urls:
+                seen_urls.add(clean.rstrip("/"))
+                candidate_urls.append(clean)
+
+        if search_tmpl and "{query}" in search_tmpl:
+            for q in queries:
+                q_str = str(q).strip()
+                if not q_str:
+                    continue
+                target = search_tmpl.replace("{query}", quote_plus(q_str))
+                if target not in seen_urls:
+                    seen_urls.add(target)
+                    candidate_urls.append(target)
+
+        reports: List[DiscoveredReport] = []
+        seen_ids: set[str] = set()
+
+        for target_url in candidate_urls[:6]:
+            if len(reports) >= limit:
+                break
+            try:
+                page.goto(target_url, timeout=35000, wait_until="domcontentloaded")
+                if hasattr(page, "wait_for_selector"):
+                    try:
+                        page.wait_for_selector(self.wait_selector, timeout=12000)
+                    except Exception:
+                        pass
+                if hasattr(page, "wait_for_timeout"):
+                    page.wait_for_timeout(1500)
+                cur = str(getattr(page, "url", "") or "")
+                if self._is_login_redirect(cur):
+                    logger.warning("[%s] Login redirect while scanning %s", self.portal_id, target_url)
+                    break
+                for rep in self.discover_reports(page, limit=limit - len(reports)):
+                    if rep.report_id not in seen_ids:
+                        seen_ids.add(rep.report_id)
+                        reports.append(rep)
+            except Exception as exc:
+                logger.debug("[%s] Extra/search URL scan failed (%s): %s", self.portal_id, target_url, exc)
+                continue
+
+        # Fallback: drive visible search box if no search_url_template was configured
+        if not search_tmpl and queries and len(reports) < limit:
+            search_sel = "input[type='search'], input[placeholder*='Search' i], input[aria-label*='Search' i]"
+            for q in queries:
+                if len(reports) >= limit:
+                    break
+                q_str = str(q).strip()
+                if not q_str:
+                    continue
+                search_box = None
+                try:
+                    for cand in page.query_selector_all(search_sel) or []:
+                        if not hasattr(cand, "is_visible") or cand.is_visible():
+                            search_box = cand
+                            break
+                except Exception:
+                    search_box = None
+                if search_box is None:
+                    break
+                try:
+                    if hasattr(search_box, "click"):
+                        search_box.click()
+                    search_box.fill(q_str)
+                    if hasattr(search_box, "press"):
+                        search_box.press("Enter")
+                    elif hasattr(page, "keyboard"):
+                        page.keyboard.press("Enter")
+                    if hasattr(page, "wait_for_timeout"):
+                        page.wait_for_timeout(2500)
+                    if self._is_login_redirect(str(getattr(page, "url", "") or "")):
+                        break
+                    for rep in self.discover_reports(page, limit=limit - len(reports)):
+                        if rep.report_id not in seen_ids:
+                            seen_ids.add(rep.report_id)
+                            reports.append(rep)
+                except Exception as exc:
+                    logger.debug("[%s] Fallback search box failed for '%s': %s", self.portal_id, q_str, exc)
+                    continue
+
         return reports[:limit]
 
     def _fetch_pdf_in_browser(self, page: Any, url: str, target_path: Path) -> bool:

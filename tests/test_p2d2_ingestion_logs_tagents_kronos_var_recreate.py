@@ -80,7 +80,7 @@ def test_uat099_data_ingestion_live_provenance_and_watchdog():
 
     wd_body, _ = data_ingestion_tab._execute_and_render_watchdog(None)
     wd_txt = _flatten_text(wd_body)
-    assert "Open Gap Alerts:" in wd_txt
+    assert "Open Alerts:" in wd_txt
     assert "Tier 1" in wd_txt
 
 

@@ -52,7 +52,8 @@ CITI_FX_TICKER_MAP = {
     "EURJPY Curncy": "FX.SPOT.EUR.JPY.CITI",
 }
 
-CITI_XLL_PATH = PROJECT_ROOT / "AppData" / "Local" / "Citi" / "Citi.Velocity.Excel.Charting" / "bin" / "Excel_Charting" / "CitiVelocity-Ribbon-AddIn.xll"
+_LOCAL_APPDATA = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+CITI_XLL_PATH = _LOCAL_APPDATA / "Citi" / "Citi.Velocity.Excel.Charting" / "bin" / "Excel_Charting" / "CitiVelocity-Ribbon-AddIn.xll"
 
 
 def get_db_engine():
@@ -63,7 +64,8 @@ def get_db_engine():
         return create_engine(db_url, pool_pre_ping=True)
     except Exception as e:
         logger.warning(f"Could not load primary MariaDB configuration ({e}). Falling back to local SQLite/Parquet.")
-        local_db = PROJECT_ROOT / "data" / "market.db"
+        from src.core.config import DATA_DIR
+        local_db = DATA_DIR / "market.db"
         local_db.parent.mkdir(parents=True, exist_ok=True)
         return create_engine(f"sqlite:///{local_db}")
 

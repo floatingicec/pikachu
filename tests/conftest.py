@@ -23,11 +23,63 @@ def fake_create_engine(url, *args, **kwargs):
 sqlalchemy.create_engine = fake_create_engine
 
 
+_LIVE_DB_TEST_MODULES = frozenset({
+    "test_p0_uat_remediation.py",
+    "test_p1a_quant_pricing_remediation.py",
+    "test_p1b_carry_flows_backtest_remediation.py",
+    "test_p1c1_signals_demark_cross_asset_macro_alert.py",
+    "test_p1c2a_macro_monitor_and_commodity.py",
+    "test_p1c2b_fxvol_and_equity.py",
+    "test_p2a_home_cfets_matrix_funnel_mc.py",
+    "test_p2b_fxvol_bfix_signals_curves_liq.py",
+    "test_p2c_pretrade_cta_seasonality_scanner_macro.py",
+    "test_p2d1_xva_scenario_modelling_quantamental_vision_da.py",
+    "test_p2d2_ingestion_logs_tagents_kronos_var_recreate.py",
+    "test_ai_research_suite_uat_remediation.py",
+    "test_nfp_nowcast_uat_remediation.py",
+    "test_factor_basket_lab.py",
+    "test_macro_lead_lag_signal_factory.py",
+    "test_cta_multi_dealer_reversals.py",
+    "test_cta_ubs_spec.py",
+    "test_fx_options_scanner_viz.py",
+    "test_vol_surface_3d.py",
+    "test_bfix_parity_dao_defaults.py",
+    "test_macro_policy_autoload.py",
+    "test_cycle_map_orthogonal.py",
+    "test_fx_microstructure.py",
+    "test_cb_policy_monitor.py",
+    "test_all_routes.py",
+    "test_route_cold_load.py",
+    "test_macro_p0_remediation.py",
+    "test_lead_lag_adapters_and_ui.py",
+    "test_lead_lag_engine.py",
+    "test_phase0_containment.py",
+    "test_phase2_workflow_and_signals.py",
+    "test_fx_points_bfix_window.py",
+    "test_korea_flows_pit.py",
+})
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "real_bloomberg_wrapper: exercise api_bloomberg wrapper code with test fakes instead of the global Bloomberg API mock",
     )
+
+
+def pytest_collection_modifyitems(config, items):
+    """Auto-classify live-DB integration and Playwright E2E suites so fast offline TDD runs in seconds."""
+    live_mark = pytest.mark.live_db
+    e2e_mark = pytest.mark.e2e
+    unit_mark = pytest.mark.unit
+    for item in items:
+        fname = item.path.name if hasattr(item, "path") else ""
+        if fname == "test_tab_latency.py":
+            item.add_marker(e2e_mark)
+        elif fname in _LIVE_DB_TEST_MODULES or "live" in item.name.lower():
+            item.add_marker(live_mark)
+        else:
+            item.add_marker(unit_mark)
 
 
 @pytest.fixture(autouse=True)
@@ -175,6 +227,51 @@ def mock_bloomberg_api(request):
         patch.stopall()
     except ImportError:
         pass
+
+
+@pytest.fixture(autouse=True)
+def sandbox_live_issue_store(monkeypatch):
+    """Redirect non-SQLite SQLIssueStore writes to an in-memory store so pytest never pollutes MariaDB alerts."""
+    try:
+        from src.data.access.quality.alerts import InMemoryIssueStore
+        from src.data.access.quality.sql_alerts import SQLIssueStore
+    except ImportError:
+        return
+
+    sandbox = InMemoryIssueStore()
+    orig_upsert = SQLIssueStore.upsert
+    orig_mut_fp = SQLIssueStore.mutate_by_fingerprint
+    orig_mut_id = SQLIssueStore.mutate_by_issue_id
+    orig_res_sym = SQLIssueStore.resolve_symbols
+    orig_res_stale = SQLIssueStore.resolve_stale_issues
+
+    def _is_sqlite(store) -> bool:
+        return getattr(getattr(store._engine, "dialect", None), "name", "") == "sqlite"
+
+    def _upsert(self, issue):
+        return orig_upsert(self, issue) if _is_sqlite(self) else sandbox.upsert(issue)
+
+    def _mut_fp(self, fingerprint, mutation):
+        return orig_mut_fp(self, fingerprint, mutation) if _is_sqlite(self) else sandbox.mutate_by_fingerprint(fingerprint, mutation)
+
+    def _mut_id(self, issue_id, mutation):
+        return orig_mut_id(self, issue_id, mutation) if _is_sqlite(self) else sandbox.mutate_by_issue_id(issue_id, mutation)
+
+    def _res_sym(self, dataset_id, symbols, *, codes=None, resolved_at):
+        if _is_sqlite(self):
+            return orig_res_sym(self, dataset_id, symbols, codes=codes, resolved_at=resolved_at)
+        return sandbox.resolve_symbols(dataset_id, symbols, codes=codes, resolved_at=resolved_at)
+
+    def _res_stale(self, *, max_age_hours=24.0, dataset_id=None, resolved_at):
+        if _is_sqlite(self):
+            return orig_res_stale(self, max_age_hours=max_age_hours, dataset_id=dataset_id, resolved_at=resolved_at)
+        return sandbox.resolve_stale_issues(max_age_hours=max_age_hours, dataset_id=dataset_id, resolved_at=resolved_at)
+
+    monkeypatch.setattr(SQLIssueStore, "upsert", _upsert)
+    monkeypatch.setattr(SQLIssueStore, "mutate_by_fingerprint", _mut_fp)
+    monkeypatch.setattr(SQLIssueStore, "mutate_by_issue_id", _mut_id)
+    monkeypatch.setattr(SQLIssueStore, "resolve_symbols", _res_sym)
+    monkeypatch.setattr(SQLIssueStore, "resolve_stale_issues", _res_stale)
 
 
 @pytest.fixture

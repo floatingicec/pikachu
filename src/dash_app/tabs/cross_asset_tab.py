@@ -8,6 +8,11 @@ import plotly.graph_objects as go
 from datetime import date
 
 from src.analytics.engines.relative_value_engine import RelativeValueEngine
+from src.dash_app.app import app
+from src.dash_app.components.factor_basket_lab_view import (
+    build_factor_basket_lab_layout,
+    register_factor_basket_lab_callbacks,
+)
 
 def _create_rv_pair_layout():
     return html.Div([
@@ -38,7 +43,7 @@ def _create_rv_pair_layout():
         html.H5("Multi-Pair Johansen VECM Cointegration Screener (252D)"),
         dbc.Button("Run Johansen VECM Screener", id="run-johansen-btn", color="secondary", size="sm", className="mb-3"),
         dcc.Loading([
-            html.Div(id="rv-johansen-output", children=_render_johansen_screener())
+            html.Div(id="rv-johansen-output")
         ]),
     ])
 
@@ -147,45 +152,51 @@ def _create_bnp_signals_layout():
         ])
     ])
 
+def _create_factor_lab_layout():
+    return build_factor_basket_lab_layout("ca-fbl", default_asset_class="Credit / Cross-Asset")
+
+
 def layout():
     return dbc.Container([
         html.H3("Cross-Asset Correlation, Risk Regime & CIP Analytics", className="mb-3"),
         dbc.Tabs(
             [
-                dbc.Tab(
-                    label="Risk Regime",
-                    tab_id="cross-asset-risk-regime-tab",
-                    children=[html.Div(_create_risk_regime_layout(), className="p-3 border border-top-0 rounded-bottom")],
-                ),
-                dbc.Tab(
-                    label="Relative Value Pairs",
-                    tab_id="cross-asset-relative-value-tab",
-                    children=[html.Div(_create_rv_pair_layout(), className="p-3 border border-top-0 rounded-bottom")],
-                ),
-                dbc.Tab(
-                    label="CIP Basis Monitor",
-                    tab_id="cross-asset-cip-basis-tab",
-                    children=[html.Div(_create_cip_basis_layout(), className="p-3 border border-top-0 rounded-bottom")],
-                ),
-                dbc.Tab(
-                    label="Funding Stress",
-                    tab_id="cross-asset-funding-stress-tab",
-                    children=[html.Div(_create_funding_stress_layout(), className="p-3 border border-top-0 rounded-bottom")],
-                ),
-                dbc.Tab(
-                    label="FX MarFA PCA",
-                    tab_id="cross-asset-fx-marfa-tab",
-                    children=[html.Div(_create_fx_marfa_layout(), className="p-3 border border-top-0 rounded-bottom")],
-                ),
-                dbc.Tab(
-                    label="BNP Signals",
-                    tab_id="cross-asset-bnp-signals-tab",
-                    children=[html.Div(_create_bnp_signals_layout(), className="p-3 border border-top-0 rounded-bottom")],
-                ),
+                dbc.Tab(label="Risk Regime", tab_id="cross-asset-risk-regime-tab"),
+                dbc.Tab(label="Relative Value Pairs", tab_id="cross-asset-relative-value-tab"),
+                dbc.Tab(label="CIP Basis Monitor", tab_id="cross-asset-cip-basis-tab"),
+                dbc.Tab(label="Funding Stress", tab_id="cross-asset-funding-stress-tab"),
+                dbc.Tab(label="FX MarFA PCA", tab_id="cross-asset-fx-marfa-tab"),
+                dbc.Tab(label="BNP Signals", tab_id="cross-asset-bnp-signals-tab"),
+                dbc.Tab(label="Factor Basket Lab", tab_id="cross-asset-factor-lab-tab"),
             ],
+            id="cross-asset-tabs",
             active_tab="cross-asset-risk-regime-tab",
-        )
+        ),
+        html.Div(id="cross-asset-tab-content", className="p-3 border border-top-0 rounded-bottom"),
     ], fluid=True, className="mt-4")
+
+
+register_factor_basket_lab_callbacks(app, "ca-fbl")
+
+
+@callback(
+    Output("cross-asset-tab-content", "children"),
+    Input("cross-asset-tabs", "active_tab"),
+    prevent_initial_call=False,
+)
+def render_cross_asset_tab(active_tab):
+    """Mount the active sub-tab layout so its analysis auto-runs immediately on visit."""
+    tab_builders = {
+        "cross-asset-risk-regime-tab": _create_risk_regime_layout,
+        "cross-asset-relative-value-tab": _create_rv_pair_layout,
+        "cross-asset-cip-basis-tab": _create_cip_basis_layout,
+        "cross-asset-funding-stress-tab": _create_funding_stress_layout,
+        "cross-asset-fx-marfa-tab": _create_fx_marfa_layout,
+        "cross-asset-bnp-signals-tab": _create_bnp_signals_layout,
+        "cross-asset-factor-lab-tab": _create_factor_lab_layout,
+    }
+    builder = tab_builders.get(active_tab, _create_risk_regime_layout)
+    return builder()
 
 
 # --- Callbacks ---
@@ -325,7 +336,7 @@ def compute_regime(n_clicks):
 @callback(
     Output("cip-output-container", "children"),
     Input("compute-cip-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=False,
 )
 def compute_cip(n_clicks):
     try:
@@ -406,7 +417,7 @@ def compute_cip(n_clicks):
 @callback(
     Output("funding-stress-output-container", "children"),
     Input("load-funding-stress-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=False,
 )
 def compute_funding_stress(n_clicks):
     try:
@@ -491,9 +502,11 @@ def compute_funding_stress(n_clicks):
     Input("run-marfa-btn", "n_clicks"),
     State("marfa-lookback", "value"),
     State("marfa-components", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False,
 )
-def compute_marfa(n_clicks, lookback, components):
+def compute_marfa(n_clicks, lookback=252, components=3):
+    lookback = int(lookback or 252)
+    components = int(components or 3)
     try:
         from src.risk.fx_marfa_pca_screener import get_fx_marfa_screener
         result = get_fx_marfa_screener(lookback=lookback, n_components=components)
@@ -541,7 +554,7 @@ def compute_marfa(n_clicks, lookback, components):
 @callback(
     Output("bnp-output-container", "children"),
     Input("compute-bnp-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=False,
 )
 def compute_bnp(n_clicks):
     try:
@@ -590,11 +603,9 @@ def compute_bnp(n_clicks):
 @callback(
     Output("rv-johansen-output", "children"),
     Input("run-johansen-btn", "n_clicks"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def refresh_johansen_screener(n_clicks):
-    if not n_clicks:
-        return no_update
     return _render_johansen_screener()
 
 
@@ -602,9 +613,12 @@ def refresh_johansen_screener(n_clicks):
     Output("rv-output-container", "children"),
     Input("compute-rv-btn", "n_clicks"),
     [State("rv-asset1", "value"), State("rv-asset2", "value"), State("rv-lookback", "value")],
-    prevent_initial_call=True
+    prevent_initial_call=False,
 )
-def compute_rv_pair(n_clicks, asset1, asset2, lookback):
+def compute_rv_pair(n_clicks, asset1="EURUSD Curncy", asset2="GBPUSD Curncy", lookback=500):
+    asset1 = asset1 or "EURUSD Curncy"
+    asset2 = asset2 or "GBPUSD Curncy"
+    lookback = int(lookback or 500)
     try:
         engine = RelativeValueEngine()
         if not engine.statsmodels_available:
@@ -635,35 +649,3 @@ def compute_rv_pair(n_clicks, asset1, asset2, lookback):
         ])
     except Exception as e:
         return dbc.Alert(f"Error analyzing pair: {e}", color="danger")
-
-    signals = data.get("signals", pd.DataFrame())
-    if signals.empty:
-        return html.Div("No active BNP signals are available from live data.", className="text-warning")
-        
-    active = int(len(signals))
-    strongest = signals.sort_values("confidence", ascending=False).iloc[0]
-    warnings = int((signals["direction"] == "Risk Warning").sum())
-
-    metrics = dbc.Row([
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("ACTIVE SIGNALS"), html.H4(active)])), width=4),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("STRONGEST"), html.H4(f"{strongest['instrument']} ({strongest['confidence']:.0%})")])), width=4),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("RISK WARNINGS"), html.H4(warnings)])), width=4),
-    ], className="mb-4")
-    
-    display = signals.copy()
-    display["score"] = display["score"].map(lambda x: f"{x:.2f}" if pd.notna(x) else "")
-    display["confidence"] = display["confidence"].map(lambda x: f"{x:.0%}" if pd.notna(x) else "")
-    
-    table = PerspectiveDataTable(
-        data=display.to_dict('records'),
-        columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in display.columns
-        ],
-        style_table={'overflowX': 'auto'},
-        style_cell={'textAlign': 'left'},
-        style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-        style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
-    )
-    
-    return html.Div([metrics, table])

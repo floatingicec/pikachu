@@ -1,0 +1,59 @@
+{
+  "version": "1.0",
+  "updated_at": "2026-12-12T19:06:01.859820+00:00",
+  "total_records": 4,
+  "reports": [
+    {
+      "portal": "jpmm",
+      "report_id": "GPS-5543512-0",
+      "title": "J.P. Morgan Private Assets Index: JPAX-Middle Market Index Monitor - November 2026",
+      "authors": [
+        "Tingting Du"
+      ],
+      "pub_date": "07 Dec, 2026",
+      "file_path": "data\\raw_research\\jpmm\\jpmm_GPS-5543512-0_J_P_Morgan_Private_Assets_Index_JPAX-Middle_Market_Index_Mon.pdf",
+      "sha256": "93a24b095d6f81eade8a5bb4ddc845c48b83da9f4b001e945eab4ae4823e7810",
+      "file_size": 2249344,
+      "downloaded_at": "2026-12-12T19:01:36.919721+00:00"
+    },
+    {
+      "portal": "jpmm",
+      "report_id": "GPS-5569233-0",
+      "title": "Flows & Liquidity Year-end rebalancing looms",
+      "authors": [
+        "Nikolaos Panigirtzoglou"
+      ],
+      "pub_date": "09 Dec, 2026",
+      "file_path": "data\\raw_research\\jpmm\\jpmm_GPS-5569233-0_Flows_Liquidity_Year-end_rebalancing_looms.pdf",
+      "sha256": "e9ade7585848398fca99e16680b1a54b192c68388aa35a2017ebad85c9eb9120",
+      "file_size": 4336135,
+      "downloaded_at": "2026-12-12T19:03:01.942433+00:00"
+    },
+    {
+      "portal": "jpmm",
+      "report_id": "GPS-5571760-0",
+      "title": "Rearmament, Russia and Europe\u2019s 2027 Election Supercycle GMF\u2019s Claudia Major on German leadership and the rise of the right: All into Account Podcast",
+      "authors": [
+        "Joyce Chang"
+      ],
+      "pub_date": "08 Dec, 2026",
+      "file_path": "data\\raw_research\\jpmm\\jpmm_GPS-5571760-0_Rearmament_Russia_and_Europe_s_2027_Election_Supercycle_GMF_.pdf",
+      "sha256": "6d32e79b87f3fddcef5b89eb1acf1febe098827115c33eeaca3d969a4751fb1a",
+      "file_size": 500586,
+      "downloaded_at": "2026-12-12T19:05:09.574735+00:00"
+    },
+    {
+      "portal": "jpmm",
+      "report_id": "GPS-5568683-0",
+      "title": "Equity Strategy December Chartbook",
+      "authors": [
+        "Mislav Matejka"
+      ],
+      "pub_date": "07 Dec, 2026",
+      "file_path": "data\\raw_research\\jpmm\\jpmm_GPS-5568683-0_Equity_Strategy_December_Chartbook.pdf",
+      "sha256": "a21a2977ae35e83797f7bbc58e33489bd63078237f2c0273020ab6d894f88090",
+      "file_size": 5029946,
+      "downloaded_at": "2026-12-12T19:06:01.859820+00:00"
+    }
+  ]
+}

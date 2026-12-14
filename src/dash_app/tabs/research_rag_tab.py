@@ -12,6 +12,9 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 import json
+import os
+import threading
+import time
 
 import dash
 from dash import ALL, Input, Output, State, callback, callback_context, dcc, html, no_update
@@ -35,12 +38,16 @@ from src.rag.catalog.institutional_catalog import (
     match_sources_for_query,
 )
 from src.rag.schemas.data_catalog import CatalogSourceCategory, AccessProtocol
+from src.core.llm_profiles import get_active_profile, get_backup_profile
 from src.dash_app.components.rag_harvester_view import render_harvester_fleet_view
 
 
-# Lazy singletons for the dashboard (anchored to repo root so CWD changes never drop reports)
+# Lazy singletons for the dashboard (anchored to canonical unified DATA_DIR)
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_DATA_DIR = _REPO_ROOT / "data"
+try:
+    from src.core.config import DATA_DIR as _DATA_DIR
+except Exception:
+    _DATA_DIR = _REPO_ROOT / "data"
 _PIPELINE: Optional[RAGPipeline] = None
 _SIDECAR_STORE: Optional[SidecarStore] = None
 _QUERY_PLANNER: Optional[QueryPlanner] = None
@@ -68,11 +75,64 @@ def get_query_planner() -> QueryPlanner:
     return _QUERY_PLANNER
 
 
+_DOC_COUNT_TTL_SEC = 60.0
+_DOC_COUNT_LOCK = threading.Lock()
+_DOC_COUNT_STATE: dict = {"count": None, "ts": 0.0, "refreshing": False}
+
+
+def _scan_sidecar_doc_count(processed_dir: Path) -> int:
+    """Count ``*/*_sidecar.json`` files using a single os.scandir pass per subdirectory."""
+    if not processed_dir.exists():
+        return 0
+    total = 0
+    with os.scandir(processed_dir) as top:
+        for entry in top:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            try:
+                with os.scandir(entry.path) as sub:
+                    total += sum(1 for f in sub if f.name.endswith("_sidecar.json") and f.is_file())
+            except OSError:
+                continue
+    return total
+
+
+def _refresh_doc_count_async(processed_dir: Path) -> None:
+    with _DOC_COUNT_LOCK:
+        if _DOC_COUNT_STATE["refreshing"]:
+            return
+        _DOC_COUNT_STATE["refreshing"] = True
+
+    def _worker() -> None:
+        try:
+            cnt = _scan_sidecar_doc_count(processed_dir)
+            with _DOC_COUNT_LOCK:
+                _DOC_COUNT_STATE["count"] = cnt
+                _DOC_COUNT_STATE["ts"] = time.monotonic()
+        except Exception:
+            pass
+        finally:
+            with _DOC_COUNT_LOCK:
+                _DOC_COUNT_STATE["refreshing"] = False
+
+    threading.Thread(target=_worker, name="rag-doc-count", daemon=True).start()
+
+
+def _cached_sidecar_doc_count() -> Optional[int]:
+    """Non-blocking stale-while-revalidate sidecar count so layout() never walks the filesystem."""
+    processed_dir = _DATA_DIR / "processed"
+    with _DOC_COUNT_LOCK:
+        cnt = _DOC_COUNT_STATE["count"]
+        age = time.monotonic() - _DOC_COUNT_STATE["ts"]
+    if cnt is None or age > _DOC_COUNT_TTL_SEC:
+        _refresh_doc_count_async(processed_dir)
+    return cnt
+
+
 def layout():
-    sidecar_store = get_sidecar_store()
-    doc_list = sidecar_store.list_documents()
-    
-    from src.core.llm_profiles import get_active_profile, get_backup_profile
+    doc_count = _cached_sidecar_doc_count()
+    doc_badge_text = f"{doc_count} Reports" if doc_count is not None else "Reports Indexed"
+
     active_profile = get_active_profile()
     backup_profile = get_backup_profile()
     active_model = active_profile.get("model", "Active Engine")
@@ -98,7 +158,7 @@ def layout():
                 html.Div([
                     dbc.Badge(f"⭐ Active: {active_model}", color="success", className="p-2 me-1 fs-6"),
                     dbc.Badge(f"🛡️ Backup: {backup_model}", color="info", className="p-2 me-1 fs-6"),
-                    dbc.Badge(f"{len(doc_list)} Reports", color="primary", className="p-2 me-1 fs-6"),
+                    dbc.Badge(doc_badge_text, color="primary", className="p-2 me-1 fs-6"),
                     dbc.Badge("Unified DAO Active", color="dark", className="p-2 fs-6 border border-secondary text-light"),
                 ], className="d-flex justify-content-end align-items-center h-100 flex-wrap gap-1")
             ], width=5),
@@ -113,6 +173,7 @@ def layout():
             dbc.Tab(label="🌐 10-Day Macro Themes & Digests", tab_id="tab-macro-themes", label_class_name="fw-semibold"),
             dbc.Tab(label="🏛️ Institutional Data Catalog", tab_id="tab-data-catalog", label_class_name="fw-semibold"),
             dbc.Tab(label="📡 Research Harvester Fleet", tab_id="tab-harvester-fleet", label_class_name="fw-semibold"),
+            dbc.Tab(label="📥 Information Capture Hub", tab_id="tab-info-capture", label_class_name="fw-semibold"),
         ], id="rag-main-tabs", active_tab="tab-rag-search", className="mb-4"),
 
         # Content Output
@@ -121,7 +182,7 @@ def layout():
             dbc.Col(dbc.Switch(id="rag-heartbeat-toggle", label="Auto-Refresh Ingestion (Heartbeat)", value=True, className="mb-3"), width=11),
         ], className="align-items-center"),
         dcc.Loading(
-            html.Div(_render_rag_search_view(), id="rag-tab-content"),
+            html.Div(_render_rag_search_view(defer_table=True), id="rag-tab-content"),
             type="circle",
             color="#0d6efd",
         )
@@ -161,6 +222,8 @@ def render_tab_content(active_tab, n_intervals=0):
         return _render_data_catalog_view()
     elif active_tab == "tab-harvester-fleet":
         return _render_harvester_fleet_view()
+    elif active_tab == "tab-info-capture":
+        return _render_info_capture_hub()
     return html.Div("Select a tab above.")
 
 
@@ -172,7 +235,7 @@ def _render_harvester_fleet_view():
 # SUB-VIEW 1: INTERACTIVE RAG SEARCH
 # =============================================================================
 
-def _render_rag_search_view():
+def _render_rag_search_view(docs: Optional[List[Dict]] = None, *, defer_table: bool = False):
     preset_queries = [
         "What is Goldman Sachs view on US core CPI inflation and shelter moderation?",
         "What are dealer trade recommendations for yield curve steepeners?",
@@ -292,13 +355,17 @@ def _render_rag_search_view():
 
         html.Hr(className="my-4 border-secondary"),
         html.H5("Recent Ingested Dealer Research Coverage & Citation Library", className="fw-bold mb-3", style={"color": "#f8fafc"}),
-        _render_live_coverage_table(),
+        dbc.Alert(
+            "Open 'Sidecar Document Explorer' or 'Information Capture Hub' to browse indexed reports and live corpus stats.",
+            color="secondary",
+            className="py-2 small mb-3",
+        ) if defer_table else _render_live_coverage_table(docs=docs),
     ])
 
 
-def _render_live_coverage_table():
+def _render_live_coverage_table(docs: Optional[List[Dict]] = None):
     """Render live indexed sidecar research coverage table without static mock rows (Zero-Mock)."""
-    docs = get_sidecar_store().list_documents()
+    docs = docs if docs is not None else get_sidecar_store().list_documents()
     if not docs:
         return dbc.Alert(
             "No ingested dealer research reports found in data/processed/. Run the Research Harvester to ingest documents.",
@@ -1042,4 +1109,375 @@ def update_catalog_cards(selected_category, search_query):
         cards.append(card)
 
     return dbc.Row(cards)
+
+
+# =============================================================================
+# SUB-VIEW 8: INFORMATION CAPTURE HUB (PILLAR 4 — BLOOMBERG + GOOGLE TRENDS)
+# =============================================================================
+
+def _compute_corpus_health(data_root: Optional[Path] = None) -> Dict[str, int]:
+    root = Path(data_root) if data_root is not None else _DATA_DIR
+    db_path = root / "db" / "research_rag.duckdb"
+    processed_dir = root / "processed"
+    gt_dir = root / "cache" / "google_trends"
+
+    chunks_count = 0
+    if db_path.exists():
+        vi = None
+        try:
+            from src.rag.retrieval.vector_store import VectorIndex
+
+            vi = VectorIndex(db_path=db_path, read_only=True)
+            chunks_count = len(vi.get_all_chunks())
+        except Exception:
+            chunks_count = 0
+        finally:
+            if vi is not None:
+                try:
+                    vi.close()
+                except Exception:
+                    pass
+
+    sidecar_docs = sum(1 for _ in processed_dir.glob("*/*_sidecar.json")) if processed_dir.exists() else 0
+
+    dealer_mentions = 0
+    try:
+        from src.risk.cta_multi_dealer_engine import load_rag_dealer_cta_overrides
+
+        ov = load_rag_dealer_cta_overrides(processed_root=processed_dir)
+        dealer_mentions = sum(len(v) for v in ov.values())
+    except Exception:
+        dealer_mentions = 0
+
+    gt_baskets = len(list(gt_dir.glob("*.parquet"))) if gt_dir.exists() else 0
+    return {
+        "chunks": int(chunks_count),
+        "sidecars": int(sidecar_docs),
+        "dealer_cta_mentions": int(dealer_mentions),
+        "gt_baskets": int(gt_baskets),
+    }
+
+
+def _build_corpus_health_kpis(data_root: Optional[Path] = None) -> dbc.Row:
+    stats = _compute_corpus_health(data_root=data_root)
+    cards = [
+        ("INDEXED CHUNKS (DUCKDB)", f"{stats['chunks']:,}", "research_rag.duckdb (3-Way RRF)", "text-info"),
+        ("SIDECAR DOCUMENTS", f"{stats['sidecars']:,}", "data/processed/*.json", "text-primary"),
+        ("DEALER CTA MENTIONS", f"{stats['dealer_cta_mentions']:,}", "Linked to Pillar 3 CTA Radar", "text-warning"),
+        ("GOOGLE TRENDS BASKETS CACHED", f"{stats['gt_baskets']:,}", "data/cache/google_trends/*.parquet", "text-success"),
+    ]
+    return dbc.Row(
+        [
+            dbc.Col(
+                dbc.Card(
+                    dbc.CardBody([
+                        html.Small(lbl, className="text-muted d-block", style={"fontSize": "0.72rem"}),
+                        html.H4(val, className=f"{cls} fw-bold mb-0 mt-1"),
+                        html.Small(sub, className="text-muted", style={"fontSize": "0.75rem"}),
+                    ], className="py-2 px-3"),
+                    className="h-100 border-secondary bg-dark",
+                ),
+                md=3,
+                xs=6,
+                className="mb-2",
+            )
+            for lbl, val, sub, cls in cards
+        ],
+        className="g-2 mb-3",
+    )
+
+
+def _build_gtrends_chart(basket_name: str, *, data_root: Optional[Path] = None):
+    import math
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+    from src.dash_app.utils import apply_plotly_theme
+    from src.rag.ingestion.collectors.google_trends_collector import GoogleTrendsCollector
+
+    root = Path(data_root) if data_root is not None else _DATA_DIR
+    collector = GoogleTrendsCollector(
+        cache_dir=root / "cache" / "google_trends",
+        inbox_dir=root / "inbox" / "google_trends",
+        data_root=root,
+    )
+    bname = str(basket_name or "US_RECESSION").upper()
+    df = collector.load_cached_series(bname)
+    if df is None or df.empty:
+        fig = go.Figure()
+        fig.add_annotation(
+            text=(
+                f"DataStatus.UNAVAILABLE: No cached Google Trends data for {bname}.<br>"
+                f"Click 'Fetch / Refresh Cached Trends' or drop a Google Trends CSV into<br>"
+                f"data/inbox/google_trends/{bname}.csv (Zero-Mock)."
+            ),
+            xref="paper",
+            yref="paper",
+            x=0.5,
+            y=0.5,
+            showarrow=False,
+            font=dict(color="#ffbe0b", size=12),
+        )
+        fig.update_layout(title=f"Google Trends Monitor — {bname} (Uncached)", height=360)
+        return apply_plotly_theme(fig)
+
+    surges = collector.compute_trend_surges(df, window=52)
+    fig = make_subplots(
+        rows=1,
+        cols=2,
+        column_widths=[0.62, 0.38],
+        subplot_titles=(f"{bname} Weekly Search Interest (0–100)", "Latest 52W Surge Z-Score (σ)"),
+    )
+    dates = [pd.Timestamp(t).strftime("%Y-%m-%d") for t in df.index]
+    for col in df.columns:
+        vals = [round(float(v), 2) if (v is not None and pd.notna(v) and math.isfinite(float(v))) else None for v in df[col].tolist()]
+        is_comp = col == "composite"
+        fig.add_trace(
+            go.Scatter(
+                x=dates,
+                y=vals,
+                mode="lines",
+                name=str(col),
+                line=dict(width=2.6 if is_comp else 1.4, color="#00f5d4" if is_comp else None),
+            ),
+            row=1,
+            col=1,
+        )
+    if not surges.empty:
+        s_names = surges["series"].astype(str).tolist()
+        s_z = [round(float(v), 2) if math.isfinite(float(v)) else 0.0 for v in surges["z_score_52w"].tolist()]
+        fig.add_trace(
+            go.Bar(
+                x=s_names,
+                y=s_z,
+                name="52W Z-Score",
+                marker_color=["#ef4444" if z >= 1.5 else ("#20c997" if z >= 0 else "#60a5fa") for z in s_z],
+                showlegend=False,
+            ),
+            row=1,
+            col=2,
+        )
+        fig.add_hline(y=0.0, line_color="#64748b", line_width=1, row=1, col=2)
+    fig.update_layout(
+        title=f"Google Trends Macro Regime Monitor — {bname}",
+        height=380,
+        legend=dict(orientation="h", yanchor="bottom", y=-0.22, xanchor="left", x=0.0),
+    )
+    return apply_plotly_theme(fig)
+
+
+def _render_info_capture_hub(data_root: Optional[Path] = None) -> html.Div:
+    from src.rag.ingestion.collectors.google_trends_collector import DEFAULT_MACRO_BASKETS
+
+    basket_names = list(DEFAULT_MACRO_BASKETS.keys())
+    default_basket = basket_names[0] if basket_names else "US_RECESSION"
+
+    bbg_card = dbc.Card([
+        dbc.CardHeader(html.H6("📰 Bloomberg Commentary & Desk Research Quick-Capture", className="mb-0 fw-bold text-info")),
+        dbc.CardBody([
+            dbc.Row([
+                dbc.Col([
+                    dbc.Label("Title / Headline", className="small text-muted mb-1"),
+                    dbc.Input(id="rag-bbg-title", type="text", placeholder="e.g. Barclays CTA Flow Note — SPX & EURUSD Reversal Levels", size="sm"),
+                ], md=5, xs=12),
+                dbc.Col([
+                    dbc.Label("Source / Desk", className="small text-muted mb-1"),
+                    dbc.Select(
+                        id="rag-bbg-source",
+                        options=[
+                            {"label": s, "value": s}
+                            for s in (
+                                "Bloomberg Commentary",
+                                "MLIV",
+                                "Barclays Research",
+                                "BofA Research",
+                                "GS Research",
+                                "Desk Note",
+                            )
+                        ],
+                        value="Bloomberg Commentary",
+                        size="sm",
+                    ),
+                ], md=4, xs=6),
+                dbc.Col([
+                    dbc.Label("Publication Date", className="small text-muted mb-1"),
+                    dbc.Input(id="rag-bbg-date", type="date", value=date.today().isoformat(), size="sm"),
+                ], md=3, xs=6),
+            ], className="g-2 mb-2"),
+            dbc.Label("Commentary / Research Excerpt", className="small text-muted mb-1"),
+            dbc.Textarea(
+                id="rag-bbg-body",
+                placeholder="Paste Bloomberg terminal commentary, MLIV note, or dealer CTA positioning excerpt...",
+                style={"minHeight": "115px"},
+                className="mb-2",
+            ),
+            dbc.Row([
+                dbc.Col(
+                    dbc.Button("📥 Ingest Commentary into RAG", id="rag-bbg-ingest-btn", color="primary", size="sm", className="w-100 fw-semibold"),
+                    md=6,
+                    xs=12,
+                ),
+                dbc.Col(
+                    dbc.Button("📂 Scan Inbox Folders (bloomberg / research)", id="rag-bbg-scan-btn", color="info", outline=True, size="sm", className="w-100 fw-semibold"),
+                    md=6,
+                    xs=12,
+                ),
+            ], className="g-2 mb-2"),
+            html.Div(id="rag-bbg-feedback"),
+        ]),
+    ], className="border-secondary bg-dark mb-3")
+
+    gt_card = dbc.Card([
+        dbc.CardHeader(html.H6("📈 Google Trends Macro Sentiment Monitor (Zero-Mock LKG Parquet Cache)", className="mb-0 fw-bold text-success")),
+        dbc.CardBody([
+            dbc.Row([
+                dbc.Col([
+                    dbc.Label("Macro Regime Basket", className="small text-muted mb-1"),
+                    dbc.Select(
+                        id="rag-gtrends-basket",
+                        options=[{"label": f"{k} ({', '.join(v[:3])}...)", "value": k} for k, v in DEFAULT_MACRO_BASKETS.items()],
+                        value=default_basket,
+                        size="sm",
+                    ),
+                ], md=5, xs=12),
+                dbc.Col([
+                    dbc.Label("\u00a0", className="d-block small mb-1"),
+                    dbc.Button("🔄 Fetch / Refresh Cached Trends", id="rag-gtrends-fetch-btn", color="success", size="sm", className="w-100 fw-semibold"),
+                ], md=4, xs=6),
+                dbc.Col([
+                    dbc.Label("\u00a0", className="d-block small mb-1"),
+                    dbc.Button("📝 Publish Narratives to RAG", id="rag-gtrends-publish-btn", color="warning", outline=True, size="sm", className="w-100 fw-semibold"),
+                ], md=3, xs=6),
+            ], className="g-2 mb-2"),
+            html.Div(id="rag-gtrends-feedback", className="mb-2"),
+            dcc.Graph(id="rag-gtrends-chart", figure=_build_gtrends_chart(default_basket, data_root=data_root)),
+        ]),
+    ], className="border-secondary bg-dark")
+
+    return html.Div([
+        html.Div(_build_corpus_health_kpis(data_root=data_root), id="rag-capture-kpis"),
+        bbg_card,
+        gt_card,
+    ])
+
+
+@callback(
+    Output("rag-bbg-feedback", "children"),
+    Output("rag-capture-kpis", "children", allow_duplicate=True),
+    Input("rag-bbg-ingest-btn", "n_clicks"),
+    Input("rag-bbg-scan-btn", "n_clicks"),
+    State("rag-bbg-title", "value"),
+    State("rag-bbg-source", "value"),
+    State("rag-bbg-date", "value"),
+    State("rag-bbg-body", "value"),
+    prevent_initial_call=True,
+)
+def handle_bloomberg_capture(ingest_clicks, scan_clicks, title, source, pub_date, body):
+    from src.rag.ingestion.collectors.bloomberg_commentary import BloombergCommentaryCollector
+
+    trig = callback_context.triggered[0]["prop_id"].split(".")[0] if callback_context.triggered else ""
+    collector = BloombergCommentaryCollector(
+        inbox_dir=_DATA_DIR / "inbox" / "bloomberg",
+        research_inbox_dir=_DATA_DIR / "inbox" / "research",
+        data_root=_DATA_DIR,
+    )
+    try:
+        if trig == "rag-bbg-scan-btn":
+            res = collector.scan_inbox()
+            errs = res.get("errors")
+            err_cnt = len(errs) if isinstance(errs, (list, tuple, set)) else int(errs or 0)
+            badge = dbc.Alert(
+                f"Inbox scan complete: scanned={res.get('scanned', 0)}, ingested={res.get('ingested', 0)}, "
+                f"skipped_duplicate={res.get('skipped_duplicate', 0)}, errors={err_cnt}.",
+                color="info",
+                className="py-2 small mb-0",
+            )
+            return badge, _build_corpus_health_kpis()
+
+        if not (body or "").strip():
+            return dbc.Alert("Please enter commentary text before ingesting.", color="warning", className="py-2 small mb-0"), no_update
+
+        res = collector.ingest_text_commentary(
+            title=(title or "").strip() or f"{source or 'Bloomberg Commentary'} ({pub_date or date.today().isoformat()})",
+            body=str(body),
+            source=str(source or "Bloomberg Commentary"),
+            pub_date=pub_date or date.today().isoformat(),
+        )
+        n_cta = len(res.get("dealer_cta_mentions") or [])
+        status_str = str(res.get("status", "unknown"))
+        color = "success" if status_str == "ingested" else "secondary"
+        badge = dbc.Alert(
+            f"Status: {status_str} · Doc: {res.get('doc_id', '')} · Chunks Indexed: {res.get('chunks_indexed', 0)} · "
+            f"Dealer CTA Mentions Extracted: {n_cta}",
+            color=color,
+            className="py-2 small mb-0",
+        )
+        return badge, _build_corpus_health_kpis()
+    except Exception as exc:
+        return dbc.Alert(f"Capture failed: {exc}", color="danger", className="py-2 small mb-0"), no_update
+    finally:
+        if getattr(collector, "vector_index", None) is not None:
+            try:
+                collector.vector_index.close()
+            except Exception:
+                pass
+
+
+@callback(
+    Output("rag-gtrends-chart", "figure"),
+    Output("rag-gtrends-feedback", "children"),
+    Output("rag-capture-kpis", "children", allow_duplicate=True),
+    Input("rag-gtrends-fetch-btn", "n_clicks"),
+    Input("rag-gtrends-publish-btn", "n_clicks"),
+    Input("rag-gtrends-basket", "value"),
+    prevent_initial_call=True,
+)
+def handle_google_trends_monitor(fetch_clicks, publish_clicks, basket_name):
+    from src.rag.ingestion.collectors.google_trends_collector import GoogleTrendsCollector
+
+    trig = callback_context.triggered[0]["prop_id"].split(".")[0] if callback_context.triggered else ""
+    bname = str(basket_name or "US_RECESSION").upper()
+    collector = GoogleTrendsCollector(
+        cache_dir=_DATA_DIR / "cache" / "google_trends",
+        inbox_dir=_DATA_DIR / "inbox" / "google_trends",
+        data_root=_DATA_DIR,
+    )
+    try:
+        if trig == "rag-gtrends-publish-btn":
+            pub = collector.publish_trend_narratives_to_rag()
+            fb = dbc.Alert(
+                f"Published Google Trends narratives: baskets={pub.get('baskets', 0)}, "
+                f"ingested={pub.get('ingested', 0)}, skipped_duplicate={pub.get('skipped_duplicate', 0)}.",
+                color="success" if pub.get("ingested", 0) > 0 else "info",
+                className="py-2 small mb-0",
+            )
+            return _build_gtrends_chart(bname), fb, _build_corpus_health_kpis()
+
+        if trig == "rag-gtrends-fetch-btn":
+            res = collector.fetch_basket(bname, allow_network=True)
+            st = str(res.get("status", "UNAVAILABLE"))
+            if st == "UNAVAILABLE":
+                fb = dbc.Alert(
+                    f"DataStatus.UNAVAILABLE for {bname}: {res.get('reason', 'Offline/rate-limited')}. "
+                    f"Drop an exported Google Trends CSV into data/inbox/google_trends/{bname}.csv and retry.",
+                    color="warning",
+                    className="py-2 small mb-0",
+                )
+            else:
+                fb = dbc.Alert(
+                    f"Loaded {bname} ({st}, source={res.get('source', 'cache')}, rows={res.get('rows', 0)}).",
+                    color="success",
+                    className="py-2 small mb-0",
+                )
+            return _build_gtrends_chart(bname), fb, _build_corpus_health_kpis()
+
+        return _build_gtrends_chart(bname), html.Div(), no_update
+    except Exception as exc:
+        return _build_gtrends_chart(bname), dbc.Alert(f"Google Trends error: {exc}", color="danger", className="py-2 small mb-0"), no_update
+    finally:
+        if getattr(collector, "vector_index", None) is not None:
+            try:
+                collector.vector_index.close()
+            except Exception:
+                pass
+
 

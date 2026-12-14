@@ -1129,7 +1129,110 @@ class FxVolEngine:
             })
         return pd.DataFrame(out)
 
+    @staticmethod
+    def build_3d_svi_grid(
+        surf_df: pd.DataFrame | str,
+        *,
+        n_deltas: int = 25,
+    ) -> dict:
+        """Evaluate calibrated Gatheral SVI smiles onto a dense (tenors x deltas) 3D grid."""
+        if isinstance(surf_df, str):
+            surf_df = FxVolEngine().get_cached_surface(surf_df)
+        if surf_df is None or surf_df.empty:
+            return {
+                "pair": None,
+                "tenors": [],
+                "t_vals": [],
+                "deltas": [],
+                "z_scores": [],
+                "iv_matrix": np.empty((0, 0), dtype=float),
+                "grid_df": pd.DataFrame(),
+                "arbitrage_free": False,
+                "data_status": "UNAVAILABLE",
+            }
+
+        required = {"tenor", "a", "b", "rho", "sigma", "t_val", "atm_vol"}
+        missing = sorted(required.difference(surf_df.columns))
+        if missing:
+            raise ValueError(f"Surface DataFrame is missing SVI columns: {', '.join(missing)}")
+
+        steps_per_seg = max(2, int((max(9, n_deltas) - 1) // 4))
+        z_arr = np.concatenate([
+            np.linspace(-1.28155, -0.67449, steps_per_seg + 1)[:-1],
+            np.linspace(-0.67449, 0.0, steps_per_seg + 1)[:-1],
+            np.linspace(0.0, 0.67449, steps_per_seg + 1)[:-1],
+            np.linspace(0.67449, 1.28155, steps_per_seg + 1),
+        ])
+        z_scores = [round(float(z), 6) for z in z_arr]
+
+        def _delta_label(z_val: float) -> str:
+            if abs(z_val) < 1e-6:
+                return "ATM"
+            if z_val < 0:
+                d = 100.0 * 0.5 * (1.0 + math.erf(z_val / math.sqrt(2.0)))
+                return f"{int(round(d))}D Put" if abs(d - round(d)) < 0.05 else f"{d:.1f}D Put"
+            d = 100.0 * 0.5 * (1.0 - math.erf(z_val / math.sqrt(2.0)))
+            return f"{int(round(d))}D Call" if abs(d - round(d)) < 0.05 else f"{d:.1f}D Call"
+
+        delta_labels = [_delta_label(z) for z in z_scores]
+
+        tenor_order = {"1W": 0, "1M": 1, "2M": 2, "3M": 3, "6M": 4, "9M": 5, "1Y": 6, "18M": 7, "2Y": 8}
+        slices = (
+            surf_df.drop_duplicates(subset=["tenor"])
+            .assign(_ord=lambda d: d["tenor"].map(lambda t: tenor_order.get(str(t), 99)))
+            .sort_values(["_ord", "t_val"])
+        )
+
+        tenors: list[str] = []
+        t_vals: list[float] = []
+        matrix_rows: list[list[float]] = []
+        arb_free = True
+        pair_name = str(slices["pair"].iloc[0]) if "pair" in slices.columns else None
+
+        for _, row in slices.iterrows():
+            tenor_lbl = str(row["tenor"])
+            t_val = max(float(row["t_val"]), 1.0 / 365.0)
+            a = float(row["a"])
+            b = float(row["b"])
+            rho = float(row["rho"])
+            sigma = float(row["sigma"])
+            atm_vol_dec = max(float(row["atm_vol"]) / 100.0, 1e-4)
+            std_t = max(atm_vol_dec * math.sqrt(t_val), 1e-4)
+            if not FxVolEngine.check_no_butterfly_arbitrage(a, b, rho, 0.0, sigma, t_val):
+                arb_free = False
+
+            row_vols: list[float] = []
+            for z_val in z_scores:
+                if abs(z_val) < 1e-6:
+                    iv_pct = atm_vol_dec * 100.0
+                else:
+                    k = z_val * std_t
+                    w_k = max(a + b * (rho * k + math.sqrt(k * k + sigma * sigma)), 1e-6)
+                    iv_pct = math.sqrt(w_k / t_val) * 100.0
+                row_vols.append(round(iv_pct, 4))
+
+            tenors.append(tenor_lbl)
+            t_vals.append(float(t_val))
+            matrix_rows.append(row_vols)
+
+        iv_matrix = np.asarray(matrix_rows, dtype=float)
+        grid_df = pd.DataFrame(iv_matrix, index=tenors, columns=delta_labels)
+        grid_df.index.name = "Tenor"
+
+        return {
+            "pair": pair_name,
+            "tenors": tenors,
+            "t_vals": t_vals,
+            "deltas": delta_labels,
+            "z_scores": z_scores,
+            "iv_matrix": iv_matrix,
+            "grid_df": grid_df,
+            "arbitrage_free": arb_free,
+            "data_status": "VALID",
+        }
+
 
 # Module-level aliases for direct imports
 decompose_fx_smile = FxVolEngine.decompose_fx_smile
 check_no_butterfly_arbitrage = FxVolEngine.check_no_butterfly_arbitrage
+build_3d_svi_grid = FxVolEngine.build_3d_svi_grid

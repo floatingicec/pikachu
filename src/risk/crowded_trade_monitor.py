@@ -98,11 +98,10 @@ def compute_vol_percentiles(
     result = {}
     pair_symbols = {}
     for pair in pairs:
-        ccy = pair[:3] if pair.startswith("USD") else pair[3:]
-        symbol = f"{ccy} Curncy"
-        if pair in {"EURJPY", "GBPJPY"}:
-            symbol = f"{pair} Curncy"
-        pair_symbols[pair] = symbol
+        clean_pair = str(pair or "").replace(" Curncy", "").strip().upper()
+        if not clean_pair or clean_pair == "USD":
+            continue
+        pair_symbols[pair] = f"{clean_pair} Curncy"
     raw = dao.market.history(
         symbols=tuple(dict.fromkeys(pair_symbols.values())),
         start=date.today() - timedelta(days=lookback_days),
@@ -110,18 +109,20 @@ def compute_vol_percentiles(
         fields=("close_price",),
     ).require_usable()
     for pair, symbol in pair_symbols.items():
-        df = raw.loc[
-            raw["symbol"] == symbol,
-            ["trade_date", "close_price"],
-        ].copy()
-        if df.empty:
+        if "symbol" in raw.columns and "close_price" in raw.columns:
+            series = pd.to_numeric(
+                raw.loc[raw["symbol"] == symbol, "close_price"],
+                errors="coerce",
+            ).dropna()
+        elif symbol in raw.columns:
+            series = pd.to_numeric(raw[symbol], errors="coerce").dropna()
+        else:
             continue
-        df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
-        df["return"] = df["close_price"].pct_change().dropna()
-        if len(df["return"]) < 60:
+        rets = series.pct_change().dropna()
+        if len(rets) < 60:
             continue
-        current_vol = df["return"].tail(21).std() * np.sqrt(252)
-        hist_vols = df["return"].rolling(21).std().dropna() * np.sqrt(252)
+        current_vol = rets.tail(21).std() * np.sqrt(252)
+        hist_vols = rets.rolling(21).std().dropna() * np.sqrt(252)
         if len(hist_vols) > 20:
             percentile = (hist_vols < current_vol).mean()
             result[pair] = float(percentile)
