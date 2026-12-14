@@ -130,7 +130,7 @@ class GlobalRatesPCA:
         # Shifted by 1 to prevent look-ahead bias
         for col in ['PC1_Level', 'PC2_Slope']:
             roll_mean = df_sig[col].rolling(z_window).mean().shift(1)
-            roll_std = df_sig[col].rolling(z_window).std().shift(1)
+            roll_std = df_sig[col].rolling(z_window).std().shift(1).replace(0.0, np.nan)
             df_sig[f'{col}_Z'] = (df_sig[col] - roll_mean) / roll_std
             
         # ---------------------------------------------------------

@@ -5,7 +5,6 @@ import hashlib
 import inspect
 import json
 import os
-import pickle
 import time
 from datetime import datetime, timedelta, timezone
 import logging
@@ -86,18 +85,21 @@ def _effective_trigger_date(
     roll_clock: DecisionClock,
 ) -> tuple[pd.Timestamp, bool]:
     """Shift post-cutoff event releases or cross-TZ market closes by +1 business day."""
-    base_day = trig_dt.tz_localize(None).normalize() if trig_dt.tzinfo is not None else trig_dt.normalize()
     event_after_cutoff = False
     if trig_dt.tzinfo is not None:
+        trig_local = trig_dt.tz_convert(roll_clock.tz_name)
+        base_day = trig_local.tz_localize(None).normalize()
         event_utc = trig_dt.tz_convert(timezone.utc).to_pydatetime()
         event_after_cutoff = event_utc > roll_clock.cutoff_utc(base_day.date())
-    elif trig_dt.hour != 0 or trig_dt.minute != 0 or trig_dt.second != 0:
-        local_dt = datetime(
-            base_day.year, base_day.month, base_day.day,
-            trig_dt.hour, trig_dt.minute, trig_dt.second,
-            tzinfo=ZoneInfo(roll_clock.tz_name),
-        )
-        event_after_cutoff = local_dt.astimezone(timezone.utc) > roll_clock.cutoff_utc(base_day.date())
+    else:
+        base_day = trig_dt.normalize()
+        if trig_dt.hour != 0 or trig_dt.minute != 0 or trig_dt.second != 0:
+            local_dt = datetime(
+                base_day.year, base_day.month, base_day.day,
+                trig_dt.hour, trig_dt.minute, trig_dt.second,
+                tzinfo=ZoneInfo(roll_clock.tz_name),
+            )
+            event_after_cutoff = local_dt.astimezone(timezone.utc) > roll_clock.cutoff_utc(base_day.date())
     market_after_cutoff = needs_cross_tz_lag(spot_symbol, roll_clock, ref_date=base_day.date())
     if event_after_cutoff or market_after_cutoff:
         return (base_day + pd.offsets.BDay(1)).normalize(), True
@@ -270,6 +272,23 @@ class EventStudyEngine:
             return norm, None
         return ticker, None
 
+    @staticmethod
+    def _deserialize_cached_study(raw: dict) -> dict:
+        out = dict(raw)
+        out["results_df"] = pd.DataFrame(raw.get("results_df", []))
+        vectors = []
+        for rows in raw.get("pnl_vectors", []):
+            if not rows:
+                vectors.append(pd.DataFrame())
+                continue
+            df_v = pd.DataFrame(rows)
+            if "date" in df_v.columns:
+                df_v["date"] = pd.to_datetime(df_v["date"])
+                df_v = df_v.set_index("date", drop=False).rename_axis("date_index")
+            vectors.append(df_v)
+        out["pnl_vectors"] = vectors
+        return out
+
     def _get_cached_study(self, cache_payload: dict) -> tuple[str | None, dict | None]:
         if self._custom_dao:
             return None, None
@@ -280,12 +299,12 @@ class EventStudyEngine:
                 cached_res, ts = _MEMORY_CACHE[cache_key]
                 if time.time() - ts < 86400:
                     return cache_key, cached_res
-            cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.pkl")
+            cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.json")
             if os.path.exists(cache_file) and (time.time() - os.path.getmtime(cache_file) < 86400):
-                with open(cache_file, "rb") as f:
-                    cached_res = pickle.load(f)
-                    _MEMORY_CACHE[cache_key] = (cached_res, time.time())
-                    return cache_key, cached_res
+                with open(cache_file, "r", encoding="utf-8") as f:
+                    cached_res = self._deserialize_cached_study(json.load(f))
+                _MEMORY_CACHE[cache_key] = (cached_res, time.time())
+                return cache_key, cached_res
             return cache_key, None
         except Exception:
             return None, None
@@ -297,9 +316,16 @@ class EventStudyEngine:
         try:
             _MEMORY_CACHE[cache_key] = (out, time.time())
             os.makedirs(_EVENT_STUDY_CACHE_DIR, exist_ok=True)
-            cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.pkl")
-            with open(cache_file, "wb") as f:
-                pickle.dump(out, f, protocol=pickle.HIGHEST_PROTOCOL)
+            cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.json")
+            tmp_file = f"{cache_file}.{os.getpid()}.tmp"
+            payload = dict(out)
+            payload["results_df"] = out["results_df"].to_dict(orient="records")
+            payload["pnl_vectors"] = [
+                v.to_dict(orient="records") for v in out.get("pnl_vectors", [])
+            ]
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(payload, f, default=str)
+            os.replace(tmp_file, cache_file)
         except Exception:
             pass
 
@@ -331,31 +357,20 @@ class EventStudyEngine:
     def _load_fx_carry(
         self, ticker: str, query_start, query_end, cutoff: datetime, requested_roll_mode: str, warnings: list[str]
     ) -> tuple[pd.DataFrame, dict | None]:
-        carry_df = pd.DataFrame()
         try:
-            if not self._custom_dao:
-                from src.analytics.engines.fx_carry_engine import FXCarryEngine
-                raw_carry = FXCarryEngine.fetch_fx_carry_data()
-                if not raw_carry.empty:
-                    raw_carry["analysis_date"] = pd.to_datetime(raw_carry["analysis_date"])
-                    carry_df = raw_carry[
-                        (raw_carry["pair"] == ticker)
-                        & (raw_carry["analysis_date"] >= pd.Timestamp(query_start))
-                        & (raw_carry["analysis_date"] <= pd.Timestamp(query_end))
-                    ].set_index("analysis_date").sort_index()
-            if carry_df.empty:
-                carry_result = _load_dataset_backtest(
-                    self._unified_dao, "analytics.fx_carry.history", {"start_date": query_start}, cutoff
-                )
-                carry_df = carry_result.require_usable().copy()
-                warnings.extend(warning.message for warning in carry_result.warnings)
-                if "pair" in carry_df.columns:
-                    carry_df = carry_df[carry_df["pair"] == ticker]
-                if "analysis_date" not in carry_df.columns or "carry_bps" not in carry_df.columns:
-                    raise ValueError("carry history requires analysis_date and carry_bps columns")
-                carry_df["analysis_date"] = pd.to_datetime(carry_df["analysis_date"])
-                carry_df = carry_df.set_index("analysis_date").sort_index()
-                carry_df = carry_df[carry_df.index <= pd.Timestamp(query_end)]
+            carry_result = _load_dataset_backtest(
+                self._unified_dao, "analytics.fx_carry.history", {"start_date": query_start}, cutoff
+            )
+            carry_df = carry_result.require_usable().copy()
+            warnings.extend(warning.message for warning in carry_result.warnings)
+            if "pair" in carry_df.columns:
+                carry_df = carry_df[carry_df["pair"] == ticker]
+            if "analysis_date" not in carry_df.columns or "carry_bps" not in carry_df.columns:
+                raise ValueError("carry history requires analysis_date and carry_bps columns")
+            carry_df["analysis_date"] = pd.to_datetime(carry_df["analysis_date"])
+            carry_df = carry_df.set_index("analysis_date").sort_index()
+            carry_df = carry_df[carry_df.index <= pd.Timestamp(query_end)]
+            return carry_df, None
         except Exception as e:
             logger.warning("Unified DAO carry history failed for %s: %s", ticker, e)
             if requested_roll_mode == "canonical_annualized_bps":
@@ -365,7 +380,6 @@ class EventStudyEngine:
                 }
             warnings.append(f"Carry history is unavailable for {ticker}; legacy roll P&L is excluded.")
             return pd.DataFrame(), None
-        return carry_df, None
 
     def _load_carry_history(
         self, ac: str, ticker: str, spot_df: pd.DataFrame, fwd_symbol: str | None,
@@ -418,7 +432,7 @@ class EventStudyEngine:
                         f"Canonical carry history for {ticker} ends on {last_carry_dt.strftime('%Y-%m-%d')}; "
                         "carrying latest rate forward for subsequent trading days."
                     )
-                carry_series = carry_series.reindex(carry_series.index.union(spot_df.index)).sort_index().ffill()
+                carry_series = carry_series.reindex(carry_series.index.union(spot_df.index)).sort_index().ffill(limit=5)
             spec = RollSpec(mode="annualized_bps", series=carry_series, source=f"unified_dao:{ticker}:{roll_time_cut}", strict=True, time_cut=roll_time_cut)
         elif requested_roll_mode in {"none", "spot_only"}:
             spec = RollSpec.none()

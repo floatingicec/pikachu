@@ -104,10 +104,10 @@ class FXOptionStraddleAdapter(Strategy):
 
     def _calc_hedge_step(
         self, net_delta: float, prev_hdg_usd: float, spot_ret: float, lot_size_usd: float, drag: float
-    ) -> tuple[float, float, float, float]:
-        """Compute delta hedge execution, contracts, residual delta, and hedge return."""
+    ) -> tuple[float, float, float, float, float]:
+        """Compute delta hedge execution, contracts, residual delta, and hedge turnover."""
         if self.hedge_freq == 'no_hedge':
-            return 0.0, 0.0, 0.0, net_delta
+            return 0.0, 0.0, 0.0, net_delta, 0.0
 
         req_hdg_usd = -net_delta * self.initial_capital
         if lot_size_usd > 0.0:
@@ -119,7 +119,8 @@ class FXOptionStraddleAdapter(Strategy):
 
         res_delta = net_delta + (actual_hdg_usd / self.initial_capital)
         hedge_turnover = abs(actual_hdg_usd - prev_hdg_usd) / max(1.0, self.initial_capital)
-        hdg_pnl_usd = prev_hdg_usd * spot_ret
+        rebal_cost = abs(actual_hdg_usd - prev_hdg_usd) * 0.00015 * drag
+        hdg_pnl_usd = (prev_hdg_usd * spot_ret) - rebal_cost
         return (hdg_pnl_usd / self.initial_capital), actual_hdg_usd, n_contracts, res_delta, hedge_turnover
 
     def _build_roll_summary(

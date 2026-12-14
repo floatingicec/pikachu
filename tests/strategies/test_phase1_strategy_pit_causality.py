@@ -249,3 +249,78 @@ def test_hsi_and_event_study_enforce_backtest_cutoff_and_roll_time_cut(monkeypat
         simulation_date=date(2024, 3, 15),
     )
     assert res_late["results_df"].iloc[0]["Entry Date"] == "2024-01-08"
+
+
+def test_fx_option_straddle_no_hedge_mode_and_warmup_invariance():
+    rng = np.random.default_rng(13)
+    idx = pd.bdate_range("2026-01-02", periods=45)
+    df = pd.DataFrame({"close_price": 1350.0 * np.exp(np.cumsum(rng.normal(0.0, 0.004, 45)))}, index=idx)
+    adapter = FXOptionStraddleAdapter({"tenor": "1W", "target_delta": 0.25, "direction": "short", "hedge_freq": "no_hedge"})
+    signals = adapter.generate_signals(df)
+    assert not signals.empty
+    assert (signals.iloc[:21]["signal"] == 0.0).all()
+    assert (signals.iloc[:21]["total_strat_pnl"] == 0.0).all()
+    assert (signals["hedge_pnl"] == 0.0).all()
+    assert_pit_invariance(lambda d: adapter.generate_signals(d)["total_strat_pnl"], df, probe_idx=30)
+
+
+def test_event_study_default_dao_uses_backtest_dataset_without_fxcarry_bypass_or_pickle(monkeypatch):
+    from src.backtest import event_study_engine
+
+    es_src = inspect.getsource(event_study_engine)
+    assert "pickle" not in es_src
+    assert "FXCarryEngine.fetch_fx_carry_data" not in es_src
+    assert ".ffill()" not in es_src
+
+    dates = pd.bdate_range("2024-01-02", periods=60)
+    usdjpy_df = pd.DataFrame({"USDJPY Curncy": np.linspace(145.0, 150.0, 60)}, index=dates)
+    carry_df = pd.DataFrame({
+        "pair": ["USDJPY"] * 60,
+        "analysis_date": dates,
+        "carry_bps": np.full(60, 400.0),
+    })
+    dataset_calls = []
+    fake_default_dao = SimpleNamespace(
+        market=SimpleNamespace(history=lambda **_kw: DataResult(data=usdjpy_df, status=DataStatus.VALID)),
+        datasets=SimpleNamespace(
+            load=lambda req, **_kw: dataset_calls.append(req) or DataResult(data=carry_df, status=DataStatus.VALID)
+        ),
+    )
+    monkeypatch.setattr(event_study_engine, "dao", fake_default_dao)
+    eng = EventStudyEngine()
+    res = eng.run_event_study(
+        asset_class="FX", ticker="USDJPY", trigger_dates=["2024-01-05"],
+        holding_months=1, roll_time_cut="5pm_ny", roll_mode="canonical_annualized_bps",
+        simulation_date=date(2024, 3, 15),
+    )
+    assert res["success"] is True
+    assert len(dataset_calls) == 1
+    assert isinstance(dataset_calls[0], DatasetRequest)
+    assert dataset_calls[0].dataset_id == "analytics.fx_carry.history"
+    assert dataset_calls[0].policy is AccessPolicy.BACKTEST
+    assert dataset_calls[0].knowledge_cutoff == datetime(2024, 3, 15, 23, 59, 59, tzinfo=timezone.utc)
+
+
+def test_event_study_tz_aware_trigger_converts_to_roll_clock_local_day():
+    dates = pd.bdate_range("2024-01-02", periods=60)
+    spx_df = pd.DataFrame({"SPX Index": np.linspace(4700.0, 4800.0, 60)}, index=dates)
+    fake_dao = SimpleNamespace(
+        market=SimpleNamespace(history=lambda **_kw: DataResult(data=spx_df, status=DataStatus.VALID)),
+        datasets=SimpleNamespace(load=lambda *_a, **_kw: DataResult(data=None, status=DataStatus.UNAVAILABLE)),
+    )
+    eng = EventStudyEngine(data_access=fake_dao)
+    # 2024-01-06 01:00:00+08:00 == 2024-01-05 12:00:00-05:00 (before 17:00 NY close on 2024-01-05)
+    res_before = eng.run_event_study(
+        asset_class="Equities", ticker="SPX", trigger_dates=["2024-01-06 01:00:00+08:00"],
+        holding_months=1, roll_time_cut="5pm_ny", roll_mode="none",
+        simulation_date=date(2024, 3, 15),
+    )
+    assert res_before["results_df"].iloc[0]["Entry Date"] == "2024-01-05"
+
+    # 2024-01-06 07:00:00+08:00 == 2024-01-05 18:00:00-05:00 (after 17:00 NY close -> shifts to 2024-01-08)
+    res_after = eng.run_event_study(
+        asset_class="Equities", ticker="SPX", trigger_dates=["2024-01-06 07:00:00+08:00"],
+        holding_months=1, roll_time_cut="5pm_ny", roll_mode="none",
+        simulation_date=date(2024, 3, 15),
+    )
+    assert res_after["results_df"].iloc[0]["Entry Date"] == "2024-01-08"
