@@ -4,6 +4,7 @@ Price options via Monte Carlo path simulation with Greeks
 """
 
 import datetime as dt
+import logging
 import math
 import time
 import numpy as np
@@ -17,9 +18,12 @@ from scipy.interpolate import interp1d
 from src.pricing.valuation_result import (
     ValuationResult,
     ValuationStatus,
+    audit_valuation_result,
     compute_inputs_hash,
     make_error_result,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def simulate_underlying_paths(
@@ -417,22 +421,18 @@ def create_paths_sample_chart(
 
 
 def _run_ql_option_quote(
-    S0: float,
-    K: float,
-    T: float,
-    r: float,
-    q: float,
-    sigma: float,
-    option_type: str,
-    option_style: str,
-    barrier: Optional[float],
-    barrier_type: str,
-    barrier_direction: str,
-    val_date: Optional[dt.date] = None,
+    S0: float, K: float, T: float, r: float, q: float, sigma: float,
+    option_type: str, option_style: str, barrier: Optional[float],
+    barrier_type: str, barrier_direction: str, val_date: Optional[dt.date] = None,
 ) -> Optional[Tuple[float, float, Dict[str, float]]]:
     """Price vanilla or barrier option via QuantLib, returning (price, 0.0, greeks)."""
     from src.pricing.ql_opt import ql_opt
 
+    if barrier is not None and option_style.lower() == "american":
+        raise ValueError(
+            "QuantLib analytic barrier engine supports European barriers only; "
+            "use engine='monte_carlo' for American barrier options."
+        )
     as_of = val_date or dt.date.today()
     expiry = as_of + dt.timedelta(days=max(int(round(float(T) * 365.0)), 1))
     if barrier is not None:
@@ -463,6 +463,97 @@ def _run_ql_option_quote(
     return price, 0.0, greeks
 
 
+def _eval_mc_quote_price(
+    paths: np.ndarray,
+    K: float,
+    T: float,
+    r: float,
+    sigma: float,
+    option_type: str,
+    is_am: bool,
+    barrier: Optional[float],
+    barrier_type: str,
+    barrier_direction: str,
+) -> Tuple[float, float]:
+    """Dispatch single MC price/SE evaluation for vanilla, American, or barrier options."""
+    if barrier is not None:
+        if is_am:
+            return price_american_barrier_option(
+                paths, K, barrier, barrier_type=barrier_type,
+                direction=barrier_direction, option_type=option_type, r=r, T=T,
+            )
+        return price_continuous_barrier_option(
+            paths, K, barrier, barrier_type=barrier_type,
+            direction=barrier_direction, option_type=option_type, r=r, T=T, sigma=sigma,
+        )
+    if is_am:
+        return price_american_option_ls(paths, K, option_type=option_type, r=r, T=T)
+    return price_european_option(paths, K, option_type=option_type, r=r, T=T)
+
+
+def _reconstruct_path_z(
+    paths: np.ndarray, S0: float, r: float, q: float, sigma: float, T: float
+) -> np.ndarray:
+    """Recover per-step standardized normal shocks Z from simulated GBM paths."""
+    n_steps = max(paths.shape[1] - 1, 1)
+    dt_step = float(T) / n_steps
+    drift = (float(r) - float(q) - 0.5 * float(sigma) ** 2) * dt_step
+    vol_step = max(float(sigma) * math.sqrt(max(dt_step, 1e-12)), 1e-12)
+    d_log = np.diff(np.log(np.maximum(paths, 1e-12)), axis=1)
+    return (d_log - drift) / vol_step
+
+
+def _rebuild_paths_from_z(
+    S0: float, r: float, q: float, sigma: float, T: float, z_steps: np.ndarray
+) -> np.ndarray:
+    """Reconstruct CRN GBM paths from existing step shocks Z under bumped parameters."""
+    n_paths, n_steps = z_steps.shape
+    dt_step = float(T) / max(n_steps, 1)
+    drift = (float(r) - float(q) - 0.5 * float(sigma) ** 2) * dt_step
+    vol_step = float(sigma) * math.sqrt(max(dt_step, 1e-12))
+    out = np.empty((n_paths, n_steps + 1), dtype=float)
+    out[:, 0] = float(S0)
+    out[:, 1:] = float(S0) * np.exp(np.cumsum(drift + vol_step * z_steps, axis=1))
+    return out
+
+
+def _compute_exotic_mc_greeks(
+    paths: np.ndarray, base_price: float, S0: float, K: float, T: float,
+    r: float, q: float, sigma: float, option_type: str, is_am: bool,
+    barrier: Optional[float], barrier_type: str, barrier_direction: str,
+) -> Dict[str, float]:
+    """Compute CRN bump-and-revalue Greeks through the active barrier/American evaluator."""
+    def _reval(p_mat: np.ndarray, r_in: float, v_in: float, t_in: float) -> float:
+        return float(_eval_mc_quote_price(
+            p_mat, K, t_in, r_in, v_in, option_type, is_am, barrier, barrier_type, barrier_direction
+        )[0])
+
+    h_s = max(0.01 * float(S0), 1e-4)
+    if barrier is not None and abs(float(barrier) - float(S0)) > 1e-4:
+        h_s = max(min(h_s, 0.45 * abs(float(barrier) - float(S0))), 1e-5)
+    s_up, s_dn = float(S0) + h_s, max(float(S0) - h_s, 1e-6)
+    p_su, p_sd = _reval(paths * (s_up / float(S0)), r, sigma, T), _reval(paths * (s_dn / float(S0)), r, sigma, T)
+    delta, gamma = (p_su - p_sd) / (s_up - s_dn), (p_su - 2.0 * float(base_price) + p_sd) / (h_s * h_s)
+
+    z_steps = _reconstruct_path_z(paths, S0, r, q, sigma, T)
+    h_v = max(min(0.005, 0.1 * float(sigma)), 1e-4)
+    v_up, v_dn = float(sigma) + h_v, max(float(sigma) - h_v, 1e-4)
+    p_vu = _reval(_rebuild_paths_from_z(S0, r, q, v_up, T, z_steps), r, v_up, T)
+    p_vd = _reval(_rebuild_paths_from_z(S0, r, q, v_dn, T, z_steps), r, v_dn, T)
+    vega = (p_vu - p_vd) / (v_up - v_dn) / 100.0
+
+    h_t = max(1e-4, min(1.0 / 365.0, 0.25 * float(T)))
+    t_up, t_dn = float(T) + h_t, max(float(T) - h_t, 1e-6)
+    p_tu = _reval(_rebuild_paths_from_z(S0, r, q, sigma, t_up, z_steps), r, sigma, t_up)
+    p_td = _reval(_rebuild_paths_from_z(S0, r, q, sigma, t_dn, z_steps), r, sigma, t_dn)
+    theta = -((p_tu - p_td) / (t_up - t_dn)) / 365.0
+
+    h_r = 0.0005
+    p_ru = _reval(_rebuild_paths_from_z(S0, r + h_r, q, sigma, T, z_steps), r + h_r, sigma, T)
+    p_rd = _reval(_rebuild_paths_from_z(S0, r - h_r, q, sigma, T, z_steps), r - h_r, sigma, T)
+    return {"Delta": delta, "Gamma": gamma, "Vega": vega, "Theta": theta, "Rho": ((p_ru - p_rd) / (2.0 * h_r)) / 100.0}
+
+
 def _run_mc_option_quote(
     paths: np.ndarray,
     S0: float,
@@ -477,24 +568,18 @@ def _run_mc_option_quote(
     barrier_type: str,
     barrier_direction: str,
 ) -> Tuple[float, float, Dict[str, float]]:
-    """Price vanilla/barrier option via Monte Carlo and compute pathwise/CRN Greeks."""
+    """Price vanilla/barrier option via Monte Carlo and compute exact-regime Greeks."""
     is_am = option_style.lower() == "american"
-    if barrier is not None:
-        if is_am:
-            price, se = price_american_barrier_option(
-                paths, K, barrier, barrier_type=barrier_type,
-                direction=barrier_direction, option_type=option_type, r=r, T=T,
-            )
-        else:
-            price, se = price_continuous_barrier_option(
-                paths, K, barrier, barrier_type=barrier_type,
-                direction=barrier_direction, option_type=option_type, r=r, T=T, sigma=sigma,
-            )
-    elif is_am:
-        price, se = price_american_option_ls(paths, K, option_type=option_type, r=r, T=T)
+    price, se = _eval_mc_quote_price(
+        paths, K, T, r, sigma, option_type, is_am, barrier, barrier_type, barrier_direction
+    )
+    if barrier is not None or is_am:
+        greeks = _compute_exotic_mc_greeks(
+            paths, price, S0, K, T, r, q, sigma, option_type, is_am,
+            barrier, barrier_type, barrier_direction,
+        )
     else:
-        price, se = price_european_option(paths, K, option_type=option_type, r=r, T=T)
-    greeks = compute_greeks(paths, S0, K, r, sigma, T, option_type=option_type, q=q)
+        greeks = compute_greeks(paths, S0, K, r, sigma, T, option_type=option_type, q=q)
     return float(price), float(se), greeks
 
 
@@ -560,7 +645,8 @@ def run_options_simulation(
                 S0, K, T, r, q, sigma, option_type, option_style,
                 barrier, barrier_type, barrier_direction,
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning("QuantLib option quote failed; falling back to Monte Carlo: %s", exc)
             quoted = None
     if quoted is None:
         quoted = _run_mc_option_quote(
@@ -836,6 +922,17 @@ def _brownian_bridge_survival_probs(
     return np.prod(step_surv, axis=1)
 
 
+def _validate_barrier_params(barrier_type: str, direction: str) -> Tuple[str, str]:
+    """Normalize and validate barrier_type and direction, raising ValueError on typos."""
+    btype_l = str(barrier_type).lower()
+    dir_l = str(direction).lower()
+    if btype_l not in {"knockout", "knockin"}:
+        raise ValueError(f"Unsupported barrier_type: {barrier_type!r}; expected 'knockout' or 'knockin'.")
+    if dir_l not in {"up", "down"}:
+        raise ValueError(f"Unsupported direction: {direction!r}; expected 'up' or 'down'.")
+    return btype_l, dir_l
+
+
 def price_continuous_barrier_option(
     paths: np.ndarray,
     K: float,
@@ -850,9 +947,9 @@ def price_continuous_barrier_option(
     apply_continuity_correction: bool = True,
 ) -> Tuple[float, float]:
     """Price continuous barrier option with optional Brownian-bridge correction."""
+    btype_l, dir_l = _validate_barrier_params(barrier_type, direction)
     s_t = paths[:, -1]
     vanilla = np.maximum(s_t - K, 0.0) if option_type.lower() == "call" else np.maximum(K - s_t, 0.0)
-    dir_l = direction.lower()
     use_bb = apply_continuity_correction and sigma is not None and float(sigma) > 0.0 and paths.shape[1] > 1
     if use_bb:
         dt_step = float(T) / max(paths.shape[1] - 1, 1)
@@ -860,7 +957,7 @@ def price_continuous_barrier_option(
     else:
         breached = np.any(paths >= barrier, axis=1) if dir_l == "up" else np.any(paths <= barrier, axis=1)
         surv = (~breached).astype(float)
-    weights = surv if barrier_type.lower() == "knockout" else (1.0 - surv)
+    weights = surv if btype_l == "knockout" else (1.0 - surv)
     discounted = vanilla * weights * float(np.exp(-r * T))
     return float(np.mean(discounted)), float(np.std(discounted) / np.sqrt(len(discounted)))
 
@@ -886,11 +983,11 @@ def price_american_barrier_option(
     T: float = 1.0,
 ) -> Tuple[float, float]:
     """Price American barrier option via strictly causal forward breach + alive-ITM LSM."""
+    btype_l, dir_l = _validate_barrier_params(barrier_type, direction)
     n_paths, n_cols = paths.shape
     dt_step = float(T) / max(n_cols - 1, 1)
     is_call = option_type.lower() == "call"
-    btype_l = barrier_type.lower()
-    step_hit = (paths >= barrier) if direction.lower() == "up" else (paths <= barrier)
+    step_hit = (paths >= barrier) if dir_l == "up" else (paths <= barrier)
     breached_by = np.maximum.accumulate(step_hit, axis=1)
     active_at = (~breached_by) if btype_l == "knockout" else breached_by
 
@@ -1192,6 +1289,8 @@ def _validate_option_inputs(
     barrier: Optional[float],
     barrier_type: str,
     barrier_direction: str,
+    n_paths: int = 20000,
+    n_steps: int = 100,
 ) -> Optional[str]:
     """Validate inputs for price_option_result; return error string or None."""
     if not all(math.isfinite(float(x)) for x in (S0, K, T, r, q, sigma)):
@@ -1204,6 +1303,13 @@ def _validate_option_inputs(
         return f"Unsupported engine: {engine!r}."
     if option_style.lower() not in {"european", "american"}:
         return f"Unsupported option_style: {option_style!r}."
+    if engine.lower() == "monte_carlo" and (int(n_paths) < 1 or int(n_steps) < 1):
+        return f"n_paths and n_steps must be >= 1 for Monte Carlo (got n_paths={n_paths}, n_steps={n_steps})."
+    if engine.lower() == "quantlib" and option_style.lower() == "american" and barrier is not None:
+        return (
+            "QuantLib analytic barrier engine supports European barriers only; "
+            "use engine='monte_carlo' for American barrier options."
+        )
     if barrier is not None:
         if not math.isfinite(float(barrier)) or barrier <= 0.0:
             return f"Barrier must be finite and positive (got {barrier})."
@@ -1259,58 +1365,52 @@ def _build_option_valuation_result(
         )
     price, std_error, raw_greeks = quoted
     greeks = {k.lower(): float(v) for k, v in raw_greeks.items()}
-    return ValuationResult(
+    return audit_valuation_result(ValuationResult(
         status=ValuationStatus.OK,
         value={"price": float(price), "std_error": float(std_error), "greeks": greeks,
                "engine": engine.lower(), "option_style": option_style.lower(), "option_type": option_type.lower()},
         present_value=float(price), currency=currency, base_currency=base_currency,
         fx_rate_to_base=fx_rate_to_base, greeks=greeks, pricing_model=model_name,
         valuation_date=as_of, inputs_hash=in_hash, execution_time_ms=elapsed,
-    )
+    ))
 
 
 def price_option_result(
-    S0: float,
-    K: float,
-    T: float,
-    r: float,
-    sigma: float,
-    option_type: str = "call",
-    *,
-    q: float = 0.0,
-    engine: str = "quantlib",
-    barrier: Optional[float] = None,
-    barrier_type: str = "knockout",
-    barrier_direction: str = "up",
-    option_style: str = "european",
-    n_paths: int = 20000,
-    n_steps: int = 100,
-    seed: Optional[int] = None,
-    currency: str = "USD",
-    base_currency: str = "USD",
-    fx_rate_to_base: Optional[float] = None,
-    valuation_date: Optional[dt.date] = None,
+    S0: float, K: float, T: float, r: float, sigma: float, option_type: str = "call",
+    *, q: float = 0.0, engine: str = "quantlib", barrier: Optional[float] = None,
+    barrier_type: str = "knockout", barrier_direction: str = "up",
+    option_style: str = "european", n_paths: int = 20000, n_steps: int = 100,
+    seed: Optional[int] = None, currency: str = "USD", base_currency: str = "USD",
+    fx_rate_to_base: Optional[float] = None, valuation_date: Optional[dt.date] = None,
 ) -> ValuationResult[Dict[str, Any]]:
     """Value a vanilla or barrier option and return a canonical ValuationResult."""
     t0 = time.perf_counter()
     as_of = valuation_date or dt.date.today()
+    model_name = f"mc_options_pricer.{str(engine).lower()}"
     in_hash = compute_inputs_hash({
         "S0": S0, "K": K, "T": T, "r": r, "q": q, "sigma": sigma,
         "option_type": option_type, "engine": engine, "barrier": barrier,
         "barrier_type": barrier_type, "barrier_direction": barrier_direction,
         "option_style": option_style, "n_paths": n_paths, "n_steps": n_steps,
         "seed": seed, "currency": currency, "base_currency": base_currency,
+        "fx_rate_to_base": fx_rate_to_base, "valuation_date": as_of,
     })
-    err = _validate_option_inputs(
-        S0, K, T, r, q, sigma, option_type, engine, option_style,
-        barrier, barrier_type, barrier_direction,
-    )
-    quoted = None if err is not None else _dispatch_option_quote(
-        S0, K, T, r, q, sigma, option_type, engine, barrier, barrier_type,
-        barrier_direction, option_style, n_paths, n_steps, seed, as_of,
-    )
+    try:
+        err = _validate_option_inputs(
+            S0, K, T, r, q, sigma, option_type, engine, option_style,
+            barrier, barrier_type, barrier_direction, n_paths=n_paths, n_steps=n_steps,
+        )
+        quoted = None if err is not None else _dispatch_option_quote(
+            S0, K, T, r, q, sigma, option_type, engine, barrier, barrier_type,
+            barrier_direction, option_style, n_paths, n_steps, seed, as_of,
+        )
+    except Exception as exc:
+        return make_error_result(
+            str(exc), pricing_model=model_name, currency=currency, base_currency=base_currency,
+            valuation_date=as_of, inputs_hash=in_hash, execution_time_ms=(time.perf_counter() - t0) * 1000.0,
+        )
     return _build_option_valuation_result(
-        quoted, err, f"mc_options_pricer.{engine.lower()}", currency, base_currency,
+        quoted, err, model_name, currency, base_currency,
         fx_rate_to_base, as_of, in_hash, t0, engine, option_style, option_type,
     )
 

@@ -23,6 +23,7 @@ import pandas as pd
 import QuantLib as ql
 
 from src.data import unified_dao
+from src.data.access.types import DataStatus
 
 logger = logging.getLogger(__name__)
 
@@ -34,12 +35,18 @@ _IBOR_TYPE_PRIORITY = ("IRS", "3m", "6m", "1m", "OIS", "OIS-Onsh", "OIS_SWAP", "
 _SPECIAL_TENORS: Dict[str, str] = {
     "O/N": "1D",
     "ON": "1D",
-    "T/N": "2D",
-    "TN": "2D",
-    "S/N": "3D",
-    "SN": "3D",
+    "T/N": "1D",
+    "TN": "1D",
+    "S/N": "1D",
+    "SN": "1D",
     "SW": "1W",
     "SP": "2D",
+}
+_SPECIAL_FIXING_DAYS: Dict[str, int] = {
+    "O/N": 0,
+    "ON": 0,
+    "T/N": 1,
+    "TN": 1,
 }
 
 
@@ -285,11 +292,41 @@ def _candidate_curve_keys(ccy: str, curve_type: str = "OIS_DISCOUNT") -> Tuple[s
     return tuple(preferred)
 
 
+def _resolve_fixing_days(tenor_raw: str, settlement_days: int) -> int:
+    token = str(tenor_raw or "").strip().upper()
+    if token in _SPECIAL_FIXING_DAYS:
+        return _SPECIAL_FIXING_DAYS[token]
+    return int(settlement_days)
+
+
+def _warn_curve_result(
+    curve_key: str, norm_type: str, status: Any, curve_date: dt.date
+) -> None:
+    status_name = str(getattr(status, "value", status)).upper() if status is not None else ""
+    if status == DataStatus.DEGRADED or status_name in {"DEGRADED", "STALE"}:
+        logger.warning(
+            "Loaded %s yield curve %s for %s with status=%s",
+            norm_type, curve_key, curve_date.isoformat(), status_name,
+        )
+    key_u = curve_key.upper()
+    if norm_type == "OIS_DISCOUNT" and "OIS" not in key_u:
+        logger.warning(
+            "Cross-type yield curve fallback: OIS_DISCOUNT resolved non-OIS key %s on %s",
+            curve_key, curve_date.isoformat(),
+        )
+    elif norm_type == "IBOR_FORECAST" and "OIS" in key_u:
+        logger.warning(
+            "Cross-type yield curve fallback: IBOR_FORECAST resolved OIS key %s on %s",
+            curve_key, curve_date.isoformat(),
+        )
+
+
 def _load_canonical_tenor_rates(
     ccy: str, curve_date: dt.date, curve_type: str = "OIS_DISCOUNT"
 ) -> Tuple[str, Dict[str, float]]:
+    norm_type = _normalize_curve_type(curve_type)
     start_dt = curve_date - dt.timedelta(days=_LOOKBACK_DAYS)
-    for curve_key in _candidate_curve_keys(ccy, curve_type=curve_type):
+    for curve_key in _candidate_curve_keys(ccy, curve_type=norm_type):
         try:
             res = unified_dao.datasets.load(
                 "curves.history",
@@ -300,6 +337,9 @@ def _load_canonical_tenor_rates(
                 },
                 max_age_hours=24.0 * 365.0,
             )
+            status = getattr(res, "status", None)
+            if status == DataStatus.UNAVAILABLE:
+                continue
             df = res.data
             if df is None or df.empty or "tenor_rates" not in df.columns:
                 continue
@@ -307,6 +347,7 @@ def _load_canonical_tenor_rates(
             for payload in reversed(df_sorted["tenor_rates"].tolist()):
                 tenor_map = _parse_tenor_rates_payload(payload)
                 if tenor_map:
+                    _warn_curve_result(curve_key, norm_type, status, curve_date)
                     return curve_key, tenor_map
         except Exception as exc:
             logger.debug("curves.history lookup failed for %s (%s): %s", curve_key, curve_date, exc)
@@ -324,13 +365,15 @@ def _make_single_rate_helper(
     discount_handle: Optional[ql.YieldTermStructureHandle],
     ois_idx: ql.OvernightIndex,
     ibor_idx: ql.IborIndex,
+    fixing_days: Optional[int] = None,
 ) -> ql.RateHelper:
     quote_h = ql.QuoteHandle(ql.SimpleQuote(rate_dec))
+    eff_fixing_days = conv.settlement_days if fixing_days is None else int(fixing_days)
     if norm_type == "OIS_DISCOUNT":
         ois_dc = _resolve_day_counter(conv.ois_day_count)
         if not has_multi_year or period < ql.Period(1, ql.Years):
             return ql.DepositRateHelper(
-                quote_h, period, conv.settlement_days, cal, ql.ModifiedFollowing, False, ois_dc
+                quote_h, period, eff_fixing_days, cal, ql.ModifiedFollowing, False, ois_dc
             )
         return ql.OISRateHelper(conv.settlement_days, period, quote_h, ois_idx)
 
@@ -338,7 +381,7 @@ def _make_single_rate_helper(
     dep_cutoff = ql.Period(6, ql.Months) if has_multi_year else ql.Period(1, ql.Years)
     if period <= dep_cutoff:
         return ql.DepositRateHelper(
-            quote_h, period, conv.settlement_days, cal, ql.ModifiedFollowing, False, float_dc
+            quote_h, period, eff_fixing_days, cal, ql.ModifiedFollowing, False, float_dc
         )
     fixed_dc = _resolve_day_counter(conv.fixed_day_count)
     fixed_freq = _resolve_frequency(conv.fixed_freq)
@@ -348,6 +391,36 @@ def _make_single_rate_helper(
             ql.QuoteHandle(), ql.Period("0D"), discount_handle,
         )
     return ql.SwapRateHelper(quote_h, period, cal, fixed_freq, ql.ModifiedFollowing, fixed_dc, ibor_idx)
+
+
+def _dedupe_parsed_tenors(
+    calc_date: ql.Date,
+    cal: ql.Calendar,
+    conv: CurveConvention,
+    tenor_items: Iterable[Tuple[str, float]],
+    rate_unit: str,
+) -> list[Tuple[ql.Period, int, float]]:
+    base_date = cal.adjust(calc_date)
+    parsed: list[Tuple[ql.Date, ql.Period, int, float]] = []
+    for tenor_raw, raw_rate in tenor_items:
+        period = _parse_tenor_period(tenor_raw)
+        if period is None:
+            continue
+        fixing_days = _resolve_fixing_days(tenor_raw, conv.settlement_days)
+        start_date = cal.advance(base_date, fixing_days, ql.Days)
+        mat_date = cal.advance(start_date, period, ql.ModifiedFollowing)
+        if mat_date <= calc_date:
+            continue
+        parsed.append((mat_date, period, fixing_days, _convert_rate_to_decimal(raw_rate, rate_unit)))
+
+    parsed.sort(key=lambda x: x[0])
+    deduped: list[Tuple[ql.Period, int, float]] = []
+    seen_mats: set[ql.Date] = set()
+    for mat_date, period, fixing_days, rate_dec in parsed:
+        if mat_date not in seen_mats:
+            seen_mats.add(mat_date)
+            deduped.append((period, fixing_days, rate_dec))
+    return deduped
 
 
 def _build_rate_helpers(
@@ -361,35 +434,18 @@ def _build_rate_helpers(
     norm_type = _normalize_curve_type(curve_type)
     cal = _resolve_calendar(conv.calendar_name)
     ccy_obj = _resolve_currency(conv.currency)
-    settlement_date = cal.advance(cal.adjust(calc_date), conv.settlement_days, ql.Days)
+    deduped = _dedupe_parsed_tenors(calc_date, cal, conv, tenor_items, rate_unit)
 
-    parsed: list[Tuple[ql.Date, ql.Period, float]] = []
-    for tenor_raw, raw_rate in tenor_items:
-        period = _parse_tenor_period(tenor_raw)
-        if period is None:
-            continue
-        mat_date = cal.advance(settlement_date, period, ql.ModifiedFollowing)
-        if mat_date <= calc_date:
-            continue
-        parsed.append((mat_date, period, _convert_rate_to_decimal(raw_rate, rate_unit)))
-
-    parsed.sort(key=lambda x: x[0])
-    deduped: list[Tuple[ql.Period, float]] = []
-    seen_mats: set[ql.Date] = set()
-    for mat_date, period, rate_dec in parsed:
-        if mat_date not in seen_mats:
-            seen_mats.add(mat_date)
-            deduped.append((period, rate_dec))
-
-    has_multi_year = any(p > ql.Period(1, ql.Years) for p, _ in deduped)
+    has_multi_year = any(p > ql.Period(1, ql.Years) for p, _, _ in deduped)
     ois_idx = _build_ois_index(conv, cal, _resolve_day_counter(conv.ois_day_count), ccy_obj)
     ibor_idx = _build_ibor_index(conv, cal, _resolve_day_counter(conv.float_day_count), ccy_obj)
 
     helpers: list[ql.RateHelper] = []
     seen_helper_mats: set[ql.Date] = set()
-    for period, rate_dec in deduped:
+    for period, fixing_days, rate_dec in deduped:
         helper = _make_single_rate_helper(
-            period, rate_dec, cal, conv, norm_type, has_multi_year, discount_handle, ois_idx, ibor_idx
+            period, rate_dec, cal, conv, norm_type, has_multi_year,
+            discount_handle, ois_idx, ibor_idx, fixing_days=fixing_days,
         )
         h_mat = helper.maturityDate()
         if h_mat not in seen_helper_mats:
@@ -406,7 +462,7 @@ def _freeze_bootstrapped_curve(
     """Bootstrap via PiecewiseLogCubicDiscount/PiecewiseLinearZero and freeze nodes immutably."""
     if len(helpers) >= 4:
         try:
-            pw = ql.PiecewiseLogCubicDiscount(calc_date, helpers, dc)
+            pw = ql.PiecewiseLogCubicDiscount(calc_date, helpers, dc, ql.IterativeBootstrap(1e-14))
             pw.enableExtrapolation()
             nodes = list(pw.nodes())
             dates = [n[0] for n in nodes]
@@ -416,7 +472,7 @@ def _freeze_bootstrapped_curve(
             return ql.YieldTermStructureHandle(frozen)
         except Exception as exc:
             logger.debug("PiecewiseLogCubicDiscount fell back to PiecewiseLinearZero: %s", exc)
-    pw_lin = ql.PiecewiseLinearZero(calc_date, helpers, dc)
+    pw_lin = ql.PiecewiseLinearZero(calc_date, helpers, dc, ql.IterativeBootstrap(1e-14))
     pw_lin.enableExtrapolation()
     nodes = list(pw_lin.nodes())
     dates = [n[0] for n in nodes]

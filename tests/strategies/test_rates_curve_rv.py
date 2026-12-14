@@ -413,31 +413,45 @@ class TestBondRVEngine:
 # =============================================================================
 # Tests for swap_pricer
 # =============================================================================
+class _UnavailableMarket:
+    def history(self, *args, **kwargs):
+        raise RuntimeError("No market feed")
+
+
+class _UnavailableDAO:
+    market = _UnavailableMarket()
+
+
 class TestSwapPricer:
     """Tests for src/pricing/swap_pricer.py"""
 
     def test_get_par_rate_mock(self):
         from src.pricing.swap_pricer import SwapPricer
-        pricer = SwapPricer(curve_data={})
+        pricer = SwapPricer(
+            curve_data={"USD": {"5Y": 0.0418, "10Y": 0.0435}},
+            data_access=_UnavailableDAO(),
+        )
         rate = pricer.get_par_rate(5, "USD")
-        # Base USD = 0.04 + 0.001 * log(6) ≈ 0.04 + 0.0018 ≈ 0.0418
         assert 0.04 < rate < 0.05
-        # Longer maturity should give higher rate (curve slope)
         rate_long = pricer.get_par_rate(10, "USD")
         assert rate_long > rate
 
+        empty_pricer = SwapPricer(curve_data={}, data_access=_UnavailableDAO())
+        with pytest.raises(LookupError, match="UNAVAILABLE"):
+            empty_pricer.get_par_rate(5, "USD")
+
     def test_price_vanilla_swap(self):
         from src.pricing.swap_pricer import SwapPricer
-        pricer = SwapPricer(curve_data={})
+        pricer = SwapPricer(
+            curve_data={"USD": {"5Y": 0.0418}},
+            data_access=_UnavailableDAO(),
+        )
         result = pricer.price_vanilla_swap(
             notional=10_000_000, fixed_rate=0.04, maturity_years=5, currency="USD"
         )
         assert "npv" in result
         assert "dv01" in result
         assert "par_rate" in result
-        # If fixed_rate < par_rate, NPV should be positive (receiver profitable)
-        # If fixed_rate > par_rate, NPV should be negative (payer losing)
-        # Let's check: with fixed=4% and par=~4.18%, the receiver gets positive NPV
         if result["par_rate"] > 0.04:
             assert result["npv"] > 0
 
@@ -459,22 +473,15 @@ class TestSwapPricer:
         assert ladder["30Y"].iloc[0] == 25.0
 
     def test_basis_swap_uses_mock_when_no_bloomberg(self):
-        """Without Bloomberg (or with mock returning 0), basis swap should use mock fallback."""
+        """Without Bloomberg or market history, basis swap fails closed with LookupError."""
         from src.pricing.swap_pricer import SwapPricer
-        pricer = SwapPricer(curve_data={})
-        # Force bdp to be None (no Bloomberg)
+        pricer = SwapPricer(curve_data={}, data_access=_UnavailableDAO())
         pricer.bdp = None
-        result = pricer.price_basis_swap(
-            notional=10_000_000, maturity_years=5,
-            index1="EFFR", index2="SOFR", currency="USD",
-        )
-        # Should return a deterministic mock value
-        assert result["basis_spread_bps"] is not None
-        # Mock for EFFR|SOFR is -10 bps
-        assert result["basis_spread_bps"] == -10.0
-        # Index rates should be None (no Bloomberg)
-        assert result["index1_rate"] is None
-        assert result["index2_rate"] is None
+        with pytest.raises(LookupError, match="UNAVAILABLE"):
+            pricer.price_basis_swap(
+                notional=10_000_000, maturity_years=5,
+                index1="EFFR", index2="SOFR", currency="USD",
+            )
 
     def test_basis_swap_uses_bloomberg_when_available(self):
         """When bdp returns valid data, basis spread is computed from real rates."""
@@ -502,15 +509,15 @@ class TestSwapPricer:
         assert result["index2_rate"] == pytest.approx(0.04, abs=1e-9)
 
     def test_basis_swap_unknown_index_uses_default_mock(self):
-        """Unknown index pair should fall back to a sensible default (10 bps)."""
+        """Unknown index pair fails closed with LookupError('UNAVAILABLE')."""
         from src.pricing.swap_pricer import SwapPricer
-        pricer = SwapPricer(curve_data={})
+        pricer = SwapPricer(curve_data={}, data_access=_UnavailableDAO())
         pricer.bdp = None
-        result = pricer.price_basis_swap(
-            notional=10_000_000, maturity_years=5,
-            index1="UNKNOWN_INDEX_X", index2="UNKNOWN_INDEX_Y", currency="USD",
-        )
-        assert result["basis_spread_bps"] == 10.0  # Default mock
+        with pytest.raises(LookupError, match="UNAVAILABLE"):
+            pricer.price_basis_swap(
+                notional=10_000_000, maturity_years=5,
+                index1="UNKNOWN_INDEX_X", index2="UNKNOWN_INDEX_Y", currency="USD",
+            )
 
 
 # =============================================================================
@@ -638,80 +645,94 @@ class TestRVAnalyzerSQLInjection:
 class TestSwaptionPricer:
     """Tests for src/pricing/swaption_pricer.py"""
 
-    def test_fallback_vol_cube(self):
-        """When DB unavailable, should use static sample data."""
+    @staticmethod
+    def _sample_vol_cube() -> pd.DataFrame:
+        return pd.DataFrame(
+            [
+                {"Expiry": "1Y", "Tenor": "5Y", "NormalVol_bps": 80.0, "RR_25_bps": -4.0, "BF_25_bps": 5.0},
+                {"Expiry": "5Y", "Tenor": "5Y", "NormalVol_bps": 88.0, "RR_25_bps": -3.0, "BF_25_bps": 4.0},
+                {"Expiry": "1Y", "Tenor": "10Y", "NormalVol_bps": 78.0, "RR_25_bps": -3.5, "BF_25_bps": 4.5},
+                {"Expiry": "5Y", "Tenor": "10Y", "NormalVol_bps": 84.0, "RR_25_bps": -2.5, "BF_25_bps": 3.5},
+            ]
+        )
+
+    def test_fallback_vol_cube(self, monkeypatch):
+        """When DAO cube is unavailable, SwaptionPricer(vol_data=None) fails closed."""
+        from src.data.access.types import DataResult, DataStatus, DataUnavailableError
+        from src.pricing import swaption_pricer as sp_mod
         from src.pricing.swaption_pricer import SwaptionPricer
-        pricer = SwaptionPricer(vol_data=None)
+
+        monkeypatch.setattr(
+            type(sp_mod.dao.datasets),
+            "load",
+            lambda self, *args, **kwargs: DataResult(status=DataStatus.UNAVAILABLE, data=None),
+        )
+        with pytest.raises(DataUnavailableError):
+            SwaptionPricer(vol_data=None)
+
+        pricer = SwaptionPricer(vol_data=self._sample_vol_cube())
         assert pricer.vol_data is not None
         assert "Expiry" in pricer.vol_data.columns
         assert "Tenor" in pricer.vol_data.columns
         assert "NormalVol_bps" in pricer.vol_data.columns
 
     def test_vol_cube_is_deterministic(self):
-        """Two pricer instances should produce identical vol cubes (no random noise)."""
+        """Two pricer instances with deterministic cube produce identical vol cubes."""
         from src.pricing.swaption_pricer import SwaptionPricer
-        p1 = SwaptionPricer(vol_data=None)
-        p2 = SwaptionPricer(vol_data=None)
-        # Use pandas testing for DataFrame equality
         import pandas.testing as pdt
+
+        p1 = SwaptionPricer(vol_data=self._sample_vol_cube())
+        p2 = SwaptionPricer(vol_data=self._sample_vol_cube())
         pdt.assert_frame_equal(p1.vol_data, p2.vol_data)
 
     def test_vol_cube_has_realistic_levels(self):
-        """Fallback ATM normal vol should be in realistic 50-110 bps range."""
+        """Injected ATM normal vol should be in realistic 50-110 bps range."""
         from src.pricing.swaption_pricer import SwaptionPricer
-        pricer = SwaptionPricer(vol_data=None)
-        # Sanity: 5Y into 5Y should be around 88 bps
+        pricer = SwaptionPricer(vol_data=self._sample_vol_cube())
         v = pricer.get_vol("5Y", "5Y")
         assert 70 < v < 100, f"5Yx5Y ATM normal vol = {v} bps, expected ~80-90 bps"
 
     def test_vol_cube_includes_risk_reversal_and_butterfly(self):
         """Cube should have RR_25 and BF_25 columns for vol smile modeling."""
         from src.pricing.swaption_pricer import SwaptionPricer
-        pricer = SwaptionPricer(vol_data=None)
+        pricer = SwaptionPricer(vol_data=self._sample_vol_cube())
         assert "RR_25_bps" in pricer.vol_data.columns
         assert "BF_25_bps" in pricer.vol_data.columns
-        # RR should typically be a small negative number
         assert pricer.vol_data["RR_25_bps"].between(-10, 10).all()
-        # BF should typically be a small positive number
         assert pricer.vol_data["BF_25_bps"].between(0, 20).all()
 
     def test_get_vol(self):
         from src.pricing.swaption_pricer import SwaptionPricer
-        pricer = SwaptionPricer(vol_data=None)
+        pricer = SwaptionPricer(vol_data=self._sample_vol_cube())
         vol = pricer.get_vol("1Y", "5Y")
-        # Should return a positive number around 80
         assert 0 < vol < 500
 
     def test_get_vol_missing_returns_default(self):
-        """Non-existent (expiry, tenor) should return default 85."""
+        """Out-of-range (expiry, tenor) fails closed with LookupError."""
         from src.pricing.swaption_pricer import SwaptionPricer
-        pricer = SwaptionPricer(vol_data=None)
-        vol = pricer.get_vol("99Y", "99Y")
-        assert vol == 85.0
+        pricer = SwaptionPricer(vol_data=self._sample_vol_cube())
+        with pytest.raises(LookupError):
+            pricer.get_vol("99Y", "99Y")
 
     def test_price_swaption_payer(self):
         from src.pricing.swaption_pricer import SwaptionPricer
-        pricer = SwaptionPricer(vol_data=None)
+        pricer = SwaptionPricer(vol_data=self._sample_vol_cube())
         res = pricer.price_swaption(
             notional=10_000_000, strike=0.04, fwd_rate=0.045,
             expiry_years=1.0, tenor_years=5.0, payer=True, vol_bps=80.0
         )
         assert "premium" in res
         assert "vega" in res
-        # Forward > strike for payer → positive premium
         assert res["premium"] > 0
-        # Vega should be positive
         assert res["vega"] > 0
 
     def test_price_swaption_receiver_otm(self):
         from src.pricing.swaption_pricer import SwaptionPricer
-        pricer = SwaptionPricer(vol_data=None)
-        # Forward << strike, receiver: OTM, but Bachelier can have positive premium due to convexity
+        pricer = SwaptionPricer(vol_data=self._sample_vol_cube())
         res = pricer.price_swaption(
             notional=10_000_000, strike=0.05, fwd_rate=0.03,
             expiry_years=1.0, tenor_years=5.0, payer=False, vol_bps=80.0
         )
-        # Receiver with F<K still has positive premium due to optionality
         assert res["premium"] > 0
 
 

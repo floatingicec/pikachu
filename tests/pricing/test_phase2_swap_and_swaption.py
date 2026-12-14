@@ -483,3 +483,26 @@ def test_swaption_engine_calibrates_flat_curve_atm_parity_and_validates_handles(
         )
         with pytest.raises(TypeError, match="YieldTermStructureHandle"):
             bad_eng.price()
+
+
+def test_swaption_pricing_valuation_result():
+    pricer = SwaptionPricer(vol_data=pd.DataFrame())
+    result = pricer.price_swaption(
+        strike=0.03,
+        expiry_years=1.0,
+        tenor_years=5.0,
+        payer=True,
+        vol_bps=None,
+    )
+    assert "status" in result
+    assert result["status"] == "UNAVAILABLE"
+
+    vr = pricer.price_swaption_result(
+        strike=0.03,
+        expiry_years=1.0,
+        tenor_years=5.0,
+        payer=True,
+        vol_bps=None,
+    )
+    assert vr.status == ValuationStatus.UNAVAILABLE
+    assert vr.is_valid() is False

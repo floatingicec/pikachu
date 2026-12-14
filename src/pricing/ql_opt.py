@@ -938,12 +938,14 @@ class ql_opt:
                     'upper_bar': spot * (1.0 + otms_sol),
                     'price': target_price,
                 }
-        except ValueError:
+        except (ValueError, RuntimeError):
             ttm = max((ql_exp_date - ql_val_date) / 365.0, 1.0 / 365.0)
             return ql_opt._solve_dnt_reflection_fallback(float(spot), ttm, float(rf_rate), vol_structure, float(target_price))
 
     @staticmethod
-    def _empty_dnt_dict(price: float = 0.0, notional_val: float = 0.0) -> dict:
+    def _empty_dnt_dict(
+        price: float = 0.0, notional_val: float = 0.0, lb: float = 0.0, ub: float = 0.0
+    ) -> dict:
         """Build a standardized DNT pricing result dictionary."""
         return {
             'price': float(price),
@@ -951,6 +953,8 @@ class ql_opt:
             'premium_pct': float(price * 100.0),
             'notional_usd': float(price * notional_val),
             'survival_prob': float(price),
+            'lower_barrier_eff': float(lb),
+            'upper_barrier_eff': float(ub),
             'delta': 0.0,
             'gamma': 0.0,
             'vega': 0.0,
@@ -1027,9 +1031,9 @@ class ql_opt:
         if lb >= ub or s0 <= 0.0 or sigma <= 0.0:
             return {}
         if s0 <= lb or s0 >= ub:
-            return ql_opt._empty_dnt_dict(0.0, 0.0)
+            return ql_opt._empty_dnt_dict(0.0, 0.0, lb, ub)
         if t_val <= 0.0:
-            return ql_opt._empty_dnt_dict(1.0, notional_val)
+            return ql_opt._empty_dnt_dict(1.0, notional_val, lb, ub)
         rr25_s = None if rr25 is None else float(rr25) * scale
         bf25_s = None if bf25 is None else float(bf25) * scale
         dt_yr = float(monitoring_dt_years)
@@ -1048,31 +1052,35 @@ class ql_opt:
         }
 
     @staticmethod
+    def _dnt_result_hash(
+        spot: float, lower_barrier: float, upper_barrier: float, rd: float, rf: float,
+        vol: float, tau: float, notional: float, rate_unit: str, as_of_date: Optional[dt.date],
+        rr25: Optional[float], bf25: Optional[float], monitoring_dt_years: float,
+        currency: str, base_currency: str, fx_rate_to_base: Optional[float],
+    ) -> str:
+        return compute_inputs_hash({
+            "spot": spot, "lower": lower_barrier, "upper": upper_barrier, "rd": rd, "rf": rf,
+            "vol": vol, "tau": tau, "notional": notional, "rate_unit": rate_unit,
+            "as_of_date": as_of_date, "rr25": rr25, "bf25": bf25, "monitoring_dt": monitoring_dt_years,
+            "currency": currency, "base_currency": base_currency, "fx_rate_to_base": fx_rate_to_base,
+        })
+
+    @staticmethod
     def price_dnt_result(
-        spot: float,
-        lower_barrier: float,
-        upper_barrier: float,
-        rd: float,
-        rf: float,
-        vol: float,
-        tau: float,
-        notional: float = 10_000_000.0,
-        rate_unit: str = "decimal",
-        as_of_date: Optional[dt.date] = None,
-        rr25: Optional[float] = None,
-        bf25: Optional[float] = None,
-        monitoring_dt_years: float = 0.0,
-        currency: str = "USD",
-        base_currency: str = "USD",
+        spot: float, lower_barrier: float, upper_barrier: float, rd: float, rf: float,
+        vol: float, tau: float, notional: float = 10_000_000.0, rate_unit: str = "decimal",
+        as_of_date: Optional[dt.date] = None, rr25: Optional[float] = None,
+        bf25: Optional[float] = None, monitoring_dt_years: float = 0.0,
+        currency: str = "USD", base_currency: str = "USD", fx_rate_to_base: Optional[float] = None,
     ) -> ValuationResult[dict]:
         """Price a DNT option and return a canonical audited ValuationResult."""
         t0 = time.perf_counter()
         model_name = "ql.AnalyticDoubleBarrierBinaryEngine"
-        inp_hash = compute_inputs_hash({
-            "spot": spot, "lower": lower_barrier, "upper": upper_barrier, "rd": rd, "rf": rf,
-            "vol": vol, "tau": tau, "notional": notional, "rate_unit": rate_unit,
-            "as_of_date": as_of_date, "rr25": rr25, "bf25": bf25, "monitoring_dt": monitoring_dt_years,
-        })
+        inp_hash = ql_opt._dnt_result_hash(
+            spot, lower_barrier, upper_barrier, rd, rf, vol, tau, notional,
+            rate_unit, as_of_date, rr25, bf25, monitoring_dt_years,
+            currency, base_currency, fx_rate_to_base,
+        )
         try:
             res = ql_opt.price_dnt_option(
                 spot=spot, lower_barrier=lower_barrier, upper_barrier=upper_barrier,
@@ -1089,8 +1097,8 @@ class ql_opt:
             greeks = {k: float(res[k]) for k in ("delta", "gamma", "vega", "theta")}
             return audit_valuation_result(ValuationResult(
                 status=ValuationStatus.OK, value=res, present_value=float(res["notional_usd"]),
-                currency=currency, base_currency=base_currency, greeks=greeks,
-                pricing_model=model_name, valuation_date=as_of_date,
+                currency=currency, base_currency=base_currency, fx_rate_to_base=fx_rate_to_base,
+                greeks=greeks, pricing_model=model_name, valuation_date=as_of_date,
                 inputs_hash=inp_hash, execution_time_ms=elapsed_ms,
             ))
         except Exception as exc:

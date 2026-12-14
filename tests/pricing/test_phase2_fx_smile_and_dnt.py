@@ -108,6 +108,22 @@ def test_dnt_native_binary_bgk_discrete_and_vanna_volga_adjustment():
     assert vr.is_valid()
     assert vr.present_value == pytest.approx(cont["price"] * 1_000_000.0, rel=1e-9)
 
+    # FX base-currency conversion & inputs_hash sensitivity
+    vr_jpy = ql_opt.price_dnt_result(
+        spot, lower, upper, rd, rf, vol, tau, notional=1_000_000.0, as_of_date=as_of,
+        currency="JPY", base_currency="USD", fx_rate_to_base=1.0 / 150.0,
+    )
+    assert vr_jpy.is_valid()
+    assert vr_jpy.currency == "JPY"
+    assert vr_jpy.base_currency == "USD"
+    assert vr_jpy.present_value_base == pytest.approx(vr_jpy.present_value / 150.0, rel=1e-12)
+    assert vr_jpy.inputs_hash != vr.inputs_hash
+
+    # Knocked-out / expired DNT dicts preserve effective barrier keys
+    ko_dnt = ql_opt.price_dnt_option(upper, lower, upper, rd, rf, vol, tau, as_of_date=as_of)
+    assert ko_dnt["lower_barrier_eff"] == pytest.approx(lower)
+    assert ko_dnt["upper_barrier_eff"] == pytest.approx(upper)
+
 
 def test_digital_opt_returns_real_greeks_and_vv_barrier_fails_closed():
     val_date = dt.date(2026, 6, 15)

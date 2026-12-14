@@ -145,3 +145,28 @@ def test_base_ql_engine_price_result_handles_ok_unavailable_and_error():
     err = eng.price_result()
     assert err.status == ValuationStatus.ERROR
     assert "Invalid negative rate" in err.message
+
+
+class _ExplicitNonePayloadEngine(BaseQuantLibEngine):
+    @property
+    def required_fields(self) -> list[str]:
+        return ["amount"]
+
+    def price(self) -> dict:
+        self._validate_ready()
+        return {
+            "npv": None,
+            "premium": float(self.get_data("amount")),
+            "currency": None,
+            "engine": None,
+        }
+
+
+def test_base_ql_engine_explicit_none_fields_fall_back_cleanly():
+    eng = _ExplicitNonePayloadEngine()
+    eng.add_data_dict({"amount": 2500.0, "currency": None})
+    vr = eng.price_result()
+    assert vr.is_valid()
+    assert vr.present_value == pytest.approx(2500.0)
+    assert vr.currency == "USD"
+    assert vr.pricing_model == "_ExplicitNonePayloadEngine"

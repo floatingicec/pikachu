@@ -204,3 +204,112 @@ def test_price_option_result_returns_canonical_valuation_result():
     bad = price_option_result(S0=-10.0, K=100.0, T=0.5, r=0.05, sigma=0.20)
     assert bad.status == ValuationStatus.ERROR
     assert bad.is_valid() is False
+
+
+def test_price_option_result_rejects_quantlib_american_barrier_and_zero_paths():
+    am_barrier_ql = price_option_result(
+        S0=100.0,
+        K=100.0,
+        T=1.0,
+        r=0.05,
+        sigma=0.20,
+        option_type="call",
+        option_style="american",
+        engine="quantlib",
+        barrier=115.0,
+        barrier_type="knockout",
+        barrier_direction="up",
+    )
+    assert am_barrier_ql.status == ValuationStatus.ERROR
+    assert am_barrier_ql.is_valid() is False
+    assert "European barriers only" in am_barrier_ql.message
+
+    zero_paths = price_option_result(
+        S0=100.0, K=100.0, T=1.0, r=0.05, sigma=0.20, engine="monte_carlo", n_paths=0
+    )
+    assert zero_paths.status == ValuationStatus.ERROR
+    assert zero_paths.is_valid() is False
+
+    zero_steps = price_option_result(
+        S0=100.0, K=100.0, T=1.0, r=0.05, sigma=0.20, engine="monte_carlo", n_steps=0
+    )
+    assert zero_steps.status == ValuationStatus.ERROR
+    assert zero_steps.is_valid() is False
+
+
+def test_mc_barrier_delta_is_negative_near_upper_knockout_and_typos_raise():
+    vr_ko = price_option_result(
+        S0=115.0,
+        K=100.0,
+        T=1.0,
+        r=0.05,
+        q=0.0,
+        sigma=0.20,
+        option_type="call",
+        option_style="european",
+        engine="monte_carlo",
+        barrier=118.0,
+        barrier_type="knockout",
+        barrier_direction="up",
+        n_paths=20_000,
+        n_steps=100,
+        seed=42,
+        valuation_date=dt.date(2026, 6, 15),
+        fx_rate_to_base=1.0,
+    )
+    assert vr_ko.is_valid()
+    assert vr_ko.greeks["delta"] < 0.0
+
+    # American barrier via MC also succeeds with negative delta near upper KO barrier
+    vr_am_ko = price_option_result(
+        S0=115.0,
+        K=100.0,
+        T=1.0,
+        r=0.05,
+        q=0.0,
+        sigma=0.20,
+        option_type="call",
+        option_style="american",
+        engine="monte_carlo",
+        barrier=118.0,
+        barrier_type="knockout",
+        barrier_direction="up",
+        n_paths=10_000,
+        n_steps=50,
+        seed=42,
+        valuation_date=dt.date(2026, 6, 15),
+    )
+    assert vr_am_ko.is_valid()
+    assert vr_am_ko.greeks["delta"] < 0.0
+
+    # inputs_hash changes with valuation_date and fx_rate_to_base
+    vr_ko_other = price_option_result(
+        S0=115.0,
+        K=100.0,
+        T=1.0,
+        r=0.05,
+        q=0.0,
+        sigma=0.20,
+        option_type="call",
+        option_style="european",
+        engine="monte_carlo",
+        barrier=118.0,
+        barrier_type="knockout",
+        barrier_direction="up",
+        n_paths=20_000,
+        n_steps=100,
+        seed=42,
+        valuation_date=dt.date(2026, 6, 16),
+        fx_rate_to_base=1.25,
+    )
+    assert vr_ko.inputs_hash != vr_ko_other.inputs_hash
+
+    paths = simulate_underlying_paths(100.0, 0.05, 0.20, 1.0, n_paths=100, n_steps=10, seed=1)
+    with pytest.raises(ValueError, match="barrier_type"):
+        price_continuous_barrier_option(paths, 100.0, 115.0, barrier_type="knock_out", direction="up")
+    with pytest.raises(ValueError, match="direction"):
+        price_continuous_barrier_option(paths, 100.0, 115.0, barrier_type="knockout", direction="sideways")
+    with pytest.raises(ValueError, match="barrier_type"):
+        price_american_barrier_option(paths, 100.0, 115.0, barrier_type="knock_out", direction="up")
+    with pytest.raises(ValueError, match="direction"):
+        price_american_barrier_option(paths, 100.0, 115.0, barrier_type="knockout", direction="sideways")

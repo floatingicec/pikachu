@@ -90,7 +90,7 @@ class BaseQuantLibEngine(ABC):
         inputs_hash: str,
         elapsed_ms: float,
     ) -> ValuationResult[Dict[str, Any]]:
-        pv_raw = raw.get("npv", raw.get("premium", raw.get("present_value")))
+        pv_raw = next((raw[k] for k in ("npv", "premium", "present_value") if raw.get(k) is not None), None)
         pv_val = float(pv_raw) if pv_raw is not None else None
         status = ValuationStatus.OK if pv_val is not None else ValuationStatus.ERROR
         msg = "" if pv_val is not None else "Missing present value in engine output."
@@ -98,11 +98,11 @@ class BaseQuantLibEngine(ABC):
             status=status,
             value=raw,
             present_value=pv_val,
-            currency=str(raw.get("currency", ccy)).upper(),
+            currency=str(raw.get("currency") or ccy).upper(),
             base_currency=base_currency,
             fx_rate_to_base=fx_rate_to_base,
             greeks=self._extract_greeks(raw),
-            pricing_model=str(raw.get("engine", type(self).__name__)),
+            pricing_model=str(raw.get("engine") or type(self).__name__),
             valuation_date=val_date,
             inputs_hash=inputs_hash,
             execution_time_ms=elapsed_ms,
@@ -118,7 +118,7 @@ class BaseQuantLibEngine(ABC):
     ) -> ValuationResult[Dict[str, Any]]:
         """Execute ``price()`` and return a canonical audited ``ValuationResult``."""
         t0 = time.perf_counter()
-        ccy = str(self.get_data("currency", "USD")).upper()
+        ccy = str(self.get_data("currency") or "USD").upper()
         val_date_raw = self.get_data("valuation_date", None)
         val_date = (
             val_date_raw.date()
