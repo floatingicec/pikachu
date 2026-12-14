@@ -27,6 +27,8 @@ src/data/cache_parquet/
 data/cache/
 data/cache_parquet/
 data/processed/
+data/raw_research/
+data/inbox/
 data/copilot_sessions/
 data/raw/
 data/snapshots/
