@@ -1,59 +1,75 @@
 # -*- coding: utf-8 -*-
-"""
-Created on Mon Mar 18 15:15:53 2024
+"""Causal cross-sectional / time-series ETF momentum utilities."""
 
+from __future__ import annotations
 
-https://github.com/coltonfsmith/BlogProjects/blob/master/momentum_example.py
+import logging
+import time
 
-"""
 import numpy as np
 import pandas as pd
-from alpha_vantage.timeseries import TimeSeries
-import time
-import matplotlib.pyplot as plt
-import logging
 
 logger = logging.getLogger(__name__)
 
-api_key = '' # AlphaVantage API key
-ETFs = np.array(['XLY','XLP','XLE','XLF','XLV','XLI','XLB','XLK','XLU']) # all ETFs used
+DEFAULT_ETFS = ("XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLK", "XLU")
 
-ts = TimeSeries(key = api_key, output_format = 'pandas', indexing_type='date')
-    
-price_data = pd.DataFrame()
-# Loop through requested securities
-logger.info('Querying Securities, Estimated time: ' + str(round(len(ETFs)/5)) + ' minutes')
-for x in range(len(ETFs)):
-    logger.debug(str(ETFs[x]))
 
-    if (x + 1) % 5 == 0:
-        time.sleep(60) # wait 1 minutes after every 5 API calls
+def compute_causal_momentum_returns(
+    price_df: pd.DataFrame,
+    lookback: int = 6,
+) -> pd.DataFrame:
+    """Compute T+1 causal momentum returns sorted chronologically."""
+    if lookback < 1:
+        raise ValueError(f"lookback must be >= 1, got {lookback}")
+    if price_df is None or price_df.empty:
+        return pd.DataFrame()
+    ordered = price_df.sort_index(ascending=True)
+    returns = ordered.pct_change()
+    momentum = ordered.pct_change(lookback)
+    signal = np.sign(momentum).shift(1)
+    return returns.mul(signal)
 
-    data, meta_data = ts.get_weekly_adjusted(symbol=str(ETFs[x])) 
-    data = data['5. adjusted close'].iloc[::-1]             
-    data = pd.DataFrame(data).rename(index=str, columns={'5. adjusted close' : str(ETFs[x])})
-    price_data = pd.concat([price_data,data], axis=1, sort=False)
-    
-price_data = price_data.iloc[:300].iloc[::-1]
 
-plt.plot(price_data)
-plt.xticks([])
+def compute_cross_sectional_momentum_portfolio(
+    price_df: pd.DataFrame,
+    lookback: int = 6,
+) -> pd.Series:
+    """Compute causal long/short top-2 vs bottom-2 ranked ETF portfolio returns."""
+    if lookback < 1:
+        raise ValueError(f"lookback must be >= 1, got {lookback}")
+    if price_df is None or price_df.empty:
+        return pd.Series(dtype=float)
+    ordered = price_df.sort_index(ascending=True)
+    returns_data = ordered.pct_change()
+    ranked = ordered.pct_change(lookback).shift(1).rank(axis=1)
+    weights = pd.DataFrame(
+        np.where(ranked >= 8, 1.0, np.where(ranked <= 2, -1.0, 0.0)),
+        index=ranked.index,
+        columns=ranked.columns,
+    )
+    return returns_data.mul(weights).sum(axis=1) / 4.0
 
-### Calculate Returns ###
-returns_data = price_data.pct_change()  # historical 1-period returns (no look-ahead)
 
-### Calculate Momentum Signal ###
-momentum_signal = price_data.copy()
-momentum_signal = momentum_signal.apply(func = lambda x: x.shift(1)/x.shift(7) - 1, axis = 0)
-momentum_signal = momentum_signal.rank(axis = 1)
+def _run_alphavantage_demo(api_key: str = "") -> None:
+    """Interactive CLI demo using AlphaVantage; never invoked on module import."""
+    from alpha_vantage.timeseries import TimeSeries
+    import matplotlib.pyplot as plt
 
-for col in momentum_signal.columns:
-    momentum_signal[col] = np.where(momentum_signal[col] >= 8, 1, np.where(momentum_signal[col] <= 2, -1, 0))
+    ts = TimeSeries(key=api_key, output_format="pandas", indexing_type="date")
+    price_data = pd.DataFrame()
+    for idx, symbol in enumerate(DEFAULT_ETFS):
+        if idx > 0 and idx % 5 == 0:
+            time.sleep(60)
+        data, _ = ts.get_weekly_adjusted(symbol=symbol)
+        series = data["5. adjusted close"].rename(symbol)
+        price_data = pd.concat([price_data, series], axis=1, sort=False)
 
-returns_signals = np.multiply(returns_data, momentum_signal)
-portf_returns = pd.DataFrame(index = momentum_signal.index, columns = ['ls'])
-portf_returns = returns_signals.sum(axis = 1) / 4
-portf_cum_returns = np.exp(np.log1p(portf_returns).cumsum())
+    price_data = price_data.sort_index(ascending=True).iloc[-300:]
+    portf_returns = compute_cross_sectional_momentum_portfolio(price_data)
+    portf_cum_returns = np.exp(np.log1p(portf_returns).cumsum())
+    plt.plot(portf_cum_returns)
+    plt.xticks([])
 
-plt.plot(portf_cum_returns)
-plt.xticks([])
+
+if __name__ == "__main__":
+    _run_alphavantage_demo()

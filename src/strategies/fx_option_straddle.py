@@ -118,9 +118,9 @@ class FXOptionStraddleAdapter(Strategy):
             actual_hdg_usd = req_hdg_usd
 
         res_delta = net_delta + (actual_hdg_usd / self.initial_capital)
-        rebal_cost = abs(actual_hdg_usd - prev_hdg_usd) * 0.00015 * drag
-        hdg_pnl_usd = (prev_hdg_usd * spot_ret) - rebal_cost
-        return (hdg_pnl_usd / self.initial_capital), actual_hdg_usd, n_contracts, res_delta
+        hedge_turnover = abs(actual_hdg_usd - prev_hdg_usd) / max(1.0, self.initial_capital)
+        hdg_pnl_usd = prev_hdg_usd * spot_ret
+        return (hdg_pnl_usd / self.initial_capital), actual_hdg_usd, n_contracts, res_delta, hedge_turnover
 
     def _build_roll_summary(
         self, num: int, incept_d, exit_d, kc: float, kp: float, s_in: float, s_out: float,
@@ -149,10 +149,10 @@ class FXOptionStraddleAdapter(Strategy):
         prices = df['close_price'] if 'close_price' in df.columns else df.iloc[:, 0]
         dates = pd.to_datetime(df.index)
         log_ret = np.log(prices / prices.shift(1))
-        rolling_rv = (log_ret.rolling(21).std() * np.sqrt(252)).bfill().fillna(0.08)
+        rolling_rv = log_ret.rolling(21).std() * np.sqrt(252)
 
         signals = pd.DataFrame(index=df.index)
-        for col in ['signal', 'target_position', 'option_pnl', 'hedge_pnl', 'total_strat_pnl']:
+        for col in ['signal', 'target_position', 'option_pnl', 'hedge_pnl', 'total_strat_pnl', 'daily_turnover']:
             signals[col] = 0.0
 
         daily_records = [{
@@ -196,53 +196,87 @@ class FXOptionStraddleAdapter(Strategy):
             ))
         return pd.DataFrame(roll_records)
 
+    def _append_warmup_record(self, daily_records: list, curr_d, curr_s: float) -> None:
+        daily_records.append({
+            "Date": curr_d.strftime("%Y-%m-%d"),
+            "Spot": round(curr_s, 2),
+            "Straddle Position": f"{self.direction.title()} {self.tenor_str} Straddle",
+            "Option Delta": 0.0,
+            "Hedge Contracts": 0,
+            "Hedge Notional ($)": 0.0,
+            "Residual Delta": 0.0,
+            "Option PnL ($)": 0.0,
+            "Hedge PnL ($)": 0.0,
+            "Total Daily PnL ($)": 0.0,
+        })
+
+    def _step_active_bar(
+        self, signals: pd.DataFrame, daily_records: list, prices: pd.Series, dates,
+        roll_records: list, state: dict, i: int, iv: float, dir_mult: float,
+        opt_sign: float, drag: float, lot_size_usd: float,
+    ) -> None:
+        curr_d, curr_s = dates[i], float(prices.iloc[i])
+        spot_ret = (curr_s - float(prices.iloc[i - 1])) / float(prices.iloc[i - 1])
+        rolled = self._is_roll_due(curr_d, state["curr_expiry"])
+        roll_turnover = 1.0 if rolled else 0.0
+        if rolled:
+            (
+                state["curr_expiry"], state["roll_start_idx"], state["iv_at_roll"],
+                state["kc"], state["kp"], state["cum_opt_pnl"], state["cum_hdg_pnl"],
+            ) = self._execute_roll(
+                curr_d, curr_s, dates, prices, roll_records, state["roll_start_idx"],
+                state["curr_expiry"], state["kc"], state["kp"], state["iv_at_roll"],
+                state["cum_opt_pnl"], state["cum_hdg_pnl"], iv, i,
+            )
+        tau_t = max(1.0 / 365.0, (state["curr_expiry"] - curr_d).days / 365.0)
+        net_delta, theta_d, gamma_ap = self._calc_deltas_and_greeks(
+            curr_s, state["kc"], state["kp"], tau_t, iv
+        )
+        opt_ret = (theta_d - 0.5 * gamma_ap * (curr_s * spot_ret)**2) / curr_s * opt_sign
+        opt_pnl_usd = opt_ret * self.initial_capital
+        state["cum_opt_pnl"] += opt_pnl_usd
+        hdg_ret, actual_hdg_usd, n_contracts, res_delta, hedge_turnover = self._calc_hedge_step(
+            net_delta, state["prev_hdg_usd"], spot_ret, lot_size_usd, drag
+        )
+        state["cum_hdg_pnl"] += hdg_ret * self.initial_capital
+        state["prev_hdg_usd"] = actual_hdg_usd
+        self._record_bar_metrics(
+            signals, daily_records, i, curr_d, curr_s, state["kc"], net_delta,
+            n_contracts, actual_hdg_usd, res_delta, opt_pnl_usd, hdg_ret,
+            opt_ret + hdg_ret, dir_mult, lot_size_usd,
+            daily_turnover=roll_turnover + hedge_turnover,
+        )
+
     def generate_signals(self, data: pd.DataFrame = None) -> pd.DataFrame:
         df = data if data is not None else self.data
         if df is None or df.empty:
             return pd.DataFrame()
-
         prices, dates, rolling_rv, signals, daily_records = self._init_signals_state(df)
         dir_mult = -1.0 if self.direction == 'short' else 1.0
+        opt_sign = 1.0 if self.direction == 'short' else -1.0
         drag = HEDGE_FREQ_DRAG.get(self.hedge_freq, 1.0)
         lot_size_usd = self._resolve_futures_lot_size(float(prices.iloc[0]))
-
-        roll_records = []
-        curr_expiry, kc, kp = None, float(prices.iloc[0]), float(prices.iloc[0])
-        roll_start_idx, iv_at_roll = 0, 0.08
-        cum_opt_pnl, cum_hdg_pnl, prev_hdg_usd = 0.0, 0.0, 0.0
-
+        roll_records: list = []
+        state = {
+            "curr_expiry": None, "kc": float(prices.iloc[0]), "kp": float(prices.iloc[0]),
+            "roll_start_idx": 0, "iv_at_roll": 0.08,
+            "cum_opt_pnl": 0.0, "cum_hdg_pnl": 0.0, "prev_hdg_usd": 0.0,
+        }
         for i in range(1, len(df)):
-            curr_d, curr_s = dates[i], float(prices.iloc[i])
-            spot_ret = (curr_s - float(prices.iloc[i - 1])) / float(prices.iloc[i - 1])
-            iv = float(self.implied_vol_override) / 100.0 if self.implied_vol_override else float(rolling_rv.iloc[i]) * 1.15
-
-            if self._is_roll_due(curr_d, curr_expiry):
-                curr_expiry, roll_start_idx, iv_at_roll, kc, kp, cum_opt_pnl, cum_hdg_pnl = self._execute_roll(
-                    curr_d, curr_s, dates, prices, roll_records, roll_start_idx,
-                    curr_expiry, kc, kp, iv_at_roll, cum_opt_pnl, cum_hdg_pnl, iv, i
-                )
-
-            tau_t = max(1.0 / 365.0, (curr_expiry - curr_d).days / 365.0)
-            net_delta, theta_d, gamma_ap = self._calc_deltas_and_greeks(curr_s, kc, kp, tau_t, iv)
-            opt_ret = (theta_d - 0.5 * gamma_ap * (curr_s * spot_ret)**2) / curr_s * dir_mult
-            opt_pnl_usd = opt_ret * self.initial_capital
-            cum_opt_pnl += opt_pnl_usd
-
-            hdg_ret, actual_hdg_usd, n_contracts, res_delta = self._calc_hedge_step(
-                net_delta, prev_hdg_usd, spot_ret, lot_size_usd, drag
+            rv_val = rolling_rv.iloc[i]
+            if self.implied_vol_override is None and not np.isfinite(rv_val):
+                self._append_warmup_record(daily_records, dates[i], float(prices.iloc[i]))
+                continue
+            iv = float(self.implied_vol_override) / 100.0 if self.implied_vol_override else float(rv_val) * 1.15
+            self._step_active_bar(
+                signals, daily_records, prices, dates, roll_records, state,
+                i, iv, dir_mult, opt_sign, drag, lot_size_usd,
             )
-            cum_hdg_pnl += (hdg_ret * self.initial_capital)
-            prev_hdg_usd = actual_hdg_usd
-            daily_total = opt_ret + hdg_ret
-
-            self._record_bar_metrics(
-                signals, daily_records, i, curr_d, curr_s, kc, net_delta,
-                n_contracts, actual_hdg_usd, res_delta, opt_pnl_usd, hdg_ret, daily_total, dir_mult, lot_size_usd
-            )
-
         self.signals = signals
         self.roll_ledger = self._finalize_roll_records(
-            curr_expiry, roll_start_idx, len(df), dates, kc, kp, prices, iv_at_roll, cum_opt_pnl, cum_hdg_pnl, roll_records
+            state["curr_expiry"], state["roll_start_idx"], len(df), dates,
+            state["kc"], state["kp"], prices, state["iv_at_roll"],
+            state["cum_opt_pnl"], state["cum_hdg_pnl"], roll_records,
         )
         self.daily_position_ledger = pd.DataFrame(daily_records)
         return signals
@@ -250,11 +284,13 @@ class FXOptionStraddleAdapter(Strategy):
     def _record_bar_metrics(
         self, signals: pd.DataFrame, daily_records: list, i: int, curr_d, curr_s: float, kc: float,
         net_delta: float, n_contracts: float, actual_hdg_usd: float, res_delta: float,
-        opt_pnl_usd: float, hdg_ret: float, daily_total: float, dir_mult: float, lot_size_usd: float
+        opt_pnl_usd: float, hdg_ret: float, daily_total: float, dir_mult: float, lot_size_usd: float,
+        daily_turnover: float = 0.0,
     ) -> None:
         signals.iloc[i, signals.columns.get_loc('option_pnl')] = opt_pnl_usd / self.initial_capital
         signals.iloc[i, signals.columns.get_loc('hedge_pnl')] = hdg_ret
         signals.iloc[i, signals.columns.get_loc('total_strat_pnl')] = daily_total
+        signals.iloc[i, signals.columns.get_loc('daily_turnover')] = float(daily_turnover)
         signals.iloc[i, signals.columns.get_loc('signal')] = 1.0 if daily_total > 0 else -1.0
         signals.iloc[i, signals.columns.get_loc('target_position')] = dir_mult
 

@@ -19,12 +19,16 @@ Ticker: HIA Index (Hang Seng Index Futures)
 """
 
 import backtrader as bt
-from datetime import time, datetime
+from datetime import time, datetime, timezone
+import inspect
 import pandas as pd
 import numpy as np
 import logging
 
 from src.data import dao, unified_dao
+from src.data.access.context import snapshot_context
+from src.data.access.requests import DatasetRequest
+from src.data.access.types import AccessPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -372,9 +376,40 @@ class HSIMorningMomentumWithTrend(bt.Strategy):
 # Data Loading Functions
 # ============================================================================
 
-def load_hsi_data_from_bloomberg(ticker='HIA Index', days=365):
+def _resolve_hsi_cutoff(end_date=None, knowledge_cutoff: datetime | None = None) -> datetime:
+    if knowledge_cutoff is not None:
+        ts = pd.Timestamp(knowledge_cutoff).to_pydatetime()
+        return ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts.astimezone(timezone.utc)
+    if end_date is not None:
+        end_d = pd.Timestamp(end_date).date()
+        return datetime(end_d.year, end_d.month, end_d.day, 23, 59, 59, tzinfo=timezone.utc)
+    return datetime.now(timezone.utc)
+
+
+def _load_hsi_dataset_backtest(dataset_id: str, filters: dict, cutoff: datetime):
+    req = DatasetRequest(
+        dataset_id=dataset_id,
+        filters=filters,
+        policy=AccessPolicy.BACKTEST,
+        knowledge_cutoff=cutoff,
+    )
+    load_fn = unified_dao.datasets.load
+    params = inspect.signature(load_fn).parameters
+    accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    if accepts_kwargs or "request" in params or "policy" in params:
+        return load_fn(req)
+    with snapshot_context(policy=AccessPolicy.BACKTEST, knowledge_cutoff=cutoff):
+        return load_fn(dataset_id, filters=filters)
+
+
+def load_hsi_data_from_bloomberg(ticker='HIA Index', days=365, *, end_date=None, knowledge_cutoff=None):
     """Load the latest canonical HSI history after provider ingestion."""
-    return load_hsi_data_from_database(ticker, limit=max(days * 66, 1))
+    return load_hsi_data_from_database(
+        ticker,
+        limit=max(days * 66, 1),
+        end_date=end_date,
+        knowledge_cutoff=knowledge_cutoff,
+    )
 
 
 def load_hsi_data_from_csv(filepath):
@@ -383,12 +418,20 @@ def load_hsi_data_from_csv(filepath):
     return df
 
 
-def load_hsi_data_from_database(table_name='HIA Index', limit=5000):
-    """Load canonical HSI minute data through the unified unified_dao."""
+def load_hsi_data_from_database(
+    table_name='HIA Index',
+    limit=5000,
+    *,
+    end_date=None,
+    knowledge_cutoff: datetime | None = None,
+):
+    """Load canonical HSI minute data through unified_dao under BACKTEST policy."""
     symbol = _validate_hsi_table(table_name)
-    df = unified_dao.datasets.load(
+    cutoff = _resolve_hsi_cutoff(end_date=end_date, knowledge_cutoff=knowledge_cutoff)
+    df = _load_hsi_dataset_backtest(
         "market.intraday.recent",
-        filters={"symbol": symbol, "limit": limit},
+        {"symbol": symbol, "limit": limit},
+        cutoff,
     ).require_usable()
     df = df.rename(columns={"trade_time": "datetime"}).copy()
     df['datetime'] = pd.to_datetime(df['datetime'])
@@ -402,6 +445,34 @@ def load_hsi_data_from_database(table_name='HIA Index', limit=5000):
 # Backtest Execution
 # ============================================================================
 
+def _load_hsi_backtest_source(ticker, data_source, csv_path, end_date):
+    if data_source == 'bloomberg':
+        return load_hsi_data_from_bloomberg(ticker, end_date=end_date)
+    if data_source == 'csv':
+        if csv_path is None:
+            raise ValueError("csv_path is required when data_source='csv'")
+        return load_hsi_data_from_csv(csv_path)
+    if data_source == 'database':
+        return load_hsi_data_from_database(ticker, end_date=end_date)
+    if data_source == 'sample':
+        return generate_sample_hsi_data()
+    raise ValueError(f"Unknown data source: {data_source}")
+
+
+def _log_hsi_backtest_summary(cerebro, strat) -> None:
+    logger.info(f'Final Portfolio Value: {cerebro.broker.getvalue():,.2f}')
+    logger.info('\n=== Backtest Results ===')
+    logger.info(f"Sharpe Ratio: {strat.analyzers.sharpe.get_analysis().get('sharperatio', 'N/A'):.4f}")
+    logger.info(f"Max Drawdown: {strat.analyzers.drawdown.get_analysis().get('max', {}).get('drawdown', 0):.2f}%")
+    logger.info(f"Total Return: {strat.analyzers.returns.get_analysis().get('rtot', 0):.2%}")
+    trade_analysis = strat.analyzers.trades.get_analysis()
+    if 'total' in trade_analysis:
+        total_trades = trade_analysis['total'].get('total', 0)
+        won_trades = trade_analysis['won'].get('total', 0)
+        logger.info(f"Total Trades: {total_trades}")
+        logger.info(f"Win Rate: {won_trades/total_trades*100:.1f}%" if total_trades > 0 else "N/A")
+
+
 def run_backtest(
     ticker='HIA Index',
     data_source='database',  # 'bloomberg', 'csv', 'database', 'sample'
@@ -412,77 +483,27 @@ def run_backtest(
     end_date=None,
     strategy_class=None
 ):
-    """
-    Run backtest for HSI Morning Momentum Strategy
-    """
-    
-    # Load data
-    if data_source == 'bloomberg':
-        data = load_hsi_data_from_bloomberg(ticker)
-    elif data_source == 'csv':
-        if csv_path is None:
-            raise ValueError("csv_path is required when data_source='csv'")
-        else:
-            data = load_hsi_data_from_csv(csv_path)
-    elif data_source == 'database':
-        data = load_hsi_data_from_database(ticker)
-    elif data_source == 'sample':
-        data = generate_sample_hsi_data()
-    else:
-        raise ValueError(f"Unknown data source: {data_source}")
-    
-    # Filter by date if specified
+    """Run backtest for HSI Morning Momentum Strategy."""
+    data = _load_hsi_backtest_source(ticker, data_source, csv_path, end_date)
     if start_date:
         data = data[data.index >= pd.Timestamp(start_date)]
     if end_date:
         data = data[data.index <= pd.Timestamp(end_date)]
-    
     logger.info(f"Loaded {len(data)} bars from {data.index[0]} to {data.index[-1]}")
-    
-    # Create Cerebro
+
     cerebro = bt.Cerebro()
-    
-    # Add strategy
-    if strategy_class and strategy_class == 'trend':
-        cerebro.addstrategy(HSIMorningMomentumWithTrend)
-    else:
-        cerebro.addstrategy(HSIMorningMomentum)
-    
-    # Create data feed
-    data_feed = bt.feeds.PandasData(dataname=data)
-    cerebro.adddata(data_feed)
-    
-    # Broker settings
+    cerebro.addstrategy(HSIMorningMomentumWithTrend if strategy_class == 'trend' else HSIMorningMomentum)
+    cerebro.adddata(bt.feeds.PandasData(dataname=data))
     cerebro.broker.setcash(initial_capital)
-    cerebro.broker.setcommission(commission=commission)  # HSI futures
-    
-    # Add analyzer
+    cerebro.broker.setcommission(commission=commission)
     cerebro.addanalyzer(bt.analyzers.SharpeRatio, _name='sharpe')
     cerebro.addanalyzer(bt.analyzers.DrawDown, _name='drawdown')
     cerebro.addanalyzer(bt.analyzers.Returns, _name='returns')
     cerebro.addanalyzer(bt.analyzers.TradeAnalyzer, _name='trades')
-    
-    # Run backtest
+
     logger.info(f'\nStarting Portfolio Value: {cerebro.broker.getvalue():,.2f}')
     results = cerebro.run()
-    logger.info(f'Final Portfolio Value: {cerebro.broker.getvalue():,.2f}')
-    
-    # Get analysis
-    strat = results[0]
-    
-    logger.info('\n=== Backtest Results ===')
-    logger.info(f"Sharpe Ratio: {strat.analyzers.sharpe.get_analysis().get('sharperatio', 'N/A'):.4f}")
-    logger.info(f"Max Drawdown: {strat.analyzers.drawdown.get_analysis().get('max', {}).get('drawdown', 0):.2f}%")
-    logger.info(f"Total Return: {strat.analyzers.returns.get_analysis().get('rtot', 0):.2%}")
-    
-    # Trade analysis
-    trade_analysis = strat.analyzers.trades.get_analysis()
-    if 'total' in trade_analysis:
-        total_trades = trade_analysis['total'].get('total', 0)
-        won_trades = trade_analysis['won'].get('total', 0)
-        logger.info(f"Total Trades: {total_trades}")
-        logger.info(f"Win Rate: {won_trades/total_trades*100:.1f}%" if total_trades > 0 else "N/A")
-    
+    _log_hsi_backtest_summary(cerebro, results[0])
     return cerebro, results
 
 

@@ -2,16 +2,28 @@
 import pandas as pd
 import numpy as np
 import hashlib
+import inspect
 import json
 import os
 import pickle
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
+from zoneinfo import ZoneInfo
 
 # Overlapping/importing existing modules
 from src.data.s_data_analysis import s_data_analysis
 from src.data import dao, unified_dao
+from src.data.access.context import snapshot_context
+from src.data.access.requests import DatasetRequest
+from src.data.access.types import AccessPolicy
+from src.backtest.pit_clock import (
+    CLOCK_ASIA_CLOSE,
+    CLOCK_LONDON_CLOSE,
+    CLOCK_NY_CLOSE,
+    DecisionClock,
+    needs_cross_tz_lag,
+)
 from src.backtest.pnl_vector import RollDataRequiredError, RollSpec, interval_roll_bps
 
 # Try importing quantstats for world-class metrics, fallback to local computations
@@ -25,6 +37,87 @@ logger = logging.getLogger(__name__)
 
 _EVENT_STUDY_CACHE_DIR = os.path.abspath(os.path.join(".dash_cache", "event_study"))
 _MEMORY_CACHE: dict[str, tuple[dict, float]] = {}
+
+_ROLL_CLOCK_PRESETS: dict[str, DecisionClock] = {
+    "9am_london": DecisionClock("LONDON_9AM", 9, 0, "Europe/London"),
+    "4pm_london": CLOCK_LONDON_CLOSE,
+    "london_close": CLOCK_LONDON_CLOSE,
+    "5pm_ny": CLOCK_NY_CLOSE,
+    "ny_close": CLOCK_NY_CLOSE,
+    "asia_close": CLOCK_ASIA_CLOSE,
+    "4pm_hk": CLOCK_ASIA_CLOSE,
+    "4pm_asia": CLOCK_ASIA_CLOSE,
+    "16:30": DecisionClock("CUT_1630", 16, 30, "Asia/Hong_Kong"),
+}
+
+
+def _resolve_roll_clock(roll_time_cut: str | DecisionClock | None) -> DecisionClock:
+    """Map roll_time_cut string or preset to a timezone-aware DecisionClock."""
+    if isinstance(roll_time_cut, DecisionClock):
+        return roll_time_cut
+    key = str(roll_time_cut or "5pm_ny").strip().lower()
+    if key in _ROLL_CLOCK_PRESETS:
+        return _ROLL_CLOCK_PRESETS[key]
+    if ":" in key and len(key) <= 5:
+        hour_s, min_s = key.split(":", 1)
+        return DecisionClock(f"CUT_{key.replace(':', '')}", int(hour_s), int(min_s), "Asia/Hong_Kong")
+    return CLOCK_NY_CLOSE
+
+
+def _resolve_knowledge_cutoff(
+    end=None,
+    simulation_date=None,
+    knowledge_cutoff: datetime | None = None,
+) -> datetime:
+    """Resolve timezone-aware UTC knowledge_cutoff from simulation_date or end."""
+    if knowledge_cutoff is not None:
+        dt = pd.Timestamp(knowledge_cutoff).to_pydatetime()
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    anchor = simulation_date if simulation_date is not None else end
+    if anchor is not None:
+        d = pd.Timestamp(anchor).date()
+        return datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=timezone.utc)
+    return datetime.now(timezone.utc)
+
+
+def _effective_trigger_date(
+    trig_dt: pd.Timestamp,
+    spot_symbol: str,
+    roll_clock: DecisionClock,
+) -> tuple[pd.Timestamp, bool]:
+    """Shift post-cutoff event releases or cross-TZ market closes by +1 business day."""
+    base_day = trig_dt.tz_localize(None).normalize() if trig_dt.tzinfo is not None else trig_dt.normalize()
+    event_after_cutoff = False
+    if trig_dt.tzinfo is not None:
+        event_utc = trig_dt.tz_convert(timezone.utc).to_pydatetime()
+        event_after_cutoff = event_utc > roll_clock.cutoff_utc(base_day.date())
+    elif trig_dt.hour != 0 or trig_dt.minute != 0 or trig_dt.second != 0:
+        local_dt = datetime(
+            base_day.year, base_day.month, base_day.day,
+            trig_dt.hour, trig_dt.minute, trig_dt.second,
+            tzinfo=ZoneInfo(roll_clock.tz_name),
+        )
+        event_after_cutoff = local_dt.astimezone(timezone.utc) > roll_clock.cutoff_utc(base_day.date())
+    market_after_cutoff = needs_cross_tz_lag(spot_symbol, roll_clock, ref_date=base_day.date())
+    if event_after_cutoff or market_after_cutoff:
+        return (base_day + pd.offsets.BDay(1)).normalize(), True
+    return base_day, False
+
+
+def _load_dataset_backtest(dao_client, dataset_id: str, filters: dict, cutoff: datetime):
+    req = DatasetRequest(
+        dataset_id=dataset_id,
+        filters=filters,
+        policy=AccessPolicy.BACKTEST,
+        knowledge_cutoff=cutoff,
+    )
+    load_fn = dao_client.datasets.load
+    params = inspect.signature(load_fn).parameters
+    accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    if accepts_kwargs or "request" in params or "policy" in params:
+        return load_fn(req)
+    with snapshot_context(policy=AccessPolicy.BACKTEST, knowledge_cutoff=cutoff):
+        return load_fn(dataset_id, filters=filters)
 
 class EventStudyEngine:
     """
@@ -65,16 +158,25 @@ class EventStudyEngine:
                 return normalized.rename(columns={date_column: "datetime", close_col: "close"}).set_index("datetime").sort_index()[["close"]].dropna()
         raise ValueError(f"Unified DAO history format unrecognized for {symbol}.")
 
-    def _market_history(self, symbol: str, start, end) -> tuple[pd.DataFrame, list[str]]:
-        from src.data.access.types import AccessPolicy
+    def _market_history(
+        self,
+        symbol: str,
+        start,
+        end,
+        *,
+        knowledge_cutoff: datetime | None = None,
+    ) -> tuple[pd.DataFrame, list[str]]:
+        cutoff = _resolve_knowledge_cutoff(end=end, knowledge_cutoff=knowledge_cutoff)
         try:
-            result = self._unified_dao.market.history(
-                symbols=(symbol,),
-                start=start,
-                end=end,
-                fields=("close_price",),
-                policy=AccessPolicy.ANALYSIS,
-            )
+            kwargs = {
+                "symbols": (symbol,),
+                "start": start,
+                "end": end,
+                "fields": ("close_price",),
+                "policy": AccessPolicy.BACKTEST,
+                "knowledge_cutoff": cutoff,
+            }
+            result = self._unified_dao.market.history(**kwargs)
             frame = result.data if getattr(result, "data", None) is not None and not getattr(result.data, "empty", True) else None
             if frame is None or frame.empty:
                 return pd.DataFrame(), [warning.message for warning in getattr(result, "warnings", ())]
@@ -150,124 +252,100 @@ class EventStudyEngine:
 
         return (f"{t} Curncy", None)
 
-    def run_event_study(self, 
-                        asset_class: str = "equities",
-                        ticker: str = "SPX", 
-                        trigger_dates: list = None, 
-                        direction: str = "long", 
-                        holding_months: int = 3,
-                        roll_time_cut: str = "5pm_ny",
-                        roll_mode: str = "legacy",
-                        roll_value_bps: float | None = None,
-                        pre_event_days: int = 0) -> dict:
-        """
-        Runs the multi-asset event study, calculating exact daily PnL vectors.
-        """
+    @staticmethod
+    def _normalize_fx_ticker(asset_class: str, ticker: str) -> tuple[str | None, str | None]:
         raw_ticker = str(ticker or "").upper().replace("/", "").strip()
         if raw_ticker.endswith(" INDEX"):
-            normalized_ticker = raw_ticker[:-6].strip()
+            norm = raw_ticker[:-6].strip()
         elif raw_ticker.endswith(" CURNCY"):
-            normalized_ticker = raw_ticker[:-7].strip()
+            norm = raw_ticker[:-7].strip()
         else:
-            normalized_ticker = raw_ticker
+            norm = raw_ticker
+        if (asset_class or "").lower() == "fx":
+            if len(norm) not in (3, 6) or not norm.isalpha():
+                return None, (
+                    f"FX pair {ticker!r} was not found: use a six-letter pair "
+                    "such as USDJPY or a 3-letter FX index such as DXY."
+                )
+            return norm, None
+        return ticker, None
 
-        if (asset_class or "").lower() == "fx" and (
-            len(normalized_ticker) not in (3, 6) or not normalized_ticker.isalpha()
-        ):
-            return {
-                "success": False,
-                "msg": f"FX pair {ticker!r} was not found: use a six-letter pair such as USDJPY or a 3-letter FX index such as DXY.",
-            }
-        ticker = normalized_ticker if (asset_class or "").lower() == "fx" else ticker
+    def _get_cached_study(self, cache_payload: dict) -> tuple[str | None, dict | None]:
+        if self._custom_dao:
+            return None, None
+        try:
+            cache_repr = json.dumps(cache_payload, sort_keys=True)
+            cache_key = hashlib.sha256(cache_repr.encode("utf-8")).hexdigest()
+            if cache_key in _MEMORY_CACHE:
+                cached_res, ts = _MEMORY_CACHE[cache_key]
+                if time.time() - ts < 86400:
+                    return cache_key, cached_res
+            cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.pkl")
+            if os.path.exists(cache_file) and (time.time() - os.path.getmtime(cache_file) < 86400):
+                with open(cache_file, "rb") as f:
+                    cached_res = pickle.load(f)
+                    _MEMORY_CACHE[cache_key] = (cached_res, time.time())
+                    return cache_key, cached_res
+            return cache_key, None
+        except Exception:
+            return None, None
 
-        # Check 2-tier disk + memory cache (24h TTL)
-        cache_key = None
-        if not self._custom_dao:
-            try:
-                cache_payload = {
-                    "ac": str(asset_class or "").lower(),
-                    "t": str(ticker or "").upper(),
-                    "dates": sorted(str(d) for d in (trigger_dates or [])),
-                    "dir": str(direction or "long").lower(),
-                    "h": int(holding_months or 3),
-                    "cut": str(roll_time_cut or "16:30"),
-                    "mode": str(roll_mode or "legacy"),
-                    "val": float(roll_value_bps or 0.0),
-                    "pre": int(pre_event_days or 0),
-                }
-                cache_repr = json.dumps(cache_payload, sort_keys=True)
-                cache_key = hashlib.sha256(cache_repr.encode("utf-8")).hexdigest()
+    @staticmethod
+    def _save_cached_study(cache_key: str | None, out: dict) -> None:
+        if not cache_key:
+            return
+        try:
+            _MEMORY_CACHE[cache_key] = (out, time.time())
+            os.makedirs(_EVENT_STUDY_CACHE_DIR, exist_ok=True)
+            cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.pkl")
+            with open(cache_file, "wb") as f:
+                pickle.dump(out, f, protocol=pickle.HIGHEST_PROTOCOL)
+        except Exception:
+            pass
 
-                # Tier 1: In-memory cache
-                if cache_key in _MEMORY_CACHE:
-                    cached_res, ts = _MEMORY_CACHE[cache_key]
-                    if time.time() - ts < 86400:
-                        return cached_res
-
-                # Tier 2: Persistent disk cache
-                cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.pkl")
-                if os.path.exists(cache_file):
-                    if time.time() - os.path.getmtime(cache_file) < 86400:
-                        with open(cache_file, "rb") as f:
-                            cached_res = pickle.load(f)
-                            _MEMORY_CACHE[cache_key] = (cached_res, time.time())
-                            return cached_res
-            except Exception:
-                pass
-
-        spot_symbol, fwd_symbol = self._get_table_names(asset_class, ticker)
-        warnings: list[str] = []
-        if not trigger_dates:
-            return {"success": False, "msg": "At least one trigger date is required."}
-        parsed_trigger_dates = [pd.to_datetime(value) for value in trigger_dates]
-        pre_cal_buffer = max(int(pre_event_days or 0) * 2 + 20, 10)
-        query_start = (min(parsed_trigger_dates) - timedelta(days=pre_cal_buffer)).date()
-        query_end = (
-            max(parsed_trigger_dates)
-            + timedelta(days=holding_months * 30 + 10)
-        ).date()
-        
-        # 1. Load spot prices exclusively through the unified unified_dao.
+    def _load_spot_history(
+        self, spot_symbol: str, ticker: str, query_start, query_end, cutoff: datetime, warnings: list[str]
+    ) -> tuple[pd.DataFrame, dict | None]:
         try:
             spot_df, spot_warnings = self._market_history(
-                spot_symbol, query_start, query_end
+                spot_symbol, query_start, query_end, knowledge_cutoff=cutoff
             )
             if spot_df.empty and str(ticker).upper() == "NDX":
                 spot_df, spot_warnings = self._market_history(
-                    "CCMP Index", query_start, query_end
+                    "CCMP Index", query_start, query_end, knowledge_cutoff=cutoff
                 )
             warnings.extend(spot_warnings)
         except Exception as e:
             logger.error("Unified DAO market history failed for %s: %s", spot_symbol, e)
-            return {
+            return pd.DataFrame(), {
                 "success": False,
-                "msg": (
-                    f"Unified DAO market history is unavailable for {spot_symbol}. "
-                    "The event study is blocked."
-                ),
+                "msg": f"Unified DAO market history is unavailable for {spot_symbol}. The event study is blocked.",
             }
-
         if spot_df.empty:
-            return {
+            return pd.DataFrame(), {
                 "success": False,
-                "msg": (
-                    f"Unified DAO returned no spot history for {spot_symbol}. "
-                    "The event study is blocked."
-                ),
+                "msg": f"Unified DAO returned no spot history for {spot_symbol}. The event study is blocked.",
             }
+        return spot_df, None
 
-        # 2. Resolve the explicit Carry/Roll contract. ``legacy`` is retained
-        # for API compatibility; the active UI always sends an explicit mode.
+    def _load_fx_carry(
+        self, ticker: str, query_start, query_end, cutoff: datetime, requested_roll_mode: str, warnings: list[str]
+    ) -> tuple[pd.DataFrame, dict | None]:
         carry_df = pd.DataFrame()
-        ac = (asset_class or "equities").lower()
-        requested_roll_mode = str(roll_mode or "legacy").strip().lower()
-        load_market_roll = requested_roll_mode in {"legacy", "canonical_annualized_bps"}
-
-        if ac == "fx" and load_market_roll and fwd_symbol is not None:
-            try:
-                carry_result = self._unified_dao.datasets.load(
-                    "analytics.fx_carry.history",
-                    filters={"start_date": query_start},
+        try:
+            if not self._custom_dao:
+                from src.analytics.engines.fx_carry_engine import FXCarryEngine
+                raw_carry = FXCarryEngine.fetch_fx_carry_data()
+                if not raw_carry.empty:
+                    raw_carry["analysis_date"] = pd.to_datetime(raw_carry["analysis_date"])
+                    carry_df = raw_carry[
+                        (raw_carry["pair"] == ticker)
+                        & (raw_carry["analysis_date"] >= pd.Timestamp(query_start))
+                        & (raw_carry["analysis_date"] <= pd.Timestamp(query_end))
+                    ].set_index("analysis_date").sort_index()
+            if carry_df.empty:
+                carry_result = _load_dataset_backtest(
+                    self._unified_dao, "analytics.fx_carry.history", {"start_date": query_start}, cutoff
                 )
                 carry_df = carry_result.require_usable().copy()
                 warnings.extend(warning.message for warning in carry_result.warnings)
@@ -277,346 +355,354 @@ class EventStudyEngine:
                     raise ValueError("carry history requires analysis_date and carry_bps columns")
                 carry_df["analysis_date"] = pd.to_datetime(carry_df["analysis_date"])
                 carry_df = carry_df.set_index("analysis_date").sort_index()
-            except Exception as e:
-                logger.warning("Unified DAO carry history failed for %s: %s", ticker, e)
-                carry_df = pd.DataFrame()
-                if requested_roll_mode == "canonical_annualized_bps":
-                    return {
-                        "success": False,
-                        "msg": f"Requested canonical roll data is unavailable for {ticker}; the event study was not run.",
-                    }
-                warnings.append(f"Carry history is unavailable for {ticker}; legacy roll P&L is excluded.")
-        elif ac in ["commodities", "equities", "rates"] and load_market_roll:
-            if fwd_symbol is not None:
-                try:
-                    fwd_df, fwd_warnings = self._market_history(
-                        fwd_symbol, query_start, query_end
-                    )
-                    warnings.extend(fwd_warnings)
-                    aligned = spot_df.join(fwd_df, lsuffix="_spot", rsuffix="_fwd").dropna()
-                    aligned["carry_bps"] = ((aligned["close_spot"] - aligned["close_fwd"]) / aligned["close_spot"]) * 365.0 * 100.0
-                    carry_df = aligned[["carry_bps"]].rename_axis("analysis_date")
-                except Exception as e:
-                    logger.warning("Unified DAO futures roll failed for %s: %s", ticker, e)
-                    carry_df = pd.DataFrame()
-                    if requested_roll_mode == "canonical_annualized_bps":
-                        return {
-                            "success": False,
-                            "msg": f"Requested canonical forward/roll data is unavailable for {ticker}; the event study was not run.",
-                        }
-                    warnings.append(f"Forward history is unavailable for {ticker}; legacy roll P&L is excluded.")
-            else:
-                carry_df = pd.DataFrame()
+                carry_df = carry_df[carry_df.index <= pd.Timestamp(query_end)]
+        except Exception as e:
+            logger.warning("Unified DAO carry history failed for %s: %s", ticker, e)
+            if requested_roll_mode == "canonical_annualized_bps":
+                return pd.DataFrame(), {
+                    "success": False,
+                    "msg": f"Requested canonical roll data is unavailable for {ticker}; the event study was not run.",
+                }
+            warnings.append(f"Carry history is unavailable for {ticker}; legacy roll P&L is excluded.")
+            return pd.DataFrame(), None
+        return carry_df, None
 
+    def _load_carry_history(
+        self, ac: str, ticker: str, spot_df: pd.DataFrame, fwd_symbol: str | None,
+        query_start, query_end, cutoff: datetime, requested_roll_mode: str, warnings: list[str],
+    ) -> tuple[pd.DataFrame, dict | None]:
+        load_market_roll = requested_roll_mode in {"legacy", "canonical_annualized_bps"}
+        if not load_market_roll or fwd_symbol is None:
+            return pd.DataFrame(), None
+        if ac == "fx":
+            return self._load_fx_carry(ticker, query_start, query_end, cutoff, requested_roll_mode, warnings)
+        if ac in {"commodities", "equities", "rates"}:
+            try:
+                fwd_df, fwd_warnings = self._market_history(
+                    fwd_symbol, query_start, query_end, knowledge_cutoff=cutoff
+                )
+                warnings.extend(fwd_warnings)
+                aligned = spot_df.join(fwd_df, lsuffix="_spot", rsuffix="_fwd").dropna()
+                aligned["carry_bps"] = ((aligned["close_spot"] - aligned["close_fwd"]) / aligned["close_spot"]) * 365.0 * 100.0
+                return aligned[["carry_bps"]].rename_axis("analysis_date"), None
+            except Exception as e:
+                logger.warning("Unified DAO futures roll failed for %s: %s", ticker, e)
+                if requested_roll_mode == "canonical_annualized_bps":
+                    return pd.DataFrame(), {
+                        "success": False,
+                        "msg": f"Requested canonical forward/roll data is unavailable for {ticker}; the event study was not run.",
+                    }
+                warnings.append(f"Forward history is unavailable for {ticker}; legacy roll P&L is excluded.")
+        return pd.DataFrame(), None
+
+    @staticmethod
+    def _build_roll_spec(
+        requested_roll_mode: str, roll_value_bps: float | None, roll_time_cut: str,
+        ticker: str, carry_df: pd.DataFrame, spot_df: pd.DataFrame, warnings: list[str],
+    ) -> tuple[RollSpec | None, dict | None]:
         if requested_roll_mode == "canonical_annualized_bps" and carry_df.empty:
-            return {
+            return None, {
                 "success": False,
                 "msg": f"Requested canonical roll data is not configured for {ticker}; choose Spot only or a manual roll assumption.",
             }
-
         if requested_roll_mode in {"manual_annualized_bps", "annualized_bps"}:
-            roll_spec = RollSpec(
-                mode="annualized_bps",
-                value_bps=roll_value_bps,
-                source="manual",
-                strict=True,
-                time_cut=roll_time_cut,
-            )
+            spec = RollSpec(mode="annualized_bps", value_bps=roll_value_bps, source="manual", strict=True, time_cut=roll_time_cut)
         elif requested_roll_mode in {"manual_daily_bps", "daily_bps"}:
-            roll_spec = RollSpec(
-                mode="daily_bps",
-                value_bps=roll_value_bps,
-                source="manual",
-                strict=True,
-                time_cut=roll_time_cut,
-            )
+            spec = RollSpec(mode="daily_bps", value_bps=roll_value_bps, source="manual", strict=True, time_cut=roll_time_cut)
         elif requested_roll_mode == "canonical_annualized_bps":
-            roll_spec = RollSpec(
-                mode="annualized_bps",
-                series=carry_df["carry_bps"],
-                source=f"unified_dao:{ticker}:{roll_time_cut}",
-                strict=True,
-                time_cut=roll_time_cut,
-            )
+            carry_series = carry_df["carry_bps"]
+            if not carry_series.empty and not spot_df.empty:
+                last_carry_dt = carry_series.index.max()
+                if spot_df.index.max() > last_carry_dt:
+                    warnings.append(
+                        f"Canonical carry history for {ticker} ends on {last_carry_dt.strftime('%Y-%m-%d')}; "
+                        "carrying latest rate forward for subsequent trading days."
+                    )
+                carry_series = carry_series.reindex(carry_series.index.union(spot_df.index)).sort_index().ffill()
+            spec = RollSpec(mode="annualized_bps", series=carry_series, source=f"unified_dao:{ticker}:{roll_time_cut}", strict=True, time_cut=roll_time_cut)
         elif requested_roll_mode in {"none", "spot_only"}:
-            roll_spec = RollSpec.none()
+            spec = RollSpec.none()
         elif requested_roll_mode == "legacy":
-            roll_spec = (
-                RollSpec(
-                    mode="annualized_bps",
-                    series=carry_df["carry_bps"],
-                    source=f"unified_dao:{ticker}:legacy",
-                    strict=False,
-                    time_cut=roll_time_cut,
-                )
+            spec = (
+                RollSpec(mode="annualized_bps", series=carry_df["carry_bps"], source=f"unified_dao:{ticker}:legacy", strict=False, time_cut=roll_time_cut)
                 if not carry_df.empty and "carry_bps" in carry_df.columns
                 else RollSpec.none()
             )
         else:
-            return {"success": False, "msg": f"Unsupported roll mode: {roll_mode}."}
+            return None, {"success": False, "msg": f"Unsupported roll mode: {requested_roll_mode}."}
+        if spec.normalized_mode() != "none" and spec.value_bps is None and spec.series is None:
+            return None, {"success": False, "msg": "The selected manual roll mode requires a roll value in basis points."}
+        return spec, None
 
-        if roll_spec.normalized_mode() != "none" and roll_spec.value_bps is None and roll_spec.series is None:
-            return {"success": False, "msg": "The selected manual roll mode requires a roll value in basis points."}
+    @staticmethod
+    def _build_path_metrics(
+        holding_dates: pd.DatetimeIndex, spot_path: np.ndarray, path_roll_bps: pd.Series,
+        entry_spot: float, is_rates: bool, mod_dur: float, dir_coef: float,
+    ) -> tuple[list[float], list[float], list[float], float]:
+        path_returns, cumulative_spot_path, cumulative_roll_path = [], [], []
+        cum_carry_bps = 0.0
+        for k in range(len(holding_dates)):
+            curr_spot = spot_path[k]
+            if is_rates:
+                spot_ret_bps = -(curr_spot - entry_spot) * 100.0 * mod_dur * dir_coef
+            else:
+                spot_ret_bps = ((curr_spot - entry_spot) / entry_spot) * 10000.0 * dir_coef
+            if k > 0:
+                cum_carry_bps += float(path_roll_bps.iloc[k]) * dir_coef
+            path_returns.append(spot_ret_bps + cum_carry_bps)
+            cumulative_spot_path.append(spot_ret_bps)
+            cumulative_roll_path.append(cum_carry_bps)
+        return path_returns, cumulative_spot_path, cumulative_roll_path, cum_carry_bps
 
-        # Direction coefficient
-        dir_coef = 1.0 if (direction or "long").lower() == "long" else -1.0
+    @staticmethod
+    def _build_pnl_vector(
+        holding_dates: pd.DatetimeIndex, ticker: str, dir_coef: float, spot_path: np.ndarray,
+        cumulative_spot_path: list[float], cumulative_roll_path: list[float], path_returns: list[float],
+        roll_spec: RollSpec,
+    ) -> pd.DataFrame:
+        spot_cumulative = pd.Series(cumulative_spot_path, index=holding_dates)
+        roll_cumulative = pd.Series(cumulative_roll_path, index=holding_dates)
+        total_cumulative = pd.Series(path_returns, index=holding_dates)
+        vec = pd.DataFrame({
+            "date": holding_dates, "instrument": ticker, "position": dir_coef, "mark": spot_path,
+            "daily_spot_pnl": spot_cumulative.diff().fillna(spot_cumulative.iloc[0]),
+            "daily_carry_pnl": 0.0, "daily_curve_pnl": 0.0,
+            "daily_roll_pnl": roll_cumulative.diff().fillna(roll_cumulative.iloc[0]),
+            "daily_transaction_cost": 0.0, "daily_fx_conversion_pnl": 0.0, "daily_residual_pnl": 0.0,
+            "daily_total_pnl": total_cumulative.diff().fillna(total_cumulative.iloc[0]),
+            "cumulative_total_pnl": total_cumulative,
+            "data_status": "SPOT_ONLY" if roll_spec.normalized_mode() == "none" else "COMPLETE",
+            "roll_source": roll_spec.source, "pnl_unit": "bps",
+        }, index=holding_dates)
+        vec.index.name = "date_index"
+        return vec
 
-        results = []
-        all_paths = []
-        all_spot_paths = []
-        all_roll_paths = []
-        pnl_vectors = []
-        all_final_returns = []
-        max_len = holding_months * 22  # approx trading days
-        pre_steps = max(int(pre_event_days or 0), 0)
-        symmetric_trajectories: list[dict] = []
-
-        for trig_date in trigger_dates:
-            trig_dt = pd.to_datetime(trig_date)
-            try:
-                entry_idx = spot_df.index.get_indexer([trig_dt], method="bfill")[0]
-            except Exception:
-                continue
-            if entry_idx < 0 or entry_idx >= len(spot_df):
-                continue
-            entry_date = spot_df.index[entry_idx]
-            entry_spot = float(spot_df.iloc[entry_idx]["close"])
-
-            target_exit = entry_date + timedelta(days=holding_months * 30)
-            try:
-                exit_idx = spot_df.index.get_indexer([target_exit], method="ffill")[0]
-            except Exception:
-                continue
-            if exit_idx <= entry_idx:
-                continue
-            exit_date = spot_df.index[exit_idx]
-            exit_spot = float(spot_df.iloc[exit_idx]["close"])
-
-            holding_dates = spot_df.index[entry_idx:exit_idx+1]
-            spot_path = spot_df.loc[holding_dates, "close"].values
-
-            try:
-                path_roll_bps = interval_roll_bps(
-                    pd.DatetimeIndex(holding_dates),
-                    pd.Series(1.0, index=holding_dates),
-                    roll_spec,
-                )
-            except RollDataRequiredError as exc:
-                return {"success": False, "msg": str(exc)}
-            
-            path_returns = []
-            cumulative_spot_path = []
-            cumulative_roll_path = []
-            cum_carry_bps = 0.0
-
-            for k in range(len(holding_dates)):
-                curr_dt = holding_dates[k]
-                curr_spot = spot_path[k]
-                
-                # Spot Return %
-                spot_ret_pct = ((curr_spot - entry_spot) / entry_spot) * 100.0 * dir_coef
-                
-                # Carry Roll
-                if k > 0:
-                    cum_carry_bps += float(path_roll_bps.iloc[k]) * dir_coef
-
-                total_ret_bps = (spot_ret_pct * 100.0) + cum_carry_bps
-                path_returns.append(total_ret_bps)
-                cumulative_spot_path.append(spot_ret_pct * 100.0)
-                cumulative_roll_path.append(cum_carry_bps)
-
-            all_paths.append(path_returns)
-            all_spot_paths.append(cumulative_spot_path)
-            all_roll_paths.append(cumulative_roll_path)
-
-            # Build pre+post trajectory indexed to T=0 (in bps)
-            if pre_steps > 0:
-                pre_start_idx = max(0, entry_idx - pre_steps)
-                pre_prices = spot_df.iloc[pre_start_idx:entry_idx]["close"].values
+    @staticmethod
+    def _build_symmetric_trajectory(
+        trig_dt: pd.Timestamp, spot_df: pd.DataFrame, entry_idx: int, entry_spot: float,
+        path_returns: list[float], pre_steps: int, max_len: int, is_rates: bool, mod_dur: float, dir_coef: float,
+    ) -> dict:
+        if pre_steps > 0:
+            pre_start_idx = max(0, entry_idx - pre_steps)
+            pre_prices = spot_df.iloc[pre_start_idx:entry_idx]["close"].values
+            if is_rates:
+                pre_bps = [-(p - entry_spot) * 100.0 * mod_dur * dir_coef for p in pre_prices]
+            else:
                 pre_bps = [((p - entry_spot) / entry_spot) * 10000.0 * dir_coef for p in pre_prices]
-                if len(pre_bps) < pre_steps:
-                    pad_val = pre_bps[0] if pre_bps else 0.0
-                    pre_bps = [pad_val] * (pre_steps - len(pre_bps)) + pre_bps
-            else:
-                pre_bps = []
+            if len(pre_bps) < pre_steps:
+                pad_val = pre_bps[0] if pre_bps else 0.0
+                pre_bps = [pad_val] * (pre_steps - len(pre_bps)) + pre_bps
+        else:
+            pre_bps = []
+        post_bps = list(path_returns)
+        if len(post_bps) < max_len:
+            post_bps = post_bps + [post_bps[-1]] * (max_len - len(post_bps))
+        else:
+            post_bps = post_bps[:max_len]
+        return {"label": trig_dt.strftime("%Y-%m-%d"), "year": str(trig_dt.year), "path_bps": pre_bps + post_bps}
 
-            post_bps = list(path_returns)
-            if len(post_bps) < max_len:
-                post_bps = post_bps + [post_bps[-1]] * (max_len - len(post_bps))
-            else:
-                post_bps = post_bps[:max_len]
-
-            symmetric_trajectories.append({
-                "label": trig_dt.strftime("%Y-%m-%d"),
-                "year": str(trig_dt.year),
-                "path_bps": pre_bps + post_bps,
-            })
-
-            spot_cumulative = pd.Series(cumulative_spot_path, index=holding_dates)
-            roll_cumulative = pd.Series(cumulative_roll_path, index=holding_dates)
-            total_cumulative = pd.Series(path_returns, index=holding_dates)
-            path_vector = pd.DataFrame({
-                "date": holding_dates,
-                "instrument": ticker,
-                "position": dir_coef,
-                "mark": spot_path,
-                "daily_spot_pnl": spot_cumulative.diff().fillna(spot_cumulative.iloc[0]),
-                "daily_carry_pnl": 0.0,
-                "daily_curve_pnl": 0.0,
-                "daily_roll_pnl": roll_cumulative.diff().fillna(roll_cumulative.iloc[0]),
-                "daily_transaction_cost": 0.0,
-                "daily_fx_conversion_pnl": 0.0,
-                "daily_residual_pnl": 0.0,
-                "daily_total_pnl": total_cumulative.diff().fillna(total_cumulative.iloc[0]),
-                "cumulative_total_pnl": total_cumulative,
-                "data_status": "SPOT_ONLY" if roll_spec.normalized_mode() == "none" else "COMPLETE",
-                "roll_source": roll_spec.source,
-                "pnl_unit": "bps",
-            }, index=holding_dates)
-            path_vector.index.name = "date_index"
-            pnl_vectors.append(path_vector)
-            
-            # Final Return for stats
-            spot_ret_pct = ((exit_spot - entry_spot) / entry_spot) * 100.0 * dir_coef
-            roll_ret_bps = cum_carry_bps
-            total_ret_bps = (spot_ret_pct * 100.0) + roll_ret_bps
-            all_final_returns.append(total_ret_bps / 100.0 / 100.0)  # convert back to decimal returns for quantstats
-
-            results.append({
-                "Trigger Date": trig_dt.strftime("%Y-%m-%d"),
-                "Entry Date": entry_date.strftime("%Y-%m-%d"),
-                "Exit Date": exit_date.strftime("%Y-%m-%d"),
-                "Entry Spot": round(entry_spot, 4),
-                "Exit Spot": round(exit_spot, 4),
-                "Spot Return (%)": round(spot_ret_pct, 2),
-                "Roll Return (bps)": round(roll_ret_bps, 1),
-                "Total Return (bps)": round(total_ret_bps, 1),
-                "P&L Path": path_returns  # Store full vector
-            })
-
-        if not results:
-            return {"success": False, "msg": "No trades could be simulated for the provided trigger dates."}
-
-        df_results = pd.DataFrame(results)
-
-        # Standardize path lengths for averaging
-        standardized_paths = []
-        standardized_spot_paths = []
-        standardized_roll_paths = []
-        for path, spot_values, roll_values in zip(all_paths, all_spot_paths, all_roll_paths):
-            if len(path) < max_len:
-                path = path + [path[-1]] * (max_len - len(path))
-                spot_values = spot_values + [spot_values[-1]] * (max_len - len(spot_values))
-                roll_values = roll_values + [roll_values[-1]] * (max_len - len(roll_values))
-            else:
-                path = path[:max_len]
-                spot_values = spot_values[:max_len]
-                roll_values = roll_values[:max_len]
-            standardized_paths.append(path)
-            standardized_spot_paths.append(spot_values)
-            standardized_roll_paths.append(roll_values)
-
-        avg_path = np.mean(standardized_paths, axis=0)
-        avg_spot_path = np.mean(standardized_spot_paths, axis=0)
-        avg_roll_path = np.mean(standardized_roll_paths, axis=0)
-        std_path = np.std(standardized_paths, axis=0)
-
-        sym_matrix = np.array([item["path_bps"] for item in symmetric_trajectories])
-        t_axis = list(range(-pre_steps, max_len))
-        median_path = np.median(sym_matrix, axis=0).tolist()
-        q25_path = np.percentile(sym_matrix, 25, axis=0).tolist()
-        q75_path = np.percentile(sym_matrix, 75, axis=0).tolist()
-
-        # Drawdown of the average path
-        peak = -999999.0
-        drawdown_path = []
-        for val in avg_path:
-            if val > peak:
-                peak = val
-            dd = val - peak
-            drawdown_path.append(dd)
-
-        # Compute World-Class Risk Metrics
-        returns_series = pd.Series(all_final_returns)
-        
-        # Overlap with existing s_data_analysis code
-        # Calculate VaR and CVaR using the static methods from your custom library
+    @staticmethod
+    def _resolve_entry_exit_window(
+        trig_dt: pd.Timestamp, spot_df: pd.DataFrame, spot_symbol: str,
+        roll_clock: DecisionClock, holding_months: int, warnings: list[str],
+    ):
+        effective_dt, shifted = _effective_trigger_date(trig_dt, spot_symbol, roll_clock)
+        if shifted:
+            msg = f"Applied roll_time_cut={roll_clock.name}: shifted post-cutoff entry availability by +1 business day."
+            if msg not in warnings:
+                warnings.append(msg)
         try:
-            var_95 = s_data_analysis.var_historical(returns_series, confidence_level=0.95)
-            cvar_95 = s_data_analysis.cvar(returns_series, confidence_level=0.95)
-        except Exception as e:
-            logger.warning(f"Could not compute VaR/CVaR from s_data_analysis: {e}")
-            var_95 = np.percentile(returns_series, 5) if len(returns_series) > 0 else 0.0
-            cvar_95 = returns_series[returns_series <= var_95].mean() if len(returns_series) > 0 else 0.0
+            entry_idx = spot_df.index.get_indexer([effective_dt], method="bfill")[0]
+            if entry_idx < 0 or entry_idx >= len(spot_df):
+                return None
+            entry_date = spot_df.index[entry_idx]
+            target_exit = entry_date + timedelta(days=holding_months * 30)
+            exit_idx = spot_df.index.get_indexer([target_exit], method="ffill")[0]
+        except Exception:
+            return None
+        if exit_idx <= entry_idx:
+            return None
+        return entry_idx, exit_idx, entry_date, spot_df.index[exit_idx]
 
-        # Calculate standard stats using quantstats with fallback
+    def _simulate_single_trigger(
+        self, trig_date, spot_df: pd.DataFrame, spot_symbol: str, roll_clock: DecisionClock,
+        roll_spec: RollSpec, asset_class: str, ticker: str, dir_coef: float,
+        holding_months: int, pre_steps: int, max_len: int, warnings: list[str],
+    ) -> tuple[dict | None, dict | None]:
+        trig_dt = pd.to_datetime(trig_date)
+        bounds = self._resolve_entry_exit_window(
+            trig_dt, spot_df, spot_symbol, roll_clock, holding_months, warnings
+        )
+        if bounds is None:
+            return None, None
+        entry_idx, exit_idx, entry_date, exit_date = bounds
+        entry_spot, exit_spot = float(spot_df.iloc[entry_idx]["close"]), float(spot_df.iloc[exit_idx]["close"])
+        holding_dates = spot_df.index[entry_idx:exit_idx + 1]
+        spot_path = spot_df.loc[holding_dates, "close"].values
+        try:
+            path_roll_bps = interval_roll_bps(pd.DatetimeIndex(holding_dates), pd.Series(1.0, index=holding_dates), roll_spec)
+        except RollDataRequiredError as exc:
+            return None, {"success": False, "msg": str(exc)}
+        is_rates = (asset_class or "").lower() == "rates"
+        t_up = str(ticker or "").upper()
+        mod_dur = 1.9 if "2Y" in t_up else (8.0 if ("10Y" in t_up or "GT10" in t_up) else 5.0)
+        if is_rates and not any("ModDur" in w for w in warnings):
+            warnings.append(f"Rates P&L for {ticker} approximated via yield-change (bps) × Est. ModDur ({mod_dur:.1f}y).")
+        path_returns, cum_spot, cum_roll, cum_carry_bps = self._build_path_metrics(
+            holding_dates, spot_path, path_roll_bps, entry_spot, is_rates, mod_dur, dir_coef
+        )
+        spot_ret_bps = -(exit_spot - entry_spot) * 100.0 * mod_dur * dir_coef if is_rates else ((exit_spot - entry_spot) / entry_spot) * 10000.0 * dir_coef
+        arr_p = np.asarray(path_returns, dtype=float)
+        trade_max_dd = float(np.min(arr_p - np.maximum.accumulate(arr_p))) if len(arr_p) else 0.0
+        total_ret_bps = spot_ret_bps + cum_carry_bps
+        return {
+            "path_returns": path_returns, "cum_spot": cum_spot, "cum_roll": cum_roll, "final_ret": total_ret_bps / 10000.0,
+            "pnl_vector": self._build_pnl_vector(holding_dates, ticker, dir_coef, spot_path, cum_spot, cum_roll, path_returns, roll_spec),
+            "trajectory": self._build_symmetric_trajectory(trig_dt, spot_df, entry_idx, entry_spot, path_returns, pre_steps, max_len, is_rates, mod_dur, dir_coef),
+            "result_row": {
+                "Trigger Date": trig_dt.strftime("%Y-%m-%d"), "Entry Date": entry_date.strftime("%Y-%m-%d"),
+                "Exit Date": exit_date.strftime("%Y-%m-%d"), "Entry Spot": round(entry_spot, 4),
+                "Exit Spot": round(exit_spot, 4), "Spot Return (%)": round(spot_ret_bps / 100.0, 2),
+                "Roll Return (bps)": round(cum_carry_bps, 1), "Total Return (bps)": round(total_ret_bps, 1),
+                "Max Drawdown (bps)": round(trade_max_dd, 1), "P&L Path": path_returns,
+            },
+        }, None
+
+    @staticmethod
+    def _compute_risk_stats(returns_series: pd.Series, max_len: int) -> tuple[float, float, float, float, float, float]:
+        var_95 = float(np.percentile(returns_series, 5)) if len(returns_series) > 0 else 0.0
+        tail = returns_series[returns_series <= var_95]
+        cvar_95 = float(tail.mean()) if not tail.empty else var_95
         if HAS_QS and len(returns_series) > 1:
             try:
-                sharpe = qs.stats.sharpe(returns_series, rf=0.0)
-                sortino = qs.stats.sortino(returns_series, rf=0.0)
-                win_rate = qs.stats.win_rate(returns_series) * 100.0
-                profit_factor = qs.stats.profit_factor(returns_series)
+                return var_95, cvar_95, qs.stats.sharpe(returns_series, rf=0.0), qs.stats.sortino(returns_series, rf=0.0), qs.stats.win_rate(returns_series) * 100.0, qs.stats.profit_factor(returns_series)
             except Exception:
-                sharpe = returns_series.mean() / returns_series.std() * 16.0 if returns_series.std() > 0 else 0.0
-                sortino = sharpe
-                win_rate = (returns_series > 0).mean() * 100.0
-                profit_factor = abs(returns_series[returns_series > 0].sum() / returns_series[returns_series < 0].sum()) if returns_series[returns_series < 0].sum() != 0 else 1.0
-        else:
-            # Native fallback calculations
-            avg_r = returns_series.mean()
-            std_r = returns_series.std()
-            sharpe = (avg_r / std_r) * (252 / max_len)**0.5 if std_r > 0 else 0.0
-            sortino = sharpe
-            win_rate = (returns_series > 0).mean() * 100.0 if len(returns_series) > 0 else 0.0
-            profit_factor = 1.0
+                pass
+        avg_r, std_r = returns_series.mean(), returns_series.std()
+        sharpe = (avg_r / std_r) * (252 / max_len) ** 0.5 if std_r > 0 else 0.0
+        win_rate = (returns_series > 0).mean() * 100.0 if len(returns_series) > 0 else 0.0
+        neg_sum = returns_series[returns_series < 0].sum()
+        pf = abs(returns_series[returns_series > 0].sum() / neg_sum) if neg_sum != 0 else 1.0
+        return var_95, cvar_95, sharpe, sharpe, win_rate, pf
 
-        # Calculate time under water percentage on the average path
-        time_under_water = sum(1 for d in drawdown_path if d < 0) / len(drawdown_path) * 100.0 if len(drawdown_path) > 0 else 0.0
-
-        out = {
-            "success": True,
-            "data_source": "unified_dao",
+    def _aggregate_study_results(
+        self, trades: list[dict], roll_spec: RollSpec, roll_time_cut: str,
+        warnings: list[str], pre_steps: int, max_len: int,
+    ) -> dict:
+        df_results = pd.DataFrame([t["result_row"] for t in trades])
+        std_paths, std_spots, std_rolls, std_dds = [], [], [], []
+        for t in trades:
+            p, sp, rp = t["path_returns"], t["cum_spot"], t["cum_roll"]
+            if len(p) < max_len:
+                p, sp, rp = p + [p[-1]] * (max_len - len(p)), sp + [sp[-1]] * (max_len - len(sp)), rp + [rp[-1]] * (max_len - len(rp))
+            else:
+                p, sp, rp = p[:max_len], sp[:max_len], rp[:max_len]
+            arr = np.asarray(p, dtype=float)
+            std_paths.append(p)
+            std_spots.append(sp)
+            std_rolls.append(rp)
+            std_dds.append((arr - np.maximum.accumulate(arr)).tolist())
+        trajs = [t["trajectory"] for t in trades]
+        sym_matrix = np.array([item["path_bps"] for item in trajs])
+        var_95, cvar_95, sharpe, sortino, win_rate, pf = self._compute_risk_stats(pd.Series([t["final_ret"] for t in trades]), max_len)
+        tuw_vals = [sum(1 for d in dd if d < 0) / len(dd) * 100.0 for dd in std_dds if dd]
+        return {
+            "success": True, "data_source": "unified_dao",
             "roll_status": "SPOT_ONLY" if roll_spec.normalized_mode() == "none" else "COMPLETE",
-            "roll_source": roll_spec.source,
-            "roll_time_cut": roll_time_cut,
-            "warnings": warnings,
-            "results_df": df_results,
-            "pnl_vectors": pnl_vectors,
+            "roll_source": roll_spec.source, "roll_time_cut": roll_time_cut, "warnings": warnings,
+            "results_df": df_results, "pnl_vectors": [t["pnl_vector"] for t in trades],
             "summary": {
-                "Total Trades": len(df_results),
-                "Hit Rate (%)": round(win_rate, 1),
+                "Total Trades": len(df_results), "Hit Rate (%)": round(win_rate, 1),
                 "Average Return (bps)": round(df_results["Total Return (bps)"].mean(), 1),
                 "Max Return (bps)": round(df_results["Total Return (bps)"].max(), 1),
                 "Min Return (bps)": round(df_results["Total Return (bps)"].min(), 1),
                 "Sharpe Ratio": round(sharpe, 2),
                 "Sortino Ratio": round(sortino, 2) if not np.isnan(sortino) else 0.0,
-                "Profit Factor": round(profit_factor, 2) if (not np.isnan(profit_factor) and not np.isinf(profit_factor)) else 1.0,
-                "Historical VaR (95%, bps)": round(abs(var_95) * 10000.0, 1),
-                "CVaR (95%, bps)": round(abs(cvar_95) * 10000.0, 1),
-                "Time Under Water (%)": round(time_under_water, 1)
+                "Profit Factor": round(pf, 2) if (not np.isnan(pf) and not np.isinf(pf)) else 1.0,
+                "Historical VaR (95%, bps)": round(var_95 * 10000.0, 1),
+                "CVaR (95%, bps)": round(cvar_95 * 10000.0, 1),
+                "Time Under Water (%)": round(float(np.mean(tuw_vals)) if tuw_vals else 0.0, 1),
             },
-            "avg_path": list(avg_path),
-            "avg_spot_path": list(avg_spot_path),
-            "avg_roll_path": list(avg_roll_path),
-            "std_path": list(std_path),
-            "drawdown_path": list(drawdown_path),
-            "t_axis": t_axis,
-            "median_path": median_path,
-            "q25_path": q25_path,
-            "q75_path": q75_path,
-            "event_trajectories": symmetric_trajectories,
+            "avg_path": list(np.mean(std_paths, axis=0)), "avg_spot_path": list(np.mean(std_spots, axis=0)),
+            "avg_roll_path": list(np.mean(std_rolls, axis=0)), "std_path": list(np.std(std_paths, axis=0)),
+            "drawdown_path": np.mean(std_dds, axis=0).tolist(), "worst_drawdown_path": np.min(std_dds, axis=0).tolist(),
+            "t_axis": list(range(-pre_steps, max_len)), "median_path": np.median(sym_matrix, axis=0).tolist(),
+            "q25_path": np.percentile(sym_matrix, 25, axis=0).tolist(),
+            "q75_path": np.percentile(sym_matrix, 75, axis=0).tolist(), "event_trajectories": trajs,
         }
 
-        if cache_key:
-            try:
-                _MEMORY_CACHE[cache_key] = (out, time.time())
-                os.makedirs(_EVENT_STUDY_CACHE_DIR, exist_ok=True)
-                cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.pkl")
-                with open(cache_file, "wb") as f:
-                    pickle.dump(out, f, protocol=pickle.HIGHEST_PROTOCOL)
-            except Exception:
-                pass
+    def _prepare_study_inputs(
+        self, asset_class: str, ticker: str, trigger_dates: list, holding_months: int,
+        pre_event_days: int, roll_mode: str, roll_value_bps: float | None,
+        roll_time_cut: str, simulation_date,
+    ) -> tuple[tuple[str, pd.DataFrame, RollSpec, list[str]] | None, dict | None]:
+        spot_symbol, fwd_symbol = self._get_table_names(asset_class, ticker)
+        parsed_dates = [pd.to_datetime(v) for v in trigger_dates]
+        pre_buf = max(int(pre_event_days or 0) * 2 + 20, 10)
+        query_start = (min(parsed_dates) - timedelta(days=pre_buf)).date()
+        sim_cap = pd.Timestamp(simulation_date).date() if simulation_date is not None else datetime.now(timezone.utc).date()
+        query_end = min((max(parsed_dates) + timedelta(days=holding_months * 30 + 10)).date(), sim_cap)
+        cutoff = _resolve_knowledge_cutoff(end=query_end, simulation_date=simulation_date)
+        warnings: list[str] = []
+        spot_df, err = self._load_spot_history(spot_symbol, ticker, query_start, query_end, cutoff, warnings)
+        if err:
+            return None, err
+        ac = (asset_class or "equities").lower()
+        req_mode = str(roll_mode or "legacy").strip().lower()
+        carry_df, err = self._load_carry_history(ac, ticker, spot_df, fwd_symbol, query_start, query_end, cutoff, req_mode, warnings)
+        if err:
+            return None, err
+        roll_spec, err = self._build_roll_spec(req_mode, roll_value_bps, roll_time_cut, ticker, carry_df, spot_df, warnings)
+        if err:
+            return None, err
+        return (spot_symbol, spot_df, roll_spec, warnings), None
 
+    def run_event_study(
+        self, asset_class: str = "equities", ticker: str = "SPX", trigger_dates: list = None,
+        direction: str = "long", holding_months: int = 3, roll_time_cut: str = "5pm_ny",
+        roll_mode: str = "legacy", roll_value_bps: float | None = None, pre_event_days: int = 0,
+        simulation_date=None,
+    ) -> dict:
+        """Runs the multi-asset event study under BACKTEST policy and DecisionClock roll_time_cut."""
+        ticker, err_msg = self._normalize_fx_ticker(asset_class, ticker)
+        if err_msg:
+            return {"success": False, "msg": err_msg}
+        if not trigger_dates:
+            return {"success": False, "msg": "At least one trigger date is required."}
+        cache_payload = {
+            "v": 2, "ac": str(asset_class or "").lower(), "t": str(ticker or "").upper(),
+            "dates": sorted(str(d) for d in trigger_dates), "dir": str(direction or "long").lower(),
+            "h": int(holding_months or 3), "cut": str(roll_time_cut or "16:30"),
+            "mode": str(roll_mode or "legacy"), "val": float(roll_value_bps or 0.0),
+            "pre": int(pre_event_days or 0), "sim": str(simulation_date or ""),
+        }
+        cache_key, cached = self._get_cached_study(cache_payload)
+        if cached is not None:
+            return cached
+        prepared, err = self._prepare_study_inputs(
+            asset_class, ticker, trigger_dates, holding_months, pre_event_days,
+            roll_mode, roll_value_bps, roll_time_cut, simulation_date,
+        )
+        if err:
+            return err
+        spot_symbol, spot_df, roll_spec, warnings = prepared
+        roll_clock = _resolve_roll_clock(roll_time_cut)
+        dir_coef = 1.0 if (direction or "long").lower() == "long" else -1.0
+        max_len, pre_steps = holding_months * 22, max(int(pre_event_days or 0), 0)
+        trades = []
+        for trig_date in trigger_dates:
+            trade, err = self._simulate_single_trigger(
+                trig_date, spot_df, spot_symbol, roll_clock, roll_spec, asset_class, ticker,
+                dir_coef, holding_months, pre_steps, max_len, warnings,
+            )
+            if err:
+                return err
+            if trade is not None:
+                trades.append(trade)
+        if not trades:
+            return {"success": False, "msg": "No trades could be simulated for the provided trigger dates."}
+        out = self._aggregate_study_results(trades, roll_spec, roll_time_cut, warnings, pre_steps, max_len)
+        self._save_cached_study(cache_key, out)
         return out
 
     # ------------------------------------------------------------------
