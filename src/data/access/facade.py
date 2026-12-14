@@ -654,6 +654,90 @@ class _ReferenceNamespace:
         )
 
 
+def _resolve_dataset_load_request(
+    request: DatasetRequest | str,
+    filters: Mapping[str, object] | None,
+    policy: AccessPolicy | None,
+    knowledge_cutoff: datetime | None,
+    snapshot_id: str | None,
+) -> tuple[DatasetRequest | str, AccessPolicy | None]:
+    from dataclasses import replace
+
+    from .context import get_current_context
+    from .requests import DatasetRequest
+
+    ctx = get_current_context()
+    ds_id = request if isinstance(request, str) else request.dataset_id
+    eff_policy = policy if policy is not None else (request.policy if isinstance(request, DatasetRequest) else None)
+    eff_cutoff = knowledge_cutoff if knowledge_cutoff is not None else (request.knowledge_cutoff if isinstance(request, DatasetRequest) else None)
+    eff_snap = snapshot_id if snapshot_id is not None else (request.snapshot_id if isinstance(request, DatasetRequest) else None)
+    if ctx is not None:
+        if ctx.policy is AccessPolicy.BACKTEST:
+            eff_policy = AccessPolicy.BACKTEST
+        elif eff_policy is None:
+            eff_policy = ctx.policy
+        eff_cutoff = eff_cutoff if eff_cutoff is not None else ctx.knowledge_cutoff
+        eff_snap = eff_snap if eff_snap is not None else ctx.requested_snapshots.get(ds_id)
+    if isinstance(request, DatasetRequest):
+        return replace(request, policy=eff_policy or request.policy, knowledge_cutoff=eff_cutoff, snapshot_id=eff_snap), eff_policy
+    if eff_policy is not None or eff_cutoff is not None or eff_snap is not None:
+        built = DatasetRequest(
+            dataset_id=request,
+            filters=filters or {},
+            policy=eff_policy or AccessPolicy.INTERACTIVE,
+            snapshot_id=eff_snap,
+            knowledge_cutoff=eff_cutoff,
+        )
+        return built, eff_policy
+    return request, eff_policy
+
+
+def _is_dataset_result_stale(
+    result: DataResult[pd.DataFrame],
+    max_age_hours: float,
+) -> bool:
+    if result.data is None:
+        return False
+    freshness = getattr(result, "freshness_seconds", None)
+    if freshness is not None:
+        return freshness > (max_age_hours * 3600)
+    as_of_val = getattr(result, "as_of", None)
+    if as_of_val is None:
+        return False
+    if isinstance(as_of_val, datetime):
+        as_of_utc = (
+            as_of_val.replace(tzinfo=timezone.utc)
+            if as_of_val.tzinfo is None or as_of_val.utcoffset() is None
+            else as_of_val.astimezone(timezone.utc)
+        )
+    elif isinstance(as_of_val, date):
+        as_of_utc = datetime(
+            as_of_val.year, as_of_val.month, as_of_val.day, tzinfo=timezone.utc
+        )
+    else:
+        return False
+    age_hours = (datetime.now(timezone.utc) - as_of_utc).total_seconds() / 3600.0
+    return age_hours > max_age_hours
+
+
+def _lkg_fallback_result(
+    result: DataResult[pd.DataFrame],
+    message: str,
+) -> DataResult[pd.DataFrame]:
+    from dataclasses import replace
+
+    warning = DataWarning(
+        code="LKG_DEGRADED_FALLBACK",
+        message=message,
+        severity="warning",
+    )
+    return replace(
+        result,
+        status=DataStatus.DEGRADED,
+        warnings=tuple(result.warnings) + (warning,),
+    )
+
+
 class _DatasetNamespace:
     """Stored analytical and derived datasets."""
 
@@ -668,6 +752,52 @@ class _DatasetNamespace:
             raise RuntimeError("DatasetService is not configured in current DAO components")
         return service
 
+    def _maybe_refresh_dataset(
+        self,
+        req_dataset_id: str,
+        resolved_req: DatasetRequest | str,
+        svc_filters: Mapping[str, object] | None,
+        result: DataResult[pd.DataFrame],
+        *,
+        is_stale: bool,
+        force_refresh: bool,
+        policy: AccessPolicy | None,
+    ) -> DataResult[pd.DataFrame]:
+        from .dispatcher import ingestion_dispatcher
+
+        if policy == AccessPolicy.BACKTEST:
+            return result
+        sla_breach = getattr(result, "sla_status", None) == "SLA_BREACH"
+        if force_refresh or sla_breach:
+            disp_res = ingestion_dispatcher.dispatch(req_dataset_id, force=force_refresh)
+            if disp_res.success:
+                second = self._get_service().load(resolved_req, filters=svc_filters)
+                if second.data is not None and not second.data.empty and second.status != DataStatus.UNAVAILABLE:
+                    return second
+                if result.data is not None and not result.data.empty:
+                    return _lkg_fallback_result(
+                        result,
+                        "Ingestion reported success but reload yielded empty/unavailable data; operating on Last Known Good cache.",
+                    )
+                return second
+            if result.data is not None and not result.data.empty:
+                return _lkg_fallback_result(
+                    result,
+                    f"Live feed unavailable ({disp_res.message}); operating on Last Known Good cache.",
+                )
+            return result
+        admin = getattr(self._dao, "admin", None)
+        if admin is not None and (is_stale or result.status == DataStatus.UNAVAILABLE or result.data is None or result.data.empty):
+            try:
+                refresh_job = admin.refresh(dataset_id=req_dataset_id, force=True)
+                if refresh_job is not None:
+                    second = self._get_service().load(resolved_req, filters=svc_filters)
+                    if second.data is not None and not second.data.empty:
+                        return second
+            except Exception:
+                pass
+        return result
+
     def load(
         self,
         request: DatasetRequest | str,
@@ -675,99 +805,26 @@ class _DatasetNamespace:
         filters: Mapping[str, object] | None = None,
         max_age_hours: float = 24.0,
         force_refresh: bool = False,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
-        from .context import get_current_context
-        from .dispatcher import ingestion_dispatcher
-        from .requests import DatasetRequest
-
         req_dataset_id = request if isinstance(request, str) else request.dataset_id
-        admin = getattr(self._dao, "admin", None)
-
-        data_context = get_current_context()
-        policy = None
-        if isinstance(request, DatasetRequest):
-            policy = request.policy
-        if data_context is not None:
-            if data_context.policy is AccessPolicy.BACKTEST:
-                policy = AccessPolicy.BACKTEST
-            elif policy is None:
-                policy = data_context.policy
-
-        result = self._get_service().load(request, filters=filters)
-        
-        # Verify freshness: trigger refresh if data is stale or missing
-        is_stale = False
-        if result.data is not None:
-            # 1. Check explicit freshness_seconds field on DataResult
-            if getattr(result, 'freshness_seconds', None) is not None:
-                if result.freshness_seconds > (max_age_hours * 3600):
-                    is_stale = True
-            # 2. Check as_of timestamp if freshness_seconds was not populated
-            elif getattr(result, 'as_of', None) is not None:
-                as_of_val = result.as_of
-                if isinstance(as_of_val, datetime):
-                    as_of_utc = (
-                        as_of_val.replace(tzinfo=timezone.utc)
-                        if as_of_val.tzinfo is None or as_of_val.utcoffset() is None
-                        else as_of_val.astimezone(timezone.utc)
-                    )
-                    age = (datetime.now(timezone.utc) - as_of_utc).total_seconds() / 3600.0
-                elif isinstance(as_of_val, date):
-                    as_of_utc = datetime(as_of_val.year, as_of_val.month, as_of_val.day, tzinfo=timezone.utc)
-                    age = (datetime.now(timezone.utc) - as_of_utc).total_seconds() / 3600.0
-                else:
-                    age = 0.0
-                if age > max_age_hours:
-                    is_stale = True
-
-        dispatched = False
-        sla_breach = getattr(result, "sla_status", None) == "SLA_BREACH"
-        if (force_refresh or sla_breach) and policy != AccessPolicy.BACKTEST:
-            dispatched = True
-            disp_res = ingestion_dispatcher.dispatch(req_dataset_id, force=force_refresh)
-            if disp_res.success:
-                second_result = self._get_service().load(request, filters=filters)
-                if (
-                    second_result.data is not None
-                    and not second_result.data.empty
-                    and second_result.status != DataStatus.UNAVAILABLE
-                ):
-                    return second_result
-                if result.data is not None and not result.data.empty:
-                    from dataclasses import replace
-                    fallback_warning = DataWarning(
-                        code="LKG_DEGRADED_FALLBACK",
-                        message="Ingestion reported success but reload yielded empty/unavailable data; operating on Last Known Good cache.",
-                        severity="warning",
-                    )
-                    warnings = tuple(result.warnings) + (fallback_warning,)
-                    return replace(result, status=DataStatus.DEGRADED, warnings=warnings)
-                return second_result
-            else:
-                if result.data is not None and not result.data.empty:
-                    from dataclasses import replace
-                    fallback_warning = DataWarning(
-                        code="LKG_DEGRADED_FALLBACK",
-                        message=f"Live feed unavailable ({disp_res.message}); operating on Last Known Good cache.",
-                        severity="warning",
-                    )
-                    warnings = tuple(result.warnings) + (fallback_warning,)
-                    return replace(result, status=DataStatus.DEGRADED, warnings=warnings)
-
-        # Auto-trigger backend ingestion on cache miss, empty results, or stale data (if not already dispatched)
-        if not dispatched and (is_stale or result.status == DataStatus.UNAVAILABLE or result.data is None or result.data.empty):
-            if admin is not None and policy != AccessPolicy.BACKTEST:
-                try:
-                    # Attempt an on-demand governed refresh on backend providers
-                    refresh_job = admin.refresh(dataset_id=req_dataset_id, force=True)
-                    if refresh_job is not None:
-                        # Re-read newly ingested canonical data
-                        second_result = self._get_service().load(request, filters=filters)
-                        if second_result.data is not None and not second_result.data.empty:
-                            return second_result
-                except Exception:
-                    pass
-        return result
+        resolved_req, eff_policy = _resolve_dataset_load_request(
+            request, filters, policy, knowledge_cutoff, snapshot_id
+        )
+        svc_filters = filters if isinstance(resolved_req, str) else None
+        result = self._get_service().load(resolved_req, filters=svc_filters)
+        is_stale = _is_dataset_result_stale(result, max_age_hours)
+        return self._maybe_refresh_dataset(
+            req_dataset_id,
+            resolved_req,
+            svc_filters,
+            result,
+            is_stale=is_stale,
+            force_refresh=force_refresh,
+            policy=eff_policy,
+        )
 
     def publish_bfix_snapshot(
         self,
@@ -1132,6 +1189,9 @@ class _FreeSourcesNamespace:
         limit: int = 25_000,
         target_unit: str | None = None,
         max_age_hours: float = 120.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         res = self._dao.datasets.load(
             "free.fred.history",
@@ -1144,6 +1204,9 @@ class _FreeSourcesNamespace:
                 "limit": limit,
             },
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
         return _maybe_convert_result_unit(res, target_unit)
 
@@ -1154,11 +1217,17 @@ class _FreeSourcesNamespace:
         frequency: str | None = None,
         target_unit: str | None = None,
         max_age_hours: float = 120.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         res = self._dao.datasets.load(
             "free.fred.latest",
             filters={"category": category, "frequency": frequency},
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
         return _maybe_convert_result_unit(res, target_unit)
 
@@ -1172,6 +1241,9 @@ class _FreeSourcesNamespace:
         end_date: date | str | None = None,
         limit: int = 25_000,
         max_age_hours: float = 1440.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._dao.datasets.load(
             "free.ken_french.history",
@@ -1184,6 +1256,9 @@ class _FreeSourcesNamespace:
                 "limit": limit,
             },
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
 
     def ken_french_latest(
@@ -1192,11 +1267,17 @@ class _FreeSourcesNamespace:
         portfolio_set: str | None = None,
         frequency: str | None = None,
         max_age_hours: float = 1440.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._dao.datasets.load(
             "free.ken_french.latest",
             filters={"portfolio_set": portfolio_set, "frequency": frequency},
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
 
     def sec_filings(
@@ -1208,6 +1289,9 @@ class _FreeSourcesNamespace:
         end_date: date | str | None = None,
         limit: int = 5_000,
         max_age_hours: float = 2160.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._dao.datasets.load(
             "free.sec_edgar.filings",
@@ -1219,6 +1303,9 @@ class _FreeSourcesNamespace:
                 "limit": limit,
             },
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
 
     def sec_facts(
@@ -1231,6 +1318,9 @@ class _FreeSourcesNamespace:
         end_date: date | str | None = None,
         limit: int = 10_000,
         max_age_hours: float = 2880.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._dao.datasets.load(
             "free.sec_edgar.facts",
@@ -1243,6 +1333,9 @@ class _FreeSourcesNamespace:
                 "limit": limit,
             },
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
 
     def shiller_history(
@@ -1252,15 +1345,34 @@ class _FreeSourcesNamespace:
         end_date: date | str | None = None,
         limit: int = 5_000,
         max_age_hours: float = 1440.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._dao.datasets.load(
             "free.shiller.history",
             filters={"start_date": start_date, "end_date": end_date, "limit": limit},
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
 
-    def shiller_latest(self, *, max_age_hours: float = 1440.0) -> DataResult[pd.DataFrame]:
-        return self._dao.datasets.load("free.shiller.latest", max_age_hours=max_age_hours)
+    def shiller_latest(
+        self,
+        *,
+        max_age_hours: float = 1440.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.shiller.latest",
+            max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
+        )
 
     def us_treasury_history(
         self,
@@ -1270,6 +1382,9 @@ class _FreeSourcesNamespace:
         end_date: date | str | None = None,
         limit: int = 25_000,
         max_age_hours: float = 120.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._dao.datasets.load(
             "free.us_treasury.history",
@@ -1280,10 +1395,26 @@ class _FreeSourcesNamespace:
                 "limit": limit,
             },
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
 
-    def us_treasury_latest(self, *, max_age_hours: float = 120.0) -> DataResult[pd.DataFrame]:
-        return self._dao.datasets.load("free.us_treasury.latest", max_age_hours=max_age_hours)
+    def us_treasury_latest(
+        self,
+        *,
+        max_age_hours: float = 120.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.us_treasury.latest",
+            max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
+        )
 
     def kaggle_registry(
         self,
@@ -1291,11 +1422,17 @@ class _FreeSourcesNamespace:
         dataset_slug: str | None = None,
         limit: int = 1_000,
         max_age_hours: float = 8760.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._dao.datasets.load(
             "free.kaggle.registry",
             filters={"dataset_slug": dataset_slug, "limit": limit},
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
 
     def crypto_history(
@@ -1307,6 +1444,9 @@ class _FreeSourcesNamespace:
         end_date: date | str | None = None,
         limit: int = 25_000,
         max_age_hours: float = 48.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._dao.datasets.load(
             "free.crypto.history",
@@ -1318,10 +1458,26 @@ class _FreeSourcesNamespace:
                 "limit": limit,
             },
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
 
-    def crypto_latest(self, *, max_age_hours: float = 48.0) -> DataResult[pd.DataFrame]:
-        return self._dao.datasets.load("free.crypto.latest", max_age_hours=max_age_hours)
+    def crypto_latest(
+        self,
+        *,
+        max_age_hours: float = 48.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.crypto.latest",
+            max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
+        )
 
     def finra_short_interest(
         self,
@@ -1331,6 +1487,9 @@ class _FreeSourcesNamespace:
         end_date: date | str | None = None,
         limit: int = 10_000,
         max_age_hours: float = 720.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._dao.datasets.load(
             "free.finra.short_interest",
@@ -1341,6 +1500,9 @@ class _FreeSourcesNamespace:
                 "limit": limit,
             },
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
 
     def finra_regsho(
@@ -1351,6 +1513,9 @@ class _FreeSourcesNamespace:
         end_date: date | str | None = None,
         limit: int = 10_000,
         max_age_hours: float = 120.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._dao.datasets.load(
             "free.finra.regsho",
@@ -1361,6 +1526,9 @@ class _FreeSourcesNamespace:
                 "limit": limit,
             },
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
 
     def cftc_cot_history(
@@ -1373,6 +1541,9 @@ class _FreeSourcesNamespace:
         end_date: date | str | None = None,
         limit: int = 25_000,
         max_age_hours: float = 240.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._dao.datasets.load(
             "free.cftc_cot.history",
@@ -1385,6 +1556,9 @@ class _FreeSourcesNamespace:
                 "limit": limit,
             },
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
 
     def cftc_cot_latest(
@@ -1393,6 +1567,9 @@ class _FreeSourcesNamespace:
         report_type: str | None = None,
         asset_class: str | None = None,
         max_age_hours: float = 240.0,
+        policy: AccessPolicy | None = None,
+        knowledge_cutoff: datetime | None = None,
+        snapshot_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._dao.datasets.load(
             "free.cftc_cot.latest",
@@ -1401,6 +1578,9 @@ class _FreeSourcesNamespace:
                 "asset_class": asset_class,
             },
             max_age_hours=max_age_hours,
+            policy=policy,
+            knowledge_cutoff=knowledge_cutoff,
+            snapshot_id=snapshot_id,
         )
 
 
