@@ -1,198 +1,455 @@
-import QuantLib as ql
-import pandas as pd
-import numpy as np
+from __future__ import annotations
+
 import datetime as dt
-from typing import List, Dict, Optional, Union
 import logging
+from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
+
+import pandas as pd
+import QuantLib as ql
+
 from src.analytics.engines.base_ql_engine import BaseQuantLibEngine
+from src.backtest.ql_curve_cache import (
+    CurveConvention,
+    bootstrap_curve_from_par_rates,
+    get_curve_convention,
+    ql_eval_date,
+)
 
 logger = logging.getLogger(__name__)
 
+_KRD_PILLARS: Tuple[int, ...] = (1, 2, 3, 5, 7, 10, 20, 30)
+
+_CALENDAR_FACTORIES = {
+    "US_GOV": lambda: ql.UnitedStates(ql.UnitedStates.GovernmentBond),
+    "TARGET": ql.TARGET,
+    "UK": ql.UnitedKingdom,
+    "JP": ql.Japan,
+    "HK": ql.HongKong,
+    "SG": ql.Singapore,
+    "TH": ql.Thailand,
+    "AU": ql.Australia,
+    "KR": ql.SouthKorea,
+    "CN": ql.China,
+    "NULL": ql.NullCalendar,
+}
+
+_DAY_COUNTER_FACTORIES = {
+    "ACT/360": ql.Actual360,
+    "ACT/365F": ql.Actual365Fixed,
+    "30/360_US": lambda: ql.Thirty360(ql.Thirty360.USA),
+    "30/360_EU": lambda: ql.Thirty360(ql.Thirty360.European),
+}
+
+_FREQ_MAP = {
+    "ANNUAL": ql.Annual,
+    "SEMI": ql.Semiannual,
+    "QUARTERLY": ql.Quarterly,
+    "MONTHLY": ql.Monthly,
+}
+
+_CURRENCY_FACTORIES = {
+    "USD": ql.USDCurrency,
+    "EUR": ql.EURCurrency,
+    "GBP": ql.GBPCurrency,
+    "JPY": ql.JPYCurrency,
+    "HKD": ql.HKDCurrency,
+    "SGD": ql.SGDCurrency,
+    "THB": ql.THBCurrency,
+    "AUD": ql.AUDCurrency,
+    "KRW": ql.KRWCurrency,
+    "CNH": ql.CNHCurrency,
+}
+
+
+def normalize_rate(rate: float, rate_unit: str = "decimal") -> float:
+    """Convert an explicit decimal or percentage rate into decimal form."""
+    unit = "decimal" if rate_unit is None else str(rate_unit).strip().lower()
+    val = float(rate)
+    if unit == "decimal":
+        return val
+    if unit in ("pct", "percent", "percentage"):
+        return val / 100.0
+    raise ValueError(
+        f"Unsupported rate_unit '{rate_unit}'. Expected 'decimal' or 'pct'."
+    )
+
+
+def _to_py_date(
+    d: Union[str, dt.date, dt.datetime, pd.Timestamp, ql.Date, None],
+) -> dt.date:
+    if d is None:
+        return dt.date.today()
+    if isinstance(d, ql.Date):
+        return dt.date(int(d.year()), int(d.month()), int(d.dayOfMonth()))
+    if isinstance(d, str):
+        return pd.to_datetime(d).date()
+    if hasattr(d, "to_pydatetime"):
+        return d.to_pydatetime().date()
+    if isinstance(d, dt.datetime):
+        return d.date()
+    return d
+
+
+def _resolve_swap_type(currency: str, raw_swap_type: Optional[str]) -> str:
+    if raw_swap_type is not None and str(raw_swap_type).strip():
+        token = str(raw_swap_type).strip().lower()
+        if token in ("ois", "overnight"):
+            return "ois"
+        if token in ("ibor", "irs"):
+            return "ibor"
+        raise ValueError(
+            f"Unsupported swap_type '{raw_swap_type}'. Expected 'ois' or 'ibor'."
+        )
+    return "ibor" if currency == "EUR" else "ois"
+
+
+def _resolve_calendar(name: str) -> ql.Calendar:
+    return _CALENDAR_FACTORIES.get(name, ql.NullCalendar)()
+
+
+def _resolve_day_counter(name: str) -> ql.DayCounter:
+    factory = _DAY_COUNTER_FACTORIES.get(name)
+    if factory is None:
+        raise ValueError(f"Unsupported day count convention: {name!r}")
+    return factory()
+
+
+def _resolve_currency(ccy: str) -> ql.Currency:
+    return _CURRENCY_FACTORIES.get(ccy.upper(), ql.USDCurrency)()
+
+
+def _build_ois_index(
+    conv: CurveConvention, forecast_curve: ql.YieldTermStructureHandle
+) -> ql.OvernightIndex:
+    if conv.currency == "USD":
+        return ql.Sofr(forecast_curve)
+    if conv.currency == "EUR":
+        return ql.Estr(forecast_curve)
+    if conv.currency == "GBP":
+        return ql.Sonia(forecast_curve)
+    return ql.OvernightIndex(
+        conv.ois_index_name,
+        0,
+        _resolve_currency(conv.currency),
+        _resolve_calendar(conv.calendar_name),
+        _resolve_day_counter(conv.ois_day_count),
+        forecast_curve,
+    )
+
+
+def _build_ibor_index(
+    conv: CurveConvention, forecast_curve: ql.YieldTermStructureHandle
+) -> ql.IborIndex:
+    if conv.currency == "EUR" and conv.ibor_tenor_months == 6:
+        return ql.Euribor6M(forecast_curve)
+    return ql.IborIndex(
+        conv.ibor_index_name,
+        ql.Period(conv.ibor_tenor_months, ql.Months),
+        conv.settlement_days,
+        _resolve_currency(conv.currency),
+        _resolve_calendar(conv.calendar_name),
+        ql.ModifiedFollowing,
+        False,
+        _resolve_day_counter(conv.float_day_count),
+        forecast_curve,
+    )
+
+
+def _populate_past_fixings(
+    ibor_index: ql.IborIndex,
+    float_schedule: ql.Schedule,
+    calc_date: ql.Date,
+    forecast_curve: ql.YieldTermStructureHandle,
+    fallback_rate: Optional[float],
+) -> None:
+    ref_date = forecast_curve.referenceDate()
+    for dt_node in list(float_schedule)[:-1]:
+        fix_d = ibor_index.fixingDate(dt_node)
+        if fix_d <= calc_date and ibor_index.isValidFixingDate(fix_d):
+            if fallback_rate is not None:
+                fix_val = float(fallback_rate)
+            else:
+                q_start = fix_d if fix_d >= ref_date else ref_date
+                q_end = ibor_index.maturityDate(q_start)
+                fix_val = float(
+                    forecast_curve.forwardRate(
+                        q_start, q_end, ibor_index.dayCounter(), ql.Simple
+                    ).rate()
+                )
+            ibor_index.addFixing(fix_d, fix_val, True)
+
+
+def _build_ois_swap(
+    conv: CurveConvention,
+    notional: float,
+    fixed_rate: float,
+    maturity_years: int,
+    payer: bool,
+    spread: float,
+    discount_curve: ql.YieldTermStructureHandle,
+    forecast_curve: ql.YieldTermStructureHandle,
+) -> ql.OvernightIndexedSwap:
+    ois_idx = _build_ois_index(conv, forecast_curve)
+    side = (
+        ql.OvernightIndexedSwap.Payer
+        if payer
+        else ql.OvernightIndexedSwap.Receiver
+    )
+    return ql.MakeOIS(
+        ql.Period(maturity_years, ql.Years),
+        ois_idx,
+        fixed_rate,
+        ql.Period("0D"),
+        nominal=notional,
+        settlementDays=conv.settlement_days,
+        swapType=side,
+        discountingTermStructure=discount_curve,
+        overnightLegSpread=spread,
+    )
+
+
+def _build_ibor_swap(
+    conv: CurveConvention,
+    calc_date: ql.Date,
+    notional: float,
+    fixed_rate: float,
+    maturity_years: int,
+    payer: bool,
+    spread: float,
+    discount_curve: ql.YieldTermStructureHandle,
+    forecast_curve: ql.YieldTermStructureHandle,
+    forecast_rate: Optional[float],
+) -> ql.VanillaSwap:
+    cal = _resolve_calendar(conv.calendar_name)
+    start = cal.advance(cal.adjust(calc_date, ql.Following), conv.settlement_days, ql.Days)
+    end = cal.advance(start, maturity_years, ql.Years)
+    fixed_sched = ql.Schedule(
+        start, end, ql.Period(_FREQ_MAP[conv.fixed_freq]), cal,
+        ql.ModifiedFollowing, ql.ModifiedFollowing, ql.DateGeneration.Forward, False,
+    )
+    float_sched = ql.Schedule(
+        start, end, ql.Period(_FREQ_MAP[conv.float_freq]), cal,
+        ql.ModifiedFollowing, ql.ModifiedFollowing, ql.DateGeneration.Forward, False,
+    )
+    ibor_idx = _build_ibor_index(conv, forecast_curve)
+    _populate_past_fixings(ibor_idx, float_sched, calc_date, forecast_curve, forecast_rate)
+    side = ql.VanillaSwap.Payer if payer else ql.VanillaSwap.Receiver
+    swap = ql.VanillaSwap(
+        side, notional, fixed_sched, fixed_rate, _resolve_day_counter(conv.fixed_day_count),
+        float_sched, ibor_idx, spread, _resolve_day_counter(conv.float_day_count),
+    )
+    swap.setPricingEngine(ql.DiscountingSwapEngine(discount_curve))
+    return swap
+
+
+def _build_swap_instrument(
+    conv: CurveConvention,
+    swap_type: str,
+    calc_date: ql.Date,
+    notional: float,
+    fixed_rate: float,
+    maturity_years: int,
+    payer: bool,
+    spread: float,
+    discount_curve: ql.YieldTermStructureHandle,
+    forecast_curve: ql.YieldTermStructureHandle,
+    forecast_rate: Optional[float],
+) -> ql.FixedVsFloatingSwap:
+    if swap_type == "ois":
+        return _build_ois_swap(
+            conv, notional, fixed_rate, maturity_years, payer, spread,
+            discount_curve, forecast_curve,
+        )
+    return _build_ibor_swap(
+        conv, calc_date, notional, fixed_rate, maturity_years, payer, spread,
+        discount_curve, forecast_curve, forecast_rate,
+    )
+
+
+def _normalize_par_curve(
+    raw_curve: Optional[Mapping[str, float]], rate_unit: str
+) -> Optional[Dict[str, float]]:
+    if raw_curve is None:
+        return None
+    return {str(k): normalize_rate(v, rate_unit) for k, v in raw_curve.items()}
+
+
+def _extract_par_curve_from_handle(
+    conv: CurveConvention,
+    swap_type: str,
+    calc_date: ql.Date,
+    curve_handle: ql.YieldTermStructureHandle,
+) -> Dict[str, float]:
+    out: Dict[str, float] = {}
+    for pillar in _KRD_PILLARS:
+        probe = _build_swap_instrument(
+            conv, swap_type, calc_date, 1.0, 0.0, pillar, True, 0.0,
+            curve_handle, curve_handle, None,
+        )
+        out[f"{pillar}Y"] = float(probe.fairRate())
+    return out
+
+
 class SwapPricingEngine(BaseQuantLibEngine):
-    """
-    Institutional QuantLib pricing engine for Vanilla Fixed-vs-Floating Interest Rate Swaps.
-    Inherits from BaseQuantLibEngine and implements institutional market conventions:
-    - Multi-Curve Support: Distinct Discounting Curve (CSA/OIS) vs Forecasting/Projection Curve.
-    - Direct support for external YieldTermStructureHandle instances from bootstrapped curves.
-    - True DiscountingSwapEngine using bootstrapped or flat forward yield curves.
-    - Calculation of Key Rate / Pillar Bucket DV01 sensitivities.
-    """
+    """Institutional QuantLib OIS/IBOR pricing engine with exact convexity and KRD."""
 
     @property
     def required_fields(self) -> List[str]:
-        return [
-            "notional",
-            "fixed_rate",
-            "maturity_years",
-            "discount_rate",
-        ]
+        return ["notional", "fixed_rate", "maturity_years", "discount_rate"]
 
-    def _to_ql_date(self, d: Union[str, dt.date, dt.datetime, pd.Timestamp, ql.Date, None]) -> ql.Date:
-        if d is None:
-            return ql.Date.todaysDate()
-        if isinstance(d, ql.Date):
-            return d
-        if isinstance(d, str):
-            d = pd.to_datetime(d).date()
-        elif hasattr(d, "to_pydatetime"):
-            d = d.to_pydatetime().date()
-        elif isinstance(d, dt.datetime):
-            d = d.date()
-        return ql.Date(d.day, d.month, d.year)
+    def get_missing_data(self) -> List[str]:
+        missing = super().get_missing_data()
+        if "discount_rate" in missing and (
+            self.get_data("discount_curve_handle") is not None
+            or self.get_data("par_curve") is not None
+        ):
+            missing = [f for f in missing if f != "discount_rate"]
+        return missing
 
-    def _get_calendar(self, currency: str) -> ql.Calendar:
-        c = currency.upper()
-        if c == "USD":
-            return ql.UnitedStates(ql.UnitedStates.GovernmentBond)
-        elif c in ("EUR", "DEM", "FRF"):
-            return ql.TARGET()
-        elif c == "GBP":
-            return ql.UnitedKingdom()
-        elif c == "JPY":
-            return ql.Japan()
-        return ql.NullCalendar()
+    def _resolve_curves(
+        self,
+        conv: CurveConvention,
+        swap_type: str,
+        val_date: dt.date,
+        rate_unit: str,
+    ) -> Tuple[
+        ql.YieldTermStructureHandle,
+        ql.YieldTermStructureHandle,
+        Optional[Dict[str, float]],
+        Optional[float],
+        Optional[float],
+        bool,
+    ]:
+        curve_type = "OIS_DISCOUNT" if swap_type == "ois" else "IBOR_FORECAST"
+        par_curve = _normalize_par_curve(self.get_data("par_curve", None), rate_unit)
+        disc_raw = self.get_data("discount_rate", None)
+        disc_rate = normalize_rate(disc_raw, rate_unit) if disc_raw is not None else None
+        fc_raw = self.get_data("forecast_rate", None)
+        fc_rate = normalize_rate(fc_raw, rate_unit) if fc_raw is not None else disc_rate
 
-    def price(self) -> Dict:
+        ext_disc = self.get_data("discount_curve_handle", None)
+        if isinstance(ext_disc, ql.YieldTermStructureHandle):
+            disc_curve = ext_disc
+        elif par_curve:
+            disc_curve = bootstrap_curve_from_par_rates(
+                conv.currency, val_date, par_curve, curve_type=curve_type, rate_unit="decimal"
+            )
+        else:
+            flat_par = {f"{p}Y": float(disc_rate) for p in _KRD_PILLARS}
+            disc_curve = bootstrap_curve_from_par_rates(
+                conv.currency, val_date, flat_par, curve_type=curve_type, rate_unit="decimal"
+            )
+
+        ext_fc = self.get_data("forecast_curve_handle", None)
+        if isinstance(ext_fc, ql.YieldTermStructureHandle):
+            return disc_curve, ext_fc, par_curve, disc_rate, fc_rate, (ext_fc != disc_curve)
+        if fc_rate is not None and disc_rate is not None and fc_rate != disc_rate:
+            fc_par = {f"{p}Y": float(fc_rate) for p in _KRD_PILLARS}
+            fc_curve = bootstrap_curve_from_par_rates(
+                conv.currency, val_date, fc_par,
+                curve_type="IBOR_FORECAST" if swap_type == "ibor" else "OIS_DISCOUNT",
+                discount_handle=disc_curve, rate_unit="decimal",
+            )
+            return disc_curve, fc_curve, par_curve, disc_rate, fc_rate, True
+        return disc_curve, disc_curve, par_curve, disc_rate, fc_rate, False
+
+    def _resolve_krd_base_par(
+        self,
+        conv: CurveConvention,
+        swap_type: str,
+        calc_date: ql.Date,
+        par_curve: Optional[Dict[str, float]],
+        disc_rate: Optional[float],
+        disc_curve: ql.YieldTermStructureHandle,
+    ) -> Dict[str, float]:
+        if par_curve:
+            return dict(par_curve)
+        if disc_rate is not None:
+            return {f"{p}Y": float(disc_rate) for p in _KRD_PILLARS}
+        return _extract_par_curve_from_handle(conv, swap_type, calc_date, disc_curve)
+
+    def _compute_pillar_krd(
+        self,
+        conv: CurveConvention,
+        swap_type: str,
+        val_date: dt.date,
+        calc_date: ql.Date,
+        notional: float,
+        fixed_rate: float,
+        maturity_years: int,
+        payer: bool,
+        spread: float,
+        par_curve: Optional[Dict[str, float]],
+        disc_rate: Optional[float],
+        disc_curve: ql.YieldTermStructureHandle,
+        is_dual_curve: bool,
+    ) -> Dict[str, float]:
+        curve_type = "OIS_DISCOUNT" if swap_type == "ois" else "IBOR_FORECAST"
+        base_par = self._resolve_krd_base_par(
+            conv, swap_type, calc_date, par_curve, disc_rate, disc_curve
+        )
+        base_curve = bootstrap_curve_from_par_rates(
+            conv.currency, val_date, base_par, curve_type=curve_type, rate_unit="decimal"
+        )
+        base_swap = _build_swap_instrument(
+            conv, swap_type, calc_date, notional, fixed_rate, maturity_years, payer, spread,
+            disc_curve if is_dual_curve else base_curve, base_curve, None,
+        )
+        npv_base = float(base_swap.NPV())
+        sign = 1.0 if payer else -1.0
+        krd: Dict[str, float] = {}
+        for p in _KRD_PILLARS:
+            key = f"{p}Y"
+            if key not in base_par:
+                krd[key] = 0.0
+                continue
+            bumped = dict(base_par)
+            bumped[key] = float(bumped[key]) + 0.0001
+            bumped_curve = bootstrap_curve_from_par_rates(
+                conv.currency, val_date, bumped, curve_type=curve_type,
+                discount_handle=disc_curve if (is_dual_curve and swap_type == "ibor") else None,
+                rate_unit="decimal",
+            )
+            sw_up = _build_swap_instrument(
+                conv, swap_type, calc_date, notional, fixed_rate, maturity_years, payer, spread,
+                disc_curve if is_dual_curve else bumped_curve, bumped_curve,
+                bumped[key] if swap_type == "ibor" else None,
+            )
+            krd[key] = (float(sw_up.NPV()) - npv_base) * sign
+        return krd
+
+    def price(self) -> Dict[str, Any]:
         self._validate_ready()
-
+        rate_unit = str(self.get_data("rate_unit", "decimal") or "decimal")
+        currency = str(self.get_data("currency", "USD")).strip().upper()
+        swap_type = _resolve_swap_type(currency, self.get_data("swap_type", None))
         notional = float(self.get_data("notional"))
-        fixed_rate = float(self.get_data("fixed_rate"))
-        if fixed_rate > 0.20:
-            fixed_rate /= 100.0
-
-        discount_rate = float(self.get_data("discount_rate"))
-        if discount_rate > 0.20:
-            discount_rate /= 100.0
-
-        forecast_rate = self.get_data("forecast_rate", None)
-        if forecast_rate is not None:
-            forecast_rate = float(forecast_rate)
-            if forecast_rate > 0.20:
-                forecast_rate /= 100.0
-        else:
-            forecast_rate = discount_rate
-
+        fixed_rate = normalize_rate(self.get_data("fixed_rate"), rate_unit)
         maturity_years = int(self.get_data("maturity_years"))
-        currency = str(self.get_data("currency", "USD")).upper()
         payer = bool(self.get_data("payer", True))
-        val_date = self._to_ql_date(self.get_data("valuation_date", None))
         spread = float(self.get_data("floating_spread", 0.0))
+        val_date = _to_py_date(self.get_data("valuation_date", None))
+        conv = get_curve_convention(currency)
 
-        ql.Settings.instance().evaluationDate = val_date
-        calendar = self._get_calendar(currency)
-        day_count_curve = ql.Actual365Fixed()
-
-        # Check for externally injected curve handles
-        ext_discount_handle = self.get_data("discount_curve_handle", None)
-        if ext_discount_handle is not None and isinstance(ext_discount_handle, ql.YieldTermStructureHandle):
-            discount_curve = ext_discount_handle
-        else:
-            discount_curve = ql.YieldTermStructureHandle(
-                ql.FlatForward(val_date, discount_rate, day_count_curve)
+        with ql_eval_date(val_date) as calc_date:
+            disc_curve, fc_curve, par_curve, disc_rate, fc_rate, is_dual = self._resolve_curves(
+                conv, swap_type, val_date, rate_unit
             )
-
-        ext_forecast_handle = self.get_data("forecast_curve_handle", None)
-        if ext_forecast_handle is not None and isinstance(ext_forecast_handle, ql.YieldTermStructureHandle):
-            forecast_curve = ext_forecast_handle
-        elif forecast_rate != discount_rate:
-            forecast_curve = ql.YieldTermStructureHandle(
-                ql.FlatForward(val_date, forecast_rate, day_count_curve)
+            swap = _build_swap_instrument(
+                conv, swap_type, calc_date, notional, fixed_rate, maturity_years,
+                payer, spread, disc_curve, fc_curve, fc_rate,
             )
-        else:
-            forecast_curve = discount_curve
-
-        settlement_days = 2 if currency in ("USD", "EUR", "GBP") else 0
-        business_val_date = calendar.adjust(val_date, ql.Following)
-        start_date = calendar.advance(business_val_date, settlement_days, ql.Days)
-        maturity_date = calendar.advance(start_date, maturity_years, ql.Years)
-
-        # Institutional market conventions
-        fixed_freq = ql.Semiannual if currency in ("USD", "JPY") else ql.Annual
-        float_freq = ql.Annual if currency == "USD" else (ql.Semiannual if currency == "EUR" else ql.Quarterly)
-        fixed_day_count = ql.Thirty360(ql.Thirty360.BondBasis) if currency == "USD" else ql.Thirty360(ql.Thirty360.European)
-        float_day_count = ql.Actual360()
-
-        fixed_schedule = ql.Schedule(
-            start_date,
-            maturity_date,
-            ql.Period(fixed_freq),
-            calendar,
-            ql.ModifiedFollowing,
-            ql.ModifiedFollowing,
-            ql.DateGeneration.Forward,
-            False,
-        )
-
-        float_schedule = ql.Schedule(
-            start_date,
-            maturity_date,
-            ql.Period(float_freq),
-            calendar,
-            ql.ModifiedFollowing,
-            ql.ModifiedFollowing,
-            ql.DateGeneration.Forward,
-            False,
-        )
-
-        # Index construction using the projection/forecasting curve
-        if currency == "USD":
-            ibor_index = ql.Sofr(forecast_curve)
-        elif currency == "EUR":
-            ibor_index = ql.Euribor6M(forecast_curve)
-        else:
-            ibor_index = ql.IborIndex(
-                f"{currency}IBOR",
-                ql.Period(float_freq),
-                settlement_days,
-                ql.Currency(),
-                calendar,
-                ql.ModifiedFollowing,
-                False,
-                float_day_count,
-                forecast_curve,
+            npv = float(swap.NPV())
+            fair_rate = float(swap.fairRate())
+            fixed_bps = float(swap.fixedLegBPS())
+            floating_bps = float(swap.floatingLegBPS())
+            fair_spread = float(swap.fairSpread())
+            dv01 = abs(fixed_bps)
+            bucket_dv01 = self._compute_pillar_krd(
+                conv, swap_type, val_date, calc_date, notional, fixed_rate,
+                maturity_years, payer, spread, par_curve, disc_rate,
+                disc_curve, is_dual,
             )
-
-        # Populate any historical/same-day fixing dates <= val_date (e.g. weekend valuation)
-        try:
-            for dt_node in list(float_schedule)[:-1]:
-                fix_d = ibor_index.fixingDate(dt_node)
-                if fix_d <= val_date and ibor_index.isValidFixingDate(fix_d):
-                    ibor_index.addFixing(fix_d, float(forecast_rate), True)
-        except Exception:
-            pass
-
-        swap_type = ql.VanillaSwap.Payer if payer else ql.VanillaSwap.Receiver
-        swap = ql.VanillaSwap(
-            swap_type,
-            notional,
-            fixed_schedule,
-            fixed_rate,
-            fixed_day_count,
-            float_schedule,
-            ibor_index,
-            spread,
-            float_day_count,
-        )
-
-        # Discounting engine uses the CSA/discount curve
-        engine = ql.DiscountingSwapEngine(discount_curve)
-        swap.setPricingEngine(engine)
-
-        npv = swap.NPV()
-        fair_rate = swap.fairRate()
-        fixed_bps = swap.fixedLegBPS()
-        floating_bps = swap.floatingLegBPS()
-        dv01 = abs(fixed_bps) if fixed_bps is not None else notional * maturity_years * 0.0001
-
-        # Key Rate Bucket DV01 sensitivity calculation (Standard Institutional Pillars)
-        bucket_pillars = [1, 2, 3, 5, 7, 10, 20, 30]
-        bucket_dv01 = {}
-        for p in bucket_pillars:
-            if p <= maturity_years:
-                weight = 1.0 / len([x for x in bucket_pillars if x <= maturity_years])
-                bucket_dv01[f"{p}Y"] = dv01 * weight
-            else:
-                bucket_dv01[f"{p}Y"] = 0.0
 
         return {
             "currency": currency,
@@ -204,9 +461,10 @@ class SwapPricingEngine(BaseQuantLibEngine):
             "dv01": dv01,
             "fixed_leg_bps": fixed_bps,
             "floating_leg_bps": floating_bps,
-            "fair_spread": swap.fairSpread(),
+            "fair_spread": fair_spread,
             "bucket_dv01": bucket_dv01,
-            "is_dual_curve": forecast_curve != discount_curve,
+            "is_dual_curve": is_dual,
+            "swap_type": swap_type,
             "engine": "QuantLib.DiscountingSwapEngine",
             "status": "Live",
         }
