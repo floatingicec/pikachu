@@ -425,3 +425,203 @@ def test_fx_points_engine_get_daily_points_ladder():
     assert res["meetings_count"] >= 1
     assert res["df_styled"] is not None
     assert res["fig_ladder"] is not None
+
+def test_auto_detected_turns_produce_nonzero_adjustment():
+    """Verify turns=None auto-predicts market-specific turns and produces non-zero turn adjustments."""
+    spot = 155.0
+    pair = "USDJPY"
+    d1 = dt.date(2026, 12, 15)
+    d2 = dt.date(2027, 1, 15)
+    # Broken date before turn
+    res_pre = FXForwardPricer.interpolate_broken_date_points(
+        broken_date=dt.date(2026, 12, 28),
+        near_pillar_date=d1,
+        far_pillar_date=d2,
+        near_points=-50.0,
+        far_points=-120.0,
+        spot=spot,
+        pair=pair,
+        turns=None,
+    )
+    assert abs(res_pre["total_turn_jump"]) > 0.0
+    assert abs(res_pre["turn_adjustment"]) > 0.0
+
+
+def test_meeting_steps_interpolator_honours_jump_rate_bps():
+    """Verify interpolate_broken_date_with_meeting_steps supports jump_rate_bps just like interpolate_broken_date_points."""
+    spot = 155.0
+    pair = "USDJPY"
+    d1 = dt.date(2026, 12, 1)
+    d2 = dt.date(2027, 1, 15)
+    turns_bps = [{
+        "turn_date": dt.date(2026, 12, 30),
+        "turn_start": dt.date(2026, 12, 30),
+        "turn_end": dt.date(2027, 1, 4),
+        "turn_type": "Year-End",
+        "jump_rate_bps": -300.0,
+        "turn_days": 5,
+    }]
+    res_a = FXForwardPricer.interpolate_broken_date_points(
+        dt.date(2027, 1, 5), d1, d2, -50.0, -120.0, spot, pair, turns=turns_bps
+    )
+    res_b = FXForwardPricer.interpolate_broken_date_with_meeting_steps(
+        dt.date(2027, 1, 5), d1, d2, -50.0, -120.0, spot, pair, meetings=[], turns=turns_bps
+    )
+    assert math.isclose(res_a["broken_points"], res_b["broken_points"], rel_tol=1e-5)
+    assert abs(res_b["meeting_adjustment"]) > 0.0
+
+
+def test_turn_window_accrual_pre_during_and_post_turn():
+    """Verify 0% of turn jump is booked on turn_start, 1/N per day across the turn, and 100% on turn_end."""
+    spot = 155.0
+    pair = "USDJPY"
+    d1 = dt.date(2026, 12, 15)
+    d2 = dt.date(2027, 1, 15)
+    ye_turn = [{
+        "turn_date": dt.date(2026, 12, 30),
+        "turn_start": dt.date(2026, 12, 30),
+        "turn_end": dt.date(2027, 1, 4),
+        "accrual_days": 5,
+        "turn_days": 5,
+        "turn_type": "Year-End",
+        "jump_points": -15.0,
+    }]
+    # On pre-turn value date (2026-12-30): 0% of turn jump applied
+    r_pre = FXForwardPricer.interpolate_broken_date_points(
+        dt.date(2026, 12, 30), d1, d2, -50.0, -120.0, spot, pair, turns=ye_turn
+    )
+    assert len(r_pre["turns_applied"]) == 0
+
+    # On first post-turn value date (2027-01-04): 100% of turn jump applied
+    r_post = FXForwardPricer.interpolate_broken_date_points(
+        dt.date(2027, 1, 4), d1, d2, -50.0, -120.0, spot, pair, turns=ye_turn
+    )
+    assert len(r_post["turns_applied"]) == 1
+
+    # Across the 5 nights (Dec 31..Jan 4), total change equals 5 * m_smooth + (-15.0)
+    m_smooth = r_pre["smooth_slope_daily"]
+    expected_5d_change = 5.0 * m_smooth - 15.0
+    assert math.isclose(r_post["broken_points"] - r_pre["broken_points"], expected_5d_change, abs_tol=1e-4)
+
+
+def test_ois_forward_curve_and_ladder_incorporate_turns():
+    """Verify front_end_ois_forward_curve and build_daily_points_ladder (OIS mode) price turns."""
+    spot = 155.0
+    pair = "USDJPY"
+    val_date = dt.date(2026, 12, 20)
+    ye_turn = [{
+        "turn_date": dt.date(2026, 12, 30),
+        "turn_start": dt.date(2026, 12, 30),
+        "turn_end": dt.date(2027, 1, 4),
+        "accrual_days": 5,
+        "turn_days": 5,
+        "turn_type": "Year-End",
+        "jump_points": -15.0,
+    }]
+    lad_with = FXForwardPricer.build_daily_points_ladder(
+        spot=spot,
+        pair=pair,
+        val_date=val_date,
+        days_lookahead=20,
+        base_rate=0.045,
+        quote_rate=0.005,
+        meetings=[],
+        turns=ye_turn,
+    )
+    lad_without = FXForwardPricer.build_daily_points_ladder(
+        spot=spot,
+        pair=pair,
+        val_date=val_date,
+        days_lookahead=20,
+        base_rate=0.045,
+        quote_rate=0.005,
+        meetings=[],
+        turns=[],
+    )
+    # After 2027-01-04, ladder with -15.0 turn must be 15.0 points lower than ladder without turn
+    end_diff = lad_with[-1]["forward_points"] - lad_without[-1]["forward_points"]
+    assert math.isclose(end_diff, -15.0, abs_tol=1e-3)
+
+
+def test_lseg_value_dates_schedule_mode_ladder():
+    """Verify schedule_mode='value_dates' skips weekends/holidays and reports period_days and pts_per_day."""
+    spot = 155.0
+    pair = "USDJPY"
+    val_date = dt.date(2026, 12, 28)
+    lad_vd = FXForwardPricer.build_daily_points_ladder(
+        spot=spot,
+        pair=pair,
+        val_date=val_date,
+        days_lookahead=12,
+        base_rate=0.045,
+        quote_rate=0.005,
+        meetings=[],
+        schedule_mode="value_dates",
+    )
+    # Every row in value_dates mode must be a valid joint business day (no Dec 31 or Jan 1-3 for USDJPY)
+    dates = [r["date"] for r in lad_vd]
+    assert dt.date(2026, 12, 30) in dates
+    assert dt.date(2026, 12, 31) not in dates
+    assert dt.date(2027, 1, 1) not in dates
+    assert dt.date(2027, 1, 4) in dates
+    jan4_row = [r for r in lad_vd if r["date"] == dt.date(2027, 1, 4)][0]
+    assert jan4_row["period_days"] == 5
+    assert math.isclose(jan4_row["pts_per_day"] * jan4_row["period_days"], jan4_row["period_points"], abs_tol=1e-3)
+
+
+
+def test_fx_points_engine_get_turn_analysis():
+    from src.analytics.engines.fx_points_engine import FXPointsEngine
+    engine = FXPointsEngine()
+    res = engine.get_turn_analysis(
+        pair="USDJPY",
+        spot=155.0,
+        days_lookahead=60,
+        val_date=dt.date(2026, 12, 1),
+        broken_date=dt.date(2027, 1, 5),
+        schedule_mode="calendar",
+        turn_overrides={"Year-End": {"jump_rate_bps": -220.0, "note": "Unit test override"}},
+    )
+    assert res["success"] is True
+    assert not res["df_turns"].empty
+    ye_rows = res["df_turns"][res["df_turns"]["Signature"] == "Year-End"]
+    assert not ye_rows.empty
+    assert math.isclose(float(ye_rows.iloc[0]["Active Rate (bps)"]), -220.0, abs_tol=1e-4)
+    assert ye_rows.iloc[0]["Source"] == "call_override"
+    assert res["broken_res"]["turns_spanned"] >= 1
+    assert abs(res["broken_res"]["turn_adjustment_points"]) > 0.0
+    assert res["fig_ladder"] is not None
+    assert res["fig_turns"] is not None
+
+
+def test_quantlib_dash_engine_turn_analyzer(tmp_path):
+    from src.analytics.engines import quantlib_dash_engine as qde
+    cfg_file = tmp_path / "turn_overrides.json"
+    save_res = qde.save_turn_override_backend(
+        pair="EURUSD",
+        key="Year-End",
+        jump_rate_bps=125.0,
+        mode="signature",
+        note="ECB year-end test",
+        overrides_path=cfg_file,
+    )
+    assert save_res["success"] is True
+    assert cfg_file.exists()
+
+    clear_res = qde.clear_turn_override_backend(
+        pair="EURUSD",
+        key="Year-End",
+        mode="signature",
+        overrides_path=cfg_file,
+    )
+    assert clear_res["success"] is True
+    assert "Year-End" not in clear_res["overrides"]["by_signature"].get("EURUSD", {})
+
+    run_res = qde.run_turn_analyzer_backend(
+        pair="USDJPY",
+        lookahead_days=45,
+        schedule_mode="value_dates",
+        broken_date="2027-01-05",
+    )
+    assert run_res["success"] is True
+    assert not run_res["df_ladder"].empty

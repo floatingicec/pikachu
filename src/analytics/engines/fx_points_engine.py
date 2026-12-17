@@ -1,6 +1,7 @@
 import datetime as dt
 from datetime import datetime
 import logging
+import math
 from typing import Any
 
 import pandas as pd
@@ -53,13 +54,24 @@ class FXPointsEngine:
         base_col = f'{scanner.base_rate_name} Yield (%)'
         quote_col = f'{scanner.quote_rate_name} (%)'
 
-        # Apply scenario shocks
+        # Apply exact CIP scenario shocks (spot shocks scale forward-point carry inversely; rate shocks shift base yield)
         if shock_spot_pct != 0 or shock_rate_bps != 0:
             df_fwd = df_fwd.copy()
-            shock_factor = 1 + shock_spot_pct / 100.0
-            df_fwd['Carry Spread'] = df_fwd['Carry Spread'] * shock_factor + shock_rate_bps / 100.0
-            df_fwd[base_col] = df_fwd[base_col] + shock_rate_bps / 100.0
-            df_fwd[impl_col] = df_fwd[base_col] + df_fwd['Carry Spread']
+            spot_orig = float(getattr(scanner, "spot", 0.0) or 0.0)
+            spot_factor = max(1.0 + shock_spot_pct / 100.0, 1e-6)
+            rate_shift_pct = shock_rate_bps / 100.0
+            df_fwd[base_col] = df_fwd[base_col] + rate_shift_pct
+            if spot_orig > 0.0 and "Points" in df_fwd.columns and "Days" in df_fwd.columns:
+                s_shocked = spot_orig * spot_factor
+                f_shocked = s_shocked + df_fwd["Points"] / float(scanner.pip_scale)
+                basis_days = 365.0 if str(scanner.quote_ccy).upper() in {"GBP", "HKD", "SGD", "KRW", "TWD", "INR", "AUD", "NZD", "ZAR", "CAD"} else 360.0
+                tau = df_fwd["Days"].astype(float).clip(lower=1.0) / basis_days
+                r_base_dec = df_fwd[base_col].astype(float) / 100.0
+                df_fwd[impl_col] = (((f_shocked / s_shocked) * (1.0 + r_base_dec * tau) - 1.0) / tau) * 100.0
+                df_fwd["Carry Spread"] = df_fwd[impl_col] - df_fwd[base_col]
+            else:
+                df_fwd["Carry Spread"] = df_fwd["Carry Spread"] / spot_factor - rate_shift_pct
+                df_fwd[impl_col] = df_fwd[base_col] + df_fwd["Carry Spread"]
 
         # Mark SN/TN/ON rows with *
         df_fwd = df_fwd.copy()
@@ -286,6 +298,37 @@ class FXPointsEngine:
             **res,
         }
 
+    @staticmethod
+    def _resolve_benchmark_rates(
+        pair: str,
+        base_rate: float | None = None,
+        quote_rate: float | None = None,
+    ) -> tuple[float, float]:
+        """Resolve annualized decimal deposit/OIS benchmark yields via RatesCurveEngine."""
+        from src.analytics.engines.rates_curve_engine import RatesCurveEngine
+        from src.strategies.fwdscanner import _parse_pair
+
+        base_ccy, quote_ccy = _parse_pair(pair)
+        engine = RatesCurveEngine()
+
+        def _pick_rate(ccy: str, fallback: float) -> float:
+            try:
+                pillars, _ = engine.fetch_rates(
+                    ccy, include_live_bbg=True, allow_static_fallback=True, max_tenor_years=1.0
+                )
+                for key in ("3M", "1M", "1W", "6M", "1Y"):
+                    if key in pillars and pillars[key] is not None:
+                        return float(pillars[key]) / 100.0
+                if pillars:
+                    return float(next(iter(pillars.values()))) / 100.0
+            except Exception as exc:
+                logger.debug("Rate lookup failed for %s: %s", ccy, exc)
+            return fallback
+
+        b_rate = float(base_rate) if base_rate is not None else _pick_rate(base_ccy, 0.045)
+        q_rate = float(quote_rate) if quote_rate is not None else _pick_rate(quote_ccy, 0.030)
+        return b_rate, q_rate
+
     def get_front_end_meeting_analysis(
         self,
         pair: str,
@@ -300,26 +343,23 @@ class FXPointsEngine:
         rate decisions, producing a non-smooth curve with step jumps in forward slopes
         and 1W roll points around meeting dates.
         """
-        # Auto-resolve spot and benchmark rates if not supplied
         if spot is None or base_rate is None or quote_rate is None:
             try:
-                scanner = ForwardScanner(ccy_pair=pair)
-                df_fwd = scanner.run_analysis()
-                if spot is None and getattr(scanner, "spot", None):
-                    spot = float(scanner.spot)
-                # Fallback reasonable baseline yields if missing
-                if base_rate is None:
-                    base_rate = 0.05
-                if quote_rate is None:
-                    quote_rate = 0.03
-            except Exception as e:
-                logger.warning(f"Could not load live rates for {pair}: {e}")
                 if spot is None:
-                    spot = 1.0
-                if base_rate is None:
-                    base_rate = 0.05
-                if quote_rate is None:
-                    quote_rate = 0.03
+                    scanner = ForwardScanner(ccy_pair=pair)
+                    scanner.run_analysis()
+                    if getattr(scanner, "spot", None):
+                        spot = float(scanner.spot)
+            except Exception as e:
+                logger.warning(f"Could not load live spot for {pair}: {e}")
+            base_rate, quote_rate = self._resolve_benchmark_rates(pair, base_rate, quote_rate)
+            if spot is None or spot <= 0:
+                from src.data.access.types import DataStatus
+                return {
+                    "success": False,
+                    "status": DataStatus.UNAVAILABLE.value,
+                    "msg": f"{DataStatus.UNAVAILABLE.value}: Live FX spot unavailable for {pair}.",
+                }
 
         # Generate curve points
         curve_data = FXForwardPricer.front_end_ois_forward_curve(
@@ -475,6 +515,7 @@ class FXPointsEngine:
         quote_rate: float | None = None,
         meetings: list[dict[str, Any]] | None = None,
         turns: list[dict[str, Any]] | None = None,
+        schedule_mode: str = "calendar",
     ) -> dict[str, Any]:
         """
         Generates a day-by-day FX forward points ladder with explicit flags and visual indicators
@@ -489,24 +530,23 @@ class FXPointsEngine:
             - meetings_count: Number of central bank meeting step days flagged
         """
         # Auto-resolve spot and benchmark rates if not supplied
-        if (pillar_dates is None or pillar_points is None) and (spot is None or base_rate is None or quote_rate is None):
+        if (pillar_dates is None or pillar_points is None) and spot is None:
             try:
                 scanner = ForwardScanner(ccy_pair=pair)
-                df_fwd = scanner.run_analysis()
-                if spot is None and getattr(scanner, "spot", None):
+                scanner.run_analysis()
+                if getattr(scanner, "spot", None):
                     spot = float(scanner.spot)
-                if base_rate is None:
-                    base_rate = 0.05
-                if quote_rate is None:
-                    quote_rate = 0.03
             except Exception as e:
                 logger.warning(f"Could not resolve market spot for {pair}: {e}")
-                if spot is None:
-                    spot = 1.0
-                if base_rate is None:
-                    base_rate = 0.05
-                if quote_rate is None:
-                    quote_rate = 0.03
+        if spot is None or spot <= 0:
+            from src.data.access.types import DataStatus
+            return {
+                "success": False,
+                "status": DataStatus.UNAVAILABLE.value,
+                "msg": f"{DataStatus.UNAVAILABLE.value}: Live FX spot unavailable for {pair}.",
+            }
+        if base_rate is None or quote_rate is None:
+            base_rate, quote_rate = self._resolve_benchmark_rates(pair, base_rate, quote_rate)
 
         # Call canonical ladder pricer
         ladder_records = FXForwardPricer.build_daily_points_ladder(
@@ -520,6 +560,7 @@ class FXPointsEngine:
             quote_rate=quote_rate,
             meetings=meetings,
             turns=turns,
+            schedule_mode=schedule_mode,
         )
 
         df_ladder = pd.DataFrame(ladder_records)
@@ -646,9 +687,62 @@ class FXPointsEngine:
         "USDPHP",
     )
 
+    @staticmethod
+    def _summarize_turn_bfix_provenance(
+        clean_pair: str,
+        analogs: list[dict[str, Any]] | None = None,
+        *,
+        raw_prov: dict[str, Any] | None = None,
+        requested_cut: str | None = None,
+        use_asia_tn_window: bool = False,
+        window_agg: str = "median",
+    ) -> dict[str, Any]:
+        """Build a standardized UI/API BFIX reference-cut provenance summary."""
+        from src.data.fx_bfix_windows import format_bfix_ref_cut_label
+
+        src_dict: dict[str, Any] = dict(raw_prov or {})
+        if not src_dict and analogs:
+            sample = analogs[0]
+            src_dict = {
+                "bfix_hub": sample.get("bfix_hub"),
+                "local_window": sample.get("local_window"),
+                "bfix_cuts_loaded": tuple(sample.get("bfix_cuts_loaded") or ()),
+                "active_cut_used": sample.get("bfix_cut_used"),
+                "bfix_cut_used": sample.get("bfix_cut_used"),
+                "timestamp_matched": sample.get("timestamp_matched", True),
+                "window_dispersion_pts": sample.get("window_dispersion_pts"),
+                "close_cut_source": sample.get("close_cut_source", "daily_close_proxy"),
+                "window_agg": sample.get("window_agg", window_agg),
+                "roll_ticker_used": sample.get("roll_ticker_used"),
+                "warning": sample.get("bfix_warning"),
+            }
+        active_cut = src_dict.get("active_cut_used") or src_dict.get("bfix_cut_used")
+        label = format_bfix_ref_cut_label(
+            src_dict,
+            requested_cut=requested_cut,
+            use_asia_tn_window=use_asia_tn_window,
+            window_agg=window_agg,
+        )
+        return {
+            "bfix_provenance": src_dict,
+            "ref_cut_label": label,
+            "tn_source_ticker": src_dict.get("roll_ticker_used"),
+            "bfix_cut_used": active_cut,
+            "active_cut_used": active_cut,
+            "timestamp_matched": bool(src_dict.get("timestamp_matched", False)) if src_dict else (not use_asia_tn_window and not requested_cut),
+            "window_dispersion_pts": src_dict.get("window_dispersion_pts"),
+            "close_cut_source": src_dict.get("close_cut_source", "daily_close_proxy"),
+            "bfix_hub": src_dict.get("bfix_hub"),
+            "local_window": src_dict.get("local_window"),
+            "bfix_cuts_loaded": tuple(src_dict.get("bfix_cuts_loaded") or ()),
+            "bfix_warning": src_dict.get("warning"),
+            "requested_bfix_cut": requested_cut or ("ACTIVE_WINDOW" if use_asia_tn_window else "BGN"),
+        }
+
     def get_turn_analysis(
         self,
         pair: str,
+        spot: float | None = None,
         days_lookahead: int = 180,
         val_date: dt.date | str | None = None,
         broken_date: dt.date | str | None = None,
@@ -656,6 +750,15 @@ class FXPointsEngine:
         turn_overrides: dict[str, Any] | list[dict[str, Any]] | None = None,
         overrides_path: str | None = None,
         turn_profile: str | None = None,
+        pillar_dates: list[dt.date | str] | None = None,
+        pillar_points: list[float] | None = None,
+        base_rate: float | None = None,
+        quote_rate: float | None = None,
+        bfix_cut: str | None = None,
+        use_asia_tn_window: bool = False,
+        window_agg: str = "median",
+        strict_bfix: bool = False,
+        allow_ingest: bool = True,
     ) -> dict[str, Any]:
         """
         Resolve forward curve pillars, market-specific turns, historical turn analogs,
@@ -668,36 +771,88 @@ class FXPointsEngine:
         v_dt = FXForwardPricer._to_date(val_date) if val_date else dt.date.today()
         end_dt = v_dt + dt.timedelta(days=max(1, int(days_lookahead)))
 
-        spot = None
-        data_source = "fallback"
-        pillar_dates: list[dt.date] | None = None
-        pillar_points: list[float] | None = None
+        explicit_spot = float(spot) if (spot is not None and float(spot) > 0) else None
+        resolved_spot: float | None = explicit_spot
+        quote_as_of_dt: dt.date | None = None
+        data_source = "explicit" if explicit_spot is not None else "fallback"
+        res_pillar_dates: list[dt.date] | None = (
+            [FXForwardPricer._to_date(d) for d in pillar_dates] if pillar_dates is not None else None
+        )
+        res_pillar_points: list[float] | None = (
+            [float(p) for p in pillar_points] if pillar_points is not None else None
+        )
 
-        try:
-            scanner = ForwardScanner(ccy_pair=clean_pair)
-            df_fwd = scanner.run_analysis()
-            if getattr(scanner, "spot", None):
-                spot = float(scanner.spot)
-            data_source = getattr(scanner, "data_source", "unknown")
-            if df_fwd is not None and not df_fwd.empty:
-                tenors = [str(idx).replace("*", "") for idx in df_fwd.index]
-                dt_map = get_standard_pillar_dates(v_dt, clean_pair, tenors=["Spot"] + tenors)
-                by_date: dict[dt.date, float] = {}
-                for idx_raw, t_clean in zip(df_fwd.index, tenors):
-                    if t_clean in dt_map and pd.notna(df_fwd.loc[idx_raw, "Points"]):
-                        by_date[dt_map[t_clean]] = float(df_fwd.loc[idx_raw, "Points"])
-                if "Spot" in dt_map:
-                    by_date[dt_map["Spot"]] = 0.0
-                if len(by_date) >= 2:
-                    sorted_items = sorted(by_date.items(), key=lambda kv: kv[0])
-                    pillar_dates = [k for k, _ in sorted_items]
-                    pillar_points = [v for _, v in sorted_items]
-        except Exception as exc:
-            logger.warning("Could not load ForwardScanner pillars for %s: %s", clean_pair, exc)
+        if resolved_spot is None:
+            try:
+                scanner = ForwardScanner(ccy_pair=clean_pair)
+                df_fwd = scanner.run_analysis()
+                if getattr(scanner, "spot", None):
+                    resolved_spot = float(scanner.spot)
+                raw_as_of = getattr(scanner, "as_of_date", None)
+                if raw_as_of is not None:
+                    quote_as_of_dt = FXForwardPricer._to_date(raw_as_of)
+                data_source = getattr(scanner, "data_source", "unknown")
+                if res_pillar_dates is None and df_fwd is not None and not df_fwd.empty:
+                    use_quote_anchor = quote_as_of_dt is not None and (
+                        val_date is None or 0 <= (v_dt - quote_as_of_dt).days <= 7
+                    )
+                    pillar_ref_dt = quote_as_of_dt if use_quote_anchor else v_dt
+                    tenors = [str(idx).replace("*", "") for idx in df_fwd.index]
+                    dt_map = get_standard_pillar_dates(pillar_ref_dt, clean_pair, tenors=["Spot"] + tenors)
+                    by_date: dict[dt.date, float] = {}
+                    for idx_raw, t_clean in zip(df_fwd.index, tenors):
+                        if t_clean in dt_map and pd.notna(df_fwd.loc[idx_raw, "Points"]):
+                            by_date[dt_map[t_clean]] = float(df_fwd.loc[idx_raw, "Points"])
+                    if "Spot" in dt_map:
+                        by_date[dt_map["Spot"]] = 0.0
+                    if len(by_date) >= 2:
+                        sorted_items = sorted(by_date.items(), key=lambda kv: kv[0])
+                        res_pillar_dates = [k for k, _ in sorted_items]
+                        res_pillar_points = [v for _, v in sorted_items]
+            except Exception as exc:
+                logger.warning("Could not load ForwardScanner pillars for %s: %s", clean_pair, exc)
 
-        if spot is None or spot <= 0:
-            spot = 1.0
+        if resolved_spot is None or resolved_spot <= 0:
+            from src.data.access.types import DataStatus
+            return {
+                "success": False,
+                "status": DataStatus.UNAVAILABLE.value,
+                "msg": f"{DataStatus.UNAVAILABLE.value}: Live FX spot unavailable for {clean_pair}.",
+            }
+        spot = resolved_spot
+        pillar_dates = res_pillar_dates
+        pillar_points = res_pillar_points
 
+        from src.data.fx_bfix_windows import resolve_ui_bfix_cut
+
+        eff_cut, eff_win_flag = resolve_ui_bfix_cut(clean_pair, bfix_cut)
+        eff_win = bool(use_asia_tn_window or eff_win_flag)
+        raw_cut_u = str(bfix_cut).strip().upper() if (bfix_cut is not None and str(bfix_cut).strip() != "") else None
+        if raw_cut_u and raw_cut_u not in ("ACTIVE_WINDOW", "ASIA_TN_WINDOW", "ASIA_CLOSE", "BGN", "DAILY_CLOSE", "GENERIC") and eff_cut is None:
+            eff_cut = raw_cut_u
+
+        analog_ref_dt = (
+            quote_as_of_dt
+            if (quote_as_of_dt is not None and (val_date is None or 0 <= (v_dt - quote_as_of_dt).days <= 7))
+            else v_dt
+        )
+        bfix_kwargs: dict[str, Any] = {}
+        if eff_cut is not None or eff_win or strict_bfix or str(window_agg).lower() != "median" or not allow_ingest:
+            bfix_kwargs = {
+                "bfix_cut": eff_cut,
+                "use_asia_tn_window": eff_win,
+                "window_agg": window_agg,
+                "strict_bfix": strict_bfix,
+                "allow_ingest": allow_ingest,
+            }
+        analogs = TurnPredictor.measure_historical_turns(clean_pair, ref_date=analog_ref_dt, **bfix_kwargs)
+        prov_summary = self._summarize_turn_bfix_provenance(
+            clean_pair,
+            analogs,
+            requested_cut=eff_cut or (raw_cut_u if raw_cut_u == "ACTIVE_WINDOW" else None),
+            use_asia_tn_window=eff_win,
+            window_agg=window_agg,
+        )
         resolved_turns = TurnPredictor.resolve_turns(
             pair=clean_pair,
             start_date=v_dt,
@@ -706,8 +861,11 @@ class FXPointsEngine:
             turn_overrides=turn_overrides,
             overrides_path=overrides_path,
             turn_profile=turn_profile,
+            pillar_dates=pillar_dates,
+            pillar_points=pillar_points,
+            historical_turns=analogs,
+            **bfix_kwargs,
         )
-        analogs = TurnPredictor.measure_historical_turns(clean_pair, ref_date=v_dt)
 
         df_turns = pd.DataFrame(
             [
@@ -720,7 +878,10 @@ class FXPointsEngine:
                     "Driver": t.get("turn_driver", ""),
                     "Accrual Days": t.get("accrual_days", 1),
                     "Turn Days": t.get("turn_days", 1),
+                    "Prior (bps)": t.get("prior_rate_bps", t.get("jump_rate_bps", 0.0)),
                     "Jump (bps)": t.get("jump_rate_bps", 0.0),
+                    "Active Rate (bps)": t.get("jump_rate_bps", 0.0),
+                    "Rich/Cheap (bps)": t.get("rich_cheap_bps"),
                     "Jump (pips)": t.get("jump_points", 0.0),
                     "Source": t.get("source", ""),
                     "Obs": t.get("n_obs", 0),
@@ -739,7 +900,10 @@ class FXPointsEngine:
             val_date=v_dt,
             pillar_dates=pillar_dates,
             pillar_points=pillar_points,
+            base_rate=base_rate,
+            quote_rate=quote_rate,
             turns=resolved_turns,
+            schedule_mode=schedule_mode,
         )
         df_ladder = ladder_res.get("df_ladder", pd.DataFrame())
         fig_ladder = ladder_res.get("fig_ladder")
@@ -754,6 +918,25 @@ class FXPointsEngine:
                 else v_dt + dt.timedelta(days=30)
             )
         )
+        spanned_turns: list[dict[str, Any]] = []
+        cum_turn_adj_pts = 0.0
+        for t in resolved_turns:
+            t_start = FXForwardPricer._to_date(t.get("turn_start") or t.get("turn_date"))
+            t_end = FXForwardPricer._to_date(t.get("turn_end") or t.get("turn_date"))
+            if t_end <= v_dt or t_start >= target_broken:
+                continue
+            spanned_turns.append(t)
+            total_span = max(1, (t_end - t_start).days)
+            overlap = max(0, (min(target_broken, t_end) - max(v_dt, t_start)).days)
+            frac = min(1.0, overlap / total_span) if t_end > t_start else (1.0 if target_broken >= t_end else 0.0)
+            jp = float(t.get("jump_points") or 0.0)
+            if jp == 0.0 and t.get("jump_rate_bps"):
+                basis = FXForwardPricer.currency_day_count_basis(clean_pair[-3:]) if hasattr(FXForwardPricer, "currency_day_count_basis") else 360.0
+                scale = FXForwardPricer.pip_scale(clean_pair)
+                acc_days = float(t.get("accrual_days") or t.get("turn_days") or total_span)
+                jp = spot * (float(t["jump_rate_bps"]) / 10000.0) * (acc_days / basis) * scale
+            cum_turn_adj_pts += jp * frac
+
         broken_res: dict[str, Any] = {}
         if pillar_dates and pillar_points and len(pillar_dates) >= 2:
             curve_pts = FXForwardPricer.turn_adjusted_forward_curve(
@@ -766,19 +949,29 @@ class FXPointsEngine:
             )
             if curve_pts:
                 broken_res = dict(curve_pts[0])
+                adj_val = float(broken_res.get("turn_adjustment", cum_turn_adj_pts))
+                turns_applied = broken_res.get("turns_applied")
+                spanned_cnt = len(turns_applied) if isinstance(turns_applied, list) else len(spanned_turns)
                 broken_res["broken_date"] = str(broken_res.get("broken_date", target_broken))
+                broken_res["turn_adjustment"] = adj_val
+                broken_res["turn_adjustment_points"] = adj_val
+                broken_res["turns_spanned"] = max(spanned_cnt, len(spanned_turns)) if abs(adj_val) > 0 else spanned_cnt
                 broken_res["mode"] = schedule_mode
         elif not df_ladder.empty:
             match_rows = df_ladder[df_ladder["date"] == target_broken]
             if match_rows.empty:
                 match_rows = df_ladder.tail(1)
             row_b = match_rows.iloc[0]
+            fwd_pts_b = float(row_b["forward_points"])
             broken_res = {
                 "broken_date": str(row_b["date"]),
-                "broken_points": float(row_b["forward_points"]),
+                "broken_points": fwd_pts_b,
                 "broken_outright": float(row_b["outright"]),
-                "naive_points": float(row_b["forward_points"]),
-                "turn_adjustment": float(row_b.get("turn_jump_points", 0.0)),
+                "naive_points": fwd_pts_b - cum_turn_adj_pts,
+                "turn_adjustment": cum_turn_adj_pts,
+                "turn_adjustment_points": cum_turn_adj_pts,
+                "turns_spanned": len(spanned_turns),
+                "turns_applied": spanned_turns,
                 "mode": schedule_mode,
             }
 
@@ -813,6 +1006,7 @@ class FXPointsEngine:
             "pair": clean_pair,
             "spot": spot,
             "val_date": str(v_dt),
+            "quote_as_of_date": str(quote_as_of_dt or v_dt),
             "data_source": data_source,
             "schedule_mode": schedule_mode,
             "turn_count": len(df_turns),
@@ -823,6 +1017,7 @@ class FXPointsEngine:
             "fig_ladder": fig_ladder,
             "fig_turns": fig_turns,
             "broken_res": broken_res,
+            **prov_summary,
         }
 
     @staticmethod
@@ -924,164 +1119,635 @@ class FXPointsEngine:
         ]].rename(columns={"spot_date": "Spot Date", "period_end": "Maturity Date", "actual_days": "Days"})
         return out.set_index("Entry Date").sort_index(), max_tom.date()
 
+    @staticmethod
+    def _supplement_pillar_df_from_fx_forwards(
+        conn: Any,
+        clean_pair: str,
+        start_dt: dt.date,
+        end_dt: dt.date,
+        scale: float,
+        spot_s: pd.Series,
+        pillar_wide: pd.DataFrame,
+    ) -> tuple[pd.Series, pd.DataFrame]:
+        from sqlalchemy import text
+
+        fx_rows = conn.execute(
+            text(
+                "SELECT quote_date, tenor, fwd_points, outright FROM fx_forwards "
+                "WHERE pair = :pair AND quote_date BETWEEN :start_dt AND :end_dt ORDER BY quote_date ASC"
+            ),
+            {"pair": clean_pair, "start_dt": start_dt, "end_dt": end_dt},
+        ).fetchall()
+        if not fx_rows:
+            fx_rows = conn.execute(
+                text("SELECT quote_date, tenor, fwd_points, outright FROM fx_forwards WHERE pair = :pair ORDER BY quote_date DESC LIMIT 2000"),
+                {"pair": clean_pair},
+            ).fetchall()
+        if not fx_rows:
+            return spot_s, pillar_wide
+        df_fx = pd.DataFrame(fx_rows, columns=["quote_date", "tenor", "fwd_points", "outright"])
+        df_fx["fwd_points"] = pd.to_numeric(df_fx["fwd_points"], errors="coerce")
+        df_fx["outright"] = pd.to_numeric(df_fx["outright"], errors="coerce")
+        df_fx = df_fx.dropna(subset=["fwd_points", "outright"])
+        if df_fx.empty:
+            return spot_s, pillar_wide
+        df_fx["quote_date"] = pd.to_datetime(df_fx["quote_date"])
+        df_fx["pips"] = df_fx["fwd_points"] * scale
+        df_fx["spot_implied"] = df_fx["outright"] - df_fx["fwd_points"]
+        fx_wide = df_fx.pivot_table(index="quote_date", columns="tenor", values="pips", aggfunc="last").sort_index()
+        if spot_s.empty:
+            spot_s = df_fx.groupby("quote_date")["spot_implied"].median().sort_index()
+        for t in fx_wide.columns:
+            if t not in pillar_wide.columns or len(fx_wide[t].dropna()) > len(pillar_wide[t].dropna()):
+                pillar_wide[t] = fx_wide[t]
+        return spot_s, pillar_wide.sort_index()
+
+    @staticmethod
+    def _extract_series_from_wide(
+        wide_dp: pd.DataFrame, spot_sym: str, roll_syms: list[str],
+        tenors: tuple[str, ...], pillar_syms: dict[str, list[str]],
+    ) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
+        spot_s, tn_s, pillar_wide = pd.Series(dtype=float), pd.Series(dtype=float), pd.DataFrame()
+        if wide_dp.empty:
+            return spot_s, tn_s, pillar_wide
+        wide_dp = wide_dp.copy()
+        wide_dp.index = pd.to_datetime(wide_dp.index)
+        wide_dp = wide_dp.sort_index()
+        if spot_sym in wide_dp.columns:
+            spot_s = pd.to_numeric(wide_dp[spot_sym], errors="coerce").dropna()
+        tn_s = next((pd.to_numeric(wide_dp[r], errors="coerce").dropna() for r in roll_syms if r in wide_dp.columns and not wide_dp[r].dropna().empty), tn_s)
+        p_cols: dict[str, pd.Series] = {}
+        for t in tenors:
+            for c in pillar_syms[t]:
+                if c in wide_dp.columns:
+                    cand = pd.to_numeric(wide_dp[c], errors="coerce").dropna()
+                    if not cand.empty:
+                        p_cols[t] = cand
+                        break
+        if p_cols:
+            pillar_wide = pd.DataFrame(p_cols).sort_index()
+        return spot_s, tn_s, pillar_wide
+
+    @staticmethod
+    def _extract_bfix_cut_maps(
+        wide_bfix: pd.DataFrame,
+        bfix_cuts_req: tuple[str, ...],
+        spot_tkrs: dict[str, str],
+        roll_tkrs: dict[str, list[str]],
+        pillar_tkrs: dict[str, dict[str, list[str]]],
+    ) -> tuple[dict[str, pd.Series], dict[str, pd.Series], dict[str, dict[str, pd.Series]]]:
+        """Extract numeric non-empty per-cut series maps from a wide canonical DataFrame."""
+        spot_by_cut: dict[str, pd.Series] = {}
+        roll_by_cut: dict[str, pd.Series] = {}
+        pillar_by_tenor_cut: dict[str, dict[str, pd.Series]] = {t: {} for t in pillar_tkrs}
+        if wide_bfix is None or wide_bfix.empty:
+            return spot_by_cut, roll_by_cut, pillar_by_tenor_cut
+
+        df = wide_bfix.copy()
+        df.index = pd.to_datetime(df.index)
+        df = df.sort_index()
+        cols = set(df.columns)
+
+        for c in bfix_cuts_req:
+            s_sym = spot_tkrs.get(c)
+            if s_sym and s_sym in cols:
+                s = pd.to_numeric(df[s_sym], errors="coerce").dropna()
+                if not s.empty:
+                    spot_by_cut[c] = s
+            for r_sym in roll_tkrs.get(c, ()):
+                if r_sym in cols:
+                    s = pd.to_numeric(df[r_sym], errors="coerce").dropna()
+                    if not s.empty:
+                        roll_by_cut[c] = s
+                        break
+            for t, t_map in pillar_tkrs.items():
+                for p_sym in t_map.get(c, ()):
+                    if p_sym in cols:
+                        s = pd.to_numeric(df[p_sym], errors="coerce").dropna()
+                        if not s.empty:
+                            pillar_by_tenor_cut[t][c] = s
+                            break
+        return spot_by_cut, roll_by_cut, pillar_by_tenor_cut
+
+    @staticmethod
+    def _median_dispersion(disp: pd.Series | None) -> float | None:
+        if disp is None or disp.empty:
+            return None
+        clean = pd.to_numeric(disp, errors="coerce").dropna()
+        if clean.empty:
+            return None
+        val = float(clean.median())
+        return round(val, 4) if math.isfinite(val) else None
+
+    def _load_generic_pillar_history(
+        self,
+        dao_obj: Any,
+        clean_pair: str,
+        prefix: str,
+        start_dt: dt.date,
+        end_dt: dt.date,
+        scale: float,
+        roll_u: str,
+        tenors: tuple[str, ...],
+        *,
+        is_ndf: bool,
+        allow_ingest: bool,
+    ) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
+        """Load generic daily close (BGN) spot, roll, and swap-point pillars (excluding NDF '+' outrights)."""
+        if is_ndf:
+            pillar_syms = {t: [f"{prefix}{t} Curncy"] for t in tenors}
+            roll_syms = [f"{prefix}{roll_u} Curncy"] if roll_u else []
+        else:
+            pillar_syms = {t: [f"{prefix}{t} Curncy", f"{prefix}+{t} Curncy"] for t in tenors}
+            roll_syms = [f"{prefix}{roll_u} Curncy", f"{prefix}+{roll_u} Curncy"] if roll_u else []
+        spot_sym = f"{clean_pair} Curncy"
+        all_syms = sorted({spot_sym, *roll_syms, *(sym for cands in pillar_syms.values() for sym in cands)})
+        res = dao_obj.market.ensure_history(
+            tuple(all_syms),
+            start=start_dt,
+            end=end_dt,
+            fields=("close_price",),
+            allow_ingest=allow_ingest,
+            fresh_as_of=end_dt,
+        )
+        wide_dp = res.data if getattr(res, "data", None) is not None else pd.DataFrame()
+        spot_s, tn_s, pillar_wide = self._extract_series_from_wide(wide_dp, spot_sym, roll_syms, tenors, pillar_syms)
+        if not {"1W", "1M", "3M"}.issubset(pillar_wide.columns):
+            with dao_obj.canonical_connection() as conn:
+                spot_s, pillar_wide = self._supplement_pillar_df_from_fx_forwards(
+                    conn, clean_pair, start_dt, end_dt, scale, spot_s, pillar_wide
+                )
+        return spot_s, tn_s, pillar_wide
+
     def _load_pair_pillar_history(
         self,
         pair: str,
         lookback_days: int = 365,
-        roll_tenor: str = "TN",
+        roll_tenor: str | None = "TN",
+        close_cut: str = "ASIA_CLOSE",
+        window_agg: str = "median",
+        strict_bfix: bool = False,
+        allow_ingest: bool = False,
     ) -> dict[str, Any]:
-        """Load historical spot, multi-tenor forward pillars, and optional short-tenor rolls from canonical DB."""
-        from sqlalchemy import text
+        """Load historical spot, multi-tenor forward pillars, and optional short-tenor rolls via UnifiedDAO.
+
+        Supports per-hub Bloomberg BFIX active Asia T/N rolling windows (09:00-12:00 local)
+        with strict timestamp matching across spot, roll, and forward swap-point pillars.
+        """
         from src.data import dao
+        from src.data.access.types import DataStatus
+        from src.data.fx_bfix_windows import (
+            BFIX_FORWARD_TENORS,
+            aggregate_bfix_window_series,
+            build_bfix_fwd_tickers,
+            build_bfix_spot_ticker,
+            get_bfix_hub_window,
+            is_explicit_bfix_cut,
+            resolve_bfix_cuts,
+        )
         from src.strategies.fwdscanner import FWD_TICKER_PREFIX
         from src.strategies.turn_detector import _clean_pair_code
 
         clean_pair = _clean_pair_code(pair)
-        prefix = FWD_TICKER_PREFIX.get(clean_pair, clean_pair[3:6] if len(clean_pair) >= 6 else clean_pair)
+        cut_mode = str(close_cut if close_cut is not None else "ASIA_CLOSE").strip().upper() or "ASIA_CLOSE"
+        roll_u = str(roll_tenor or "").strip().upper()
+        agg_mode = str(window_agg or "median").strip().lower()
+        if agg_mode not in ("median", "mean", "primary"):
+            raise ValueError(f"Unsupported window_agg={window_agg!r}. Expected 'median', 'mean', or 'primary'.")
+
+        try:
+            hub = get_bfix_hub_window(clean_pair)
+        except KeyError:
+            hub = None
+
+        is_generic_mode = cut_mode in ("BGN", "DAILY_CLOSE", "GENERIC")
+        if is_generic_mode:
+            bfix_cuts_req: tuple[str, ...] = ()
+        elif hub is not None:
+            bfix_cuts_req = resolve_bfix_cuts(clean_pair, cut_mode)
+        elif is_explicit_bfix_cut(cut_mode):
+            bfix_cuts_req = (cut_mode,)
+        elif cut_mode in ("ASIA_TN_WINDOW", "ASIA_CLOSE"):
+            bfix_cuts_req = ()
+        else:
+            raise ValueError(
+                f"Unsupported close_cut={close_cut!r}. Expected 'ASIA_TN_WINDOW', 'ASIA_CLOSE', "
+                "'BGN', or a valid Bloomberg BFIX code such as 'T090', 'T100', 'T123'."
+            )
+
+        prefix = (
+            hub.fwd_prefix
+            if hub is not None
+            else FWD_TICKER_PREFIX.get(clean_pair, clean_pair[3:6] if len(clean_pair) >= 6 else clean_pair)
+        )
+        is_ndf = bool(hub.is_ndf) if hub is not None else False
         end_dt = dt.date.today()
         start_dt = end_dt - dt.timedelta(days=max(90, int(lookback_days) + 90))
         scale = FXForwardPricer.pip_scale(clean_pair)
+        tenors = BFIX_FORWARD_TENORS
 
-        tenors = ("1W", "2W", "1M", "2M", "3M", "6M", "12M")
-        pillar_syms: dict[str, list[str]] = {
-            t: [f"{prefix}{t} Curncy", f"{prefix}+{t} Curncy"] for t in tenors
+        bundle: dict[str, Any] = {
+            "close_cut_source": "daily_close_proxy",
+            "asia_close_warning": None,
+            "data_status": DataStatus.VALID.value,
+            "roll_data_status": DataStatus.VALID.value if roll_u else DataStatus.UNAVAILABLE.value,
+            "strict_ok": True,
+            "bfix_hub": hub.hub_name if hub is not None else None,
+            "local_window": hub.local_window if hub is not None else None,
+            "bfix_cuts_requested": tuple(bfix_cuts_req),
+            "bfix_cuts_loaded": (),
+            "active_cut_used": None,
+            "timestamp_matched": False,
+            "window_agg": agg_mode,
+            "window_dispersion_pts": None,
+            "tn_dispersion_pts": None,
+            "pillar_dispersion_by_tenor": {},
+            "roll_is_onshore_basis": bool(hub.roll_is_onshore_basis) if hub is not None else False,
+            "spot_series": pd.Series(dtype=float),
+            "tn_series": pd.Series(dtype=float),
+            "pillar_df": pd.DataFrame(),
         }
-        roll_syms = [f"{prefix}{roll_tenor} Curncy", f"{prefix}+{roll_tenor} Curncy"]
-        spot_sym = f"{clean_pair} Curncy"
-        all_syms = sorted(
-            {spot_sym, *roll_syms, *(sym for cands in pillar_syms.values() for sym in cands)}
-        )
 
-        close_cut_source = "daily_close_proxy"
-        asia_close_warning: str | None = (
-            "Canonical DB stores generic daily close_price snapshots without an explicit "
-            "Asia-close session cut tag (BGNT/CMPT/TKY); metrics reflect daily close proxy."
-        )
+        def _fail_closed(msg: str) -> dict[str, Any]:
+            bundle["close_cut_source"] = "unavailable"
+            bundle["asia_close_warning"] = msg
+            bundle["data_status"] = DataStatus.UNAVAILABLE.value
+            bundle["roll_data_status"] = DataStatus.UNAVAILABLE.value
+            bundle["strict_ok"] = False
+            bundle["timestamp_matched"] = False
+            bundle["active_cut_used"] = None
+            bundle["spot_series"] = pd.Series(dtype=float)
+            bundle["tn_series"] = pd.Series(dtype=float)
+            bundle["pillar_df"] = pd.DataFrame()
+            return bundle
 
+        # Explicit generic daily-close mode (BGN) or unregistered pair outside BFIX window
+        if is_generic_mode or (hub is None and not bfix_cuts_req):
+            if strict_bfix and not is_generic_mode:
+                return _fail_closed(
+                    f"DataStatus.UNAVAILABLE: Pair {clean_pair} has no registered Asia BFIX hub window."
+                )
+            try:
+                spot_s, tn_s, pillar_wide = self._load_generic_pillar_history(
+                    dao, clean_pair, prefix, start_dt, end_dt, scale, roll_u, tenors,
+                    is_ndf=is_ndf, allow_ingest=allow_ingest,
+                )
+                bundle["spot_series"] = spot_s
+                bundle["tn_series"] = tn_s
+                bundle["pillar_df"] = pillar_wide
+                bundle["roll_data_status"] = (
+                    DataStatus.VALID.value if (roll_u and not tn_s.empty) else DataStatus.UNAVAILABLE.value
+                )
+                if spot_s.empty and pillar_wide.empty:
+                    bundle["data_status"] = DataStatus.UNAVAILABLE.value
+            except Exception as exc:
+                logger.warning("Failed loading generic pillar history for %s: %s", clean_pair, exc)
+                bundle["data_status"] = DataStatus.UNAVAILABLE.value
+            bundle["close_cut_source"] = "daily_close_proxy"
+            bundle["timestamp_matched"] = False
+            bundle["asia_close_warning"] = (
+                "Generic daily close proxy (BGN) loaded without explicit Bloomberg BFIX session cut matching."
+            )
+            return bundle
+
+        if hub is None:
+            if strict_bfix:
+                return _fail_closed(
+                    f"DataStatus.UNAVAILABLE: Pair {clean_pair} has no registered Asia BFIX hub window for cut {cut_mode}."
+                )
+            try:
+                spot_s, tn_s, pillar_wide = self._load_generic_pillar_history(
+                    dao, clean_pair, prefix, start_dt, end_dt, scale, roll_u, tenors,
+                    is_ndf=is_ndf, allow_ingest=allow_ingest,
+                )
+                bundle["spot_series"] = spot_s
+                bundle["tn_series"] = tn_s
+                bundle["pillar_df"] = pillar_wide
+                bundle["data_status"] = DataStatus.DEGRADED.value if not spot_s.empty else DataStatus.UNAVAILABLE.value
+            except Exception as exc:
+                logger.warning("Failed loading fallback pillar history for %s: %s", clean_pair, exc)
+                bundle["data_status"] = DataStatus.UNAVAILABLE.value
+            bundle["close_cut_source"] = "daily_close_proxy"
+            bundle["timestamp_matched"] = False
+            bundle["asia_close_warning"] = (
+                f"Pair {clean_pair} is outside the registered Asia BFIX hub universe; fell back to generic daily close proxy."
+            )
+            return bundle
+
+        # ── Bloomberg BFIX Active Asia Window / Explicit Cut Mode ─────────
+        if is_explicit_bfix_cut(cut_mode):
+            bfix_source_label = "explicit_bfix_cut"
+        elif cut_mode == "ASIA_TN_WINDOW":
+            bfix_source_label = "explicit_bfix_window"
+        else:
+            # Backward compatibility for default close_cut="ASIA_CLOSE"
+            bfix_source_label = "explicit_asia_close"
+
+        roll_published = bool(roll_u) and (roll_u in hub.available_roll_tenors)
+        spot_tkrs = {c: build_bfix_spot_ticker(clean_pair, c) for c in bfix_cuts_req}
+        roll_tkrs = (
+            {c: build_bfix_fwd_tickers(clean_pair, roll_u, c, include_outright=False) for c in bfix_cuts_req}
+            if roll_published
+            else {}
+        )
+        pillar_tkrs = {
+            t: {c: build_bfix_fwd_tickers(clean_pair, t, c, include_outright=False) for c in bfix_cuts_req}
+            for t in tenors
+        }
+        bfix_syms = sorted({
+            *spot_tkrs.values(),
+            *(sym for cands in roll_tkrs.values() for sym in cands),
+            *(sym for t_map in pillar_tkrs.values() for cands in t_map.values() for sym in cands),
+        })
+
+        wide_bfix = pd.DataFrame()
+        try:
+            if bfix_syms:
+                res_bfix = dao.market.ensure_history(
+                    tuple(bfix_syms),
+                    start=start_dt,
+                    end=end_dt,
+                    fields=("close_price",),
+                    allow_ingest=allow_ingest,
+                    fresh_as_of=end_dt,
+                )
+                wide_bfix = res_bfix.data if getattr(res_bfix, "data", None) is not None else pd.DataFrame()
+        except Exception as exc:
+            logger.warning("Failed loading canonical BFIX history for %s (%s): %s", clean_pair, cut_mode, exc)
+            if strict_bfix:
+                return _fail_closed(f"DataStatus.UNAVAILABLE: BFIX query failed for {clean_pair} ({cut_mode}): {exc}")
+
+        spot_by_cut, roll_by_cut, pillar_by_tenor_cut = self._extract_bfix_cut_maps(
+            wide_bfix, bfix_cuts_req, spot_tkrs, roll_tkrs, pillar_tkrs
+        )
+        present_pillars = [t for t in tenors if pillar_by_tenor_cut.get(t)]
+        spot_cuts = set(spot_by_cut)
+        roll_cuts = set(roll_by_cut)
+        all_bfix_cuts_seen = tuple(
+            c for c in bfix_cuts_req
+            if c in spot_cuts or c in roll_cuts or any(c in pillar_by_tenor_cut[t] for t in present_pillars)
+        )
+        warnings_list: list[str] = []
+
+        # Strict check when Bloomberg does not publish requested roll_tenor for this NDF pair
+        if roll_u and not roll_published:
+            bundle["roll_data_status"] = DataStatus.UNAVAILABLE.value
+            msg_unpub = (
+                f"Bloomberg publishes no BFIX {roll_u} series for {clean_pair} ({hub.hub_name}); "
+                f"roll/turn metrics report UNAVAILABLE."
+            )
+            if strict_bfix:
+                bundle["bfix_cuts_loaded"] = all_bfix_cuts_seen
+                return _fail_closed(f"DataStatus.UNAVAILABLE: {msg_unpub}")
+            warnings_list.append(msg_unpub)
+
+        # Case 1: Zero BFIX rows loaded for any leg
+        if not all_bfix_cuts_seen:
+            if strict_bfix:
+                return _fail_closed(
+                    f"DataStatus.UNAVAILABLE: No canonical BFIX rows found for {clean_pair} across cuts {list(bfix_cuts_req)}."
+                )
+            try:
+                spot_s, tn_s, pillar_wide = self._load_generic_pillar_history(
+                    dao, clean_pair, prefix, start_dt, end_dt, scale, roll_u, tenors,
+                    is_ndf=is_ndf, allow_ingest=allow_ingest,
+                )
+                bundle["spot_series"] = spot_s
+                bundle["tn_series"] = tn_s
+                bundle["pillar_df"] = pillar_wide
+                bundle["roll_data_status"] = (
+                    DataStatus.VALID.value if (roll_u and not tn_s.empty) else DataStatus.UNAVAILABLE.value
+                )
+                bundle["data_status"] = (
+                    DataStatus.DEGRADED.value if (not spot_s.empty or not pillar_wide.empty) else DataStatus.UNAVAILABLE.value
+                )
+            except Exception as exc:
+                logger.warning("Failed loading generic fallback history for %s: %s", clean_pair, exc)
+                bundle["data_status"] = DataStatus.UNAVAILABLE.value
+            bundle["close_cut_source"] = "daily_close_proxy"
+            bundle["timestamp_matched"] = False
+            warnings_list.append(
+                f"No canonical BFIX data found for {clean_pair} ({list(bfix_cuts_req)}); "
+                "metrics reflect generic daily close proxy (BGN)."
+            )
+            bundle["asia_close_warning"] = " ".join(warnings_list)
+            return bundle
+
+        # Compute exact common BFIX cuts across required legs (with date overlap guard)
+        def _cut_has_overlap(c: str, legs: list[pd.Series]) -> bool:
+            if len(legs) < 2:
+                return True
+            idx = legs[0].index
+            for s in legs[1:]:
+                idx = idx.intersection(s.index)
+                if idx.empty:
+                    return False
+            return True
+
+        need_roll_match = roll_published
+        core_present = [t for t in ("1W", "1M", "3M") if t in present_pillars]
+        matched_all: list[str] = []
+        matched_core: list[str] = []
+        if spot_by_cut and present_pillars and (bool(roll_by_cut) or not need_roll_match):
+            for c in bfix_cuts_req:
+                if c not in spot_cuts:
+                    continue
+                if need_roll_match and c not in roll_cuts:
+                    continue
+                base_legs = [spot_by_cut[c]] + ([roll_by_cut[c]] if need_roll_match else [])
+                if all(c in pillar_by_tenor_cut[t] for t in present_pillars):
+                    if _cut_has_overlap(c, base_legs + [pillar_by_tenor_cut[t][c] for t in (core_present or present_pillars[:1])]):
+                        matched_all.append(c)
+                if core_present and all(c in pillar_by_tenor_cut[t] for t in core_present):
+                    if _cut_has_overlap(c, base_legs + [pillar_by_tenor_cut[t][c] for t in core_present]):
+                        matched_core.append(c)
+                elif not core_present and any(c in pillar_by_tenor_cut[t] for t in present_pillars):
+                    first_t = next(t for t in present_pillars if c in pillar_by_tenor_cut[t])
+                    if _cut_has_overlap(c, base_legs + [pillar_by_tenor_cut[first_t][c]]):
+                        matched_core.append(c)
+
+        matched_cuts = tuple(matched_all if matched_all else matched_core)
+        primary_cut = hub.primary_cut if hub.primary_cut in matched_cuts else (matched_cuts[0] if matched_cuts else hub.primary_cut)
+
+        # Case 2: Strict exact-cut match across all loaded BFIX legs!
+        if matched_cuts and (not strict_bfix or (bool(matched_all) or len(core_present) >= 1)):
+            spot_s, _, active_cut = aggregate_bfix_window_series(
+                {c: spot_by_cut[c] for c in matched_cuts}, window_agg=agg_mode, primary_cut=primary_cut
+            )
+            tn_s = pd.Series(dtype=float)
+            tn_disp_val: float | None = None
+            if need_roll_match and roll_by_cut:
+                tn_s, tn_disp, _ = aggregate_bfix_window_series(
+                    {c: roll_by_cut[c] for c in matched_cuts}, window_agg=agg_mode, primary_cut=primary_cut
+                )
+                tn_disp_val = self._median_dispersion(tn_disp)
+                bundle["roll_data_status"] = DataStatus.VALID.value
+
+            p_cols: dict[str, pd.Series] = {}
+            p_disp_map: dict[str, float] = {}
+            partial_pillars: list[str] = []
+            for t in present_pillars:
+                t_matched = {c: pillar_by_tenor_cut[t][c] for c in matched_cuts if c in pillar_by_tenor_cut[t]}
+                if not t_matched:
+                    continue
+                if len(t_matched) < len(matched_cuts):
+                    partial_pillars.append(t)
+                    if strict_bfix:
+                        continue
+                ps, p_disp, _ = aggregate_bfix_window_series(
+                    t_matched, window_agg=agg_mode, primary_cut=primary_cut
+                )
+                p_cols[t] = ps
+                dv = self._median_dispersion(p_disp)
+                if dv is not None:
+                    p_disp_map[t] = dv
+
+            pillar_wide = pd.DataFrame(p_cols).sort_index() if p_cols else pd.DataFrame()
+            ts_matched = len(partial_pillars) == 0
+            if partial_pillars:
+                warnings_list.append(
+                    f"Partial BFIX cut coverage on {clean_pair} pillar(s) {', '.join(partial_pillars)} "
+                    f"relative to matched cuts {list(matched_cuts)}."
+                )
+            if hub.roll_is_onshore_basis and not tn_s.empty:
+                warnings_list.append(
+                    f"{clean_pair} BFIX {roll_u} uses onshore {hub.roll_prefix}{roll_u} fixings paired with "
+                    f"offshore NDF {hub.fwd_prefix} forward points at matching timestamps {list(matched_cuts)} "
+                    "(onshore-offshore basis applies)."
+                )
+            missing_req_cuts = [c for c in bfix_cuts_req if c not in matched_cuts]
+            if missing_req_cuts and len(matched_cuts) < len(bfix_cuts_req):
+                warnings_list.append(
+                    f"Dropped unmatched/missing BFIX cut(s) {missing_req_cuts} for {clean_pair} to preserve "
+                    f"strict timestamp matching across {list(matched_cuts)}."
+                )
+
+            default_p_disp = p_disp_map.get("1M") if "1M" in p_disp_map else (next(iter(p_disp_map.values()), None))
+            bundle["spot_series"] = spot_s
+            bundle["tn_series"] = tn_s
+            bundle["pillar_df"] = pillar_wide
+            bundle["bfix_cuts_loaded"] = matched_cuts
+            bundle["active_cut_used"] = active_cut
+            bundle["timestamp_matched"] = ts_matched
+            bundle["close_cut_source"] = bfix_source_label
+            bundle["tn_dispersion_pts"] = tn_disp_val
+            bundle["pillar_dispersion_by_tenor"] = p_disp_map
+            bundle["window_dispersion_pts"] = tn_disp_val if tn_disp_val is not None else default_p_disp
+            if roll_u and not roll_published:
+                bundle["data_status"] = DataStatus.DEGRADED.value
+            elif not ts_matched:
+                bundle["data_status"] = DataStatus.DEGRADED.value
+            else:
+                bundle["data_status"] = DataStatus.VALID.value
+            bundle["asia_close_warning"] = " ".join(warnings_list) if warnings_list else None
+            return bundle
+
+        # Case 3: Missing BFIX leg or mismatched cuts across spot / roll / pillars
+        missing_legs: list[str] = []
+        if not spot_by_cut:
+            missing_legs.append("spot")
+        if need_roll_match and not roll_by_cut:
+            missing_legs.append(f"roll({roll_u})")
+        if not present_pillars:
+            missing_legs.append("forward_pillars")
+        mismatch_detail = (
+            f"BFIX timestamp mismatch for {clean_pair} ({cut_mode}): "
+            f"spot_cuts={sorted(spot_cuts)}, roll_cuts={sorted(roll_cuts)}, "
+            f"pillar_cuts={ {t: sorted(pillar_by_tenor_cut[t]) for t in present_pillars[:4]} }"
+            + (f", missing={missing_legs}" if missing_legs else "")
+            + "."
+        )
+        if strict_bfix:
+            bundle["bfix_cuts_loaded"] = all_bfix_cuts_seen
+            return _fail_closed(f"DataStatus.UNAVAILABLE: {mismatch_detail}")
+
+        # Non-strict degraded blending: keep available BFIX legs, supplement missing legs from generic BGN,
+        # and ALWAYS set timestamp_matched=False + explicit warning.
+        warnings_list.append(mismatch_detail)
         spot_s = pd.Series(dtype=float)
         tn_s = pd.Series(dtype=float)
-        pillar_wide = pd.DataFrame()
+        tn_disp_val = None
+        p_cols = {}
+        p_disp_map = {}
 
-        try:
-            comps = dao._get_components()
-            eng = comps.query._canonical_store.engine
-            with eng.connect() as conn:
-                placeholders = ", ".join(f":s{i}" for i in range(len(all_syms)))
-                params: dict[str, Any] = {f"s{i}": sym for i, sym in enumerate(all_syms)}
-                params["start_dt"] = start_dt
-                params["end_dt"] = end_dt
+        if spot_by_cut:
+            spot_s, _, _ = aggregate_bfix_window_series(spot_by_cut, window_agg=agg_mode, primary_cut=hub.primary_cut)
+        if roll_by_cut:
+            tn_s, tn_disp, _ = aggregate_bfix_window_series(roll_by_cut, window_agg=agg_mode, primary_cut=hub.primary_cut)
+            tn_disp_val = self._median_dispersion(tn_disp)
+            bundle["roll_data_status"] = DataStatus.VALID.value
+        for t in present_pillars:
+            ps, p_disp, _ = aggregate_bfix_window_series(
+                pillar_by_tenor_cut[t], window_agg=agg_mode, primary_cut=hub.primary_cut
+            )
+            p_cols[t] = ps
+            dv = self._median_dispersion(p_disp)
+            if dv is not None:
+                p_disp_map[t] = dv
+        pillar_wide = pd.DataFrame(p_cols).sort_index() if p_cols else pd.DataFrame()
 
-                # Check whether explicit Asia-close forward tickers exist
-                asia_cut_cnt = conn.execute(
-                    text(
-                        "SELECT COUNT(*) FROM daily_prices "
-                        "WHERE symbol REGEXP :pat AND symbol REGEXP '(BGNT|CMPT|TKY|T150)'"
-                    ),
-                    {"pat": f"^({prefix}|{clean_pair})"},
-                ).scalar() or 0
-                if int(asia_cut_cnt) > 0:
-                    close_cut_source = "explicit_asia_close"
-                    asia_close_warning = None
+        fallback_legs: list[str] = []
+        if spot_s.empty or (need_roll_match and tn_s.empty) or not {"1W", "1M", "3M"}.issubset(pillar_wide.columns):
+            try:
+                g_spot, g_tn, g_pillars = self._load_generic_pillar_history(
+                    dao, clean_pair, prefix, start_dt, end_dt, scale,
+                    roll_u if need_roll_match else "", tenors,
+                    is_ndf=is_ndf, allow_ingest=allow_ingest,
+                )
+                if spot_s.empty and not g_spot.empty:
+                    spot_s = g_spot
+                    fallback_legs.append("spot")
+                if need_roll_match and tn_s.empty and not g_tn.empty:
+                    tn_s = g_tn
+                    fallback_legs.append(f"roll({roll_u})")
+                    bundle["roll_data_status"] = DataStatus.DEGRADED.value
+                for t in g_pillars.columns:
+                    if t not in pillar_wide.columns:
+                        pillar_wide[t] = g_pillars[t]
+                        fallback_legs.append(f"pillar({t})")
+                if not pillar_wide.empty:
+                    pillar_wide = pillar_wide.sort_index()
+            except Exception as exc:
+                logger.warning("Generic supplement failed for %s: %s", clean_pair, exc)
 
-                rows = conn.execute(
-                    text(
-                        f"SELECT symbol, trade_date, COALESCE(close_price, sett_price) AS px "
-                        f"FROM daily_prices WHERE symbol IN ({placeholders}) "
-                        f"AND trade_date BETWEEN :start_dt AND :end_dt "
-                        f"ORDER BY trade_date ASC"
-                    ),
-                    params,
-                ).fetchall()
+        if fallback_legs:
+            warnings_list.append(
+                f"Supplemented missing BFIX leg(s) [{', '.join(fallback_legs)}] from generic daily close proxy (BGN); "
+                "timestamps are NOT matched (timestamp_matched=False)."
+            )
+        if need_roll_match and tn_s.empty:
+            bundle["roll_data_status"] = DataStatus.UNAVAILABLE.value
 
-                wide_dp = pd.DataFrame()
-                if rows:
-                    df_dp = pd.DataFrame(rows, columns=["symbol", "trade_date", "px"])
-                    df_dp["px"] = pd.to_numeric(df_dp["px"], errors="coerce")
-                    df_dp = df_dp.dropna(subset=["px"])
-                    if not df_dp.empty:
-                        wide_dp = df_dp.pivot_table(
-                            index="trade_date", columns="symbol", values="px", aggfunc="last"
-                        )
-                        wide_dp.index = pd.to_datetime(wide_dp.index)
-                        wide_dp = wide_dp.sort_index()
-
-                if spot_sym in wide_dp.columns:
-                    spot_s = wide_dp[spot_sym].dropna()
-
-                for rsym in roll_syms:
-                    if rsym in wide_dp.columns and not wide_dp[rsym].dropna().empty:
-                        tn_s = wide_dp[rsym].dropna()
-                        break
-
-                p_cols: dict[str, pd.Series] = {}
-                for t in tenors:
-                    for cand in pillar_syms[t]:
-                        if cand in wide_dp.columns and not wide_dp[cand].dropna().empty:
-                            p_cols[t] = wide_dp[cand].dropna()
-                            break
-                if p_cols:
-                    pillar_wide = pd.DataFrame(p_cols).sort_index()
-
-                # Supplement/fallback from fx_forwards table if canonical 1W/1M/3M curve is incomplete
-                if not {"1W", "1M", "3M"}.issubset(pillar_wide.columns):
-                    fx_rows = conn.execute(
-                        text(
-                            "SELECT quote_date, tenor, fwd_points, outright "
-                            "FROM fx_forwards WHERE pair = :pair "
-                            "AND quote_date BETWEEN :start_dt AND :end_dt "
-                            "ORDER BY quote_date ASC"
-                        ),
-                        {"pair": clean_pair, "start_dt": start_dt, "end_dt": end_dt},
-                    ).fetchall()
-                    if not fx_rows:
-                        fx_rows = conn.execute(
-                            text(
-                                "SELECT quote_date, tenor, fwd_points, outright "
-                                "FROM fx_forwards WHERE pair = :pair "
-                                "ORDER BY quote_date DESC LIMIT 2000"
-                            ),
-                            {"pair": clean_pair},
-                        ).fetchall()
-                    if fx_rows:
-                        df_fx = pd.DataFrame(fx_rows, columns=["quote_date", "tenor", "fwd_points", "outright"])
-                        df_fx["fwd_points"] = pd.to_numeric(df_fx["fwd_points"], errors="coerce")
-                        df_fx["outright"] = pd.to_numeric(df_fx["outright"], errors="coerce")
-                        df_fx = df_fx.dropna(subset=["fwd_points", "outright"])
-                        if not df_fx.empty:
-                            df_fx["quote_date"] = pd.to_datetime(df_fx["quote_date"])
-                            df_fx["pips"] = df_fx["fwd_points"] * scale
-                            df_fx["spot_implied"] = df_fx["outright"] - df_fx["fwd_points"]
-                            fx_wide = df_fx.pivot_table(
-                                index="quote_date", columns="tenor", values="pips", aggfunc="last"
-                            ).sort_index()
-                            if spot_s.empty:
-                                spot_s = df_fx.groupby("quote_date")["spot_implied"].median().sort_index()
-                            for t in fx_wide.columns:
-                                if t not in pillar_wide.columns or len(fx_wide[t].dropna()) > len(pillar_wide[t].dropna()):
-                                    pillar_wide[t] = fx_wide[t]
-                            pillar_wide = pillar_wide.sort_index()
-        except Exception as exc:
-            logger.warning("Failed loading canonical pillar history for %s: %s", clean_pair, exc)
-
-        return {
-            "close_cut_source": close_cut_source,
-            "asia_close_warning": asia_close_warning,
-            "spot_series": spot_s,
-            "tn_series": tn_s,
-            "pillar_df": pillar_wide,
-        }
+        default_p_disp = p_disp_map.get("1M") if "1M" in p_disp_map else (next(iter(p_disp_map.values()), None))
+        bundle["spot_series"] = spot_s
+        bundle["tn_series"] = tn_s
+        bundle["pillar_df"] = pillar_wide
+        bundle["bfix_cuts_loaded"] = all_bfix_cuts_seen
+        bundle["active_cut_used"] = None
+        bundle["timestamp_matched"] = False
+        bundle["close_cut_source"] = bfix_source_label if all_bfix_cuts_seen else "daily_close_proxy"
+        bundle["tn_dispersion_pts"] = tn_disp_val
+        bundle["pillar_dispersion_by_tenor"] = p_disp_map
+        bundle["window_dispersion_pts"] = tn_disp_val if tn_disp_val is not None else default_p_disp
+        bundle["data_status"] = (
+            DataStatus.DEGRADED.value if (not spot_s.empty or not pillar_wide.empty) else DataStatus.UNAVAILABLE.value
+        )
+        bundle["asia_close_warning"] = " ".join(warnings_list)
+        return bundle
 
     def evaluate_asia_close_realized_points(
         self,
         pair: str,
         lookback_days: int = 365,
         target_tenor: str = "1M",
-        roll_tenor: str = "TN",
+        roll_tenor: str | None = "TN",
         close_cut: str = "ASIA_CLOSE",
         asia_close_tn_series: pd.Series | None = None,
         asia_close_pillar_df: pd.DataFrame | None = None,
         spot_series: pd.Series | None = None,
         turn_profile: str | None = None,
+        window_agg: str = "median",
+        strict_bfix: bool = False,
     ) -> dict[str, Any]:
         """
         Evaluate turn-adjusted FX forward curves against realized points for Asian currencies:
@@ -1089,6 +1755,7 @@ class FXPointsEngine:
           2. Full-window realized rolled short-tenor points vs. quoted outright tenor points.
           3. Leave-one-tenor-out mid-tenor curve interpolation error (turn-adjusted vs naive linear).
         """
+        from src.data.access.types import DataStatus
         from src.pricing.turn_predictor import TurnPredictor
         from src.strategies.turn_detector import (
             _clean_pair_code,
@@ -1097,19 +1764,137 @@ class FXPointsEngine:
         )
 
         clean_pair = _clean_pair_code(pair)
-        db_bundle = self._load_pair_pillar_history(
-            clean_pair, lookback_days=lookback_days, roll_tenor=roll_tenor
+        has_all_explicit = (
+            spot_series is not None
+            and asia_close_tn_series is not None
+            and asia_close_pillar_df is not None
         )
-
         has_explicit_caller = asia_close_tn_series is not None or asia_close_pillar_df is not None
+
+        if has_all_explicit:
+            db_bundle: dict[str, Any] = {
+                "close_cut_source": "explicit_asia_close",
+                "asia_close_warning": None,
+                "data_status": DataStatus.VALID.value,
+                "roll_data_status": DataStatus.VALID.value,
+                "strict_ok": True,
+                "bfix_hub": None,
+                "local_window": None,
+                "bfix_cuts_requested": (),
+                "bfix_cuts_loaded": (),
+                "active_cut_used": None,
+                "timestamp_matched": True,
+                "window_agg": str(window_agg or "median").strip().lower(),
+                "window_dispersion_pts": None,
+                "tn_dispersion_pts": None,
+                "pillar_dispersion_by_tenor": {},
+                "roll_is_onshore_basis": False,
+                "spot_series": spot_series,
+                "tn_series": asia_close_tn_series,
+                "pillar_df": asia_close_pillar_df,
+            }
+        else:
+            db_bundle = self._load_pair_pillar_history(
+                clean_pair,
+                lookback_days=lookback_days,
+                roll_tenor=roll_tenor,
+                close_cut=close_cut,
+                window_agg=window_agg,
+                strict_bfix=strict_bfix and not has_explicit_caller,
+            )
+
         close_cut_source = "explicit_asia_close" if has_explicit_caller else db_bundle["close_cut_source"]
         asia_close_warning = None if has_explicit_caller else db_bundle["asia_close_warning"]
+        timestamp_matched = True if has_explicit_caller else bool(db_bundle["timestamp_matched"])
+        data_status = DataStatus.VALID.value if has_explicit_caller else str(db_bundle["data_status"])
+        roll_data_status = DataStatus.VALID.value if (asia_close_tn_series is not None and not asia_close_tn_series.dropna().empty) else str(db_bundle["roll_data_status"])
+
+        pillar_disp_map: dict[str, float] = dict(db_bundle.get("pillar_dispersion_by_tenor") or {})
+        tn_disp_pts = None if has_explicit_caller else db_bundle.get("tn_dispersion_pts")
+        target_disp_pts = (
+            None
+            if has_explicit_caller
+            else pillar_disp_map.get(str(target_tenor).upper(), db_bundle.get("window_dispersion_pts"))
+        )
+        window_dispersion_pts = (
+            None
+            if has_explicit_caller
+            else (tn_disp_pts if tn_disp_pts is not None else target_disp_pts)
+        )
+
+        def _unavailable_result(reason: str) -> dict[str, Any]:
+            return {
+                "success": False,
+                "msg": reason,
+                "data_status": DataStatus.UNAVAILABLE.value,
+                "roll_data_status": DataStatus.UNAVAILABLE.value,
+                "pair": clean_pair,
+                "close_cut": close_cut,
+                "close_cut_source": "unavailable",
+                "asia_close_warning": reason,
+                "bfix_hub": db_bundle.get("bfix_hub"),
+                "local_window": db_bundle.get("local_window"),
+                "bfix_cuts_requested": tuple(db_bundle.get("bfix_cuts_requested") or ()),
+                "bfix_cuts_loaded": tuple(db_bundle.get("bfix_cuts_loaded") or ()),
+                "active_cut_used": None,
+                "timestamp_matched": False,
+                "window_agg": db_bundle.get("window_agg", window_agg),
+                "window_dispersion_pts": None,
+                "tn_dispersion_pts": None,
+                "target_dispersion_pts": None,
+                "roll_is_onshore_basis": bool(db_bundle.get("roll_is_onshore_basis", False)),
+                "spot": None,
+                "pip_scale": FXForwardPricer.pip_scale(clean_pair),
+                "turn_eval_df": pd.DataFrame(),
+                "turn_mae_pts": None,
+                "turn_mae_bps": None,
+                "turn_hit_rate": None,
+                "n_turn_analogs_evaluated": 0,
+                "roll_eval_df": pd.DataFrame(),
+                "roll_summary": {
+                    "n_complete_windows": 0,
+                    "last_roll_date": None,
+                    "mae_pts": None,
+                    "mean_diff_bps": None,
+                    "mean_roll_adv_pts": None,
+                    "turn_window_mae_pts": None,
+                    "non_turn_window_mae_pts": None,
+                },
+                "curve_eval_df": pd.DataFrame(),
+                "curve_summary": {
+                    "bracket": None,
+                    "n_obs": 0,
+                    "n_turn_windows": 0,
+                    "turn_adj_mae_pts": None,
+                    "naive_mae_pts": None,
+                    "turn_window_turn_adj_mae_pts": None,
+                    "turn_window_naive_mae_pts": None,
+                    "improvement_pts": None,
+                },
+            }
+
+        if strict_bfix and not has_explicit_caller and not db_bundle.get("strict_ok", True):
+            return _unavailable_result(
+                asia_close_warning
+                or f"DataStatus.UNAVAILABLE: Strict BFIX matching failed for {clean_pair} ({close_cut})."
+            )
 
         spot_s = spot_series if spot_series is not None else db_bundle["spot_series"]
         tn_s = asia_close_tn_series if asia_close_tn_series is not None else db_bundle["tn_series"]
         pillar_df = asia_close_pillar_df if asia_close_pillar_df is not None else db_bundle["pillar_df"]
 
-        latest_spot = float(pd.to_numeric(spot_s, errors="coerce").dropna().iloc[-1]) if spot_s is not None and not spot_s.dropna().empty else 1.0
+        spot_clean = (
+            pd.to_numeric(spot_s, errors="coerce").dropna()
+            if spot_s is not None
+            else pd.Series(dtype=float)
+        )
+        spot_clean = spot_clean[spot_clean.map(math.isfinite) & (spot_clean > 0.0)]
+        if spot_clean.empty:
+            return _unavailable_result(
+                f"DataStatus.UNAVAILABLE: No valid positive spot price series for {clean_pair} "
+                f"(close_cut={close_cut}); fail-closed instead of substituting 1.0."
+            )
+        latest_spot = float(spot_clean.iloc[-1])
 
         # ── Metric 1: Out-of-sample Turn-Jump Attribution ───────────────
         turn_eval_rows: list[dict[str, Any]] = []
@@ -1318,10 +2103,23 @@ class FXPointsEngine:
 
         return {
             "success": True,
+            "data_status": data_status,
+            "roll_data_status": roll_data_status,
             "pair": clean_pair,
             "close_cut": close_cut,
             "close_cut_source": close_cut_source,
             "asia_close_warning": asia_close_warning,
+            "bfix_hub": db_bundle.get("bfix_hub"),
+            "local_window": db_bundle.get("local_window"),
+            "bfix_cuts_requested": tuple(db_bundle.get("bfix_cuts_requested") or ()),
+            "bfix_cuts_loaded": tuple(db_bundle.get("bfix_cuts_loaded") or ()),
+            "active_cut_used": db_bundle.get("active_cut_used"),
+            "timestamp_matched": timestamp_matched,
+            "window_agg": db_bundle.get("window_agg", window_agg),
+            "window_dispersion_pts": window_dispersion_pts,
+            "tn_dispersion_pts": tn_disp_pts,
+            "target_dispersion_pts": target_disp_pts,
+            "roll_is_onshore_basis": bool(db_bundle.get("roll_is_onshore_basis", False)),
             "spot": latest_spot,
             "pip_scale": FXForwardPricer.pip_scale(clean_pair),
             "turn_eval_df": turn_eval_df,
@@ -1340,11 +2138,23 @@ class FXPointsEngine:
         pairs: list[str] | tuple[str, ...] | None = None,
         lookback_days: int = 365,
         target_tenor: str = "1M",
-        roll_tenor: str = "TN",
+        roll_tenor: str | None = "TN",
         turn_profile: str | None = None,
+        close_cut: str = "ASIA_CLOSE",
+        window_agg: str = "median",
+        strict_bfix: bool = False,
     ) -> pd.DataFrame:
-        """Run Asia-close realized-points evaluation across all Asian FX pairs and summarize in a table."""
-        target_pairs = list(pairs) if pairs is not None else list(self._DEFAULT_ASIA_PAIRS)
+        """Run Asia-close or active BFIX T/N rolling-window evaluation across Asian FX pairs."""
+        from src.data.fx_bfix_windows import ASIA_BFIX_UNIVERSE, is_explicit_bfix_cut
+
+        cut_u = str(close_cut if close_cut is not None else "ASIA_CLOSE").strip().upper()
+        if pairs is not None:
+            target_pairs = list(pairs)
+        elif cut_u == "ASIA_TN_WINDOW" or is_explicit_bfix_cut(cut_u):
+            target_pairs = list(ASIA_BFIX_UNIVERSE)
+        else:
+            target_pairs = list(self._DEFAULT_ASIA_PAIRS)
+
         summary_rows: list[dict[str, Any]] = []
         for pair in target_pairs:
             res = self.evaluate_asia_close_realized_points(
@@ -1352,15 +2162,26 @@ class FXPointsEngine:
                 lookback_days=lookback_days,
                 target_tenor=target_tenor,
                 roll_tenor=roll_tenor,
+                close_cut=close_cut,
                 turn_profile=turn_profile,
+                window_agg=window_agg,
+                strict_bfix=strict_bfix,
             )
             cs = res.get("curve_summary", {})
             rs = res.get("roll_summary", {})
+            spot_val = res.get("spot")
             summary_rows.append({
                 "Pair": res["pair"],
-                "Spot": round(float(res["spot"]), 4),
+                "Hub": res.get("bfix_hub"),
+                "Local Window": res.get("local_window"),
+                "Spot": round(float(spot_val), 4) if spot_val is not None else None,
                 "Pip Scale": res["pip_scale"],
                 "Cut Source": res["close_cut_source"],
+                "Active Cut": res.get("active_cut_used"),
+                "Cuts Loaded": len(res.get("bfix_cuts_loaded") or ()),
+                "Timestamp Matched": bool(res.get("timestamp_matched", False)),
+                "Window Disp (pts)": res.get("window_dispersion_pts"),
+                "Data Status": res.get("data_status"),
                 "Turn Analogs": res["n_turn_analogs_evaluated"],
                 "Turn MAE (pts)": res["turn_mae_pts"],
                 "Turn MAE (bps)": res["turn_mae_bps"],
@@ -1385,17 +2206,35 @@ class FXPointsEngine:
         turn_date: dt.date | str | None = None,
         lookback_years: int = 5,
         turn_profile: str | None = "core",
+        bfix_cut: str | None = None,
+        use_asia_tn_window: bool = False,
+        window_agg: str = "median",
+        strict_bfix: bool = False,
+        strip_minor_turns: bool = False,
     ) -> dict[str, Any]:
         """
         Compute historical special-vs-neighboring-date turn validity statistics and
         1M -> 1W -> daily -> S/N -> T/N -> O/N countdown evolution with Plotly charts.
         """
+        from src.data.fx_bfix_windows import resolve_ui_bfix_cut
         from src.pricing.turn_predictor import TurnPredictor
+
+        eff_cut, eff_win_flag = resolve_ui_bfix_cut(pair, bfix_cut)
+        eff_win = bool(use_asia_tn_window or eff_win_flag)
+        bfix_kw: dict[str, Any] = {}
+        if eff_cut is not None or eff_win or strict_bfix or str(window_agg).lower() != "median":
+            bfix_kw = {
+                "bfix_cut": eff_cut,
+                "use_asia_tn_window": eff_win,
+                "window_agg": window_agg,
+                "strict_bfix": strict_bfix,
+            }
 
         val_res = TurnPredictor.validate_historical_turns(
             pair=pair,
             lookback_years=lookback_years,
             turn_profile=turn_profile,
+            **bfix_kw,
         )
         evo_res = TurnPredictor.track_turn_evolution(
             pair=pair,
@@ -1403,10 +2242,20 @@ class FXPointsEngine:
             turn_date=turn_date,
             lookback_years=lookback_years,
             turn_profile=turn_profile,
+            strip_minor_turns=strip_minor_turns,
+            **bfix_kw,
         )
         disc_res = TurnPredictor.discover_empirical_turns(
             pair=pair,
             lookback_years=lookback_years,
+            **bfix_kw,
+        )
+        prov_summary = self._summarize_turn_bfix_provenance(
+            val_res["pair"],
+            raw_prov=val_res.get("bfix_provenance") or evo_res.get("bfix_provenance") or disc_res.get("bfix_provenance"),
+            requested_cut=eff_cut,
+            use_asia_tn_window=eff_win,
+            window_agg=window_agg,
         )
 
         clean_pair = val_res["pair"]
@@ -1561,4 +2410,5 @@ class FXPointsEngine:
             "top_anomalies_df": disc_res["top_anomalies_df"],
             "fig_validity": fig_validity,
             "fig_evolution": fig_evolution,
+            **prov_summary,
         }

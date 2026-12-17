@@ -1,4 +1,5 @@
 import datetime as _dt
+import math
 
 import dash
 from dash import Input, Output, State, callback, dash_table, dcc, html, no_update
@@ -6,9 +7,11 @@ import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
 
+from src.dash_app.components.perspective_grid import create_perspective_grid
 from src.dash_app.utils import _load_universes, apply_plotly_theme
 from src.analytics.engines import quantlib_dash_engine as quantlib_service
 from src.analytics.engines.quantlib_dash_engine import QuantLibDashEngine
+from src.data.fx_bfix_windows import get_bfix_cut_dropdown_options
 
 DEFAULT_MANUAL_ROWS = [
     {"tenor": "ON", "rate_pct": 5.30, "instrument": "Deposit"},
@@ -75,35 +78,11 @@ def _empty_figure(title=""):
     return fig
 
 
-def _data_table(df, table_id=None):
+def _data_table(df, table_id=None, **psp_kwargs):
     df = quantlib_service.normalise_df(df)
     if df.empty:
         return dbc.Alert("No rows returned.", color="warning")
-    data = df.to_dict("records")
-    columns = []
-    for col in df.columns:
-        col_def = {"name": str(col), "id": str(col)}
-        if pd.api.types.is_numeric_dtype(df[col]):
-            col_def.update({"type": "numeric", "format": {"specifier": ".4f"}})
-        columns.append(col_def)
-    return dash_table.DataTable(
-        id=table_id,
-        data=data,
-        columns=columns,
-        page_size=20,
-        sort_action="native",
-        filter_action="native",
-        style_table={"overflowX": "auto"},
-        style_cell={
-            "backgroundColor": "rgb(38, 38, 38)",
-            "color": "white",
-            "textAlign": "left",
-            "minWidth": "90px",
-            "maxWidth": "220px",
-            "whiteSpace": "normal",
-        },
-        style_header={"backgroundColor": "rgb(25, 25, 25)", "fontWeight": "bold"},
-    )
+    return create_perspective_grid(df, table_id=table_id, **psp_kwargs)
 
 
 def _metric_card(label, value, delta=None):
@@ -557,6 +536,22 @@ def _create_cross_pair_layout():
     )
 
 
+def _bfix_ref_cut_badge(res: dict):
+    """Render a compact status badge showing the resolved T/N BFIX reference cut."""
+    label = res.get("ref_cut_label") or "BGN (NY EOD)"
+    src = str(res.get("close_cut_source") or "daily_close_proxy")
+    ts_ok = bool(res.get("timestamp_matched"))
+    disp = res.get("window_dispersion_pts")
+    is_bfix = src in ("explicit_bfix_cut", "explicit_bfix_window", "explicit_asia_close")
+    color = "success" if (is_bfix and ts_ok) else ("warning" if is_bfix else "secondary")
+    parts = [f"Ref Cut: {label}"]
+    if disp is not None and float(disp) > 0.0:
+        parts.append(f"Disp: {float(disp):.2f} pts")
+    if is_bfix:
+        parts.append("TS Matched" if ts_ok else "Unmatched Spot")
+    return dbc.Badge(" | ".join(parts), color=color, className="ms-2")
+
+
 def _create_roll_monitor_layout():
     return html.Div(
         [
@@ -568,19 +563,30 @@ def _create_roll_monitor_layout():
                             html.Label("Pair"),
                             dbc.Select(id="ql-roll-pair", options=[{"label": p, "value": p} for p in FX_FALLBACK], value="USDCNH"),
                         ],
-                        md=3,
+                        md=2,
                     ),
                     dbc.Col(
                         [
                             html.Label("Target Tenor"),
                             dbc.Select(id="ql-roll-target", options=[{"label": t, "value": t} for t in ["1W", "2W", "1M", "3M", "6M", "12M"]], value="1W"),
                         ],
-                        md=3,
+                        md=2,
                     ),
                     dbc.Col(
                         [
                             html.Label("Roll Tenor"),
                             dbc.Select(id="ql-roll-roll", options=[{"label": t, "value": t} for t in ["TN", "ON", "SN", "1W", "1M"]], value="TN"),
+                        ],
+                        md=2,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("T/N Ref Cut (Time of Day)"),
+                            dbc.Select(
+                                id="ql-roll-bfix-cut",
+                                options=get_bfix_cut_dropdown_options(),
+                                value="BGN",
+                            ),
                         ],
                         md=3,
                     ),
@@ -606,6 +612,157 @@ def _create_roll_monitor_layout():
     )
 
 
+def _create_turn_analyzer_layout():
+    today = _dt.date.today()
+    return html.Div(
+        [
+            html.P(
+                "LSEG Workspace FWDS / Adfin Turn-Impact & Broken-Date Forward Calculator with live market turn stripping, historical similar-turn prediction, and manual override management.",
+                className="text-muted",
+            ),
+            dbc.Row(
+                [
+                    dbc.Col(
+                        [
+                            html.Label("FX Pair"),
+                            dbc.Select(
+                                id="ql-turn-pair",
+                                options=[{"label": p, "value": p} for p in get_available_fx_universes()],
+                                value="USDJPY",
+                            ),
+                        ],
+                        md=2,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("T/N Ref Cut (Time of Day)"),
+                            dbc.Select(
+                                id="ql-turn-bfix-cut",
+                                options=get_bfix_cut_dropdown_options(),
+                                value="ACTIVE_WINDOW",
+                            ),
+                        ],
+                        md=3,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Lookahead (Days)"),
+                            dbc.Input(id="ql-turn-lookahead", type="number", value=120, min=15, max=365, step=15),
+                        ],
+                        md=1,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Schedule Mode"),
+                            dbc.Select(
+                                id="ql-turn-schedule-mode",
+                                options=[
+                                    {"label": "Calendar Days (Daily)", "value": "calendar"},
+                                    {"label": "Joint Value Dates (LSEG FWDS)", "value": "value_dates"},
+                                ],
+                                value="calendar",
+                            ),
+                        ],
+                        md=2,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Broken Settlement Date"),
+                            dcc.DatePickerSingle(
+                                id="ql-turn-broken-date",
+                                date=today + _dt.timedelta(days=45),
+                                display_format="YYYY-MM-DD",
+                            ),
+                        ],
+                        md=2,
+                    ),
+                    dbc.Col(
+                        dbc.Button("Analyze Turns & Ladder", id="ql-turn-run-btn", color="primary", className="mt-4 w-100"),
+                        md=2,
+                    ),
+                ],
+                className="g-3 mb-3",
+            ),
+            dbc.Card(
+                dbc.CardBody(
+                    [
+                        html.H6("Manual Turn Override Editor (Persists to config/turn_overrides.json)", className="text-info mb-2"),
+                        dbc.Row(
+                            [
+                                dbc.Col(
+                                    [
+                                        html.Label("Override Scope"),
+                                        dbc.Select(
+                                            id="ql-turn-override-mode",
+                                            options=[
+                                                {"label": "Specific Turn Start Date (YYYY-MM-DD)", "value": "date"},
+                                                {"label": "Recurring Turn Signature (e.g. Year-End)", "value": "signature"},
+                                            ],
+                                            value="signature",
+                                        ),
+                                    ],
+                                    md=3,
+                                ),
+                                dbc.Col(
+                                    [
+                                        html.Label("Date or Signature Key"),
+                                        dbc.Input(id="ql-turn-override-key", type="text", placeholder="e.g. Year-End or 2026-12-30", value="Year-End"),
+                                    ],
+                                    md=3,
+                                ),
+                                dbc.Col(
+                                    [
+                                        html.Label("Jump Rate (bps)"),
+                                        dbc.Input(id="ql-turn-override-bps", type="number", value=-150.0, step=5.0),
+                                    ],
+                                    md=2,
+                                ),
+                                dbc.Col(
+                                    [
+                                        html.Label("Note"),
+                                        dbc.Input(id="ql-turn-override-note", type="text", placeholder="Desk view / repo squeeze"),
+                                    ],
+                                    md=2,
+                                ),
+                                dbc.Col(
+                                    html.Div(
+                                        [
+                                            dbc.Button("Save Override", id="ql-turn-save-btn", color="success", size="sm", className="me-2 mt-4"),
+                                            dbc.Button("Clear", id="ql-turn-clear-btn", color="outline-danger", size="sm", className="mt-4"),
+                                        ]
+                                    ),
+                                    md=2,
+                                ),
+                            ],
+                            className="g-2",
+                        ),
+                    ]
+                ),
+                className="mb-3",
+            ),
+            dcc.Loading(
+                [
+                    html.Div(id="ql-turn-status", className="mb-3"),
+                    html.Div(id="ql-turn-broken-metrics", className="mb-3"),
+                    dbc.Row(
+                        [
+                            dbc.Col(dcc.Graph(id="ql-turn-fig-ladder", figure=_empty_figure("Day-by-Day FX Points Ladder (Smooth vs Turn-Adjusted)")), lg=7),
+                            dbc.Col(dcc.Graph(id="ql-turn-fig-turns", figure=_empty_figure("Upcoming Turn Jump Rates (bps) & Analog Range")), lg=5),
+                        ],
+                        className="mb-3",
+                    ),
+                    html.H5("Upcoming Market-Specific Turns (Predicted & Overridden)", className="mt-2"),
+                    html.Div(id="ql-turn-upcoming-table", className="mb-3"),
+                    html.H5("Day-by-Day FX Points Ladder (Perspective OLAP)", className="mt-2"),
+                    html.Div(id="ql-turn-ladder-table", className="mb-3"),
+                    html.H5("Historical Similar-Turn Analogs (TN/ON Realized Jumps)", className="mt-2"),
+                    html.Div(id="ql-turn-analogs-table", className="mb-3"),
+                ]
+            ),
+        ]
+    )
+
+
 def layout():
     return dbc.Container(
         [
@@ -615,6 +772,7 @@ def layout():
                 [
                     dbc.Tab(label="IR Curves", tab_id="quantlib-ir-curves-tab", id="quantlib-ir-curves-tab", children=[html.Div(_create_ir_curve_layout(), className="p-3 border border-top-0 rounded-bottom")]),
                     dbc.Tab(label="FX Forward Scanner", tab_id="quantlib-fx-forward-tab", id="quantlib-fx-forward-tab", children=[html.Div(_create_fx_scanner_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                    dbc.Tab(label="Turn & Broken-Date (FWDS)", tab_id="quantlib-turn-analyzer-tab", id="quantlib-turn-analyzer-tab", children=[html.Div(_create_turn_analyzer_layout(), className="p-3 border border-top-0 rounded-bottom")]),
                     dbc.Tab(label="Options Pricer", tab_id="quantlib-options-tab", id="quantlib-options-tab", children=[html.Div(_create_options_pricer_layout(), className="p-3 border border-top-0 rounded-bottom")]),
                     dbc.Tab(label="Cross-Pair Scanner", tab_id="quantlib-cross-pair-tab", id="quantlib-cross-pair-tab", children=[html.Div(_create_cross_pair_layout(), className="p-3 border border-top-0 rounded-bottom")]),
                     dbc.Tab(label="Roll Monitor", tab_id="quantlib-roll-monitor-tab", id="quantlib-roll-monitor-tab", children=[html.Div(_create_roll_monitor_layout(), className="p-3 border border-top-0 rounded-bottom")]),
@@ -666,16 +824,22 @@ def run_dnt_barrier_pricer(n_clicks, spot, lower, upper, vol, days, notional, rd
         res = quantlib_service.ql_opt.price_dnt_option(
             spot=s, lower_barrier=lo, upper_barrier=hi, rd=rd_val, rf=rf_val, vol=v, tau=tau, notional=notional_val
         )
-        pv = float(res.get("price", res.get("npv", 0.0)))
-        surv_pct = float(res.get("survival_prob", pv / notional_val if notional_val > 0 else 0.0)) * 100.0
+        unit_price = float(res.get("price", 0.0))
+        pv_usd = float(res.get("notional_usd", unit_price * notional_val))
+        surv_prob = float(res.get("survival_prob", min(1.0, max(0.0, unit_price * math.exp(rd_val * tau)))))
+        surv_pct = surv_prob * 100.0
+        d_delta = float(res.get("delta", 0.0)) * notional_val
+        d_gamma = float(res.get("gamma", 0.0)) * notional_val
+        d_vega = float(res.get("vega", 0.0)) * notional_val
+        d_theta = float(res.get("theta", 0.0)) * notional_val
         return dbc.Row(
             [
-                dbc.Col(_metric_card("DNT Fair Value ($)", f"${pv:,.2f}", f"{surv_pct:.2f}% Survival"), md=2),
+                dbc.Col(_metric_card("DNT Fair Value ($)", f"${pv_usd:,.2f}", f"{unit_price * 100.0:.2f}% | {surv_pct:.2f}% Survival"), md=2),
                 dbc.Col(_metric_card("Knockout Prob", f"{max(0.0, 100.0 - surv_pct):.2f}%"), md=2),
-                dbc.Col(_metric_card("Delta", f"{float(res.get('delta', 0.0)):,.2f}"), md=2),
-                dbc.Col(_metric_card("Gamma", f"{float(res.get('gamma', 0.0)):,.2f}"), md=2),
-                dbc.Col(_metric_card("Vega (1% vol)", f"${float(res.get('vega', 0.0)):,.2f}"), md=2),
-                dbc.Col(_metric_card("Theta (1D)", f"${float(res.get('theta', 0.0)):,.2f}"), md=2),
+                dbc.Col(_metric_card("Delta ($ / 1.0 spot)", f"${d_delta:,.2f}"), md=2),
+                dbc.Col(_metric_card("Gamma ($ / spot²)", f"${d_gamma:,.2f}"), md=2),
+                dbc.Col(_metric_card("Vega ($ / 1% vol)", f"${d_vega:,.2f}"), md=2),
+                dbc.Col(_metric_card("Theta ($ / 1D)", f"${d_theta:,.2f}"), md=2),
             ],
             className="g-3",
         )
@@ -848,16 +1012,39 @@ def run_options_pricer(n_clicks, spot, strike, opt_type, exercise, expiry, vol, 
         if not service_res.get("success"):
             return dbc.Alert(service_res.get("msg", "Pricing failed."), color=service_res.get("kind", "danger"))
         result = service_res.get("result") or {}
-        return dbc.Row(
-            [
-                dbc.Col(_metric_card("Price", f"{result.get('price', 0):.4f}"), md=2),
-                dbc.Col(_metric_card("Delta", f"{result.get('delta', 0):.4f}"), md=2),
-                dbc.Col(_metric_card("Gamma", f"{result.get('gamma', 0):.6f}"), md=2),
-                dbc.Col(_metric_card("Theta (daily)", f"{result.get('theta', 0):.4f}"), md=2),
-                dbc.Col(_metric_card("Vega", f"{result.get('vega', 0):.4f}"), md=2),
-            ],
-            className="g-3",
-        )
+        unit_price = float(result.get("price", 0.0))
+        unit_delta = float(result.get("delta", 0.0))
+        unit_gamma = float(result.get("gamma", 0.0))
+        unit_theta = float(result.get("theta", 0.0))
+        unit_vega = float(result.get("vega", 0.0))
+        not_val = float(notional or 10_000_000.0)
+        spot_f = float(spot)
+        prem_pct = (unit_price / spot_f) * 100.0
+        notional_pv = (unit_price / spot_f) * not_val
+        dollar_delta = unit_delta * not_val
+        dollar_vega = (unit_vega / spot_f) * not_val
+        dollar_theta = (unit_theta / spot_f) * not_val
+        return html.Div([
+            dbc.Row(
+                [
+                    dbc.Col(_metric_card("Notional PV ($)", f"${notional_pv:,.2f}", f"{prem_pct:.3f}% of ${not_val:,.0f}"), md=3),
+                    dbc.Col(_metric_card("Dollar Delta ($)", f"${dollar_delta:,.2f}"), md=3),
+                    dbc.Col(_metric_card("Dollar Vega ($ / 1% vol)", f"${dollar_vega:,.2f}"), md=3),
+                    dbc.Col(_metric_card("Dollar Theta ($ / 1D)", f"${dollar_theta:,.2f}"), md=3),
+                ],
+                className="g-3 mb-3",
+            ),
+            dbc.Row(
+                [
+                    dbc.Col(_metric_card("Price (unit)", f"{unit_price:.4f}"), md=2),
+                    dbc.Col(_metric_card("Delta", f"{unit_delta:.4f}"), md=2),
+                    dbc.Col(_metric_card("Gamma", f"{unit_gamma:.6f}"), md=2),
+                    dbc.Col(_metric_card("Theta (daily)", f"{unit_theta:.4f}"), md=2),
+                    dbc.Col(_metric_card("Vega", f"{unit_vega:.4f}"), md=2),
+                ],
+                className="g-3",
+            ),
+        ])
     except Exception as exc:
         return dbc.Alert(f"Pricing error: {exc}", color="danger")
 
@@ -963,9 +1150,10 @@ def run_cross_pair_callback(n_clicks, pairs_text):
     State("ql-roll-target", "value"),
     State("ql-roll-roll", "value"),
     State("ql-roll-lookback", "value"),
+    State("ql-roll-bfix-cut", "value"),
     prevent_initial_call=True,
 )
-def run_roll_monitor(n_clicks, pair, target, roll, lookback):
+def run_roll_monitor(n_clicks, pair, target, roll, lookback, bfix_cut="BGN"):
     try:
         import importlib
         import src.strategies.fwdscanner as _fwd_mod
@@ -974,12 +1162,17 @@ def run_roll_monitor(n_clicks, pair, target, roll, lookback):
         importlib.reload(_rme_mod)
         import src.analytics.engines.quantlib_dash_engine as _qe_mod
         importlib.reload(_qe_mod)
-        res = _qe_mod.run_roll_monitor_backend(pair, target, roll, lookback)
+        res = _qe_mod.run_roll_monitor_backend(pair, target, roll, lookback, bfix_cut=bfix_cut)
         if not res.get("success"):
             return dbc.Alert(res.get("msg", "Roll monitor failed."), color="warning"), no_update, no_update, no_update, no_update
         summary = dbc.Alert(
-            f"Spot: {res['spot']:.4f} | {res['quote_ccy']} | Target: {target} | Roll: {roll} | "
-            f"Obs: {len(res['df_complete'])} | Period: spot -> spot+{res['period_days']}d",
+            [
+                html.Span(
+                    f"Spot: {res['spot']:.4f} | {res['quote_ccy']} | Target: {target} | Roll: {roll} | "
+                    f"Obs: {len(res['df_complete'])} | Period: spot -> spot+{res['period_days']}d"
+                ),
+                _bfix_ref_cut_badge(res),
+            ],
             color="info",
         )
         last = res.get("last_metrics") or {}
@@ -1015,3 +1208,154 @@ def run_roll_monitor(n_clicks, pair, target, roll, lookback):
         return summary, metrics, _data_table(res.get("df_latest"), "ql-roll-output-table"), fig_diff, fig_multi
     except Exception as exc:
         return dbc.Alert(f"Roll monitor error: {exc}", color="danger"), no_update, no_update, no_update, no_update
+
+
+@callback(
+    Output("ql-turn-status", "children"),
+    Output("ql-turn-broken-metrics", "children"),
+    Output("ql-turn-fig-ladder", "figure"),
+    Output("ql-turn-fig-turns", "figure"),
+    Output("ql-turn-upcoming-table", "children"),
+    Output("ql-turn-analogs-table", "children"),
+    Output("ql-turn-ladder-table", "children"),
+    Input("ql-turn-run-btn", "n_clicks"),
+    Input("ql-turn-save-btn", "n_clicks"),
+    Input("ql-turn-clear-btn", "n_clicks"),
+    State("ql-turn-pair", "value"),
+    State("ql-turn-lookahead", "value"),
+    State("ql-turn-schedule-mode", "value"),
+    State("ql-turn-broken-date", "date"),
+    State("ql-turn-override-mode", "value"),
+    State("ql-turn-override-key", "value"),
+    State("ql-turn-override-bps", "value"),
+    State("ql-turn-override-note", "value"),
+    Input("ql-turn-bfix-cut", "value"),
+    prevent_initial_call=True,
+)
+def run_or_update_turn_analyzer(
+    run_clicks,
+    save_clicks,
+    clear_clicks,
+    pair,
+    lookahead,
+    schedule_mode,
+    broken_date,
+    override_mode,
+    override_key,
+    override_bps,
+    override_note,
+    bfix_cut="BGN",
+):
+    try:
+        try:
+            ctx = dash.callback_context
+            trig_id = ctx.triggered[0]["prop_id"].split(".")[0] if ctx and ctx.triggered else "ql-turn-run-btn"
+        except Exception:
+            trig_id = "ql-turn-run-btn"
+        status_banner = None
+
+        if trig_id == "ql-turn-save-btn":
+            op_res = quantlib_service.save_turn_override_backend(
+                pair=pair,
+                key=override_key,
+                jump_rate_bps=override_bps,
+                mode=override_mode,
+                note=override_note,
+            )
+            status_banner = dbc.Alert(op_res.get("msg"), color="success" if op_res.get("success") else "warning")
+        elif trig_id == "ql-turn-clear-btn":
+            op_res = quantlib_service.clear_turn_override_backend(
+                pair=pair,
+                key=override_key,
+                mode=override_mode,
+            )
+            status_banner = dbc.Alert(op_res.get("msg"), color="info" if op_res.get("success") else "warning")
+
+        res = quantlib_service.run_turn_analyzer_backend(
+            pair=pair,
+            lookahead_days=lookahead,
+            schedule_mode=schedule_mode,
+            broken_date=broken_date,
+            bfix_cut=bfix_cut,
+        )
+        if not res.get("success"):
+            return dbc.Alert(res.get("msg", "Turn analysis failed."), color="danger"), no_update, no_update, no_update, no_update, no_update, no_update
+
+        cut_badge = _bfix_ref_cut_badge(res)
+        if status_banner is None:
+            status_items = [
+                html.Span(
+                    f"LSEG FWDS Turn & Broken-Date Analysis for {res['pair']} | "
+                    f"Spot: {float(res['spot']):.4f} | Valuation Date: {res['val_date']}"
+                ),
+                cut_badge,
+            ]
+            if res.get("bfix_warning"):
+                status_items.append(html.Div(html.Small(res["bfix_warning"], className="text-muted")))
+            status_banner = dbc.Alert(status_items, color="info")
+        else:
+            status_banner = html.Div([status_banner, html.Div(cut_badge, className="mt-1")])
+
+        brk = res.get("broken_res") or {}
+        near_p = brk.get("near_pillar_date", "")
+        far_p = brk.get("far_pillar_date", "")
+        pillar_delta = f"Pillars: {near_p} -> {far_p}" if near_p and far_p else f"Mode: {brk.get('mode', schedule_mode)}"
+        fwd_pts = float(brk.get("forward_points", brk.get("broken_points", 0.0)) or 0.0)
+        outright = float(brk.get("outright_forward", brk.get("broken_outright", res.get("spot", 0.0))) or 0.0)
+        naive_pts = float(brk.get("naive_linear_points", brk.get("naive_points", 0.0)) or 0.0)
+        smooth_slope = float(brk.get("smooth_daily_slope", brk.get("smooth_slope_daily", 0.0)) or 0.0)
+        turn_adj = float(brk.get("turn_adjustment_points", brk.get("turn_adjustment", 0.0)) or 0.0)
+        turns_spanned = int(brk.get("turns_spanned", len(brk.get("turns_applied", []))) or 0)
+
+        broken_metrics = dbc.Row(
+            [
+                dbc.Col(_metric_card("Broken Date", str(brk.get("broken_date", broken_date or "")), pillar_delta), md=3),
+                dbc.Col(_metric_card("Turn-Adjusted Points", f"{fwd_pts:.4f} pips", f"Outright: {outright:.5f}"), md=3),
+                dbc.Col(_metric_card("Smooth Points (ex-turn)", f"{naive_pts:.4f} pips", f"Smooth Slope: {smooth_slope:.4f} pts/d"), md=3),
+                dbc.Col(_metric_card("Turn Impact Adjustment", f"{turn_adj:+.4f} pips", f"Turns Spanned: {turns_spanned}"), md=3),
+            ],
+            className="g-3",
+        )
+
+        fig_ladder = res.get("fig_ladder") or _empty_figure("Day-by-Day FX Points Ladder")
+        fig_turns = res.get("fig_turns") or _empty_figure("Upcoming Turn Jump Rates")
+        apply_plotly_theme(fig_ladder)
+        apply_plotly_theme(fig_turns)
+        fig_ladder.update_layout(margin=dict(t=90, b=55, l=55, r=55))
+        fig_turns.update_layout(margin=dict(t=90, b=95, l=55, r=25))
+
+        df_turns = res.get("df_turns")
+        df_analogs = res.get("df_analogs")
+        df_ladder = res.get("df_ladder")
+        turns_table = _data_table(
+            df_turns,
+            "ql-turn-upcoming-datatable",
+            title=f"{res['pair']} Upcoming Market-Specific Turns",
+            group_by=["Signature"],
+            height=340,
+        )
+        analogs_table = (
+            _data_table(
+                df_analogs,
+                "ql-turn-analogs-datatable",
+                title=f"{res['pair']} Historical Similar-Turn Analogs (TN/ON)",
+                group_by=["Signature"],
+                height=340,
+            )
+            if df_analogs is not None and not df_analogs.empty
+            else dbc.Alert(
+                "No historical TN/ON series found in local store for this pair — using calibrated market-specific priors.",
+                color="secondary",
+            )
+        )
+        ladder_table = _data_table(
+            df_ladder,
+            "ql-turn-ladder-datatable",
+            title=f"{res['pair']} Day-by-Day FX Points Ladder ({schedule_mode} mode)",
+            group_by=["turn_type"],
+            height=420,
+        )
+
+        return status_banner, broken_metrics, fig_ladder, fig_turns, turns_table, analogs_table, ladder_table
+    except Exception as exc:
+        return dbc.Alert(f"Turn analyzer error: {exc}", color="danger"), no_update, no_update, no_update, no_update, no_update, no_update

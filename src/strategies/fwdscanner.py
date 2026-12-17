@@ -8,8 +8,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import QuantLib as ql
 
-from src.data import dao, unified_dao
-from src.core import api_bloomberg as bw
+from src.data import dao
 from src.pricing.ql_rates import ql_rates
 from src.pricing.rates.live_curve_loader import (
     CURVE_METADATA as _LCL_CURVE_METADATA,
@@ -28,8 +27,8 @@ FWD_TICKER_PREFIX = {
     "USDCNH": "CNH", "USDCNY": "CCN", "EURUSD": "EUR", "GBPUSD": "GBP", "USDJPY": "JPY",
     "AUDUSD": "AUD", "NZDUSD": "NZD", "USDSGD": "SGD", "USDKRW": "KWN",
     "USDHKD": "HKD", "USDCAD": "CAD", "USDCHF": "CHF", "USDEUR": "EUR",
-    "EURGBP": "EUR", "EURJPY": "EUR", "EURCHF": "EUR", "EURCNH": "EUR",
-    "GBPJPY": "GBP", "GBPCHF": "GBP",
+    "EURGBP": "EURGBP", "EURJPY": "EURJPY", "EURCHF": "EURCHF", "EURCNH": "EURCNH",
+    "GBPJPY": "GBPJPY", "GBPCHF": "GBPCHF",
     "USDINR": "IRN", "USDTWD": "NTN", "USDIDR": "IHN",
     "USDMYR": "MRN", "USDPHP": "PPN", "USDTHB": "THB",
 }
@@ -116,6 +115,33 @@ def fetch_curve_for_ccy(ccy: str):
 _run_analysis_cache = {}
 
 
+_TENOR_FALLBACK_DAYS = {
+    "ON": 1, "TN": 2, "SN": 1, "1W": 7, "2W": 14, "3W": 21,
+    "1M": 30, "2M": 60, "3M": 90, "4M": 120, "5M": 150, "6M": 180,
+    "7M": 210, "8M": 240, "9M": 270, "10M": 300, "11M": 330,
+    "12M": 365, "1Y": 365, "18M": 548, "2Y": 730,
+}
+
+
+def _resolve_pillar_days(pair: str, terms: list[str], ref_date: dt.date) -> dict[str, int]:
+    """Compute actual forward-settlement day offsets from Spot for standard tenors."""
+    from src.strategies.turn_detector import get_standard_pillar_dates
+
+    try:
+        dt_map = get_standard_pillar_dates(ref_date, pair, tenors=["Spot"] + list(terms))
+    except Exception:
+        dt_map = {}
+    spot_dt = dt_map.get("Spot")
+    out: dict[str, int] = {}
+    for t in terms:
+        target_dt = dt_map.get(t)
+        if spot_dt is not None and target_dt is not None and target_dt > spot_dt:
+            out[t] = int((target_dt - spot_dt).days)
+        else:
+            out[t] = int(_TENOR_FALLBACK_DAYS.get(t, 30))
+    return out
+
+
 class ForwardScanner:
     """
     FX Forward Scanner — analyzes forward points vs interest rate curves.
@@ -150,8 +176,10 @@ class ForwardScanner:
         self._settle_cache = {}  # persists across compute_roll_monitor calls
         self._bdh_cache = {}     # cached BDH: {(ticker, field, start, end): DataFrame}
         self.spot = None
+        self.as_of_date: dt.date | None = None
         self.data_source = "uninitialized"
         self._last_roll_date = None
+        self.last_roll_provenance: dict = {}
 
     def _scale(self) -> float:
         """Return the standard market convention divisor (10 ** FWD_SCALE) for forward points."""
@@ -194,276 +222,110 @@ class ForwardScanner:
         )
 
     def _load_canonical_forward_snapshot(self):
-        """Load stored FX spot & forward-point curves from canonical DB (daily_prices -> fx_forwards)."""
-        days_map = {
-            "ON": 1, "TN": 2, "SN": 3,
-            "1W": 7, "2W": 14, "3W": 21,
-            "1M": 30, "2M": 60, "3M": 90,
-            "4M": 120, "5M": 150, "6M": 180,
-            "7M": 210, "8M": 240, "9M": 270,
-            "10M": 300, "11M": 330, "12M": 360, "1Y": 360,
-            "18M": 540, "2Y": 720,
-        }
+        """Fallback reader for institutional fx_forwards snapshots when daily_prices is sparse."""
         try:
             from sqlalchemy import text
-            comps = dao._get_components()
-            eng = comps.query._canonical_store.engine
-        except Exception:
-            return None
 
-        canon_to_alt: dict[str, str] = {}
-        query_symbols = [self.spot_ticker]
-        for t in self.terms:
-            canon_tkr = f"{self.fwd_prefix}{t} Curncy"
-            alt_tkr = f"{self.fwd_prefix}+{t} Curncy"
-            canon_to_alt[alt_tkr] = canon_tkr
-            query_symbols.append(canon_tkr)
-            query_symbols.append(alt_tkr)
-
-        try:
-            with eng.connect() as conn:
-                # 1. Load spot history (up to ~400 calendar days)
-                end_dt = dt.date.today()
-                start_dt = end_dt - dt.timedelta(days=400)
-                placeholders = ", ".join(f":s{i}" for i in range(len(query_symbols)))
-                params = {f"s{i}": sym for i, sym in enumerate(query_symbols)}
-                params["start_dt"] = start_dt
-                params["end_dt"] = end_dt
-                q = text(
-                    f"SELECT symbol, trade_date, COALESCE(close_price, sett_price) AS px "
-                    f"FROM daily_prices "
-                    f"WHERE symbol IN ({placeholders}) "
-                    f"AND trade_date BETWEEN :start_dt AND :end_dt "
-                    f"ORDER BY trade_date ASC"
-                )
-                rows = conn.execute(q, params).fetchall()
-                if rows:
-                    df_raw = pd.DataFrame(rows, columns=["symbol", "trade_date", "px"])
-                    df_raw["px"] = pd.to_numeric(df_raw["px"], errors="coerce")
-                    df_raw = df_raw.dropna(subset=["px"])
-                    if not df_raw.empty:
-                        df_raw["canon_sym"] = df_raw["symbol"].map(lambda s: canon_to_alt.get(s, s))
-                        # Prefer direct ticker over + alias when both present on same date
-                        df_raw["is_alt"] = df_raw["symbol"].isin(canon_to_alt).astype(int)
-                        df_raw = df_raw.sort_values(["trade_date", "is_alt"])
-                        wide = df_raw.pivot_table(
-                            index="trade_date", columns="canon_sym", values="px", aggfunc="last"
-                        )
-                        wide.index = pd.to_datetime(wide.index)
-                        wide = wide.sort_index()
-
-                        if self.spot_ticker in wide.columns and not wide[self.spot_ticker].dropna().empty:
-                            self.spot = float(wide[self.spot_ticker].dropna().iloc[-1])
-
-                        hist_spot = (
-                            wide[[self.spot_ticker]].dropna()
-                            if self.spot_ticker in wide.columns
-                            else pd.DataFrame()
-                        )
-                        fwd_cols = [f"{self.fwd_prefix}{t} Curncy" for t in self.terms if f"{self.fwd_prefix}{t} Curncy" in wide.columns]
-                        if len(fwd_cols) >= 2 and self.spot is not None and self.spot > 0:
-                            hist_pts = wide[fwd_cols].copy()
-                            last_dates = {
-                                f"{self.fwd_prefix}{t} Curncy": pd.Timestamp(
-                                    hist_pts[f"{self.fwd_prefix}{t} Curncy"].dropna().index[-1]
-                                ).normalize()
-                                for t in self.terms
-                                if f"{self.fwd_prefix}{t} Curncy" in hist_pts.columns
-                                and not hist_pts[f"{self.fwd_prefix}{t} Curncy"].dropna().empty
-                            }
-                            max_fwd_dt = max(last_dates.values()) if last_dates else None
-                            latest_rows = []
-                            for t in self.terms:
-                                tkr = f"{self.fwd_prefix}{t} Curncy"
-                                if tkr in last_dates:
-                                    if max_fwd_dt is not None and (max_fwd_dt - last_dates[tkr]).days > 5:
-                                        continue
-                                    s_col = hist_pts[tkr].dropna()
-                                    latest_rows.append({"ticker": tkr, "PX_LAST": float(s_col.iloc[-1]), "DS132": days_map.get(t, 30)})
-                            if len(latest_rows) < 2 and last_dates:
-                                latest_rows = [
-                                    {
-                                        "ticker": f"{self.fwd_prefix}{t} Curncy",
-                                        "PX_LAST": float(hist_pts[f"{self.fwd_prefix}{t} Curncy"].dropna().iloc[-1]),
-                                        "DS132": days_map.get(t, 30),
-                                    }
-                                    for t in self.terms
-                                    if f"{self.fwd_prefix}{t} Curncy" in last_dates
-                                ]
-                            if len(latest_rows) >= 2:
-                                curr_fwd = pd.DataFrame(latest_rows).set_index("ticker")
-                                base_dict = fetch_curve_for_ccy(self.base_ccy)
-                                quote_dict = fetch_curve_for_ccy(self.quote_ccy)
-                                if base_dict:
-                                    self.data_source = "canonical_daily_prices"
-                                    return curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, None
-
-                # 2. Fallback to canonical fx_forwards table (latest snapshot + history scaled to Bloomberg pips)
-                fx_rows = conn.execute(
-                    text(
-                        "SELECT quote_date, tenor, fwd_points, outright "
-                        "FROM fx_forwards WHERE pair = :pair "
-                        "ORDER BY quote_date ASC"
-                    ),
+            with dao.canonical_connection() as conn:
+                rows = conn.execute(
+                    text("SELECT quote_date, tenor, fwd_points, outright FROM fx_forwards WHERE pair = :pair ORDER BY quote_date ASC"),
                     {"pair": self.pair},
                 ).fetchall()
-                if fx_rows:
-                    df_fx = pd.DataFrame(fx_rows, columns=["quote_date", "tenor", "fwd_points", "outright"])
-                    df_fx["fwd_points"] = pd.to_numeric(df_fx["fwd_points"], errors="coerce")
-                    df_fx["outright"] = pd.to_numeric(df_fx["outright"], errors="coerce")
-                    df_fx = df_fx.dropna(subset=["fwd_points", "outright"])
-                    if not df_fx.empty:
-                        df_fx["spot_implied"] = df_fx["outright"] - df_fx["fwd_points"]
-                        df_fx["pips"] = df_fx["fwd_points"] * self._scale()
-                        df_fx["ticker"] = df_fx["tenor"].map(lambda t: f"{self.fwd_prefix}{t} Curncy")
-                        df_fx["quote_date"] = pd.to_datetime(df_fx["quote_date"])
-
-                        latest_qdt = df_fx["quote_date"].max()
-                        snap_df = df_fx[df_fx["quote_date"] == latest_qdt]
-                        if self.spot == 1.0 or self.spot is None:
-                            self.spot = float(snap_df["spot_implied"].median())
-
-                        curr_rows = []
-                        for _, row in snap_df.iterrows():
-                            t = str(row["tenor"])
-                            curr_rows.append({
-                                "ticker": f"{self.fwd_prefix}{t} Curncy",
-                                "PX_LAST": float(row["pips"]),
-                                "DS132": days_map.get(t, 30),
-                            })
-                        if curr_rows:
-                            curr_fwd = pd.DataFrame(curr_rows).drop_duplicates("ticker").set_index("ticker")
-                            hist_pts = df_fx.pivot_table(index="quote_date", columns="ticker", values="pips", aggfunc="last").sort_index()
-                            spot_series = df_fx.groupby("quote_date")["spot_implied"].median().sort_index()
-                            hist_spot = spot_series.to_frame(name=self.spot_ticker)
-                            base_dict = fetch_curve_for_ccy(self.base_ccy)
-                            quote_dict = fetch_curve_for_ccy(self.quote_ccy)
-                            if base_dict:
-                                self.data_source = "canonical_fx_forwards"
-                                return curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, None
+            if not rows:
+                return None
+            df_fx = pd.DataFrame(rows, columns=["quote_date", "tenor", "fwd_points", "outright"])
+            df_fx["fwd_points"] = pd.to_numeric(df_fx["fwd_points"], errors="coerce")
+            df_fx["outright"] = pd.to_numeric(df_fx["outright"], errors="coerce")
+            df_fx = df_fx.dropna(subset=["fwd_points", "outright"])
+            if df_fx.empty:
+                return None
+            df_fx["spot_implied"] = df_fx["outright"] - df_fx["fwd_points"]
+            df_fx["pips"] = df_fx["fwd_points"] * self._scale()
+            df_fx["ticker"] = df_fx["tenor"].map(lambda t: f"{self.fwd_prefix}{t} Curncy")
+            df_fx["quote_date"] = pd.to_datetime(df_fx["quote_date"])
+            snap_df = df_fx[df_fx["quote_date"] == df_fx["quote_date"].max()]
+            if not self.spot or self.spot == 1.0:
+                self.spot = float(snap_df["spot_implied"].median())
+            snap_date = df_fx["quote_date"].max().date()
+            day_map = _resolve_pillar_days(self.pair, self.terms, snap_date)
+            curr_fwd = pd.DataFrame([
+                {"ticker": f"{self.fwd_prefix}{r['tenor']} Curncy", "PX_LAST": float(r["pips"]), "DS132": day_map.get(str(r["tenor"]), _TENOR_FALLBACK_DAYS.get(str(r["tenor"]), 30))}
+                for _, r in snap_df.iterrows()
+            ]).drop_duplicates("ticker").set_index("ticker")
+            hist_pts = df_fx.pivot_table(index="quote_date", columns="ticker", values="pips", aggfunc="last").sort_index()
+            hist_spot = df_fx.groupby("quote_date")["spot_implied"].median().sort_index().to_frame(name=self.spot_ticker)
+            base_dict = fetch_curve_for_ccy(self.base_ccy)
+            quote_dict = fetch_curve_for_ccy(self.quote_ccy)
+            if base_dict:
+                self.as_of_date = snap_date
+                self.data_source = "canonical_fx_forwards"
+                return curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, None
         except Exception as exc:
-            logger.debug("Canonical forward snapshot load failed for %s: %s", self.pair, exc)
+            logger.debug("Canonical fx_forwards snapshot load failed for %s: %s", self.pair, exc)
         return None
 
-    def _fetch_data(self):
-        """Fetches current and historical data."""
-        fwd_tickers_all = [f"{self.fwd_prefix}{t} Curncy" for t in self.terms]
-        fields = ["PX_LAST", "DS132"]
+    def _resolve_forward_symbols(self) -> list[str]:
+        ndf_prefix = str(NDF_TICKERS.get(self.pair, {}).get("prefix", ""))
+        use_plus = ndf_prefix.endswith("+")
+        if use_plus:
+            return [f"{self.fwd_prefix}+{t} Curncy" for t in self.terms]
+        return [f"{self.fwd_prefix}{t} Curncy" for t in self.terms]
 
-        logger.info(f"Fetching current data for {self.pair} ({self.base_ccy}/{self.quote_ccy})...")
-        bbg_ok = getattr(bw, "is_terminal_available", lambda: False)()
-        if bbg_ok:
-            spot_df = bw.bdp(self.spot_ticker, "PX_LAST")
-            if spot_df is not None and not spot_df.empty:
-                self.spot = float(spot_df.iloc[0, 0])
-            else:
-                self.spot = 1.0
-        else:
-            try:
-                res_spot = dao.market.history(symbols=(self.spot_ticker,), start=dt.date.today() - dt.timedelta(days=7), end=dt.date.today(), fields=("close_price",))
-                if res_spot.data is not None and not res_spot.data.empty:
-                    self.spot = float(res_spot.data.dropna().iloc[-1, 0])
-                else:
-                    self.spot = 1.0
-            except Exception:
-                self.spot = 1.0
+    def _build_curr_fwd_frame(self, df: pd.DataFrame, ref_date: dt.date) -> pd.DataFrame:
+        day_map = _resolve_pillar_days(self.pair, self.terms, ref_date)
+        rows = []
+        for t in self.terms:
+            for cand in (f"{self.fwd_prefix}{t} Curncy", f"{self.fwd_prefix}+{t} Curncy"):
+                if cand in df.columns:
+                    col = pd.to_numeric(df[cand], errors="coerce").dropna()
+                    if not col.empty:
+                        rows.append({"ticker": f"{self.fwd_prefix}{t} Curncy", "PX_LAST": float(col.iloc[-1]), "DS132": day_map.get(t, 30)})
+                        break
+        return pd.DataFrame(rows).set_index("ticker") if rows else pd.DataFrame()
 
-        # Filter to only valid tickers to prevent the entire batch call from failing
-        fwd_tickers = []
-        if bbg_ok:
-            try:
-                bql_res = bw.bql(f"get(PX_LAST) for({fwd_tickers_all})")
-                if bql_res is not None and not bql_res.empty:
-                    is_date = (bql_res["secondary_name"] == "DATE")
-                    has_date_val = bql_res["secondary_value"].notna() & (bql_res["secondary_value"] != "None") & (bql_res["secondary_value"] != "")
-                    valid_securities = bql_res[is_date & has_date_val]["security"].unique()
-                    fwd_tickers = [tkr for tkr in fwd_tickers_all if tkr in valid_securities]
-            except Exception as e:
-                logger.warning(f"BQL validation failed, falling back to connection-reset checks: {e}")
-
-            if not fwd_tickers:
-                try:
-                    con = bw.get_connection()
-                    con.ref(fwd_tickers_all, ["PX_LAST"])
-                    fwd_tickers = fwd_tickers_all
-                except Exception:
-                    bw.reset_bloomberg()
-                    for tkr in fwd_tickers_all:
-                        try:
-                            con = bw.get_connection()
-                            con.ref([tkr], ["PX_LAST"])
-                            fwd_tickers.append(tkr)
-                        except Exception:
-                            bw.reset_bloomberg()
-
-        if not fwd_tickers:
-            canonical_res = self._load_canonical_forward_snapshot()
-            if canonical_res is not None:
-                return canonical_res
-
-            logger.info(f"Using IRP fallback for {self.pair} forward points")
-            self.data_source = "irp_fallback"
-            days_map = {
-                "ON": 1, "TN": 2, "SN": 3,
-                "1W": 7, "2W": 14, "3W": 21,
-                "1M": 30, "2M": 60, "3M": 90,
-                "4M": 120, "5M": 150, "6M": 180,
-                "7M": 210, "8M": 240, "9M": 270,
-                "10M": 300, "11M": 330, "12M": 360, "1Y": 360,
-                "18M": 540, "2Y": 720
-            }
-            ccy_benchmark_rates = {
-                "USD": 0.0485, "EUR": 0.0325, "JPY": 0.0025, "GBP": 0.0475,
-                "CNH": 0.0210, "CNY": 0.0210, "SGD": 0.0175, "AUD": 0.0435,
-                "NZD": 0.0475, "CAD": 0.0375, "CHF": 0.0100, "KRW": 0.0325,
-                "MXN": 0.1025, "ZAR": 0.0800
-            }
-            r_base = ccy_benchmark_rates.get(self.base_ccy, 0.0485)
-            r_quote = ccy_benchmark_rates.get(self.quote_ccy, 0.0300)
-            rate_diff = r_quote - r_base
-            rows = []
-            for t in self.terms:
-                tkr = f"{self.fwd_prefix}{t} Curncy"
-                d = days_map.get(t, 30)
-                pts = (self.spot * rate_diff * (d / 360.0)) * self._scale()
-                rows.append({"ticker": tkr, "PX_LAST": pts, "DS132": d})
-            curr_fwd = pd.DataFrame(rows).set_index("ticker")
-            base_dict = {"1M": round(r_base * 100, 2), "3M": round(r_base * 100, 2), "6M": round(r_base * 100, 2), "1Y": round(r_base * 100, 2)}
-            quote_dict = {"3M": round(r_quote * 100, 2)}
-            return curr_fwd, pd.DataFrame(), pd.DataFrame(), base_dict, quote_dict, None
-
-        curr_fwd = bw.bdp(fwd_tickers, fields)
-        self.data_source = "bloomberg"
-
-        # Base currency curve
-        logger.info(f"Fetching {self.base_rate_name} curve for base currency {self.base_ccy}...")
-        base_dict = fetch_curve_for_ccy(self.base_ccy)
-        if not base_dict:
-            raise ValueError(f"No {self.base_rate_name} benchmark data for {self.base_ccy}. Cannot build curve.")
-
-        # Quote currency curve (full multi-tenor HIBOR / CNY NDIRS / etc.)
-        logger.info(f"Fetching {self.quote_rate_name} curve for quote currency {self.quote_ccy}...")
+    def _fetch_data(self, allow_ingest: bool = True, force_refresh: bool = False):
+        """Fetch Spot, forward curve pillars, and 1Y history via UnifiedDAO (DB-first -> BBG delta ingest)."""
+        fwd_syms = self._resolve_forward_symbols()
         quote_ticker = get_quote_tickers(self.quote_ccy)
-        quote_dict = fetch_curve_for_ccy(self.quote_ccy)
-        if quote_dict:
-            logger.info(f"Fetched {self.quote_rate_name} for {self.quote_ccy}: {quote_dict}")
-
-        # Historical data (1Y)
-        logger.info("Fetching historical data (1Y) for Z-Score calculation...")
-        end_date = dt.datetime.now().strftime("%Y%m%d")
-        start_date = (dt.datetime.now() - dt.timedelta(days=365)).strftime("%Y%m%d")
-
-        hist_pts = bw.bdh(fwd_tickers, "PX_LAST", start_date, end_date)
-        hist_spot = bw.bdh(self.spot_ticker, "PX_LAST", start_date, end_date)
-
-        hist_quote = None
-        if quote_ticker:
-            try:
-                hist_quote = bw.bdh(quote_ticker, "PX_LAST", start_date, end_date)
-            except Exception as e:
-                logger.warning(f"Could not fetch historical {self.quote_rate_name}: {e}")
-
-        return curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, hist_quote
+        all_syms = list(dict.fromkeys([self.spot_ticker] + fwd_syms + ([quote_ticker] if quote_ticker else [])))
+        end_dt = dt.date.today()
+        start_dt = end_dt - dt.timedelta(days=365)
+        res = dao.market.ensure_history(
+            tuple(all_syms), start=start_dt, end=end_dt, fields=("close_price",),
+            allow_ingest=allow_ingest, force_refresh=force_refresh, fresh_as_of=end_dt,
+        )
+        df = res.data if getattr(res, "data", None) is not None else pd.DataFrame()
+        if not df.empty and self.spot_ticker in df.columns:
+            spot_s = pd.to_numeric(df[self.spot_ticker], errors="coerce").dropna()
+            if not spot_s.empty:
+                self.spot = float(spot_s.iloc[-1])
+        if not df.empty and self.spot and self.spot > 0:
+            avail_fwd_cols = [c for c in fwd_syms if c in df.columns]
+            fwd_only = df[avail_fwd_cols].dropna(how="all") if avail_fwd_cols else pd.DataFrame()
+            last_dt = (
+                pd.Timestamp(fwd_only.index.max()).date()
+                if not fwd_only.empty
+                else pd.Timestamp(df.index.max()).date()
+            )
+            curr_fwd = self._build_curr_fwd_frame(df, last_dt)
+            if not curr_fwd.empty:
+                canon_rename = {f"{self.fwd_prefix}+{t} Curncy": f"{self.fwd_prefix}{t} Curncy" for t in self.terms}
+                hist_cols = [c for c in fwd_syms if c in df.columns]
+                hist_pts = df[hist_cols].rename(columns=canon_rename)
+                hist_pts = hist_pts.loc[:, ~hist_pts.columns.duplicated()]
+                hist_spot = df[[self.spot_ticker]].dropna()
+                hist_quote = df[[quote_ticker]].dropna() if quote_ticker and quote_ticker in df.columns else None
+                base_dict = fetch_curve_for_ccy(self.base_ccy)
+                quote_dict = fetch_curve_for_ccy(self.quote_ccy)
+                if base_dict:
+                    self.as_of_date = last_dt
+                    self.dao_source = str(res.source or "canonical_db")
+                    self.data_source = "bloomberg" if "bloomberg" in self.dao_source.lower() else "canonical_daily_prices"
+                    return curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, hist_quote
+        canonical_res = self._load_canonical_forward_snapshot()
+        if canonical_res is not None:
+            return canonical_res
+        raise ValueError(f"No DAO market data available for {self.pair} ({self.base_ccy}/{self.quote_ccy})")
 
     def run_analysis(self):
         # 1-hour cache key to prevent repetitive Bloomberg fetches during session interaction
@@ -474,6 +336,7 @@ class ForwardScanner:
             cached_res = _run_analysis_cache[cache_key]
             self.df_res = cached_res['df_res']
             self.spot = cached_res['spot']
+            self.as_of_date = cached_res.get('as_of_date')
             self.curve_slope = cached_res['curve_slope']
             self.slope_zscore = cached_res['slope_zscore']
             self.curve_signal = cached_res['curve_signal']
@@ -574,15 +437,48 @@ class ForwardScanner:
                     basis = imp_yld - quote_yield
 
                 if quote_data_ok and hist_quote is not None and not hist_quote.empty and len(hist_quote) > 20:
-                    hist_quote_vals = hist_quote.iloc[:, 0]
-                    hist_quote_const = hist_quote_vals.mean()
-
-                    if not hist_pts.empty and not hist_spot.empty:
-                        hist_yld_series = (hist_pts.iloc[:, 0] / self._scale() / hist_spot.iloc[:, 0]) * (360.0 / days) * 100.0
-                        hist_basis = hist_yld_series - hist_quote_const
-                        mean_basis = hist_basis.mean()
-                        std_basis = hist_basis.std()
-                        basis_zscore = (basis - mean_basis) / std_basis if std_basis != 0 else 0.0
+                    if (
+                        hasattr(hist_pts, "columns")
+                        and ticker in hist_pts.columns
+                        and hasattr(hist_spot, "columns")
+                        and self.spot_ticker in hist_spot.columns
+                    ):
+                        h_pts_t = pd.to_numeric(hist_pts[ticker], errors="coerce")
+                        h_spot_t = pd.to_numeric(hist_spot[self.spot_ticker], errors="coerce")
+                        h_quote_t = pd.to_numeric(hist_quote.iloc[:, 0], errors="coerce")
+                        aligned_b = pd.concat(
+                            {"pts": h_pts_t, "spot": h_spot_t, "quote": h_quote_t},
+                            axis=1,
+                        ).dropna()
+                        if len(aligned_b) >= 2:
+                            h_prem_t = (
+                                (aligned_b["pts"] / self._scale() / aligned_b["spot"])
+                                * (360.0 / days)
+                                * 100.0
+                            )
+                            hist_base_series = getattr(self, "_hist_base", None)
+                            if isinstance(hist_base_series, pd.Series) and not hist_base_series.empty:
+                                h_base_t = (
+                                    pd.to_numeric(hist_base_series, errors="coerce")
+                                    .reindex(aligned_b.index)
+                                    .ffill()
+                                    .fillna(base_zero)
+                                )
+                            else:
+                                h_base_t = base_zero
+                            if self.imply_leg == "quote":
+                                hist_imp_yld = h_base_t + h_prem_t
+                            else:
+                                hist_imp_yld = aligned_b["quote"] - h_prem_t
+                            hist_basis = (hist_imp_yld - aligned_b["quote"]).dropna()
+                            if len(hist_basis) >= 2:
+                                mean_basis = float(hist_basis.mean())
+                                std_basis = float(hist_basis.std())
+                                basis_zscore = (
+                                    float((basis - mean_basis) / std_basis)
+                                    if (std_basis > 1e-12 and not pd.isna(std_basis))
+                                    else 0.0
+                                )
 
             impl_col_name = self._implied_yield_col()
             results.append({
@@ -620,14 +516,19 @@ class ForwardScanner:
         df['Roll-Down P&L'] = 0.0
         sorted_tenors = [tt for tt in self.terms if tt in df.index]
         for i, t in enumerate(sorted_tenors):
-            carry_1m = 0.0
-            if '1M' in df.index:
-                carry_1m = df.loc['1M', 'Carry Spread'] / 12
-            roll = 0.0
+            days_t = float(df.loc[t, 'Days'])
             if i > 0:
                 prev_t = sorted_tenors[i - 1]
-                roll = (df.loc[t, 'Carry Spread'] - df.loc[prev_t, 'Carry Spread']) / 12
-            df.loc[t, 'Roll-Down P&L'] = (carry_1m + roll) * 100
+                prev_days = float(df.loc[prev_t, 'Days'])
+                delta_days = max(1.0, days_t - prev_days)
+                dt_years = delta_days / 365.0
+                carry_step = float(df.loc[t, 'Carry Spread']) * dt_years
+                roll_step = (float(df.loc[t, 'Carry Spread']) - float(df.loc[prev_t, 'Carry Spread'])) * dt_years
+            else:
+                dt_years = max(1.0, days_t) / 365.0
+                carry_step = float(df.loc[t, 'Carry Spread']) * dt_years
+                roll_step = 0.0
+            df.loc[t, 'Roll-Down P&L'] = (carry_step + roll_step) * 100.0
 
         # ── Composite Signal ────────────────────────────────────────
         scores = []
@@ -705,6 +606,7 @@ class ForwardScanner:
         _run_analysis_cache[cache_key] = {
             'df_res': self.df_res,
             'spot': self.spot,
+            'as_of_date': getattr(self, 'as_of_date', None),
             'curve_slope': self.curve_slope,
             'slope_zscore': self.slope_zscore,
             'curve_signal': self.curve_signal,
@@ -813,17 +715,30 @@ class ForwardScanner:
         plt.close()
 
     # ── Roll Monitor ─────────────────────────────────────────────────────────
-    def compute_roll_monitor(self, roll_tenor: str = "TN",
-                             target_tenor: str = "1W",
-                             lookback_days: int = 365) -> pd.DataFrame:
+    def compute_roll_monitor(
+        self,
+        roll_tenor: str = "TN",
+        target_tenor: str = "1W",
+        lookback_days: int = 365,
+        bfix_cut: str | None = None,
+        use_asia_tn_window: bool = False,
+        window_agg: str = "median",
+        strict_bfix: bool = False,
+    ) -> pd.DataFrame:
         """
         Compare quoted forward points vs realized by rolling short-dated tenors.
 
-        Determines the EXACT forward period for each observation using Bloomberg:
-          - Spot settlement:  USDCNH Curncy  SETTLE_DT  (T+2 adjusted for holidays)
-          - Forward maturity: CNH1W Curncy   SETTLE_DT  (spot + 1W adjusted)
+        Determines the forward period for each observation:
+          - Spot settlement:  T+2 adjusted for weekends
+          - Forward maturity: spot + target_tenor adjusted
         Then sums the roll_tenor quotes whose TOM settlement falls within that
         period, deduplicating by TOM date (earliest TN wins).
+
+        When ``bfix_cut`` (e.g. ``"T090"``, ``"T110"``, ``"ASIA_TN_WINDOW"``) or
+        ``use_asia_tn_window=True`` is specified, loads **timestamp-matched** Bloomberg
+        BFIX spot, roll_tenor, and target_tenor swap points via ``src.data.fx_bfix_windows``
+        (strictly excluding ``+`` NDF outright tickers) and attaches full provenance to
+        ``self.last_roll_provenance``, ``df.attrs["bfix_provenance"]``, and BFIX columns.
         """
         import re
         from pandas.tseries.offsets import BDay
@@ -833,81 +748,273 @@ class ForwardScanner:
 
         logger.info(f"Roll Monitor: {self.pair} target={target_tenor} roll={roll_tenor}")
 
-        end_date = dt.datetime.now()
-        start_date = end_date - dt.timedelta(days=lookback_days + 90)
-        end_str = end_date.strftime("%Y%m%d")
-        start_str = start_date.strftime("%Y%m%d")
+        end_dt = dt.date.today()
+        start_dt = end_dt - dt.timedelta(days=lookback_days + 90)
+        end_str = end_dt.strftime("%Y%m%d")
+        start_str = start_dt.strftime("%Y%m%d")
 
-        bbg_ok = getattr(bw, "is_terminal_available", lambda: False)()
-        if getattr(self, "_cached_spot", None) is not None:
-            self.spot = self._cached_spot
-        elif bbg_ok:
-            spot_df = bw.bdp(self.spot_ticker, "PX_LAST")
-            if spot_df is not None and not spot_df.empty:
-                self.spot = float(spot_df.iloc[0, 0])
+        cut_norm = str(bfix_cut).strip().upper() if (bfix_cut is not None and str(bfix_cut).strip() != "") else None
+        bfix_mode = bool(use_asia_tn_window) or (cut_norm is not None and cut_norm not in ("BGN", "DAILY_CLOSE", "GENERIC"))
+        spot_series: pd.Series | None = None
+        provenance: dict = {
+            "bfix_hub": None,
+            "local_window": None,
+            "bfix_cuts_requested": (),
+            "bfix_cuts_loaded": (),
+            "active_cut_used": None,
+            "timestamp_matched": True,
+            "window_dispersion_pts": None,
+            "target_dispersion_pts": None,
+            "close_cut_source": "daily_close_proxy",
+            "roll_is_onshore_basis": False,
+            "warning": None,
+            "data_status": "VALID",
+        }
+
+        def _empty_with_prov(reason: str) -> pd.DataFrame:
+            provenance["warning"] = reason
+            provenance["data_status"] = "UNAVAILABLE"
+            provenance["timestamp_matched"] = False
+            if bfix_mode and provenance["close_cut_source"] == "daily_close_proxy":
+                provenance["close_cut_source"] = "unavailable"
+            self.last_roll_provenance = dict(provenance)
+            empty_df = pd.DataFrame()
+            empty_df.attrs["bfix_provenance"] = dict(provenance)
+            empty_df.attrs["data_status"] = "UNAVAILABLE"
+            return empty_df
+
+        if bfix_mode:
+            from src.data.fx_bfix_windows import (
+                aggregate_bfix_window_series,
+                build_bfix_fwd_tickers,
+                build_bfix_spot_ticker,
+                get_bfix_hub_window,
+                is_explicit_bfix_cut,
+                resolve_bfix_cuts,
+            )
+
+            cut_arg = cut_norm or "ASIA_TN_WINDOW"
+            is_single_explicit = is_explicit_bfix_cut(cut_arg)
+            hub = None
+            try:
+                hub = get_bfix_hub_window(self.pair)
+                cuts = resolve_bfix_cuts(self.pair, close_cut=cut_arg)
+            except KeyError:
+                if is_single_explicit:
+                    cuts = (cut_arg,)
+                else:
+                    return _empty_with_prov(
+                        f"DataStatus.UNAVAILABLE: Pair {self.pair} has no registered Asia BFIX hub window."
+                    )
+
+            provenance["bfix_hub"] = hub.hub_name if hub is not None else None
+            provenance["local_window"] = hub.local_window if hub is not None else None
+            provenance["bfix_cuts_requested"] = tuple(cuts)
+            provenance["roll_is_onshore_basis"] = bool(hub.roll_is_onshore_basis) if hub is not None else False
+
+            spot_tkr_by_cut = {c: build_bfix_spot_ticker(self.pair, c) for c in cuts}
+            target_tkr_by_cut: dict[str, list[str]] = {}
+            roll_tkr_by_cut: dict[str, list[str]] = {}
+            query_syms: list[str] = list(spot_tkr_by_cut.values())
+
+            for c in cuts:
+                if hub is not None:
+                    t_tkrs = build_bfix_fwd_tickers(self.pair, target_tenor, c, include_outright=False)
+                    r_tkrs = build_bfix_fwd_tickers(self.pair, roll_tenor, c, include_outright=False)
+                else:
+                    t_tkrs = [f"{self.fwd_prefix}{target_tenor} {c} Curncy"]
+                    r_tkrs = [f"{self.fwd_prefix}{roll_tenor} {c} Curncy"]
+                if t_tkrs:
+                    target_tkr_by_cut[c] = t_tkrs
+                    query_syms.extend(t_tkrs)
+                if r_tkrs:
+                    roll_tkr_by_cut[c] = r_tkrs
+                    query_syms.extend(r_tkrs)
+
+            if not roll_tkr_by_cut and strict_bfix:
+                return _empty_with_prov(
+                    f"DataStatus.UNAVAILABLE: Bloomberg publishes no BFIX {roll_tenor} series for {self.pair}."
+                )
+
+            if not strict_bfix:
+                query_syms.extend([self.spot_ticker, target_ticker, roll_ticker])
+
+            res_roll = dao.market.ensure_history(
+                tuple(dict.fromkeys(query_syms)),
+                start=start_dt,
+                end=end_dt,
+                fields=("close_price",),
+                allow_ingest=True,
+            )
+            df_hist = res_roll.data if getattr(res_roll, "data", None) is not None else pd.DataFrame()
+
+            spot_map: dict[str, pd.Series] = {}
+            target_map: dict[str, pd.Series] = {}
+            roll_map: dict[str, pd.Series] = {}
+            if not df_hist.empty:
+                for c in cuts:
+                    stkr = spot_tkr_by_cut[c]
+                    if stkr in df_hist.columns:
+                        s_val = pd.to_numeric(df_hist[stkr], errors="coerce").dropna()
+                        if not s_val.empty:
+                            spot_map[c] = s_val
+                    for tt in target_tkr_by_cut.get(c, ()):
+                        if tt in df_hist.columns:
+                            t_val = pd.to_numeric(df_hist[tt], errors="coerce").dropna()
+                            if not t_val.empty:
+                                target_map[c] = t_val
+                                break
+                    for rt in roll_tkr_by_cut.get(c, ()):
+                        if rt in df_hist.columns:
+                            r_val = pd.to_numeric(df_hist[rt], errors="coerce").dropna()
+                            if not r_val.empty:
+                                roll_map[c] = r_val
+                                break
+
+            primary_cut = hub.primary_cut if hub is not None else None
+            common_cuts = [c for c in cuts if c in target_map and c in roll_map and c in spot_map]
+            warnings_list: list[str] = []
+            if hub is not None and hub.roll_is_onshore_basis:
+                warnings_list.append(
+                    f"{self.pair} pairs onshore {hub.roll_prefix}{roll_tenor} rolls against offshore NDF {hub.fwd_prefix}{target_tenor} points."
+                )
+
+            if common_cuts:
+                target_data, target_disp, active_cut = aggregate_bfix_window_series(
+                    {c: target_map[c] for c in common_cuts}, window_agg=window_agg, primary_cut=primary_cut
+                )
+                roll_data, roll_disp, _ = aggregate_bfix_window_series(
+                    {c: roll_map[c] for c in common_cuts}, window_agg=window_agg, primary_cut=primary_cut
+                )
+                spot_series, _, _ = aggregate_bfix_window_series(
+                    {c: spot_map[c] for c in common_cuts}, window_agg=window_agg, primary_cut=primary_cut
+                )
+                self.spot = float(spot_series.iloc[-1])
+                provenance["bfix_cuts_loaded"] = tuple(common_cuts)
+                provenance["active_cut_used"] = active_cut
+                provenance["timestamp_matched"] = True
+                provenance["window_dispersion_pts"] = round(float(roll_disp.median()), 4) if not roll_disp.empty else 0.0
+                provenance["target_dispersion_pts"] = round(float(target_disp.median()), 4) if not target_disp.empty else 0.0
+                provenance["close_cut_source"] = "explicit_bfix_cut" if is_single_explicit else "explicit_bfix_window"
+                provenance["data_status"] = "VALID"
+            else:
+                missing_legs = []
+                if not spot_map:
+                    missing_legs.append("spot")
+                if not roll_map:
+                    missing_legs.append(roll_tenor)
+                if not target_map:
+                    missing_legs.append(target_tenor)
+                if not missing_legs:
+                    missing_legs.append("overlapping_cut")
+                if strict_bfix:
+                    return _empty_with_prov(
+                        f"DataStatus.UNAVAILABLE: Strict BFIX timestamp match failed for {self.pair} "
+                        f"({cut_arg}); missing legs: {', '.join(missing_legs)}."
+                    )
+
+                # Non-strict fallback: explicitly flag timestamp_matched=False & warn
+                fb_notes: list[str] = []
+                if target_map:
+                    target_data, target_disp, t_cut = aggregate_bfix_window_series(
+                        target_map, window_agg=window_agg, primary_cut=primary_cut
+                    )
+                    provenance["target_dispersion_pts"] = round(float(target_disp.median()), 4) if not target_disp.empty else 0.0
+                    fb_notes.append(f"{target_tenor}=BFIX({t_cut})")
+                elif not df_hist.empty and target_ticker in df_hist.columns:
+                    target_data = pd.to_numeric(df_hist[target_ticker], errors="coerce").dropna().sort_index()
+                    fb_notes.append(f"{target_tenor}=generic")
+                else:
+                    return _empty_with_prov(f"No BFIX or generic historical data for {target_ticker}.")
+
+                if roll_map:
+                    roll_data, roll_disp, r_cut = aggregate_bfix_window_series(
+                        roll_map, window_agg=window_agg, primary_cut=primary_cut
+                    )
+                    provenance["window_dispersion_pts"] = round(float(roll_disp.median()), 4) if not roll_disp.empty else 0.0
+                    fb_notes.append(f"{roll_tenor}=BFIX({r_cut})")
+                elif not df_hist.empty and roll_ticker in df_hist.columns:
+                    roll_data = pd.to_numeric(df_hist[roll_ticker], errors="coerce").dropna().sort_index()
+                    fb_notes.append(f"{roll_tenor}=generic")
+                else:
+                    return _empty_with_prov(f"No BFIX or generic historical data for {roll_ticker}.")
+
+                if spot_map:
+                    spot_series, _, s_cut = aggregate_bfix_window_series(
+                        spot_map, window_agg=window_agg, primary_cut=primary_cut
+                    )
+                    self.spot = float(spot_series.iloc[-1])
+                    fb_notes.append(f"spot=BFIX({s_cut})")
+                elif not df_hist.empty and self.spot_ticker in df_hist.columns and not df_hist[self.spot_ticker].dropna().empty:
+                    spot_series = pd.to_numeric(df_hist[self.spot_ticker], errors="coerce").dropna().sort_index()
+                    self.spot = float(spot_series.iloc[-1])
+                    fb_notes.append("spot=generic")
+                else:
+                    return _empty_with_prov(
+                        f"DataStatus.UNAVAILABLE: Missing both BFIX and generic spot history for {self.pair}."
+                    )
+
+                used_bfix = bool(target_map or roll_map or spot_map)
+                all_loaded = tuple(dict.fromkeys([c for c in cuts if c in target_map or c in roll_map or c in spot_map]))
+                provenance["bfix_cuts_loaded"] = all_loaded
+                provenance["active_cut_used"] = None
+                provenance["timestamp_matched"] = False
+                provenance["close_cut_source"] = (
+                    ("explicit_bfix_cut" if is_single_explicit else "explicit_bfix_window")
+                    if used_bfix
+                    else "daily_close_proxy"
+                )
+                provenance["data_status"] = "DEGRADED"
+                warnings_list.append(
+                    f"Timestamp mismatch across legs ({', '.join(fb_notes)}); missing BFIX: {', '.join(missing_legs)}."
+                )
+
+            if warnings_list:
+                provenance["warning"] = " ".join(warnings_list)
+                logger.warning("Roll Monitor [%s]: %s", self.pair, provenance["warning"])
+
+            if target_data.empty or roll_data.empty:
+                return _empty_with_prov(f"Empty target/roll series for {self.pair} under {cut_arg}.")
+        else:
+            cand_target = [target_ticker, f"{self.fwd_prefix}+{target_tenor} Curncy"] if "+" not in target_ticker else [target_ticker]
+            cand_roll = [roll_ticker, f"{self.fwd_prefix}+{roll_tenor} Curncy"] if "+" not in roll_ticker else [roll_ticker]
+            all_roll_syms = tuple(dict.fromkeys([self.spot_ticker] + cand_target + cand_roll))
+            res_roll = dao.market.ensure_history(all_roll_syms, start=start_dt, end=end_dt, fields=("close_price",), allow_ingest=True)
+            df_hist = res_roll.data if getattr(res_roll, "data", None) is not None else pd.DataFrame()
+            if getattr(self, "_cached_spot", None) is not None:
+                self.spot = self._cached_spot
+            elif not df_hist.empty and self.spot_ticker in df_hist.columns and not df_hist[self.spot_ticker].dropna().empty:
+                self.spot = float(pd.to_numeric(df_hist[self.spot_ticker], errors="coerce").dropna().iloc[-1])
                 self._cached_spot = self.spot
             else:
                 self.spot = 1.0
-        else:
-            try:
-                from src.data.access.requests import HistoryRequest
-                comps = dao._get_components()
-                store = comps.query._canonical_store
-                req = HistoryRequest(symbols=(self.spot_ticker,), start=end_date.date() - dt.timedelta(days=10), end=end_date.date(), fields=("close_price",))
-                ver = store.read_history(req)
-                if ver is not None and ver.frame is not None and not ver.frame.empty:
-                    self.spot = float(ver.frame["close_price"].dropna().iloc[-1])
-                    self._cached_spot = self.spot
-                else:
-                    self.spot = 1.0
-            except Exception:
-                self.spot = 1.0
 
-        # Cached BDH fetches with immediate canonical store + '+' ticker fallback
-        def _cached_bdh(ticker, field):
-            key = (ticker, field, start_str, end_str)
-            if key not in self._bdh_cache:
-                res = None
-                candidates = [ticker]
-                if "+" not in ticker and ticker.endswith(" Curncy") and len(self.fwd_prefix) >= 3 and ticker.startswith(self.fwd_prefix):
-                    candidates.append(f"{self.fwd_prefix}+{ticker[len(self.fwd_prefix):]}")
-                if bbg_ok:
-                    for cand in candidates:
-                        res = bw.bdh(cand, field, start_str, end_str)
-                        if res is not None and not res.empty:
-                            break
-                if res is None or res.empty:
-                    try:
-                        from src.data.access.requests import HistoryRequest
-                        comps = dao._get_components()
-                        store = comps.query._canonical_store
-                        for cand in candidates:
-                            req = HistoryRequest(symbols=(cand,), start=start_date.date(), end=end_date.date(), fields=("close_price",))
-                            ver = store.read_history(req)
-                            if ver is not None and ver.frame is not None and not ver.frame.empty:
-                                df_p = ver.frame.pivot_table(index="trade_date", columns="symbol", values="close_price", aggfunc="last")
-                                if cand in df_p.columns and not df_p[cand].dropna().empty:
-                                    res = df_p[[cand]]
-                                    break
-                    except Exception:
-                        pass
-                self._bdh_cache[key] = res
-            return self._bdh_cache[key]
+            def _pick_series(cands: list[str]) -> pd.DataFrame:
+                for c in cands:
+                    if (c, start_str, end_str) in self._bdh_cache:
+                        cached = self._bdh_cache[(c, start_str, end_str)]
+                        if cached is not None and not cached.empty:
+                            return cached
+                    if not df_hist.empty and c in df_hist.columns and not df_hist[c].dropna().empty:
+                        out = df_hist[[c]].dropna()
+                        self._bdh_cache[(c, start_str, end_str)] = out
+                        return out
+                return pd.DataFrame()
 
-        hist_target = _cached_bdh(target_ticker, "PX_LAST")
-        hist_roll   = _cached_bdh(roll_ticker, "PX_LAST")
+            hist_target = _pick_series(cand_target)
+            hist_roll = _pick_series(cand_roll)
 
-        if hist_target is None or hist_target.empty:
-            logger.warning(f"No historical data for {target_ticker}")
-            return pd.DataFrame()
-        if hist_roll is None or hist_roll.empty:
-            logger.warning(f"No historical data for {roll_ticker}")
-            return pd.DataFrame()
+            if hist_target is None or hist_target.empty:
+                logger.warning(f"No historical data for {target_ticker}")
+                return _empty_with_prov(f"No historical data for {target_ticker}")
+            if hist_roll is None or hist_roll.empty:
+                logger.warning(f"No historical data for {roll_ticker}")
+                return _empty_with_prov(f"No historical data for {roll_ticker}")
 
-        target_col = hist_target.columns[0]
-        roll_col  = hist_roll.columns[0]
-        target_data = hist_target[target_col].dropna().sort_index()
-        roll_data   = hist_roll[roll_col].dropna().sort_index()
+            target_col = hist_target.columns[0]
+            roll_col = hist_roll.columns[0]
+            target_data = hist_target[target_col].dropna().sort_index()
+            roll_data = hist_roll[roll_col].dropna().sort_index()
 
         target_df = target_data.to_frame(name='quoted_pts')
         target_df.index = pd.to_datetime(target_df.index)
@@ -985,9 +1092,20 @@ class ForwardScanner:
 
         target_df['Quoted Pts'] = target_df['quoted_pts']
         target_df['Realized Pts'] = target_df['realized_pts']
-        
-        target_df['Quoted Prem (%)'] = (target_df['Quoted Pts'] / self._scale() / self.spot) * (360.0 / target_df['actual_days']) * 100.0
-        target_df['Realized Prem (%)'] = (target_df['Realized Pts'] / self._scale() / self.spot) * (360.0 / target_df['actual_days']) * 100.0
+
+        if bfix_mode and spot_series is not None and not spot_series.empty:
+            sp_aligned = (
+                spot_series.reindex(pd.to_datetime(target_df['Entry Date']))
+                .ffill()
+                .bfill()
+                .to_numpy(dtype=float)
+            )
+            spot_denom = pd.Series(sp_aligned, index=target_df.index).replace(0.0, self.spot)
+        else:
+            spot_denom = self.spot
+
+        target_df['Quoted Prem (%)'] = (target_df['Quoted Pts'] / self._scale() / spot_denom) * (360.0 / target_df['actual_days']) * 100.0
+        target_df['Realized Prem (%)'] = (target_df['Realized Pts'] / self._scale() / spot_denom) * (360.0 / target_df['actual_days']) * 100.0
         target_df['Diff (bps)'] = (target_df['Realized Prem (%)'] - target_df['Quoted Prem (%)']) * 100
         target_df['Roll Adv (pts)'] = target_df['Quoted Pts'] - target_df['Realized Pts']
 
@@ -1008,10 +1126,21 @@ class ForwardScanner:
             results[col] = results[col].round(4)
         results['Diff (bps)'] = results['Diff (bps)'].round(2)
 
+        if bfix_mode:
+            results['BFIX Cut'] = provenance['active_cut_used'] or 'MIXED_FALLBACK'
+            results['Timestamp Matched'] = bool(provenance['timestamp_matched'])
+            results['Window Dispersion (pts)'] = provenance['window_dispersion_pts']
+
+        self.last_roll_provenance = dict(provenance)
         if results.empty:
-            return pd.DataFrame()
+            empty_df = pd.DataFrame()
+            empty_df.attrs["bfix_provenance"] = dict(provenance)
+            empty_df.attrs["data_status"] = provenance["data_status"]
+            return empty_df
 
         df = results.set_index('Entry Date').sort_index()
+        df.attrs["bfix_provenance"] = dict(provenance)
+        df.attrs["data_status"] = provenance["data_status"]
         return df
 
 

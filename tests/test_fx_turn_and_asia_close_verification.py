@@ -194,10 +194,17 @@ def test_china_all_major_local_holidays_detected_as_turns_without_us_false_posit
         )
         sigs = {t["signature"] for t in turns}
         assert expected_cn.issubset(sigs), f"Missing CN holidays for {pair}: {expected_cn - sigs}"
-        # Positive funding tightening on all 6 China local holidays
+        # Positive desk priors on all 6 China local holidays; model_default stays strictly > 0,
+        # while historical_similar follows authentic Bloomberg CNHTN/CNHON analogs (e.g. 2022/2024 CN-Mid-Autumn < 0).
         for sig in expected_cn:
             matching = [t for t in turns if t["signature"] == sig]
-            assert matching and matching[0]["jump_points"] > 0.0
+            assert matching
+            assert float(matching[0]["prior_bps"]) > 0.0
+            if matching[0]["source"] == "model_default" or sig in ("Lunar-New-Year", "CN-Golden-Week"):
+                assert float(matching[0]["jump_points"]) > 0.0
+            else:
+                assert matching[0]["match_tier"] == "pair_signature"
+                assert pd.notna(matching[0]["jump_points"])
 
         # US-only 3-day/4-day weekends (MLK Jan 19, Memorial Day May 25, July 4 Jul 3) must NOT be CN holiday turns
         starts = {t["turn_start"] for t in turns if t["turn_type"] == "Holiday"}
@@ -485,12 +492,14 @@ def test_turn_accrual_lands_inside_turn_window_not_preceding_day():
 
 
 def test_signature_specific_turns_do_not_fallback_to_generic_quarter_end_and_spot_anchored():
-    """CN-Golden-Week must use its positive prior (not generic Quarter-End), and get_turn_analysis anchors Spot=0."""
+    """CN-Golden-Week must match exact signature analogs or its positive prior (never generic Quarter-End), and get_turn_analysis anchors Spot=0."""
     turns = TurnPredictor.resolve_turns(
         "USDCNH", dt.date(2026, 9, 1), dt.date(2026, 10, 15), spot=7.10, turn_profile="core"
     )
     gw = [t for t in turns if t["signature"] == "CN-Golden-Week"][0]
-    assert gw["source"] == "model_default"
+    assert gw["source"] in ("historical_similar", "model_default")
+    assert gw["match_tier"] in ("pair_signature", "prior")
+    assert all(a["signature"] == "CN-Golden-Week" for a in gw["historical_analogs"])
     assert float(gw["jump_points"]) > 0.0
 
     fwdscanner._run_analysis_cache.clear()

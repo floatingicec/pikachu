@@ -409,3 +409,90 @@ class TestCentralBankAndIntervalTurns:
         import datetime as dt
         assert get_turns_in_interval(dt.date(2024, 5, 5), dt.date(2024, 5, 5)) == []
         assert get_turns_in_interval(dt.date(2024, 5, 6), dt.date(2024, 5, 5)) == []
+
+
+class TestMarketSpecificJointCalendarAndTurns:
+    """Tests for LSEG FxDatesAndRates joint calendars, market-specific turn windows, and basis alignment."""
+
+    def test_sg_and_hk_2030_holidays_clean(self):
+        from src.strategies.turn_detector import HOLIDAYS_BY_REGION
+        sg_2030 = [d for d in HOLIDAYS_BY_REGION["SG"] if d.year == 2030]
+        hk_2030 = [d for d in HOLIDAYS_BY_REGION["HK"] if d.year == 2030]
+        assert 8 <= len(sg_2030) <= 16
+        assert 10 <= len(hk_2030) <= 18
+        assert dt.date(2030, 2, 14) not in sg_2030
+
+    def test_usdjpy_vs_eurusd_year_end_turn_windows_differ(self):
+        from src.strategies.turn_detector import get_turns_in_interval
+        jpy_ye = get_turns_in_interval(
+            dt.date(2026, 12, 20), dt.date(2027, 1, 10), pair="USDJPY", types=["Year-End"]
+        )
+        eur_ye = get_turns_in_interval(
+            dt.date(2026, 12, 20), dt.date(2027, 1, 10), pair="EURUSD", types=["Year-End"]
+        )
+        assert len(jpy_ye) == 1
+        assert len(eur_ye) == 1
+        # Japan bank holiday on Dec 31 pushes pre-turn value date to Dec 30
+        assert jpy_ye[0]["turn_start"] == dt.date(2026, 12, 30)
+        assert jpy_ye[0]["turn_end"] == dt.date(2027, 1, 4)
+        assert jpy_ye[0]["accrual_days"] == 5
+        # EURUSD trades on Dec 31
+        assert eur_ye[0]["turn_start"] == dt.date(2026, 12, 31)
+        assert eur_ye[0]["turn_end"] == dt.date(2027, 1, 4)
+        assert eur_ye[0]["accrual_days"] == 4
+
+    def test_usdcnh_golden_week_turn_window(self):
+        from src.strategies.turn_detector import get_turns_in_interval
+        turns = get_turns_in_interval(
+            dt.date(2026, 9, 25), dt.date(2026, 10, 12), pair="USDCNH"
+        )
+        gw = [t for t in turns if t.get("signature") == "CN-Golden-Week" or t["turn_start"] == dt.date(2026, 9, 30)]
+        assert len(gw) >= 1
+        t0 = gw[0]
+        assert t0["turn_start"] == dt.date(2026, 9, 30)
+        assert t0["turn_end"] == dt.date(2026, 10, 8)
+        assert t0["accrual_days"] == 8
+        assert t0["turn_days"] == 8
+        assert t0["signature"] == "CN-Golden-Week"
+
+    def test_jpy_fiscal_signatures(self):
+        from src.strategies.turn_detector import get_turns_in_interval
+        q1 = get_turns_in_interval(
+            dt.date(2026, 3, 25), dt.date(2026, 4, 5), pair="USDJPY", types=["Quarter-End"]
+        )
+        q3 = get_turns_in_interval(
+            dt.date(2026, 9, 25), dt.date(2026, 10, 5), pair="USDJPY", types=["Quarter-End"]
+        )
+        assert q1[0]["signature"] == "JP-Fiscal-Year-End"
+        assert q3[0]["signature"] == "JP-Fiscal-Half-Year"
+
+    def test_extended_currency_holidays_krw_and_aud(self):
+        from src.strategies.turn_detector import get_holidays_for_pair, is_joint_business_day
+        krw_hols = get_holidays_for_pair("USDKRW")
+        aud_hols = get_holidays_for_pair("AUDUSD")
+        # 2026-09-25 is Chuseok in South Korea
+        assert dt.date(2026, 9, 25) in krw_hols
+        assert is_joint_business_day(dt.date(2026, 9, 25), "USDKRW") is False
+        # 2026-01-26 is Australia Day
+        assert dt.date(2026, 1, 26) in aud_hols
+        assert is_joint_business_day(dt.date(2026, 1, 26), "AUDUSD") is False
+
+    def test_spot_and_standard_pillar_dates_eom(self):
+        from src.strategies.turn_detector import get_spot_lag, get_spot_date, get_standard_pillar_dates
+        assert get_spot_lag("USDCAD") == 1
+        assert get_spot_lag("EURUSD") == 2
+        # Trade date 2026-02-25 (Wed) -> Spot 2026-02-27 (Fri, last bday of Feb)
+        spot = get_spot_date(dt.date(2026, 2, 25), "EURUSD")
+        assert spot == dt.date(2026, 2, 27)
+        pillars = get_standard_pillar_dates(dt.date(2026, 2, 25), "EURUSD", tenors=["ON", "TN", "Spot", "SN", "1W", "1M", "2M"])
+        assert pillars["Spot"] == dt.date(2026, 2, 27)
+        # End-End rule: Feb 27 is EOM -> 1M is Mar 31, 2M is Apr 30
+        assert pillars["1M"] == dt.date(2026, 3, 31)
+        assert pillars["2M"] == dt.date(2026, 4, 30)
+
+    def test_compute_turn_jump_premium_matches_pricer_basis(self):
+        from src.strategies.turn_detector import compute_turn_jump_premium
+        from src.pricing.fx_forward_pricer import FXForwardPricer
+        res_jpy = compute_turn_jump_premium(155.0, -15.0, 0.0, "USDJPY", "Year-End", turn_days=2)
+        bps_pricer = FXForwardPricer.points_to_turn_jump(155.0, -15.0, "USDJPY", turn_days=2)
+        assert abs(res_jpy["turn_jump_rate_bps"] - bps_pricer) < 1e-6

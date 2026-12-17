@@ -23,6 +23,7 @@ from src.strategies.turn_detector import (
     _clean_pair_code,
     add_joint_business_days,
     get_cb_dates_for_pair,
+    get_short_tenor_value_window,
     get_spot_lag,
     get_tn_value_window,
     get_turns_in_interval,
@@ -104,10 +105,16 @@ DEFAULT_PAIR_SIGNATURE_PRIORS_BPS: dict[tuple[str, str], float] = {
     ("USDHKD", "Quarter-End-Q1"): 35.0,
     ("USDHKD", "Quarter-End-Q2"): 40.0,
     ("USDHKD", "Quarter-End-Q3"): 35.0,
-    ("USDSGD", "Year-End"): -55.0,
-    ("USDSGD", "Lunar-New-Year"): -25.0,
-    ("USDSGD", "SG-Hari-Raya"): -15.0,
-    ("USDSGD", "SG-Deepavali"): -15.0,
+    ("USDSGD", "Year-End"): -7.0,
+    ("USDSGD", "Quarter-End"): 0.0,
+    ("USDSGD", "Quarter-End-Q1"): 0.0,
+    ("USDSGD", "Quarter-End-Q2"): 0.0,
+    ("USDSGD", "Quarter-End-Q3"): 0.0,
+    ("USDSGD", "Month-End"): 1.5,
+    ("USDSGD", "IMM"): -1.5,
+    ("USDSGD", "Lunar-New-Year"): 0.0,
+    ("USDSGD", "SG-Hari-Raya"): 0.0,
+    ("USDSGD", "SG-Deepavali"): 0.0,
     # Korea & Taiwan
     ("USDKRW", "Year-End"): -90.0,
     ("USDKRW", "Lunar-New-Year"): -45.0,
@@ -240,7 +247,66 @@ class TurnPredictor:
     LSEG-aligned FX Turn Predictor and Override Resolver.
     """
 
-    _HIST_CACHE: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    _HIST_CACHE: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    _MINOR_TURN_TYPES: frozenset[str] = frozenset({"Seasonality", "Tax-Fiscal"})
+
+    @staticmethod
+    def _select_best_short_tenor(
+        series_by_tenor: dict[str, pd.Series | None],
+        min_tn_obs: int = 500,
+    ) -> tuple[str | None, pd.Series | None]:
+        """Select best short cash tenor (TN/ON/SN), avoiding shallow TN shadowing deep ON."""
+        order = ("TN", "ON", "SN")
+        valid: dict[str, pd.Series] = {}
+        for t in order:
+            s = series_by_tenor.get(t)
+            if s is not None:
+                s_clean = pd.to_numeric(s, errors="coerce").dropna()
+                if not s_clean.empty:
+                    valid[t] = s_clean
+        if not valid:
+            return None, None
+        chosen = max(order, key=lambda t: (len(valid[t]) if t in valid else -1, -order.index(t)))
+        if "TN" in valid:
+            n_tn = len(valid["TN"])
+            if n_tn >= min_tn_obs or len(valid[chosen]) < 2 * n_tn:
+                chosen = "TN"
+        s_out = valid[chosen].copy()
+        s_out.attrs["tenor_type"] = chosen
+        return chosen, s_out
+
+    @staticmethod
+    def _estimate_baseline_daily(
+        df_obs: pd.DataFrame,
+        obs_idx: int,
+        turn_starts_set: set[dt.date],
+        baseline_mode: Literal["causal", "symmetric"] = "causal",
+        window: int = 15,
+    ) -> float:
+        """Estimate baseline non-turn daily carry (pts/day) strictly backward or symmetrically."""
+        if baseline_mode == "causal":
+            lo = max(0, obs_idx - window)
+            hi = max(0, obs_idx - 1)  # [-window, -2]
+            win = df_obs.iloc[lo:hi]
+            clean_win = win[(~win["v_start"].isin(turn_starts_set)) & (win["period_days"] <= 3)]
+            if clean_win.empty:
+                fallback = df_obs.iloc[lo:obs_idx]  # [-window, -1], still strictly causal
+                clean_win = fallback[fallback["period_days"] <= 3]
+                if clean_win.empty:
+                    clean_win = fallback
+            return float(clean_win["pts_per_day"].median()) if not clean_win.empty else 0.0
+
+        lo = max(0, obs_idx - window)
+        hi = min(len(df_obs), obs_idx + window + 1)
+        win = df_obs.iloc[lo:hi]
+        clean_win = win[
+            (~win["v_start"].isin(turn_starts_set))
+            & (np.abs(win.index.to_numpy() - obs_idx) > 1)
+            & (win["period_days"] <= 3)
+        ]
+        if clean_win.empty:
+            clean_win = win[win.index != obs_idx]
+        return float(clean_win["pts_per_day"].median()) if not clean_win.empty else 0.0
 
     @staticmethod
     def _to_date(val: dt.date | str) -> dt.date:
@@ -250,65 +316,286 @@ class TurnPredictor:
             return val.date()
         return dt.date.fromisoformat(str(val)[:10])
 
+    @staticmethod
+    def _build_bfix_provenance(
+        *,
+        hub: Any = None,
+        cuts_requested: tuple[str, ...] = (),
+        cuts_loaded: tuple[str, ...] = (),
+        active_cut: str | None = None,
+        timestamp_matched: bool = True,
+        window_dispersion_pts: float | None = None,
+        close_cut_source: str = "daily_close_proxy",
+        roll_tenor_used: str | None = None,
+        roll_ticker_used: str | None = None,
+        window_agg: str = "median",
+        warning: str | None = None,
+    ) -> dict[str, Any]:
+        """Build canonical BFIX provenance metadata dict attached to short-tenor series."""
+        return {
+            "bfix_hub": hub.hub_name if hub is not None else None,
+            "local_window": hub.local_window if hub is not None else None,
+            "bfix_cuts_requested": tuple(cuts_requested),
+            "bfix_cuts_loaded": tuple(cuts_loaded),
+            "active_cut_used": active_cut,
+            "bfix_cut_used": active_cut,
+            "timestamp_matched": bool(timestamp_matched),
+            "window_agg": str(window_agg or "median").strip().lower(),
+            "window_dispersion_pts": window_dispersion_pts,
+            "close_cut_source": close_cut_source,
+            "roll_tenor_used": roll_tenor_used,
+            "roll_ticker_used": roll_ticker_used,
+            "roll_is_onshore_basis": bool(hub.roll_is_onshore_basis) if hub is not None else False,
+            "warning": warning,
+        }
+
+    @classmethod
+    def _fetch_generic_short_tenor(
+        cls,
+        clean: str,
+        prefix: str,
+        start_dt: dt.date,
+        end_dt: dt.date,
+        allow_ingest: bool = True,
+    ) -> tuple[pd.Series | None, pd.Series | None]:
+        """Load generic daily-close short tenor (preferring deep ON over shallow TN)."""
+        tenor_tickers = {t: f"{prefix}{t} Curncy" for t in ("TN", "ON", "SN")}
+        spot_ticker = f"{clean} Curncy"
+        try:
+            from src.data import dao
+
+            res = dao.market.ensure_history(
+                tuple(list(tenor_tickers.values()) + [spot_ticker]),
+                start=start_dt,
+                end=end_dt,
+                fields=("close_price",),
+                allow_ingest=allow_ingest,
+                fresh_as_of=end_dt,
+            )
+            df = res.data if getattr(res, "data", None) is not None else pd.DataFrame()
+            if not df.empty:
+                spot_s = pd.to_numeric(df[spot_ticker], errors="coerce").dropna() if spot_ticker in df.columns else None
+                by_tenor = {t: df[tkr] for t, tkr in tenor_tickers.items() if tkr in df.columns}
+                chosen_t, chosen_s = cls._select_best_short_tenor(by_tenor)
+                if chosen_s is not None and chosen_t is not None:
+                    chosen_s.attrs["bfix_provenance"] = cls._build_bfix_provenance(
+                        roll_tenor_used=chosen_t,
+                        roll_ticker_used=tenor_tickers[chosen_t],
+                    )
+                    return chosen_s, (spot_s if spot_s is not None and not spot_s.empty else None)
+        except Exception:
+            pass
+        return None, None
+
+    @classmethod
+    def _fallback_generic_short_tenor(
+        cls,
+        clean: str,
+        prefix: str,
+        start_dt: dt.date,
+        end_dt: dt.date,
+        *,
+        allow_ingest: bool,
+        hub: Any,
+        cuts: tuple[str, ...],
+        window_agg: str,
+        warning: str,
+    ) -> tuple[pd.Series | None, pd.Series | None]:
+        """Fall back to generic daily-close short tenor and tag timestamp_matched=False."""
+        s_tn, s_sp = cls._fetch_generic_short_tenor(clean, prefix, start_dt, end_dt, allow_ingest=allow_ingest)
+        if s_tn is not None:
+            s_tn = s_tn.copy()
+            base_prov = dict(s_tn.attrs.get("bfix_provenance") or {})
+            s_tn.attrs["bfix_provenance"] = cls._build_bfix_provenance(
+                hub=hub,
+                cuts_requested=cuts,
+                timestamp_matched=False,
+                close_cut_source="daily_close_proxy",
+                roll_tenor_used=base_prov.get("roll_tenor_used") or s_tn.attrs.get("tenor_type"),
+                roll_ticker_used=base_prov.get("roll_ticker_used"),
+                window_agg=window_agg,
+                warning=warning,
+            )
+        return s_tn, s_sp
+
+    @staticmethod
+    def _resolve_bfix_short_tenor_spec(
+        clean: str,
+        prefix: str,
+        cut_arg_u: str,
+    ) -> tuple[Any, tuple[str, ...], dict[str, str], dict[str, dict[str, list[str]]]]:
+        """Resolve hub metadata, cut list, and BFIX spot/roll tickers (Asia hubs + arbitrary explicit cuts)."""
+        from src.data.fx_bfix_windows import (
+            build_bfix_fwd_tickers,
+            build_bfix_spot_ticker,
+            get_bfix_hub_window,
+            is_explicit_bfix_cut,
+            resolve_bfix_cuts,
+        )
+
+        hub = None
+        try:
+            hub = get_bfix_hub_window(clean)
+            cuts = resolve_bfix_cuts(clean, close_cut=cut_arg_u)
+        except KeyError:
+            cuts = (cut_arg_u,) if is_explicit_bfix_cut(cut_arg_u) else ()
+
+        spot_by_cut = {c: build_bfix_spot_ticker(clean, c) for c in cuts}
+        roll_by_tenor: dict[str, dict[str, list[str]]] = {}
+        for rt in ("TN", "ON", "SN"):
+            by_cut: dict[str, list[str]] = {}
+            for c in cuts:
+                tkrs = build_bfix_fwd_tickers(clean, rt, c, include_outright=False) if hub is not None else [f"{prefix}{rt} {c} Curncy"]
+                if tkrs:
+                    by_cut[c] = tkrs
+            if by_cut:
+                roll_by_tenor[rt] = by_cut
+        return hub, cuts, spot_by_cut, roll_by_tenor
+
+    @staticmethod
+    def _normalize_bfix_cut_request(
+        clean: str,
+        bfix_cut: str | None,
+        use_asia_tn_window: bool,
+    ) -> tuple[str | None, bool, bool]:
+        """Return ``(normalized_cut, eff_use_asia_window, is_bfix_requested)``."""
+        raw_cut = str(bfix_cut).strip().upper() if (bfix_cut is not None and str(bfix_cut).strip() != "") else None
+        if raw_cut == "ACTIVE_WINDOW":
+            from src.data.fx_bfix_windows import resolve_ui_bfix_cut
+            raw_cut, win_flag = resolve_ui_bfix_cut(clean, raw_cut)
+            use_asia_tn_window = bool(use_asia_tn_window or win_flag)
+        requested = bool(use_asia_tn_window) or (raw_cut is not None and raw_cut not in ("BGN", "DAILY_CLOSE", "GENERIC"))
+        return raw_cut, bool(use_asia_tn_window), requested
+
+    @staticmethod
+    def _collect_bfix_roll_candidates(
+        df: pd.DataFrame,
+        cuts: tuple[str, ...],
+        spot_map: dict[str, pd.Series],
+        roll_by_tenor: dict[str, dict[str, list[str]]],
+        *,
+        window_agg: str,
+        primary_cut: str | None,
+    ) -> tuple[dict[str, tuple[dict[str, pd.Series], dict[str, str]]], dict[str, pd.Series]]:
+        """Extract non-empty per-cut roll series and preview aggregations per short tenor."""
+        from src.data.fx_bfix_windows import aggregate_bfix_window_series
+
+        per_tenor_meta: dict[str, tuple[dict[str, pd.Series], dict[str, str]]] = {}
+        cand_series: dict[str, pd.Series] = {}
+        for rt in ("TN", "ON", "SN"):
+            tmp_s: dict[str, pd.Series] = {}
+            tmp_t: dict[str, str] = {}
+            for c in cuts:
+                for tkr in roll_by_tenor.get(rt, {}).get(c, ()):
+                    if tkr in df.columns:
+                        ser = pd.to_numeric(df[tkr], errors="coerce").dropna()
+                        if not ser.empty:
+                            tmp_s[c], tmp_t[c] = ser, tkr
+                            break
+            if tmp_s:
+                per_tenor_meta[rt] = (tmp_s, tmp_t)
+                use_c = [c for c in cuts if c in tmp_s and c in spot_map] or list(tmp_s.keys())
+                agg_tmp, _, _ = aggregate_bfix_window_series(
+                    {c: tmp_s[c] for c in use_c}, window_agg=window_agg, primary_cut=primary_cut
+                )
+                if not agg_tmp.empty:
+                    cand_series[rt] = agg_tmp
+        return per_tenor_meta, cand_series
+
+    @classmethod
+    def _aggregate_bfix_short_tenor(
+        cls, clean: str, prefix: str, df: pd.DataFrame, hub: Any, cuts: tuple[str, ...],
+        spot_by_cut: dict[str, str], roll_by_tenor: dict[str, dict[str, list[str]]],
+        *, is_single_explicit: bool, window_agg: str, strict_bfix: bool,
+    ) -> tuple[pd.Series | None, pd.Series | None]:
+        """Select deepest timestamp-matched BFIX short tenor and aggregate across cuts."""
+        from src.data.fx_bfix_windows import aggregate_bfix_window_series
+
+        spot_map = {c: s for c, tkr in spot_by_cut.items() if tkr in df.columns for s in (pd.to_numeric(df[tkr], errors="coerce").dropna(),) if not s.empty}
+        primary = hub.primary_cut if hub is not None else None
+        per_tenor_meta, cand_series = cls._collect_bfix_roll_candidates(
+            df, cuts, spot_map, roll_by_tenor, window_agg=window_agg, primary_cut=primary
+        )
+        chosen_rt, _ = cls._select_best_short_tenor(cand_series)
+        if chosen_rt is None:
+            return None, None
+        tn_map, tkr_map = per_tenor_meta[chosen_rt]
+        common = [c for c in cuts if c in tn_map and c in spot_map]
+        warning_msg: str | None = None
+        if common:
+            loaded, ts_matched = tuple(common), True
+            tn_agg, tn_disp, active_cut = aggregate_bfix_window_series({c: tn_map[c] for c in loaded}, window_agg=window_agg, primary_cut=primary)
+            spot_agg, _, _ = aggregate_bfix_window_series({c: spot_map[c] for c in loaded}, window_agg=window_agg, primary_cut=primary)
+        elif strict_bfix:
+            return None, None
+        else:
+            loaded, ts_matched = tuple(c for c in cuts if c in tn_map), False
+            tn_agg, tn_disp, active_cut = aggregate_bfix_window_series({c: tn_map[c] for c in loaded}, window_agg=window_agg, primary_cut=primary)
+            g_sym = f"{clean} Curncy"
+            g_sp = pd.to_numeric(df[g_sym], errors="coerce").dropna() if g_sym in df.columns else pd.Series(dtype=float)
+            spot_agg = g_sp if not g_sp.empty else (aggregate_bfix_window_series(spot_map, window_agg=window_agg, primary_cut=primary)[0] if spot_map else None)
+            warning_msg = f"BFIX {chosen_rt} cuts {list(loaded)} loaded for {clean}, but matching BFIX spot cut was missing; using fallback spot (timestamp_matched=False)."
+        if tn_agg.empty:
+            return None, None
+        pfx_lbl = (hub.roll_prefix or hub.fwd_prefix) if hub is not None else prefix
+        roll_tkr_used = tkr_map[loaded[0]] if len(loaded) == 1 else f"{pfx_lbl}{chosen_rt} {loaded[0]}..{loaded[-1]} Curncy"
+        disp_med = round(float(tn_disp.median()), 4) if (tn_disp is not None and not tn_disp.empty) else 0.0
+        tn_out = tn_agg.copy()
+        tn_out.attrs["tenor_type"] = chosen_rt
+        tn_out.attrs["bfix_provenance"] = cls._build_bfix_provenance(
+            hub=hub, cuts_requested=cuts, cuts_loaded=loaded, active_cut=active_cut,
+            timestamp_matched=ts_matched, window_dispersion_pts=disp_med,
+            close_cut_source="explicit_bfix_cut" if is_single_explicit else "explicit_bfix_window",
+            roll_tenor_used=chosen_rt, roll_ticker_used=roll_tkr_used, window_agg=window_agg, warning=warning_msg,
+        )
+        return tn_out, (spot_agg if spot_agg is not None and not spot_agg.empty else None)
+
     @classmethod
     def _fetch_short_tenor_history(
-        cls,
-        pair: str,
-        lookback_years: int = 5,
-        ref_date: dt.date | None = None,
+        cls, pair: str, lookback_years: int = 5, ref_date: dt.date | None = None,
+        allow_ingest: bool = True, bfix_cut: str | None = None,
+        use_asia_tn_window: bool = False, window_agg: str = "median", strict_bfix: bool = False,
     ) -> tuple[pd.Series | None, pd.Series | None]:
-        """Attempt to load historical daily TN (or ON/SN) and Spot series from canonical store or Bloomberg."""
+        """Load historical daily TN (or deep ON/SN) and Spot via UnifiedDAO (optional BFIX cut/window)."""
         clean = _clean_pair_code(pair)
         end_dt = ref_date or dt.date.today()
         start_dt = end_dt - dt.timedelta(days=int(lookback_years * 366))
-
         try:
             from src.strategies.fwdscanner import FWD_TICKER_PREFIX
             prefix = FWD_TICKER_PREFIX.get(clean, clean[3:6] if len(clean) >= 6 else clean)
         except Exception:
             prefix = clean[3:6] if len(clean) >= 6 else clean
 
-        candidate_tickers = [f"{prefix}TN Curncy", f"{prefix}ON Curncy", f"{prefix}SN Curncy"]
-        spot_ticker = f"{clean} Curncy"
+        raw_cut, _, bfix_req = cls._normalize_bfix_cut_request(clean, bfix_cut, use_asia_tn_window)
+        if not bfix_req:
+            return cls._fetch_generic_short_tenor(clean, prefix, start_dt, end_dt, allow_ingest=allow_ingest)
 
-        try:
-            from src.data import dao
-            from src.data.access.requests import HistoryRequest
-            comps = dao._get_components()
-            store = comps.query._canonical_store
-            req = HistoryRequest(
-                symbols=tuple(candidate_tickers + [spot_ticker]),
-                start=start_dt,
-                end=end_dt,
-                fields=("close_price",),
+        from src.data import dao
+        from src.data.fx_bfix_windows import is_explicit_bfix_cut
+
+        cut_arg_u, agg_norm = raw_cut or "ASIA_TN_WINDOW", str(window_agg or "median").strip().lower()
+        hub, cuts, spot_by_cut, roll_by_tenor = cls._resolve_bfix_short_tenor_spec(clean, prefix, cut_arg_u)
+        if not cuts or not roll_by_tenor:
+            warn = f"No BFIX hub/cuts configured for {clean} ({cut_arg_u}); fell back to daily close." if not cuts else f"Bloomberg publishes no BFIX ON/TN/SN roll series for {clean}; fell back to generic daily close (timestamp_matched=False)."
+            return (None, None) if strict_bfix else cls._fallback_generic_short_tenor(
+                clean, prefix, start_dt, end_dt, allow_ingest=allow_ingest, hub=hub, cuts=cuts, window_agg=agg_norm, warning=warn
             )
-            ver = store.read_history(req)
-            if ver is not None and getattr(ver, "frame", None) is not None and not ver.frame.empty:
-                df_p = ver.frame.pivot_table(
-                    index="trade_date", columns="symbol", values="close_price", aggfunc="last"
-                )
-                spot_s = df_p[spot_ticker].dropna() if spot_ticker in df_p.columns else None
-                for tkr in candidate_tickers:
-                    if tkr in df_p.columns and not df_p[tkr].dropna().empty:
-                        return df_p[tkr].dropna(), spot_s
-
-            from src.data import bloomberg_wrapper as bw
-            if bw.is_terminal_available():
-                res = dao.market.history(
-                    symbols=tuple(candidate_tickers + [spot_ticker]),
-                    start=start_dt,
-                    end=end_dt,
-                    fields=("close_price",),
-                )
-                if res is not None and getattr(res, "data", None) is not None and not res.data.empty:
-                    df = res.data
-                    spot_s = df[spot_ticker].dropna() if spot_ticker in df.columns else None
-                    for tkr in candidate_tickers:
-                        if tkr in df.columns and not df[tkr].dropna().empty:
-                            return df[tkr].dropna(), spot_s
+        syms = list(spot_by_cut.values()) + [t for by_c in roll_by_tenor.values() for c in cuts for t in by_c.get(c, ())] + ([] if strict_bfix else [f"{clean} Curncy"])
+        try:
+            res = dao.market.ensure_history(tuple(dict.fromkeys(syms)), start=start_dt, end=end_dt, fields=("close_price",), allow_ingest=allow_ingest, fresh_as_of=end_dt)
+            df = res.data if getattr(res, "data", None) is not None else pd.DataFrame()
         except Exception:
-            pass
-        return None, None
+            df = pd.DataFrame()
+        tn_out, sp_out = cls._aggregate_bfix_short_tenor(
+            clean, prefix, df, hub, cuts, spot_by_cut, roll_by_tenor,
+            is_single_explicit=is_explicit_bfix_cut(cut_arg_u), window_agg=agg_norm, strict_bfix=strict_bfix,
+        ) if not df.empty else (None, None)
+        if tn_out is None:
+            return (None, None) if strict_bfix else cls._fallback_generic_short_tenor(
+                clean, prefix, start_dt, end_dt, allow_ingest=allow_ingest, hub=hub, cuts=cuts, window_agg=agg_norm,
+                warning=f"Requested BFIX short-tenor cuts {list(cuts)} unavailable for {clean}; fell back to generic daily close (timestamp_matched=False).",
+            )
+        return tn_out, sp_out
 
     @classmethod
     def measure_historical_turns(
@@ -319,21 +606,45 @@ class TurnPredictor:
         lookback_years: int = 5,
         ref_date: dt.date | None = None,
         types: list[str] | None = None,
+        tenor_type: str | None = None,
+        baseline_mode: Literal["causal", "symmetric"] = "causal",
+        day_count_norm: Literal["turn_days", "accrual_days"] = "turn_days",
+        bfix_cut: str | None = None,
+        use_asia_tn_window: bool = False,
+        window_agg: str = "median",
+        strict_bfix: bool = False,
+        allow_ingest: bool = True,
     ) -> list[dict[str, Any]]:
         """
-        Extracts realized turn jump premiums from historical TN/ON swap point series.
+        Extracts realized turn jump premiums from historical TN/ON/SN swap point series.
 
-        For each historical turn window [turn_start, turn_end] in the lookback period:
-        1. Identifies the trade date T_obs whose short-tenor value window [v_start, v_end] spans the turn.
-        2. Estimates normal baseline daily carry c_hat (pts/day) from surrounding non-turn observations.
-        3. Isolates excess turn points: points_turn = TN(T_obs) - c_hat * period_days.
-        4. Converts points_turn into annualized jump_rate_bps using FXForwardPricer.points_to_turn_jump.
+        Parameters:
+        - ``tenor_type``: Explicit ``"TN"``, ``"ON"``, or ``"SN"``; defaults to ``hist_tn.attrs["tenor_type"]`` or ``"TN"``.
+        - ``baseline_mode``: ``"causal"`` (default, strictly backward ``[-15, -2]``) or ``"symmetric"`` (``[-15, -2] U [+2, +15]``).
+        - ``day_count_norm``: Denominator for ``jump_rate_bps`` (``"turn_days"`` or ``"accrual_days"``).
+          Both ``jump_rate_bps`` and ``accrual_jump_rate_bps`` are always recorded.
+        - ``bfix_cut`` / ``use_asia_tn_window`` / ``window_agg`` / ``strict_bfix``: Optional Bloomberg BFIX cut controls.
         """
         clean = _clean_pair_code(pair)
         end_dt = ref_date or dt.date.today()
+        fetched_from_dao = hist_tn is None
+        cut_norm = str(bfix_cut).strip().upper() if (bfix_cut is not None and str(bfix_cut).strip() != "") else None
+        agg_norm = str(window_agg or "median").strip().lower()
+        bfix_mode = bool(use_asia_tn_window) or (cut_norm is not None and cut_norm not in ("BGN", "DAILY_CLOSE", "GENERIC"))
+        cache_key = (
+            clean,
+            int(lookback_years),
+            end_dt.isoformat(),
+            baseline_mode,
+            day_count_norm,
+            str(tenor_type or "AUTO").upper().replace("/", "").strip(),
+            cut_norm,
+            bool(use_asia_tn_window),
+            agg_norm,
+            bool(strict_bfix),
+        )
 
-        if hist_tn is None:
-            cache_key = (clean, lookback_years, end_dt.isoformat())
+        if fetched_from_dao:
             if cache_key in cls._HIST_CACHE:
                 cached = [
                     a for a in cls._HIST_CACHE[cache_key]
@@ -342,10 +653,36 @@ class TurnPredictor:
                 if types is not None:
                     return [a for a in cached if a["turn_type"] in set(types)]
                 return list(cached)
-            hist_tn, hist_spot = cls._fetch_short_tenor_history(clean, lookback_years=lookback_years, ref_date=end_dt)
+            if bfix_mode or strict_bfix or not allow_ingest:
+                hist_tn, hist_spot = cls._fetch_short_tenor_history(
+                    clean,
+                    lookback_years=lookback_years,
+                    ref_date=end_dt,
+                    allow_ingest=allow_ingest,
+                    bfix_cut=cut_norm,
+                    use_asia_tn_window=use_asia_tn_window,
+                    window_agg=agg_norm,
+                    strict_bfix=strict_bfix,
+                )
+            else:
+                hist_tn, hist_spot = cls._fetch_short_tenor_history(clean, lookback_years=lookback_years, ref_date=end_dt)
 
         if hist_tn is None or hist_tn.empty:
             return []
+
+        bfix_prov = dict(getattr(hist_tn, "attrs", {}).get("bfix_provenance") or {})
+        if not bfix_prov:
+            bfix_prov = cls._build_bfix_provenance(
+                cuts_requested=(cut_norm,) if (cut_norm and bfix_mode) else (),
+                active_cut=cut_norm if bfix_mode else None,
+                close_cut_source="explicit_bfix_cut" if (cut_norm and bfix_mode) else "daily_close_proxy",
+                window_agg=agg_norm,
+            )
+        if strict_bfix and bfix_mode and (hist_spot is None or hist_spot.empty or not bfix_prov.get("timestamp_matched", False)):
+            return []
+
+        raw_tenor = tenor_type or hist_tn.attrs.get("tenor_type") or bfix_prov.get("roll_tenor_used") or "TN"
+        resolved_tenor = str(raw_tenor).upper().replace("/", "").strip()
 
         s_tn = hist_tn.dropna().sort_index()
         s_tn.index = pd.to_datetime(s_tn.index).normalize()
@@ -356,13 +693,12 @@ class TurnPredictor:
 
         start_dt = s_tn.index[0].date()
         end_hist_dt = min(end_dt, s_tn.index[-1].date() + dt.timedelta(days=10))
-        lag = get_spot_lag(clean)
 
-        # Build per-observation value window table using exact T/N settlement alignment
+        # Build per-observation value window table using tenor-aware settlement alignment
         obs_records: list[dict[str, Any]] = []
         for ts, pts_val in s_tn.items():
             t_obs = ts.date()
-            v_start, v_end, p_days = get_tn_value_window(t_obs, pair=clean)
+            v_start, v_end, p_days = get_short_tenor_value_window(t_obs, pair=clean, tenor=resolved_tenor)
             spot_at_obs = 1.0
             if s_spot is not None and not s_spot.empty:
                 if ts in s_spot.index:
@@ -385,16 +721,20 @@ class TurnPredictor:
             return []
 
         df_obs = pd.DataFrame(obs_records)
-        all_turns = get_turns_in_interval(start_dt, end_hist_dt, pair=clean, types=types)
+        # Always compute full turn table so baseline exclusion & _HIST_CACHE stay unpolluted by caller types filter
+        all_turns = get_turns_in_interval(start_dt, end_hist_dt, pair=clean, types=None)
         turn_starts_set = {t["turn_start"] for t in all_turns}
+        allowed_types = set(types) if types is not None else None
+        iter_turns = all_turns if fetched_from_dao else [
+            t for t in all_turns if allowed_types is None or t["turn_type"] in allowed_types
+        ]
 
         analogs: list[dict[str, Any]] = []
-        for t in all_turns:
+        for t in iter_turns:
             t_start = t["turn_start"]
             t_end = t["turn_end"]
             if t_end > end_dt:
                 continue
-            # Find observation whose value window starts on t_start (or single-leg crossing inside (t_start, t_end])
             matches = df_obs[df_obs["v_start"] == t_start]
             if matches.empty:
                 matches = df_obs[(df_obs["v_start"] > t_start) & (df_obs["v_end"] <= t_end)]
@@ -406,50 +746,64 @@ class TurnPredictor:
             row = matches.iloc[0]
             if row["trade_date"] > end_dt:
                 continue
-            obs_idx = matches.index[0]
+            obs_idx = int(matches.index[0])
 
-            # Surrounding non-turn observations within [-15, -2] U [+2, +15] rows
-            lo = max(0, obs_idx - 15)
-            hi = min(len(df_obs), obs_idx + 16)
-            window_df = df_obs.iloc[lo:hi]
-            non_turn_df = window_df[
-                (~window_df["v_start"].isin(turn_starts_set))
-                & (window_df.index != obs_idx)
-                & (window_df["period_days"] <= 3)
-            ]
-            if non_turn_df.empty:
-                non_turn_df = window_df[window_df.index != obs_idx]
-
-            baseline_daily = float(non_turn_df["pts_per_day"].median()) if not non_turn_df.empty else 0.0
+            baseline_daily = cls._estimate_baseline_daily(
+                df_obs, obs_idx, turn_starts_set, baseline_mode=baseline_mode
+            )
             normal_pts = baseline_daily * float(row["period_days"])
             excess_pts = float(row["tn_points"]) - normal_pts
 
-            jump_bps = FXForwardPricer.points_to_turn_jump(
+            eff_accrual_days = max(1, int(t.get("accrual_days") or row["period_days"]))
+            turn_jump_bps = FXForwardPricer.points_to_turn_jump(
                 spot=float(row["spot"]),
                 points_turn=excess_pts,
                 pair=clean,
                 turn_days=t["turn_days"],
             )
+            accrual_jump_bps = FXForwardPricer.points_to_turn_jump(
+                spot=float(row["spot"]),
+                points_turn=excess_pts,
+                pair=clean,
+                turn_days=eff_accrual_days,
+            )
+            jump_bps = accrual_jump_bps if day_count_norm == "accrual_days" else turn_jump_bps
 
-            analogs.append({
+            analog_entry: dict[str, Any] = {
                 "pair": clean,
+                "tenor_type": resolved_tenor,
                 "trade_date": row["trade_date"],
                 "turn_date": t["turn_date"],
                 "turn_start": t_start,
                 "turn_end": t_end,
                 "turn_type": t["turn_type"],
                 "signature": t.get("signature", t["turn_type"]),
-                "accrual_days": t.get("accrual_days", row["period_days"]),
+                "accrual_days": eff_accrual_days,
                 "turn_days": t["turn_days"],
                 "raw_tn_points": float(round(row["tn_points"], 4)),
                 "baseline_daily_pts": float(round(baseline_daily, 4)),
                 "jump_points": float(round(excess_pts, 4)),
                 "jump_rate_bps": float(round(jump_bps, 2)),
+                "accrual_jump_rate_bps": float(round(accrual_jump_bps, 2)),
                 "spot": float(row["spot"]),
-            })
+                "bfix_cut_used": bfix_prov.get("active_cut_used"),
+                "timestamp_matched": bool(bfix_prov.get("timestamp_matched", True)),
+                "close_cut_source": bfix_prov.get("close_cut_source", "daily_close_proxy"),
+                "bfix_hub": bfix_prov.get("bfix_hub"),
+                "local_window": bfix_prov.get("local_window"),
+                "bfix_cuts_loaded": list(bfix_prov.get("bfix_cuts_loaded") or ()),
+                "window_dispersion_pts": bfix_prov.get("window_dispersion_pts"),
+                "window_agg": bfix_prov.get("window_agg", agg_norm),
+                "roll_ticker_used": bfix_prov.get("roll_ticker_used"),
+            }
+            if bfix_prov.get("warning"):
+                analog_entry["bfix_warning"] = bfix_prov["warning"]
+            analogs.append(analog_entry)
 
-        if hist_tn is None:
-            cls._HIST_CACHE[(clean, lookback_years, end_dt.isoformat())] = analogs
+        if fetched_from_dao:
+            cls._HIST_CACHE[cache_key] = list(analogs)
+            if allowed_types is not None:
+                return [a for a in analogs if a["turn_type"] in allowed_types]
         return analogs
 
     @classmethod
@@ -460,26 +814,38 @@ class TurnPredictor:
         spot: float,
         historical_turns: list[dict[str, Any]] | None = None,
         ref_date: dt.date | None = None,
-        half_life_years: float = 2.0,
+        half_life_years: float = 3.0,
+        prior_weight: float = 2.0,
         use_default_priors: bool = True,
         day_count_basis: float | None = None,
     ) -> dict[str, Any]:
         """
-        Predicts the turn jump rate (bps) and points for a future ``turn`` using
-        recency-weighted similar past turns (half-life = 2.0 years) or calibrated priors.
+        Predicts the turn jump rate (bps) and points for a future ``turn`` using strictly
+        causal recency-weighted past turns shrunk toward calibrated desk priors.
         """
         clean = _clean_pair_code(pair)
         t_ref = ref_date or dt.date.today()
         sig = str(turn.get("signature") or turn.get("turn_type") or "Month-End")
         ttype = str(turn.get("turn_type") or "Month-End")
         t_days = turn.get("turn_days", 5)
+        hl = max(0.25, float(half_life_years))
+        prior_bps = _default_prior_bps(clean, sig, ttype)
+        eff_prior_weight = max(0.0, float(prior_weight)) if use_default_priors else 0.0
 
         if historical_turns is None:
             historical_turns = cls.measure_historical_turns(clean, ref_date=t_ref)
 
+        # Strict causal guard: never allow in-flight or future turns into historical analogs
+        causal_history = [
+            a for a in historical_turns
+            if cls._to_date(a["turn_start"]) < t_ref
+            and cls._to_date(a.get("turn_end", a["turn_start"])) <= t_ref
+            and (a.get("trade_date") is None or cls._to_date(a["trade_date"]) <= t_ref)
+        ]
+
         # Tier 1: exact (pair, signature)
         candidates = [
-            a for a in historical_turns
+            a for a in causal_history
             if _clean_pair_code(a.get("pair", clean)) == clean and a.get("signature") == sig
         ]
         match_tier = "pair_signature"
@@ -487,30 +853,30 @@ class TurnPredictor:
         # Tier 2: fallback (pair, turn_type) only for generic structural turn types
         if not candidates and (sig == ttype or sig.startswith("Quarter-End-Q")):
             candidates = [
-                a for a in historical_turns
+                a for a in causal_history
                 if _clean_pair_code(a.get("pair", clean)) == clean and a.get("turn_type") == ttype
             ]
             match_tier = "pair_type"
 
+        raw_w_med_bps = np.nan
         if candidates:
             bps_arr = np.array([float(a["jump_rate_bps"]) for a in candidates], dtype=float)
             ages_years = np.array(
                 [max(0.0, (t_ref - cls._to_date(a["turn_start"])).days / 365.25) for a in candidates],
                 dtype=float,
             )
-            hl = max(0.25, float(half_life_years))
             weights = np.power(2.0, -ages_years / hl)
-
-            # Weighted median + weighted mean blend (50/50 for stability on small N)
             w_med = _weighted_quantile(bps_arr, weights, 0.5)
-            w_mean = float(np.sum(bps_arr * weights) / np.sum(weights))
-            pred_bps = 0.5 * (w_med + w_mean) if len(bps_arr) == 2 else w_med
+            w_sum = float(np.sum(weights))
+            raw_w_med_bps = w_med
+            denom = w_sum + eff_prior_weight
+            pred_bps = (w_sum * w_med + eff_prior_weight * prior_bps) / denom if denom > 0 else w_med
             min_bps = float(np.min(bps_arr))
             max_bps = float(np.max(bps_arr))
             source = "historical_similar"
             n_obs = len(candidates)
         elif use_default_priors:
-            pred_bps = _default_prior_bps(clean, sig, ttype)
+            pred_bps = prior_bps
             min_bps = round(pred_bps * 0.7, 2) if pred_bps >= 0 else round(pred_bps * 1.3, 2)
             max_bps = round(pred_bps * 1.3, 2) if pred_bps >= 0 else round(pred_bps * 0.7, 2)
             source = "model_default"
@@ -540,6 +906,10 @@ class TurnPredictor:
             "predicted_points": float(round(pred_pts, 4)),
             "jump_rate_bps": float(round(pred_bps, 2)),
             "jump_points": float(round(pred_pts, 4)),
+            "raw_w_med_bps": float(round(raw_w_med_bps, 2)) if np.isfinite(raw_w_med_bps) else None,
+            "prior_bps": float(round(prior_bps, 2)),
+            "prior_weight": float(eff_prior_weight),
+            "half_life_years": float(hl),
             "min_bps": float(round(min_bps, 2)),
             "max_bps": float(round(max_bps, 2)),
             "n_obs": int(n_obs),
@@ -672,45 +1042,122 @@ class TurnPredictor:
         }
 
     @classmethod
-    def resolve_turns(
+    def _build_pillar_brackets(
+        cls,
+        pillar_dates: list[dt.date | str],
+        pillar_points: list[float],
+        turns: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        pairs = sorted(
+            ((cls._to_date(d), float(p)) for d, p in zip(pillar_dates, pillar_points)),
+            key=lambda kv: kv[0],
+        )
+        dedup: list[tuple[dt.date, float]] = []
+        for d_val, p_val in pairs:
+            if dedup and dedup[-1][0] == d_val:
+                dedup[-1] = (d_val, p_val)
+            else:
+                dedup.append((d_val, p_val))
+        brackets: list[dict[str, Any]] = []
+        for idx in range(len(dedup) - 1):
+            p_near, pts_near = dedup[idx]
+            p_far, pts_far = dedup[idx + 1]
+            delta_days = (p_far - p_near).days
+            if delta_days <= 0:
+                continue
+            b_turns = []
+            for t in turns:
+                tau = FXForwardPricer._resolve_turn_accrual_date(
+                    t, cls._to_date(t.get("turn_end") or t["turn_start"])
+                )
+                if p_near < tau <= p_far:
+                    b_turns.append(t)
+            brackets.append({
+                "p_near": p_near, "p_far": p_far, "pts_near": pts_near, "pts_far": pts_far,
+                "delta_days": delta_days, "slope": (pts_far - pts_near) / float(delta_days),
+                "turns": b_turns,
+            })
+        return brackets
+
+    @staticmethod
+    def _bracket_ref_slope(
+        brackets: list[dict[str, Any]],
+        idx: int,
+        max_ref_days: int,
+        horizon_end: dt.date | None = None,
+    ) -> float | None:
+        def _is_clean(bracket: dict[str, Any]) -> bool:
+            if horizon_end is not None and bracket["p_far"] > horizon_end:
+                return False
+            return len(bracket["turns"]) == 0 and 3 <= bracket["delta_days"] <= max_ref_days
+
+        before = next((brackets[j]["slope"] for j in range(idx - 1, -1, -1) if _is_clean(brackets[j])), None)
+        after = next((brackets[j]["slope"] for j in range(idx + 1, len(brackets)) if _is_clean(brackets[j])), None)
+        if before is not None and after is not None:
+            return 0.5 * (before + after)
+        return before if before is not None else after
+
+    @staticmethod
+    def _select_bracket_target(b_turns: list[dict[str, Any]]) -> tuple[dict[str, Any], float] | None:
+        if len(b_turns) == 1:
+            return b_turns[0], 0.0
+        priors = [abs(float(t.get("jump_points", 0.0) or 0.0)) for t in b_turns]
+        total_abs = sum(priors)
+        if total_abs <= 1e-12:
+            return None
+        top_i = int(np.argmax(priors))
+        if priors[top_i] / total_abs < 0.75:
+            return None
+        minor_pts = sum(float(b_turns[j].get("jump_points", 0.0) or 0.0) for j in range(len(b_turns)) if j != top_i)
+        return b_turns[top_i], minor_pts
+
+    @classmethod
+    def strip_live_market_turns(
         cls,
         pair: str,
-        start_date: dt.date | str,
-        end_date: dt.date | str,
         spot: float,
-        types: list[str] | None = None,
-        turn_overrides: dict[str, Any] | list[dict[str, Any]] | None = None,
-        hist_tn: pd.Series | None = None,
-        hist_spot: pd.Series | None = None,
-        overrides_path: str | Path | None = None,
-        use_default_priors: bool = True,
+        turns: list[dict[str, Any]],
+        pillar_dates: list[dt.date | str],
+        pillar_points: list[float],
+        *,
         day_count_basis: float | None = None,
-        turn_profile: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """
-        Detects all market-specific turns in (start_date, end_date] and populates each turn's
-        jump_rate_bps and jump_points according to the precedence hierarchy:
-        1. call_override (passed via turn_overrides)
-        2. config_date (config/turn_overrides.json -> by_date[pair])
-        3. config_signature (config/turn_overrides.json -> by_signature[pair])
-        4. historical_similar (recency-weighted TN/ON history match)
-        5. model_default (market-specific baseline prior)
-        """
+        max_bracket_days: int = 45,
+        max_ref_days: int = 65,
+        horizon_end: dt.date | str | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Strip live market-implied turn premiums from short-dated bracketing FX forward pillars."""
         clean = _clean_pair_code(pair)
-        raw_turns = get_turns_in_interval(
-            start_date, end_date, pair=clean, types=types, turn_profile=turn_profile
-        )
-        if not raw_turns:
-            return []
+        if spot <= 0 or not turns or not pillar_dates or not pillar_points or len(pillar_dates) != len(pillar_points) or len(pillar_dates) < 3:
+            return {}
+        horizon_dt = cls._to_date(horizon_end) if horizon_end is not None else None
+        stripped: dict[str, dict[str, Any]] = {}
+        brackets = cls._build_pillar_brackets(pillar_dates, pillar_points, turns)
+        for idx, br in enumerate(brackets):
+            if not br["turns"] or br["delta_days"] > max_bracket_days:
+                continue
+            ref_slope = cls._bracket_ref_slope(brackets, idx, max_ref_days, horizon_end=horizon_dt)
+            selected = cls._select_bracket_target(br["turns"]) if ref_slope is not None else None
+            if selected is None or ref_slope is None:
+                continue
+            target, minor_pts = selected
+            excess_pts = (br["pts_far"] - br["pts_near"]) - ref_slope * float(br["delta_days"]) - minor_pts
+            jump_bps = FXForwardPricer.points_to_turn_jump(
+                spot=spot, points_turn=excess_pts, pair=clean,
+                turn_days=target.get("turn_days", 5), day_count_basis=day_count_basis,
+            )
+            t_key = str(target.get("turn_start") or target.get("turn_date"))[:10]
+            stripped[t_key] = {
+                "jump_rate_bps": round(float(jump_bps), 2), "jump_points": round(float(excess_pts), 4),
+                "bracket_start": str(br["p_near"]), "bracket_end": str(br["p_far"]),
+                "baseline_slope": round(float(ref_slope), 4),
+                "note": f"Market-implied from {br['p_near']}->{br['p_far']} ({br['delta_days']}d) vs baseline {ref_slope:+.2f} pts/d",
+            }
+        return stripped
 
-        hist_analogs = cls.measure_historical_turns(
-            clean, hist_tn=hist_tn, hist_spot=hist_spot, ref_date=cls._to_date(start_date)
-        )
-        cfg = cls.load_overrides(overrides_path)
-        cfg_by_date = cfg.get("by_date", {}).get(clean, {})
-        cfg_by_sig = cfg.get("by_signature", {}).get(clean, {})
-
-        # Normalize per-call overrides into date_map and sig_map
+    @staticmethod
+    def _normalize_call_overrides(
+        turn_overrides: dict[str, Any] | list[dict[str, Any]] | None,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         call_by_date: dict[str, Any] = {}
         call_by_sig: dict[str, Any] = {}
         if isinstance(turn_overrides, dict):
@@ -729,58 +1176,306 @@ class TurnPredictor:
                         call_by_date[str(d_key)[:10]] = item
                     elif s_key is not None:
                         call_by_sig[str(s_key)] = item
+        return call_by_date, call_by_sig
 
-        resolved: list[dict[str, Any]] = []
-        for t in raw_turns:
-            pred = cls.predict_turn(
-                pair=clean,
-                turn=t,
-                spot=spot,
-                historical_turns=hist_analogs,
-                ref_date=cls._to_date(start_date),
-                use_default_priors=use_default_priors,
-                day_count_basis=day_count_basis,
-            )
-
-            date_keys = [
-                str(t.get("turn_start", ""))[:10],
-                str(t.get("turn_date", ""))[:10],
-                str(t.get("boundary_date", ""))[:10],
-            ]
-            sig_keys = [
-                str(t.get("signature", "")),
-                str(t.get("turn_type", "")),
-            ]
-
-            # Apply hierarchy from lowest override to highest override, or first match from highest:
-            applied = None
-            for dk in date_keys:
-                if dk and dk in call_by_date:
-                    applied = cls._apply_override_entry(pred, call_by_date[dk], "call_override", spot, clean, day_count_basis)
+    @classmethod
+    def _apply_turn_tiers(
+        cls,
+        pred: dict[str, Any],
+        tiers: dict[str, tuple[str, dict[str, Any]]],
+        live_entry: dict[str, Any] | None,
+        spot: float,
+        clean: str,
+        day_count_basis: float | None,
+    ) -> dict[str, Any]:
+        date_keys = [str(pred.get("turn_start", ""))[:10], str(pred.get("turn_date", ""))[:10], str(pred.get("boundary_date", ""))[:10]]
+        sig_keys = [str(pred.get("signature", "")), str(pred.get("turn_type", ""))]
+        applied = None
+        for keys, map_obj, label in (
+            (date_keys, tiers["call_date"], "call_override"),
+            (sig_keys, tiers["call_sig"], "call_override"),
+            (date_keys, tiers["cfg_date"], "config_date"),
+            (sig_keys, tiers["cfg_sig"], "config_signature"),
+        ):
+            for k in keys:
+                if k and k in map_obj:
+                    applied = cls._apply_override_entry(pred, map_obj[k], label, spot, clean, day_count_basis)
                     break
-            if applied is None:
-                for sk in sig_keys:
-                    if sk and sk in call_by_sig:
-                        applied = cls._apply_override_entry(pred, call_by_sig[sk], "call_override", spot, clean, day_count_basis)
-                        break
-            if applied is None:
-                for dk in date_keys:
-                    if dk and dk in cfg_by_date:
-                        applied = cls._apply_override_entry(pred, cfg_by_date[dk], "config_date", spot, clean, day_count_basis)
-                        break
-            if applied is None:
-                for sk in sig_keys:
-                    if sk and sk in cfg_by_sig:
-                        applied = cls._apply_override_entry(pred, cfg_by_sig[sk], "config_signature", spot, clean, day_count_basis)
-                        break
+            if applied is not None:
+                break
+        if applied is None and live_entry is not None:
+            applied = cls._apply_override_entry(pred, live_entry, "market_implied_live", spot, clean, day_count_basis)
+        out = applied if applied is not None else dict(pred)
+        prior_bps = float(pred["jump_rate_bps"])
+        implied_bps = float(live_entry["jump_rate_bps"]) if live_entry is not None else None
+        out["prior_rate_bps"] = round(prior_bps, 2)
+        out["prior_points"] = round(float(pred["jump_points"]), 4)
+        out["prior_source"] = str(pred.get("source", ""))
+        out["market_implied_bps"] = implied_bps
+        out["rich_cheap_bps"] = round(implied_bps - prior_bps, 2) if implied_bps is not None else None
+        return out
 
-            resolved.append(applied if applied is not None else pred)
-
-        return resolved
+    @classmethod
+    def resolve_turns(
+        cls, pair: str, start_date: dt.date | str, end_date: dt.date | str, spot: float,
+        types: list[str] | None = None, turn_overrides: dict[str, Any] | list[dict[str, Any]] | None = None,
+        hist_tn: pd.Series | None = None, hist_spot: pd.Series | None = None,
+        overrides_path: str | Path | None = None, use_default_priors: bool = True,
+        day_count_basis: float | None = None, turn_profile: str | None = None,
+        pillar_dates: list[dt.date | str] | None = None, pillar_points: list[float] | None = None,
+        historical_turns: list[dict[str, Any]] | None = None,
+        half_life_years: float = 3.0, prior_weight: float = 2.0,
+        baseline_mode: Literal["causal", "symmetric"] = "causal",
+        day_count_norm: Literal["turn_days", "accrual_days"] = "turn_days",
+        bfix_cut: str | None = None, use_asia_tn_window: bool = False,
+        window_agg: str = "median", strict_bfix: bool = False,
+        allow_ingest: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Resolve turns: call_override > config_date > config_signature > market_implied_live > historical_similar > model_default."""
+        clean = _clean_pair_code(pair)
+        end_dt = cls._to_date(end_date)
+        raw_turns = get_turns_in_interval(start_date, end_dt, pair=clean, types=types, turn_profile=turn_profile)
+        if not raw_turns:
+            return []
+        hist_analogs = (
+            historical_turns
+            if historical_turns is not None
+            else cls.measure_historical_turns(
+                clean, hist_tn=hist_tn, hist_spot=hist_spot, ref_date=cls._to_date(start_date),
+                baseline_mode=baseline_mode, day_count_norm=day_count_norm,
+                bfix_cut=bfix_cut, use_asia_tn_window=use_asia_tn_window,
+                window_agg=window_agg, strict_bfix=strict_bfix, allow_ingest=allow_ingest,
+            )
+        )
+        preds = [
+            cls.predict_turn(
+                pair=clean, turn=t, spot=spot, historical_turns=hist_analogs,
+                ref_date=cls._to_date(start_date), half_life_years=half_life_years,
+                prior_weight=prior_weight, use_default_priors=use_default_priors, day_count_basis=day_count_basis,
+            )
+            for t in raw_turns
+        ]
+        live_stripped = (
+            cls.strip_live_market_turns(
+                clean, spot, preds, pillar_dates, pillar_points,
+                day_count_basis=day_count_basis, horizon_end=end_dt,
+            )
+            if pillar_dates and pillar_points
+            else {}
+        )
+        cfg = cls.load_overrides(overrides_path)
+        call_by_date, call_by_sig = cls._normalize_call_overrides(turn_overrides)
+        tiers = {"call_date": call_by_date, "call_sig": call_by_sig, "cfg_date": cfg.get("by_date", {}).get(clean, {}), "cfg_sig": cfg.get("by_signature", {}).get(clean, {})}
+        return [
+            cls._apply_turn_tiers(
+                pred, tiers,
+                next((live_stripped[k] for k in (str(pred.get("turn_start", ""))[:10], str(pred.get("turn_date", ""))[:10]) if k in live_stripped), None),
+                spot, clean, day_count_basis,
+            )
+            for pred in preds
+        ]
 
     # =========================================================================
     # Historical Empirical Turn Validity & Countdown Evolution Tracker
     # =========================================================================
+
+    @staticmethod
+    def _is_synthetic_fx_forwards(
+        fx_wide: pd.DataFrame,
+        out: dict[str, pd.Series],
+        ref_ratios: pd.DataFrame | None = None,
+    ) -> tuple[bool, str]:
+        """Detect smooth constant-ratio or sign-inverted synthetic fx_forwards rows."""
+        if ref_ratios is not None and not ref_ratios.empty:
+            valid_rows = ref_ratios.dropna(thresh=2)
+            if len(valid_rows) >= 5:
+                med_std = float(valid_rows.std(axis=1, ddof=1).median())
+                if np.isfinite(med_std) and med_std < 0.01:
+                    return True, f"cross_pair_constant_ratio(med_std={med_std:.2e})"
+
+        if {"1W", "1M"}.issubset(fx_wide.columns):
+            pair_df = fx_wide[["1W", "1M"]].dropna()
+            pair_df = pair_df[pair_df["1W"].abs() > 1e-6]
+            if len(pair_df) >= 10:
+                r_std = float((pair_df["1M"] / pair_df["1W"]).std(ddof=1))
+                if np.isfinite(r_std) and r_std < 1e-3:
+                    return True, f"within_pair_constant_ratio(std={r_std:.2e})"
+
+        if "1M" in fx_wide.columns:
+            m1 = fx_wide["1M"].dropna()
+            for short_k in ("TN", "ON", "SN"):
+                short_s = out.get(short_k)
+                if short_s is None or short_s.empty:
+                    continue
+                joined = pd.concat({"s": short_s, "m1": m1}, axis=1).dropna()
+                joined = joined[(joined["s"].abs() > 1e-3) & (joined["m1"].abs() > 1e-2)]
+                if len(joined) >= 10:
+                    opp_rate = float(np.mean(np.sign(joined["s"]) != np.sign(joined["m1"])))
+                    if opp_rate >= 0.70:
+                        return True, f"sign_inverted_vs_short_tenor({short_k},opp={opp_rate:.0%})"
+        return False, ""
+
+    @classmethod
+    def _supplement_fx_forwards_history(
+        cls,
+        clean: str,
+        start_dt: dt.date,
+        end_dt: dt.date,
+        out: dict[str, pd.Series],
+    ) -> bool:
+        """Supplement missing 1W-3M pillars from fx_forwards ONLY if quotes pass authenticity checks."""
+        from sqlalchemy import text
+        from src.data import dao
+
+        peer_pairs = [p for p in ("EURUSD", "USDJPY", "AUDUSD") if p != clean][:2]
+        check_pairs = [clean, *peer_pairs]
+        with dao.canonical_connection() as conn:
+            fx_rows = conn.execute(
+                text(
+                    "SELECT quote_date, tenor, fwd_points, outright FROM fx_forwards "
+                    "WHERE pair = :pair AND quote_date BETWEEN :start_dt AND :end_dt ORDER BY quote_date ASC"
+                ),
+                {"pair": clean, "start_dt": start_dt, "end_dt": end_dt},
+            ).fetchall()
+            if not fx_rows:
+                return False
+            peer_rows = conn.execute(
+                text(
+                    "SELECT quote_date, pair, tenor, fwd_points FROM fx_forwards "
+                    "WHERE pair IN (:p0, :p1, :p2) AND tenor IN ('1W', '1M') "
+                    "AND quote_date BETWEEN :start_dt AND :end_dt"
+                ),
+                {"p0": check_pairs[0], "p1": check_pairs[1], "p2": check_pairs[2], "start_dt": start_dt, "end_dt": end_dt},
+            ).fetchall()
+
+        df_fx = pd.DataFrame(fx_rows, columns=["quote_date", "tenor", "fwd_points", "outright"])
+        df_fx["fwd_points"] = pd.to_numeric(df_fx["fwd_points"], errors="coerce")
+        df_fx["outright"] = pd.to_numeric(df_fx["outright"], errors="coerce")
+        df_fx = df_fx.dropna(subset=["fwd_points", "outright"])
+        if df_fx.empty:
+            return False
+        scale = FXForwardPricer.pip_scale(clean)
+        df_fx["quote_date"] = pd.to_datetime(df_fx["quote_date"]).dt.normalize()
+        df_fx["pips"] = df_fx["fwd_points"] * scale
+        df_fx["spot_implied"] = df_fx["outright"] - df_fx["fwd_points"]
+        fx_wide = df_fx.pivot_table(index="quote_date", columns="tenor", values="pips", aggfunc="last").sort_index()
+
+        ref_ratios = None
+        if peer_rows:
+            df_p = pd.DataFrame(peer_rows, columns=["quote_date", "pair", "tenor", "fwd_points"])
+            df_p["fwd_points"] = pd.to_numeric(df_p["fwd_points"], errors="coerce")
+            piv_p = df_p.pivot_table(index=["quote_date", "pair"], columns="tenor", values="fwd_points", aggfunc="last").dropna()
+            if {"1W", "1M"}.issubset(piv_p.columns):
+                piv_p = piv_p[piv_p["1W"].abs() > 1e-9]
+                if not piv_p.empty:
+                    ref_ratios = (piv_p["1M"] / piv_p["1W"]).unstack("pair")
+
+        is_synth, reason = cls._is_synthetic_fx_forwards(fx_wide, out, ref_ratios=ref_ratios)
+        if is_synth:
+            logger.warning("Rejecting synthetic fx_forwards fallback for %s: %s", clean, reason)
+            return False
+
+        if "spot" not in out:
+            out["spot"] = df_fx.groupby("quote_date")["spot_implied"].median().sort_index().astype(float)
+        added = False
+        for t in ("1W", "2W", "1M", "2M", "3M"):
+            if t not in out and t in fx_wide.columns and not fx_wide[t].dropna().empty:
+                out[t] = fx_wide[t].dropna().astype(float)
+                added = True
+        return added
+
+    @staticmethod
+    def _extract_data_bfix_provenance(data: dict[str, pd.Series]) -> dict[str, Any]:
+        """Extract BFIX provenance metadata from ``_fetch_multi_tenor_history`` series attrs."""
+        for key in ("TN", "ON", "SN", "spot", "1W", "1M"):
+            ser = data.get(key)
+            if ser is not None and isinstance(getattr(ser, "attrs", None), dict):
+                prov = ser.attrs.get("bfix_provenance")
+                if isinstance(prov, dict) and prov:
+                    return dict(prov)
+        return {}
+
+    @staticmethod
+    def _aggregate_bfix_tenor_panel(
+        wide: pd.DataFrame,
+        t_by_cut: dict[str, dict[str, list[str]]],
+        target_cuts: tuple[str, ...],
+        *,
+        window_agg: str,
+        primary: str | None,
+        pfx_lbl: str,
+    ) -> tuple[dict[str, pd.Series], str | None, float | None, str | None]:
+        """Aggregate each tenor across ``target_cuts`` from normalized ``wide`` DataFrame."""
+        from src.data.fx_bfix_windows import aggregate_bfix_window_series
+
+        out: dict[str, pd.Series] = {}
+        act: str | None = None
+        disp_val: float | None = None
+        roll_tkr: str | None = None
+        for t in ("ON", "TN", "SN", "1W", "2W", "1M", "2M", "3M"):
+            cm = {}
+            for c in target_cuts:
+                for sym in t_by_cut.get(t, {}).get(c, ()):
+                    if sym in wide.columns and not wide[sym].dropna().empty:
+                        cm[c] = pd.to_numeric(wide[sym], errors="coerce").dropna().astype(float)
+                        if t in ("TN", "ON", "SN") and roll_tkr is None:
+                            roll_tkr = sym if len(target_cuts) == 1 else f"{pfx_lbl}{t} {target_cuts[0]}..{target_cuts[-1]} Curncy"
+                        break
+            if cm:
+                s_agg, s_disp, s_act = aggregate_bfix_window_series(cm, window_agg=window_agg, primary_cut=primary)
+                if not s_agg.empty:
+                    out[t] = s_agg.astype(float)
+                    act = act or s_act
+                    if t == "TN" or (disp_val is None and t in ("ON", "SN", "1M")):
+                        disp_val = round(float(s_disp.median()), 4) if not s_disp.empty else 0.0
+        return out, act, disp_val, roll_tkr
+
+    @classmethod
+    def _fetch_bfix_multi_tenor_history(
+        cls, clean: str, prefix: str, start_dt: dt.date, end_dt: dt.date,
+        *, cut_arg_u: str, window_agg: str, strict_bfix: bool, allow_ingest: bool,
+    ) -> dict[str, pd.Series]:
+        """Load timestamp-matched BFIX multi-tenor history (Spot, ON/TN/SN, 1W..3M)."""
+        from src.data import dao
+        from src.data.fx_bfix_windows import aggregate_bfix_window_series, build_bfix_fwd_tickers, is_explicit_bfix_cut
+
+        hub, cuts, spot_by_cut, roll_by_tenor = cls._resolve_bfix_short_tenor_spec(clean, prefix, cut_arg_u)
+        if not cuts:
+            return {}
+        t_by_cut: dict[str, dict[str, list[str]]] = dict(roll_by_tenor)
+        for ft in ("1W", "2W", "1M", "2M", "3M"):
+            t_by_cut[ft] = {c: (build_bfix_fwd_tickers(clean, ft, c, include_outright=False) if hub else [f"{prefix}{ft} {c} Curncy"]) for c in cuts}
+        all_syms = tuple(dict.fromkeys(list(spot_by_cut.values()) + [s for m in t_by_cut.values() for c in cuts for s in m.get(c, ())]))
+        res = dao.market.ensure_history(all_syms, start=start_dt, end=end_dt, fields=("close_price",), allow_ingest=allow_ingest, fresh_as_of=end_dt)
+        wide = res.data if getattr(res, "data", None) is not None else pd.DataFrame()
+        if wide.empty:
+            return {}
+        wide = wide.copy()
+        wide.index = pd.to_datetime(wide.index).normalize()
+        wide = wide.sort_index()
+        spot_map = {c: s for c, tkr in spot_by_cut.items() if tkr in wide.columns for s in (pd.to_numeric(wide[tkr], errors="coerce").dropna().astype(float),) if not s.empty}
+        loaded_cuts = tuple(c for c in cuts if c in spot_map)
+        if strict_bfix and not loaded_cuts:
+            return {}
+        primary = hub.primary_cut if hub is not None else None
+        pfx_lbl = (hub.roll_prefix or hub.fwd_prefix) if hub is not None else prefix
+        out, act_t, disp_val, roll_tkr = cls._aggregate_bfix_tenor_panel(
+            wide, t_by_cut, loaded_cuts or cuts, window_agg=window_agg, primary=primary, pfx_lbl=pfx_lbl
+        )
+        act_sp = None
+        if spot_map:
+            sp_agg, _, act_sp = aggregate_bfix_window_series(spot_map, window_agg=window_agg, primary_cut=primary)
+            if not sp_agg.empty:
+                out["spot"] = sp_agg.astype(float)
+        prov = cls._build_bfix_provenance(
+            hub=hub, cuts_requested=cuts, cuts_loaded=loaded_cuts, active_cut=act_sp or act_t,
+            timestamp_matched=bool(loaded_cuts), window_dispersion_pts=disp_val,
+            close_cut_source="explicit_bfix_cut" if is_explicit_bfix_cut(cut_arg_u) else "explicit_bfix_window",
+            roll_ticker_used=roll_tkr, window_agg=window_agg,
+        )
+        for ser in out.values():
+            ser.attrs["bfix_provenance"] = dict(prov)
+        return out
 
     @classmethod
     def _fetch_multi_tenor_history(
@@ -788,96 +1483,74 @@ class TurnPredictor:
         pair: str,
         lookback_years: int = 5,
         ref_date: dt.date | None = None,
+        bfix_cut: str | None = None,
+        use_asia_tn_window: bool = False,
+        window_agg: str = "median",
+        strict_bfix: bool = False,
+        allow_ingest: bool = False,
     ) -> dict[str, pd.Series]:
-        """Load historical daily Spot, ON, TN, SN, 1W, 1M, and 3M series from canonical DB."""
+        """Load historical daily Spot, ON, TN, SN, 1W, 2W, 1M, 2M, and 3M series via UnifiedDAO."""
         clean = _clean_pair_code(pair)
         end_dt = ref_date or dt.date.today()
         start_dt = end_dt - dt.timedelta(days=int(lookback_years * 366))
-
         try:
             from src.strategies.fwdscanner import FWD_TICKER_PREFIX
             prefix = FWD_TICKER_PREFIX.get(clean, clean[3:6] if len(clean) >= 6 else clean)
         except Exception:
             prefix = clean[3:6] if len(clean) >= 6 else clean
 
+        raw_cut, _, bfix_req = cls._normalize_bfix_cut_request(clean, bfix_cut, use_asia_tn_window)
+        agg_norm = str(window_agg or "median").strip().lower()
+        if bfix_req:
+            try:
+                bfix_out = cls._fetch_bfix_multi_tenor_history(
+                    clean, prefix, start_dt, end_dt,
+                    cut_arg_u=raw_cut or "ASIA_TN_WINDOW", window_agg=agg_norm,
+                    strict_bfix=strict_bfix, allow_ingest=allow_ingest,
+                )
+                if bfix_out or strict_bfix:
+                    return bfix_out
+            except Exception as exc:
+                logger.debug("BFIX multi-tenor history fetch failed for %s: %s", clean, exc)
+                if strict_bfix:
+                    return {}
+
         spot_ticker = f"{clean} Curncy"
         tenors = ("ON", "TN", "SN", "1W", "2W", "1M", "2M", "3M")
         candidates = {t: [f"{prefix}{t} Curncy", f"{prefix}+{t} Curncy"] for t in tenors}
         all_syms = sorted({spot_ticker, *(sym for cands in candidates.values() for sym in cands)})
         out: dict[str, pd.Series] = {}
-
         try:
-            from sqlalchemy import text
             from src.data import dao
 
-            comps = dao._get_components()
-            eng = comps.query._canonical_store.engine
-            with eng.connect() as conn:
-                ph = ", ".join(f":s{i}" for i in range(len(all_syms)))
-                params: dict[str, Any] = {f"s{i}": s for i, s in enumerate(all_syms)}
-                params["start_dt"] = start_dt
-                params["end_dt"] = end_dt
-                rows = conn.execute(
-                    text(
-                        f"SELECT symbol, trade_date, COALESCE(close_price, sett_price) AS px "
-                        f"FROM daily_prices WHERE symbol IN ({ph}) "
-                        f"AND trade_date BETWEEN :start_dt AND :end_dt "
-                        f"ORDER BY trade_date ASC"
-                    ),
-                    params,
-                ).fetchall()
-                wide = pd.DataFrame()
-                if rows:
-                    df_dp = pd.DataFrame(rows, columns=["symbol", "trade_date", "px"])
-                    df_dp["px"] = pd.to_numeric(df_dp["px"], errors="coerce")
-                    df_dp = df_dp.dropna(subset=["px"])
-                    if not df_dp.empty:
-                        wide = df_dp.pivot_table(
-                            index="trade_date", columns="symbol", values="px", aggfunc="last"
-                        )
-                        wide.index = pd.to_datetime(wide.index).normalize()
-                        wide = wide.sort_index()
-
+            res = dao.market.ensure_history(
+                tuple(all_syms), start=start_dt, end=end_dt, fields=("close_price",), allow_ingest=allow_ingest
+            )
+            wide = res.data if getattr(res, "data", None) is not None else pd.DataFrame()
+            if not wide.empty:
+                wide = wide.copy()
+                wide.index = pd.to_datetime(wide.index).normalize()
+                wide = wide.sort_index()
                 if spot_ticker in wide.columns and not wide[spot_ticker].dropna().empty:
-                    out["spot"] = wide[spot_ticker].dropna().astype(float)
+                    out["spot"] = pd.to_numeric(wide[spot_ticker], errors="coerce").dropna().astype(float)
                 for t in tenors:
                     for sym in candidates[t]:
                         if sym in wide.columns and not wide[sym].dropna().empty:
-                            out[t] = wide[sym].dropna().astype(float)
+                            out[t] = pd.to_numeric(wide[sym], errors="coerce").dropna().astype(float)
                             break
-
-                # Supplement missing forward pillars (1W/1M/3M) from fx_forwards
-                if not {"1W", "1M"}.issubset(out.keys()):
-                    fx_rows = conn.execute(
-                        text(
-                            "SELECT quote_date, tenor, fwd_points, outright "
-                            "FROM fx_forwards WHERE pair = :pair "
-                            "AND quote_date BETWEEN :start_dt AND :end_dt "
-                            "ORDER BY quote_date ASC"
-                        ),
-                        {"pair": clean, "start_dt": start_dt, "end_dt": end_dt},
-                    ).fetchall()
-                    if fx_rows:
-                        df_fx = pd.DataFrame(fx_rows, columns=["quote_date", "tenor", "fwd_points", "outright"])
-                        df_fx["fwd_points"] = pd.to_numeric(df_fx["fwd_points"], errors="coerce")
-                        df_fx["outright"] = pd.to_numeric(df_fx["outright"], errors="coerce")
-                        df_fx = df_fx.dropna(subset=["fwd_points", "outright"])
-                        if not df_fx.empty:
-                            scale = FXForwardPricer.pip_scale(clean)
-                            df_fx["quote_date"] = pd.to_datetime(df_fx["quote_date"]).dt.normalize()
-                            df_fx["pips"] = df_fx["fwd_points"] * scale
-                            df_fx["spot_implied"] = df_fx["outright"] - df_fx["fwd_points"]
-                            fx_wide = df_fx.pivot_table(
-                                index="quote_date", columns="tenor", values="pips", aggfunc="last"
-                            ).sort_index()
-                            if "spot" not in out:
-                                out["spot"] = df_fx.groupby("quote_date")["spot_implied"].median().sort_index().astype(float)
-                            for t in ("1W", "2W", "1M", "2M", "3M"):
-                                if t not in out and t in fx_wide.columns and not fx_wide[t].dropna().empty:
-                                    out[t] = fx_wide[t].dropna().astype(float)
+            if not {"1W", "1M"}.issubset(out.keys()):
+                cls._supplement_fx_forwards_history(clean, start_dt, end_dt, out)
         except Exception as exc:
             logger.debug("Multi-tenor history fetch failed for %s: %s", clean, exc)
-
+        if out and bfix_req:
+            fb_prov = cls._build_bfix_provenance(
+                timestamp_matched=False,
+                close_cut_source="daily_close_proxy",
+                window_agg=agg_norm,
+                warning=f"Requested BFIX cut {raw_cut or 'ASIA_TN_WINDOW'} unavailable for {clean}; fell back to generic daily close.",
+            )
+            for ser in out.values():
+                ser.attrs["bfix_provenance"] = dict(fb_prov)
         return out
 
     @staticmethod
@@ -987,6 +1660,11 @@ class TurnPredictor:
         turn_profile: str | None = None,
         neighbor_window: int = 15,
         hist_data: dict[str, pd.Series] | None = None,
+        bfix_cut: str | None = None,
+        use_asia_tn_window: bool = False,
+        window_agg: str = "median",
+        strict_bfix: bool = False,
+        allow_ingest: bool = False,
     ) -> dict[str, Any]:
         """
         Test empirical validity of detected turns by measuring special-date deviations
@@ -994,27 +1672,32 @@ class TurnPredictor:
         """
         clean = _clean_pair_code(pair)
         end_dt = ref_date or dt.date.today()
-        data = hist_data if hist_data is not None else cls._fetch_multi_tenor_history(clean, lookback_years=lookback_years, ref_date=end_dt)
+        if hist_data is not None:
+            data = hist_data
+        elif bfix_cut is not None or use_asia_tn_window or strict_bfix or allow_ingest:
+            data = cls._fetch_multi_tenor_history(
+                clean, lookback_years=lookback_years, ref_date=end_dt,
+                bfix_cut=bfix_cut, use_asia_tn_window=use_asia_tn_window,
+                window_agg=window_agg, strict_bfix=strict_bfix, allow_ingest=allow_ingest,
+            )
+        else:
+            data = cls._fetch_multi_tenor_history(clean, lookback_years=lookback_years, ref_date=end_dt)
+        bfix_prov = cls._extract_data_bfix_provenance(data)
         spot_s = data.get("spot")
-        tn_s = data.get("TN")
-        if tn_s is None or tn_s.empty:
-            tn_s = data.get("ON")
-        if tn_s is None or tn_s.empty:
-            tn_s = data.get("SN")
+        short_tenor, tn_s = cls._select_best_short_tenor(data)
 
-        # ── A. T/N Direct Special-Date vs Neighboring-Dates Test ─────────
+        # ── A. Short-Tenor (TN/ON/SN) Direct Special-Date vs Neighboring-Dates Test ──
         tn_events_rows: list[dict[str, Any]] = []
-        if tn_s is not None and not tn_s.empty:
+        if tn_s is not None and not tn_s.empty and short_tenor is not None:
             s_tn = tn_s.dropna().sort_index()
             s_tn.index = pd.to_datetime(s_tn.index).normalize()
             start_h = s_tn.index[0].date()
             end_h = min(end_dt, s_tn.index[-1].date() + dt.timedelta(days=10))
-            lag = get_spot_lag(clean)
 
             obs_list: list[dict[str, Any]] = []
             for ts, val in s_tn.items():
                 t_obs = ts.date()
-                v_start, v_end, p_days = get_tn_value_window(t_obs, pair=clean)
+                v_start, v_end, p_days = get_short_tenor_value_window(t_obs, pair=clean, tenor=short_tenor)
                 sp_val = 1.0
                 if spot_s is not None and not spot_s.empty:
                     prior = spot_s.loc[:ts].dropna()
@@ -1180,6 +1863,8 @@ class TurnPredictor:
 
         return {
             "pair": clean,
+            "source_tenor": short_tenor or "",
+            "bfix_provenance": bfix_prov,
             "tn_events_df": tn_events_df,
             "tn_validity_df": tn_validity_df,
             "tenor_events_df": tenor_events_df,
@@ -1197,6 +1882,12 @@ class TurnPredictor:
         turn_profile: str | None = "core",
         max_bdays_before: int = 25,
         hist_data: dict[str, pd.Series] | None = None,
+        strip_minor_turns: bool = False,
+        bfix_cut: str | None = None,
+        use_asia_tn_window: bool = False,
+        window_agg: str = "median",
+        strict_bfix: bool = False,
+        allow_ingest: bool = False,
     ) -> dict[str, Any]:
         """
         Track how a turn evolves in forward pricing across horizons:
@@ -1204,7 +1895,17 @@ class TurnPredictor:
         """
         clean = _clean_pair_code(pair)
         end_dt = ref_date or dt.date.today()
-        data = hist_data if hist_data is not None else cls._fetch_multi_tenor_history(clean, lookback_years=lookback_years, ref_date=end_dt)
+        if hist_data is not None:
+            data = hist_data
+        elif bfix_cut is not None or use_asia_tn_window or strict_bfix or allow_ingest:
+            data = cls._fetch_multi_tenor_history(
+                clean, lookback_years=lookback_years, ref_date=end_dt,
+                bfix_cut=bfix_cut, use_asia_tn_window=use_asia_tn_window,
+                window_agg=window_agg, strict_bfix=strict_bfix, allow_ingest=allow_ingest,
+            )
+        else:
+            data = cls._fetch_multi_tenor_history(clean, lookback_years=lookback_years, ref_date=end_dt)
+        bfix_prov = cls._extract_data_bfix_provenance(data)
 
         spot_s = data.get("spot")
         tn_s = data.get("TN")
@@ -1224,6 +1925,7 @@ class TurnPredictor:
             return {
                 "pair": clean,
                 "n_events": 0,
+                "bfix_provenance": bfix_prov,
                 "daily_evolution_df": pd.DataFrame(),
                 "checkpoints_df": pd.DataFrame(),
                 "signature_evolution_df": pd.DataFrame(),
@@ -1279,6 +1981,8 @@ class TurnPredictor:
             t_end = turn["turn_end"]
             accrual_days = max(1, int(turn.get("accrual_days") or (t_end - t_start).days))
             sig = str(turn.get("signature") or turn["turn_type"])
+            is_minor_turn = turn["turn_type"] in cls._MINOR_TURN_TYPES
+            allow_strip = (not is_minor_turn) or strip_minor_turns
 
             # Anchor index (bdays_to_turn == 0 = T/N crossing date)
             anchor_idx = None
@@ -1356,7 +2060,7 @@ class TurnPredictor:
                 c_post_1w = np.nan
                 overlap_1w = False
                 m_1w_active = p_i.get("1W")
-                if "1W" in row and pd.notna(row["1W"]) and m_1w_active is not None and sp_d <= t_start < m_1w_active:
+                if allow_strip and "1W" in row and pd.notna(row["1W"]) and m_1w_active is not None and sp_d <= t_start < m_1w_active:
                     d_1w = _tdays("1W")
                     v_1w = float(row["1W"])
                     overlap_1w = _has_other_major_turn(sp_d, m_1w_active)
@@ -1395,7 +2099,8 @@ class TurnPredictor:
                 overlap_2w = False
                 m_2w_active = p_i.get("2W")
                 if (
-                    "2W" in row
+                    allow_strip
+                    and "2W" in row
                     and pd.notna(row["2W"])
                     and m_2w_active is not None
                     and "1W" in p_i
@@ -1441,7 +2146,8 @@ class TurnPredictor:
                 overlap_1m = False
                 m_1m_active = p_i.get("1M")
                 if (
-                    "1M" in row
+                    allow_strip
+                    and "1M" in row
                     and pd.notna(row["1M"])
                     and m_1m_active is not None
                     and "1W" in p_i
@@ -1557,6 +2263,8 @@ class TurnPredictor:
                     "days_to_turn_cal": int((t_start - td).days),
                     "spot": round(sp_i, 4),
                     "active_source": active_src,
+                    "is_minor_turn": bool(is_minor_turn),
+                    "slope_contaminated": bool(is_minor_turn and b_to < -1),
                     "multi_turn_overlap": bool(multi_turn_overlap),
                     "cb_meeting_in_tenor": cb_in_tenor,
                     "active_implied_pts": round(float(active_pts), 4) if np.isfinite(active_pts) else np.nan,
@@ -1632,6 +2340,8 @@ class TurnPredictor:
                     "turn_type": turn["turn_type"],
                     "signature": sig,
                     "accrual_days": accrual_days,
+                    "is_minor_turn": bool(is_minor_turn),
+                    "slope_contaminated": bool(is_minor_turn),
                     "1M Out (-20bd)": _rnd(v_1m_bps, 2),
                     "2W Out (-10bd)": _rnd(v_2w_bps, 2),
                     "1W Out (-5bd)": _rnd(v_1w_bps, 2),
@@ -1696,6 +2406,7 @@ class TurnPredictor:
         return {
             "pair": clean,
             "n_events": int(len(checkpoint_rows)),
+            "bfix_provenance": bfix_prov,
             "daily_evolution_df": daily_evo_df,
             "checkpoints_df": checkpoints_df,
             "signature_evolution_df": sig_evo_df,
@@ -1711,6 +2422,11 @@ class TurnPredictor:
         min_abs_t: float = 1.8,
         min_sign_consistency: float = 65.0,
         hist_data: dict[str, pd.Series] | None = None,
+        bfix_cut: str | None = None,
+        use_asia_tn_window: bool = False,
+        window_agg: str = "median",
+        strict_bfix: bool = False,
+        allow_ingest: bool = False,
     ) -> dict[str, Any]:
         """
         Bottom-up empirical discovery of recurring non-holiday FX forward turns
@@ -1719,14 +2435,21 @@ class TurnPredictor:
         """
         clean = _clean_pair_code(pair)
         end_dt = ref_date or dt.date.today()
-        data = hist_data if hist_data is not None else cls._fetch_multi_tenor_history(clean, lookback_years=lookback_years, ref_date=end_dt)
+        if hist_data is not None:
+            data = hist_data
+        elif bfix_cut is not None or use_asia_tn_window or strict_bfix or allow_ingest:
+            data = cls._fetch_multi_tenor_history(
+                clean, lookback_years=lookback_years, ref_date=end_dt,
+                bfix_cut=bfix_cut, use_asia_tn_window=use_asia_tn_window,
+                window_agg=window_agg, strict_bfix=strict_bfix, allow_ingest=allow_ingest,
+            )
+        else:
+            data = cls._fetch_multi_tenor_history(clean, lookback_years=lookback_years, ref_date=end_dt)
+        bfix_prov = cls._extract_data_bfix_provenance(data)
 
         spot_s = data.get("spot")
-        tn_s = data.get("TN")
-        source_tenor = "TN"
-        if tn_s is None or tn_s.empty:
-            tn_s = data.get("ON")
-            source_tenor = "ON"
+        chosen_short, tn_s = cls._select_best_short_tenor(data)
+        source_tenor = chosen_short or "TN"
         if tn_s is None or tn_s.empty:
             tn_s = data.get("1W")
             source_tenor = "1W_STEP"
@@ -1734,6 +2457,7 @@ class TurnPredictor:
         empty_res = {
             "pair": clean,
             "source_tenor": source_tenor,
+            "bfix_provenance": bfix_prov,
             "n_obs_total": 0,
             "eom_offset_df": pd.DataFrame(),
             "dom_seasonality_df": pd.DataFrame(),
@@ -1782,7 +2506,7 @@ class TurnPredictor:
                 vs = td
                 pdays = 7
             else:
-                vs, _, pdays = get_tn_value_window(td, pair=clean)
+                vs, _, pdays = get_short_tenor_value_window(td, pair=clean, tenor=source_tenor)
             sp = 1.0
             if spot_s is not None and not spot_s.empty:
                 prior = spot_s.loc[:ts].dropna()
@@ -1929,6 +2653,7 @@ class TurnPredictor:
         return {
             "pair": clean,
             "source_tenor": source_tenor,
+            "bfix_provenance": bfix_prov,
             "n_obs_total": int(len(df)),
             "eom_offset_df": eom_offset_df,
             "dom_seasonality_df": dom_seasonality_df,
