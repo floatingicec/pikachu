@@ -410,7 +410,8 @@ class TestTask2MacroScoringTab:
         root_str = str(root)
         assert "19 global economies (Asia + G7)" in root_str
         assert "20 global economies" not in root_str
-        assert "color='secondary'" in root_str
+        tab_str = str(mod.render_tab_content("tab-regional-regimes", None))
+        assert "color='secondary'" in tab_str
 
 
 class TestTask2RegionalRegimeDetector:

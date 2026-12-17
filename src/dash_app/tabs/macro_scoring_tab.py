@@ -1,3 +1,4 @@
+import math
 import dash
 from dash import html, dcc, dash_table
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
@@ -82,6 +83,32 @@ angle_defs = [
 # layout function defined below after callback definitions
 
 
+def _records_json_safe(df: pd.DataFrame) -> list[dict]:
+    """Convert DataFrame rows to strict JSON-safe dicts (NaN/Inf -> None, never 0)."""
+    if df is None or df.empty:
+        return []
+    cols = list(df.columns)
+    records: list[dict] = []
+    for row in df.itertuples(index=False, name=None):
+        rec: dict = {}
+        for c, v in zip(cols, row):
+            if v is None:
+                rec[c] = None
+            elif isinstance(v, float):
+                rec[c] = v if math.isfinite(v) else None
+            elif isinstance(v, (pd.Timestamp,)):
+                rec[c] = None if pd.isna(v) else v.isoformat()
+            else:
+                try:
+                    rec[c] = None if pd.isna(v) else (v.item() if hasattr(v, "item") else v)
+                except (TypeError, ValueError):
+                    rec[c] = v
+            if isinstance(rec[c], float) and not math.isfinite(rec[c]):
+                rec[c] = None
+        records.append(rec)
+    return records
+
+
 def _extract_dao_warning(dao_result, err: Exception | None) -> str:
     """Format availability warning text from a DAO DataResult or exception."""
     warnings = getattr(dao_result, "warnings", None) or ()
@@ -116,7 +143,7 @@ def fetch_macro_scores(n_clicks):
         )
     return (
         dbc.Alert("Scores loaded successfully.", color="success", duration=3000),
-        df_scores.to_dict("records"),
+        _records_json_safe(df_scores),
     )
 
 
@@ -171,6 +198,11 @@ def _get_cached_regional_regimes():
 
     from src.risk.regional_regime_detector import RegionalRegimeDetector
     detector = RegionalRegimeDetector()
+    if hasattr(detector, "prefetch_all"):
+        try:
+            detector.prefetch_all()
+        except Exception:
+            pass
     usa = _safe_region_regime(detector, "USA")
     chn = _safe_region_regime(detector, "China")
     kor = _safe_region_regime(detector, "Korea")
@@ -251,7 +283,7 @@ def _build_numeric_table(df: pd.DataFrame, highlight_col: str, empty_msg: str):
         for i in df.columns
     ]
     return PerspectiveDataTable(
-        data=df.to_dict("records"),
+        data=_records_json_safe(df),
         columns=cols,
         style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold"},
         style_cell={"backgroundColor": "#111111", "color": "white", "textAlign": "center"},
@@ -331,7 +363,7 @@ def _render_details_tab(df_scores: pd.DataFrame):
         html.H4("Detailed Angle Scores"),
         html.P("All individual angle scores (0-100) per country.", className="text-muted"),
         PerspectiveDataTable(
-            data=df_scores.to_dict("records"),
+            data=_records_json_safe(df_scores),
             columns=cols,
             style_table={"overflowX": "auto"},
             style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold"},
@@ -430,8 +462,18 @@ def update_leaderboard(selected_regions, data):
             text=disp_df["Composite Score"].round(1),
             textposition="auto",
         ))
+    as_of_str = ""
+    if "Date" in disp_df.columns:
+        valid_dates = disp_df["Date"].dropna().astype(str)
+        if not valid_dates.empty:
+            as_of_str = str(valid_dates.max())[:10]
+    chart_title = (
+        f"Composite Macro Score by Country (As-Of {as_of_str})"
+        if as_of_str
+        else "Composite Macro Score by Country"
+    )
     fig.update_layout(
-        title="Composite Macro Score by Country",
+        title=chart_title,
         yaxis_title="Composite Score (0-100)",
         height=450,
         xaxis={"categoryorder": "total descending"},
@@ -439,10 +481,14 @@ def update_leaderboard(selected_regions, data):
         plot_bgcolor="rgba(0,0,0,0)",
         paper_bgcolor="rgba(0,0,0,0)",
     )
-    cols_to_show = [c for c in ("Country", "Composite Score", "Sentiment") if c in disp_df.columns]
+    cols_to_show = [c for c in ("Country", "Date", "Composite Score", "Sentiment") if c in disp_df.columns]
+    table_df = disp_df[cols_to_show].copy()
+    if "Date" in table_df.columns:
+        table_df["Date"] = table_df["Date"].astype(str).str.slice(0, 10)
+        table_df = table_df.rename(columns={"Date": "As-Of"})
     table = PerspectiveDataTable(
-        data=disp_df[cols_to_show].to_dict("records"),
-        columns=[{"name": i, "id": i} for i in cols_to_show],
+        data=_records_json_safe(table_df),
+        columns=[{"name": i, "id": i} for i in table_df.columns],
         style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold"},
         style_cell={"backgroundColor": "#111111", "color": "white", "textAlign": "left"},
     )
@@ -468,8 +514,16 @@ def update_radar(country_a, country_b, data):
     angles = list(DEFAULT_WEIGHTS.keys())
     display_angles = [ANGLE_DISPLAY_NAMES.get(a, a) for a in angles]
     
-    scores_a = [data_a.get(a, 0) for a in angles]
-    scores_b = [data_b.get(a, 0) for a in angles]
+    def _clean_score(row_s, key):
+        val = row_s.get(key)
+        try:
+            fval = float(val)
+            return fval if math.isfinite(fval) else None
+        except (TypeError, ValueError):
+            return None
+
+    scores_a = [_clean_score(data_a, a) for a in angles]
+    scores_b = [_clean_score(data_b, a) for a in angles]
     
     display_angles.append(display_angles[0])
     scores_a.append(scores_a[0])
@@ -500,20 +554,15 @@ def update_radar(country_a, country_b, data):
 
 
 def layout():
-    try:
-        _, initial_data = fetch_macro_scores(1)
-    except Exception:
-        initial_data = None
-    
     return html.Div([
         html.H3("🌎 9-Angle Macro Scoring Framework"),
         html.P("Comprehensive fundamental evaluation across 19 global economies (Asia + G7)"),
         html.Hr(),
-        
+
         dbc.Button("Load / Refresh Scores", id="macro-scoring-refresh", color="primary", className="mb-3"),
         dcc.Loading(html.Div(id="macro-scoring-status", className="mb-3")),
-        dcc.Store(id="macro-scoring-store", data=initial_data),
-        
+        dcc.Store(id="macro-scoring-store", data=None),
+
         dbc.Tabs([
             dbc.Tab(label="🌐 Hedge Fund PM Macro", tab_id="tab-regional-regimes"),
             dbc.Tab(label="🏆 Global Leaderboard", tab_id="tab-leaderboard"),
@@ -521,8 +570,8 @@ def layout():
             dbc.Tab(label="⚖️ Framework Weights", tab_id="tab-weights"),
             dbc.Tab(label="📊 Detailed Breakdown", tab_id="tab-details"),
         ], id="macro-scoring-tabs", active_tab="tab-regional-regimes"),
-        
-        dcc.Loading(html.Div(id="macro-scoring-tab-content", children=render_tab_content("tab-regional-regimes", initial_data), className="mt-4"))
+
+        dcc.Loading(html.Div(id="macro-scoring-tab-content", className="mt-4"))
     ])
 
 

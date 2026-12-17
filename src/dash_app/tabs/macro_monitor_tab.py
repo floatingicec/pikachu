@@ -1,6 +1,7 @@
 import dash
 from dash import html, dcc, dash_table
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
+from src.dash_app.components.echarts_chart import build_echarts_gauge, build_echarts_multi_line
 from dash.dependencies import Input, Output, State
 import traceback
 import dash_bootstrap_components as dbc
@@ -12,6 +13,7 @@ import plotly.graph_objects as go
 
 from src.dash_app.app import app, background_callback_manager, cache
 from src.analytics.engines.macro_monitor_engine import MacroMonitorEngine
+from src.dash_app.components.lead_lag_view import render_lead_lag_tab
 from src.data import dao, unified_dao
 from src.dash_app.utils import apply_plotly_theme
 
@@ -20,9 +22,13 @@ def cached_fetch_fed_funds_futures():
     return MacroMonitorEngine.fetch_fed_funds_futures()
 
 @cache.memoize(timeout=300)
+def _cached_fetch_inflation_metrics():
+    return MacroMonitorEngine.fetch_inflation_metrics()
+
+
 def cached_get_inflation_data():
     try:
-        return MacroMonitorEngine.fetch_inflation_metrics()
+        return _cached_fetch_inflation_metrics()
     except Exception:
         return pd.DataFrame()
 
@@ -119,26 +125,36 @@ def _build_bridgewater_quadrant_widget():
     
     def _make_quad_card(q_num, title, growth_text, inf_text, favored, unfavored):
         is_active = (q_num == active_q)
-        border_style = "2px solid #00e676" if is_active else "1px solid #333333"
-        bg_color = "rgba(0, 230, 118, 0.12)" if is_active else "#181920"
-        
+        border_style = "2px solid var(--accent-green)" if is_active else "1px solid var(--border-subtle)"
+        bg_color = "color-mix(in srgb, var(--accent-green) 9%, var(--bg-card))" if is_active else "var(--bg-card)"
+        pill_style = {
+            "backgroundColor": "var(--bg-tertiary)",
+            "border": "1px solid var(--border-subtle)",
+            "color": "var(--text-primary)",
+            "fontFamily": "var(--font-caption)",
+            "fontSize": "10.5px",
+            "fontWeight": 600,
+            "padding": "3px 8px",
+            "borderRadius": "4px",
+        }
+
         return dbc.Card(dbc.CardBody([
             html.Div([
                 dbc.Badge(f"QUADRANT {q_num}", color="success" if is_active else "secondary", className="fw-bold me-2"),
                 dbc.Badge("★ ACTIVE ALL-WEATHER REGIME", color="success", className="float-end") if is_active else html.Span(),
             ], className="mb-2"),
-            html.H6(title, className="fw-bold text-light mb-2"),
+            html.H6(title, className="fw-bold mb-2", style={"color": "var(--text-primary)"}),
             html.Div([
-                html.Span(f"Growth: {growth_text}", className="badge bg-dark border border-secondary me-1 text-info"),
-                html.Span(f"Inflation: {inf_text}", className="badge bg-dark border border-secondary text-warning"),
+                html.Span(f"Growth: {growth_text}", className="me-1 d-inline-block", style={**pill_style, "borderColor": "color-mix(in srgb, var(--accent-cyan) 40%, var(--border-subtle))"}),
+                html.Span(f"Inflation: {inf_text}", className="d-inline-block", style={**pill_style, "borderColor": "color-mix(in srgb, var(--accent-amber) 40%, var(--border-subtle))"}),
             ], className="mb-2"),
             html.Div([
                 html.Small("Favored: ", className="text-muted fw-bold"),
-                html.Span(", ".join(favored), className="text-success small fw-semibold"),
+                html.Span(", ".join(favored), className="small fw-semibold", style={"color": "var(--accent-green)"}),
             ], className="mb-1"),
             html.Div([
                 html.Small("Unfavored: ", className="text-muted fw-bold"),
-                html.Span(", ".join(unfavored), className="text-danger small"),
+                html.Span(", ".join(unfavored), className="small fw-medium", style={"color": "var(--accent-red)"}),
             ]),
         ]), style={"border": border_style, "backgroundColor": bg_color, "height": "100%"})
 
@@ -174,8 +190,12 @@ def _build_bridgewater_quadrant_widget():
                 dbc.Col([
                     html.Div([
                         dbc.Badge(
-                            f"Active: Q{regime['quadrant']} {regime['name']}",
-                            color=badge_color,
+                            (
+                                "DataStatus.UNAVAILABLE"
+                                if regime.get("data_status") == "UNAVAILABLE" or regime.get("quadrant") is None
+                                else f"Active: Q{regime['quadrant']} {regime['name']}"
+                            ),
+                            color="secondary" if regime.get("data_status") == "UNAVAILABLE" else badge_color,
                             className="p-2 fs-6 fw-bold float-end"
                         )
                     ])
@@ -199,14 +219,26 @@ def _build_bridgewater_quadrant_widget():
 
 def _build_real_yield_decomposition_widget():
     try:
-        decomp = cached_decompose_treasury_yield()
-    except Exception:
-        decomp = MacroMonitorEngine.decompose_treasury_yield()
-
-    try:
         hist_df = cached_get_real_yield_decomposition_history(180)
     except Exception:
         hist_df = MacroMonitorEngine.get_real_yield_decomposition_history(180)
+
+    valid_hist = (
+        hist_df.dropna(subset=["nominal_10y", "breakeven_10y"])
+        if hist_df is not None and not hist_df.empty and {"nominal_10y", "breakeven_10y"}.issubset(hist_df.columns)
+        else pd.DataFrame()
+    )
+    if not valid_hist.empty:
+        latest = valid_hist.iloc[-1]
+        decomp = MacroMonitorEngine.decompose_treasury_yield(
+            nominal_10y=float(latest["nominal_10y"]),
+            breakeven_10y=float(latest["breakeven_10y"]),
+        )
+    else:
+        try:
+            decomp = cached_decompose_treasury_yield()
+        except Exception:
+            decomp = MacroMonitorEngine.decompose_treasury_yield()
 
     nom = decomp.get("nominal_10y", 4.25)
     real = decomp.get("tips_real_10y", 1.95)
@@ -215,57 +247,80 @@ def _build_real_yield_decomposition_widget():
 
     kpi_cards = dbc.Row([
         dbc.Col([
-            dbc.Card(dbc.CardBody([
-                html.Small("10Y NOMINAL YIELD (USGG10YR)", className="text-muted fw-bold d-block mb-1"),
-                html.H4(f"{nom:.2f}%", className="text-primary fw-bold mb-0"),
-                html.Small("Total sovereign cost of capital", className="text-muted small"),
-            ]), className="bg-dark border-secondary text-center")
+            html.Div([
+                build_echarts_gauge(
+                    float(nom),
+                    id="macro-gauge-nom10y",
+                    label="10Y NOMINAL (USGG10YR)",
+                    unit="%",
+                    min_val=0.0,
+                    max_val=max(7.0, float(np.ceil(float(nom))) + 1.0),
+                    decimals=2,
+                    zones=[(0.42, "$token:accent-cyan"), (0.72, "$token:accent-amber"), (1.0, "$token:accent-red")],
+                    height=185,
+                ),
+                html.Small("Total sovereign cost of capital", className="text-muted d-block text-center mt-1"),
+            ], className="h-100"),
         ], xs=12, md=4, className="mb-2"),
         dbc.Col([
-            dbc.Card(dbc.CardBody([
-                html.Small("10Y TIPS REAL YIELD", className="text-muted fw-bold d-block mb-1"),
-                html.H4(f"{real:.2f}%", className="text-success fw-bold mb-0"),
-                html.Small("Real risk-free benchmark", className="text-muted small"),
-            ]), className="bg-dark border-secondary text-center")
+            html.Div([
+                build_echarts_gauge(
+                    float(real),
+                    id="macro-gauge-real10y",
+                    label="10Y TIPS REAL YIELD",
+                    unit="%",
+                    min_val=-2.0,
+                    max_val=max(4.0, float(np.ceil(float(real))) + 1.0),
+                    decimals=2,
+                    zones=[(0.33, "$token:accent-green"), (0.70, "$token:accent-cyan"), (1.0, "$token:accent-red")],
+                    height=185,
+                ),
+                html.Small("Real risk-free benchmark", className="text-muted d-block text-center mt-1"),
+            ], className="h-100"),
         ], xs=12, md=4, className="mb-2"),
         dbc.Col([
-            dbc.Card(dbc.CardBody([
-                html.Small("10Y BREAKEVEN INFLATION", className="text-muted fw-bold d-block mb-1"),
-                html.H4(f"{be:.2f}%", className="text-warning fw-bold mb-0"),
-                html.Small("Market-implied 10Y CPI expectation", className="text-muted small"),
-            ]), className="bg-dark border-secondary text-center")
+            html.Div([
+                build_echarts_gauge(
+                    float(be),
+                    id="macro-gauge-be10y",
+                    label="10Y BREAKEVEN CPI",
+                    unit="%",
+                    min_val=0.0,
+                    max_val=max(4.5, float(np.ceil(float(be))) + 1.0),
+                    decimals=2,
+                    zones=[(0.45, "$token:accent-green"), (0.68, "$token:accent-amber"), (1.0, "$token:accent-red")],
+                    height=185,
+                ),
+                html.Small("Market-implied 10Y CPI expectation", className="text-muted d-block text-center mt-1"),
+            ], className="h-100"),
         ], xs=12, md=4, className="mb-2"),
-    ], className="g-2 mb-3")
+    ], className="g-2 mb-3 align-items-stretch")
 
-    fig = go.Figure()
     if hist_df is not None and not hist_df.empty:
-        fig.add_trace(go.Scatter(
-            x=hist_df.index, y=hist_df['nominal_10y'],
-            mode='lines', name='Nominal 10Y Yield',
-            line=dict(color='#4361ee', width=2.5)
-        ))
-        fig.add_trace(go.Scatter(
-            x=hist_df.index, y=hist_df['tips_real_10y'],
-            mode='lines', name='TIPS 10Y Real Yield',
-            line=dict(color='#00c853', width=2)
-        ))
-        fig.add_trace(go.Scatter(
-            x=hist_df.index, y=hist_df['breakeven_10y'],
-            mode='lines', name='10Y Breakeven Inflation',
-            line=dict(color='#ffb300', width=2, dash='dash')
-        ))
+        idx_labels = [
+            d.strftime("%Y-%m-%d") if hasattr(d, "strftime") else str(d)
+            for d in hist_df.index
+        ]
+        nom_series = [round(float(v), 3) if pd.notna(v) else None for v in hist_df["nominal_10y"]]
+        real_series = [round(float(v), 3) if pd.notna(v) else None for v in hist_df["tips_real_10y"]]
+        be_series = [round(float(v), 3) if pd.notna(v) else None for v in hist_df["breakeven_10y"]]
+    else:
+        idx_labels, nom_series, real_series, be_series = [], [], [], []
 
-    fig.update_layout(
+    decomp_chart = build_echarts_multi_line(
+        idx_labels,
+        [
+            {"name": "Nominal 10Y Yield", "data": nom_series, "color": "$token:accent-cyan", "width": 2.4},
+            {"name": "TIPS 10Y Real Yield", "data": real_series, "color": "$token:accent-green", "width": 2.0, "area_alpha": 0.14},
+            {"name": "10Y Breakeven Inflation", "data": be_series, "color": "$token:accent-amber", "width": 2.0, "dash": "dashed"},
+        ],
+        id="macro-real-yield-ec-chart",
         title="10Y Real vs Nominal Treasury Yield Decomposition (Fisher Identity)",
-        yaxis_title="Yield (%)",
-        xaxis_title="Date",
-        template="plotly_dark",
-        height=320,
-        margin=dict(l=20, r=20, t=40, b=30),
-        hovermode="x unified",
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+        y_unit="%",
+        y_title="Yield (%)",
+        height=355,
+        enable_zoom=True,
+        png_filename="macro_10y_real_yield_decomposition.png",
     )
 
     alert_badge = (
@@ -279,152 +334,12 @@ def _build_real_yield_decomposition_widget():
         html.P("Decomposes headline 10-year Treasury yields into TIPS real policy rate and 10-year breakeven inflation expectation.", className="text-muted small mb-3"),
         kpi_cards,
         alert_badge,
-        dcc.Graph(figure=fig, style={"height": "320px", "width": "100%", "minHeight": "0"}, className="mb-4"),
+        html.Div(decomp_chart, className="mb-4"),
         html.Hr(className="border-secondary"),
     ])
 
 
-def _render_default_macro_data_view():
-    try:
-        dislocations = cached_compute_cross_asset_dislocations()
-    except Exception:
-        dislocations = []
-    radar_section = _build_radar_section(dislocations)
-
-    ff_df = pd.DataFrame([
-        {'Contract': 'FFV26', 'Expiry': '2026-10', 'Price': 95.17, 'Implied Rate': 4.83},
-        {'Contract': 'FFZ26', 'Expiry': '2026-12', 'Price': 95.35, 'Implied Rate': 4.65},
-        {'Contract': 'FFH27', 'Expiry': '2027-03', 'Price': 95.60, 'Implied Rate': 4.40},
-        {'Contract': 'FFM27', 'Expiry': '2027-06', 'Price': 95.85, 'Implied Rate': 4.15},
-        {'Contract': 'FFU27', 'Expiry': '2027-09', 'Price': 96.05, 'Implied Rate': 3.95},
-        {'Contract': 'FFZ27', 'Expiry': '2027-12', 'Price': 96.25, 'Implied Rate': 3.75},
-    ])
-    ff_fig = go.Figure()
-    ff_fig.add_trace(go.Scatter(
-        x=[f'Month {i}' for i in range(1, len(ff_df)+1)],
-        y=ff_df['Implied Rate'],
-        mode='lines+markers', name='Implied Rate',
-        line=dict(color='#4361ee', width=3), marker=dict(size=8)
-    ))
-    ff_fig.update_layout(
-        title='Fed Funds Futures Curve', yaxis_title='Implied Rate (%)', xaxis_title='Contract Horizon',
-        template='plotly_dark', height=350, margin=dict(l=0, r=0, t=40, b=0),
-        plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)'
-    )
-    ff_table = PerspectiveDataTable(
-        data=ff_df.to_dict('records'),
-        columns=[
-            {'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f'}} if ff_df[i].dtype in ['float64', 'float32'] else {'name': i, 'id': i}
-            for i in ff_df.columns
-        ],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
-    )
-
-    inf_df = pd.DataFrame([
-        {'Date': '2026-04-01', 'CPI Headline (YoY %)': 2.7, 'Core CPI (YoY %)': 2.9, 'PCE Deflator (YoY %)': 2.3, 'Wage Growth (YoY %)': 3.6},
-        {'Date': '2026-05-01', 'CPI Headline (YoY %)': 2.6, 'Core CPI (YoY %)': 2.8, 'PCE Deflator (YoY %)': 2.2, 'Wage Growth (YoY %)': 3.5},
-        {'Date': '2026-06-01', 'CPI Headline (YoY %)': 2.5, 'Core CPI (YoY %)': 2.7, 'PCE Deflator (YoY %)': 2.2, 'Wage Growth (YoY %)': 3.5},
-        {'Date': '2026-07-01', 'CPI Headline (YoY %)': 2.6, 'Core CPI (YoY %)': 2.7, 'PCE Deflator (YoY %)': 2.1, 'Wage Growth (YoY %)': 3.4},
-        {'Date': '2026-08-01', 'CPI Headline (YoY %)': 2.5, 'Core CPI (YoY %)': 2.6, 'PCE Deflator (YoY %)': 2.1, 'Wage Growth (YoY %)': 3.4},
-        {'Date': '2026-09-01', 'CPI Headline (YoY %)': 2.4, 'Core CPI (YoY %)': 2.6, 'PCE Deflator (YoY %)': 2.0, 'Wage Growth (YoY %)': 3.3},
-    ])
-    inf_df['Date'] = pd.to_datetime(inf_df['Date'])
-    inf_df = inf_df.set_index('Date')
-    display_df = inf_df.copy()
-    display_df.index = display_df.index.strftime('%Y-%b')
-    display_df = display_df.reset_index().rename(columns={'index': 'Date'})
-    inf_table = PerspectiveDataTable(
-        data=display_df.to_dict('records'),
-        columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in display_df.columns
-        ],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
-    )
-
-    current_phase = "Expansion"
-    cycle_table = PerspectiveDataTable(
-        data=cycle_df.to_dict('records'),
-        columns=[{"name": i, "id": i} for i in cycle_df.columns],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
-        style_data_conditional=[
-            {
-                'if': {'column_id': current_phase},
-                'backgroundColor': 'rgba(255, 165, 0, 0.3)',
-                'border': '2px solid orange'
-            }
-        ]
-    )
-
-    data_alerts = [
-        dbc.Alert("✓ Fed Funds Futures curve retrieved through the Unified unified_dao.", color="success", className="mb-2"),
-        dbc.Alert("✓ Inflation metrics loaded through the Unified unified_dao.", color="success", className="mb-2")
-    ]
-
-    bridgewater_widget = _build_bridgewater_quadrant_widget()
-    tips_widget = _build_real_yield_decomposition_widget()
-
-    return html.Div([
-        radar_section,
-        bridgewater_widget,
-        tips_widget,
-        html.Div(data_alerts),
-        dbc.Row([
-            dbc.Col([
-                html.H5("🏦 Fed Funds Implied Policy Rate"),
-                dcc.Graph(figure=ff_fig, style={"height": "350px", "width": "100%", "minHeight": "0"}),
-                html.Div(ff_table, className="mt-3"),
-            ], md=6),
-            dbc.Col([html.H5("📈 Inflation & Wage Monitor"), html.Div(inf_table)], md=6)
-        ]),
-        html.Hr(),
-        html.H5("🔄 Business Cycle Positioning"),
-        cycle_table,
-        html.P(f"Current Market-Proxy Phase: {current_phase}", className="mt-2 fw-bold text-warning"),
-    ])
-
-
-class _MacroMonitorLayout(html.Div):
-    def __call__(self):
-        return self
-
-def _build_layout():
-    """Build the Macro Monitor layout with pre-populated data view for instant zero-latency loading."""
-    return _MacroMonitorLayout([
-        html.H3("🌐 Economics & Macro Monitor Board"),
-        html.P("Tracks Fed policy expectations, inflation metrics, and business cycle."),
-        html.Hr(),
-
-        dbc.Tabs([
-            dbc.Tab(label="Macro Data", tab_id="tab-macro-data"),
-            dbc.Tab(label="Cycle Map", tab_id="tab-cycle-map"),
-            dbc.Tab(label="Regime Model", tab_id="tab-regime-model"),
-            dbc.Tab(label="FCI Model", tab_id="tab-fci-model"),
-            dbc.Tab(label="🧠 Market Driver Attribution", tab_id="tab-attribution"),
-        ], id="macro-monitor-tabs", active_tab="tab-macro-data"),
-
-        html.Div([
-            dbc.Row([
-                dbc.Col([
-                    html.Label("Cycle Map Country / Region"),
-                    dcc.Dropdown(
-                        id="cycle-map-country",
-                        options=MacroMonitorEngine.get_cycle_country_options(),
-                        value="US",
-                        clearable=False,
-                        className="text-dark",
-                    ),
-                ], md=4),
-            ], className="mt-3")
-        ], id="cycle-map-country-wrapper"),
-
-        dcc.Loading(html.Div(_render_default_macro_data_view(), id="macro-monitor-tab-content", className="mt-4"))
-    ])
-
-layout = _build_layout()
+# Placeholder fixed below after render_macro_monitor_content definition
 
 
 
@@ -454,12 +369,12 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         ff_fig = go.Figure()
         ff_table = html.Div('No data')
         if not ff_df.empty:
-            if 'Month' in ff_df.columns:
+            if 'Contract' in ff_df.columns and 'Month' in ff_df.columns:
+                x_vals = [f"{r['Contract']} ({r['Month']})" for _, r in ff_df.iterrows()]
+            elif 'Month' in ff_df.columns:
                 x_vals = ff_df['Month']
-            elif 'Expiry' in ff_df.columns:
-                x_vals = ff_df['Expiry']
             else:
-                x_vals = [f'Month {i}' for i in range(1, len(ff_df)+1)]
+                x_vals = [f'Contract {i}' for i in range(1, len(ff_df)+1)]
 
             ff_fig.add_trace(go.Scatter(
                 x=x_vals,
@@ -468,8 +383,8 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 line=dict(color='#4361ee', width=3), marker=dict(size=8)
             ))
             ff_fig.update_layout(
-                title='Fed Funds Futures Curve', yaxis_title='Implied Rate (%)', xaxis_title='Contract Horizon',
-                template='plotly_dark', height=350, margin=dict(l=0, r=0, t=40, b=0),
+                title='Fed Funds Futures Curve (Live Strip)', yaxis_title='Implied Rate (%)', xaxis_title='Contract (Horizon)',
+                template='plotly_dark', height=350, margin=dict(l=40, r=10, t=40, b=50),
                 plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)'
             )
             ff_table = PerspectiveDataTable(
@@ -512,20 +427,15 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 ]
             )
             
-        # Business Cycle Tracker
+        # Business Cycle Tracker (unified with Bridgewater 4-Quadrant & Regime Model)
         try:
-            regime_df = cached_get_regime_probabilities(30)
+            unified_reg = MacroMonitorEngine.get_unified_macro_regime(365)
+            current_phase = unified_reg.get("dominant_regime")
+            if current_phase in (None, "Unknown") or unified_reg.get("data_status") == "UNAVAILABLE":
+                current_phase = None
         except Exception:
-            regime_df = None
-        current_phase = (
-            regime_df["Dominant_Regime"].iloc[-1]
-            if (
-                regime_df is not None
-                and not regime_df.empty
-                and "Dominant_Regime" in regime_df.columns
-            )
-            else None
-        )
+            unified_reg = {}
+            current_phase = None
         
         cycle_table = PerspectiveDataTable(
             data=cycle_df.to_dict('records'),
@@ -548,12 +458,12 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         if ff_df.empty:
             data_alerts.append(dbc.Alert("⚠️ Warning: Fed Funds Futures curve data unavailable.", color="warning", className="mb-2"))
         else:
-            data_alerts.append(dbc.Alert("✓ Fed Funds Futures curve retrieved through the Unified unified_dao.", color="success", className="mb-2"))
+            data_alerts.append(dbc.Alert("✓ Fed Funds Futures curve retrieved through the Unified DAO.", color="success", className="mb-2"))
 
         if inf_df.empty:
             data_alerts.append(dbc.Alert("⚠️ Warning: Inflation metrics unavailable.", color="warning", className="mb-2"))
         else:
-            data_alerts.append(dbc.Alert("✓ Inflation metrics loaded through the Unified unified_dao.", color="success", className="mb-2"))
+            data_alerts.append(dbc.Alert("✓ Inflation metrics loaded through the Unified DAO.", color="success", className="mb-2"))
 
         if current_phase is None:
             data_alerts.append(
@@ -736,6 +646,9 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             title="Regime Probabilities (1Y Lookback)", yaxis_title="Probability",
             template="plotly_dark", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', height=500
         )
+        unified_reg = MacroMonitorEngine.get_unified_macro_regime(365)
+        dom_regime = unified_reg.get('dominant_regime', regime_df['Dominant_Regime'].iloc[-1])
+        quad_badge = f"Unified State: {dom_regime} | Bridgewater Q{unified_reg.get('quadrant', '')} {unified_reg.get('name', '')}"
         return html.Div([
             html.H4("Canonical Market-Proxy Regime Model"),
             html.P(
@@ -744,7 +657,8 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 className="text-muted",
             ),
             dcc.Graph(figure=fig, style={"height": "400px", "width": "100%", "minHeight": "0"}),
-            html.H5(f"Current Dominant Regime: {regime_df['Dominant_Regime'].iloc[-1]}", className="text-info")
+            html.H5(f"Current Dominant Regime: {dom_regime}", className="text-info mt-2"),
+            dbc.Badge(quad_badge, color=unified_reg.get('badge_color', 'info'), className="p-2"),
         ])
         
     elif active_tab == "tab-fci-model":
@@ -789,13 +703,14 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         ])
         
     elif active_tab == "tab-attribution":
+        default_status, default_fig, default_table = decompose_drivers(1, "USDKRW Curncy", 60)
         return html.Div([
             html.H4("🧠 Market Driver Attribution"),
             html.P("Decompose daily asset movements into macroeconomic drivers using ElasticNet regression.", className="text-muted"),
             dbc.Row([
                 dbc.Col([
-                    html.Label("Target Asset Ticker (e.g., KRW Curncy, SPX Index)"),
-                    dbc.Input(id="attribution-target", value="KRW Curncy", type="text")
+                    html.Label("Target Asset Ticker (e.g., USDKRW Curncy, SPX Index)"),
+                    dbc.Input(id="attribution-target", value="USDKRW Curncy", type="text")
                 ], md=5),
                 dbc.Col([
                     html.Label("Rolling Window (Days)"),
@@ -806,22 +721,26 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                     dbc.Button("Decompose Drivers", id="attribution-btn", color="primary", className="w-100 mt-4")
                 ], md=3)
             ]),
-            html.Div(id="attribution-status", className="mt-3"),
+            html.Div(default_status, id="attribution-status", className="mt-3"),
             dcc.Loading(html.Div([
-                dcc.Graph(id="attribution-chart", className="mt-4", style={"height": "400px", "width": "100%", "minHeight": "0"}),
+                dcc.Graph(id="attribution-chart", figure=default_fig, className="mt-4", style={"height": "420px", "width": "100%", "minHeight": "0"}),
                 html.H5("Latest Attribution Snapshot", className="mt-4"),
-                html.Div(id="attribution-table")
+                html.Div(default_table, id="attribution-table")
             ]))
         ])
+
+    elif active_tab == "tab-lead-lag":
+        return render_lead_lag_tab()
 
 @app.callback(
     [Output("attribution-status", "children"), Output("attribution-chart", "figure"), Output("attribution-table", "children")],
     [Input("attribution-btn", "n_clicks")],
-    [State("attribution-target", "value"), State("attribution-window", "value")]
+    [State("attribution-target", "value"), State("attribution-window", "value")],
+    prevent_initial_call=True,
 )
 def decompose_drivers(n_clicks, target_asset, window_size):
     if not n_clicks or not target_asset:
-        return html.Div(), go.Figure(), html.Div()
+        return dash.no_update, dash.no_update, dash.no_update
         
     try:
         decomposition_df = cached_compute_market_drivers(target_asset, window_size)
@@ -861,11 +780,58 @@ def decompose_drivers(n_clicks, target_asset, window_size):
             dbc.Alert(
                 f"Market driver decomposition is blocked: {str(e)}. No synthetic market history was substituted.",
                 color="danger", className="alert-danger",
-
             ),
             go.Figure(),
             html.Div(),
         )
+
+
+def _render_default_macro_data_view():
+    """Render live Macro Data view by delegating directly to the canonical callback handler."""
+    return render_macro_monitor_content("tab-macro-data", cycle_country="US")
+
+
+class _MacroMonitorLayout(html.Div):
+    def __call__(self):
+        return self
+
+
+def _build_layout():
+    """Build the Macro Monitor layout with pre-populated live DAO view for zero-latency loading."""
+    return _MacroMonitorLayout([
+        html.H3("🌐 Economics & Macro Monitor Board"),
+        html.P("Tracks Fed policy expectations, inflation metrics, and business cycle."),
+        html.Hr(),
+
+        dbc.Tabs([
+            dbc.Tab(label="Macro Data", tab_id="tab-macro-data"),
+            dbc.Tab(label="Cycle Map", tab_id="tab-cycle-map"),
+            dbc.Tab(label="Regime Model", tab_id="tab-regime-model"),
+            dbc.Tab(label="FCI Model", tab_id="tab-fci-model"),
+            dbc.Tab(label="🧠 Market Driver Attribution", tab_id="tab-attribution"),
+            dbc.Tab(label="📈 Lead-Lag Discovery", tab_id="tab-lead-lag"),
+        ], id="macro-monitor-tabs", active_tab="tab-macro-data"),
+
+        html.Div([
+            dbc.Row([
+                dbc.Col([
+                    html.Label("Cycle Map Country / Region"),
+                    dcc.Dropdown(
+                        id="cycle-map-country",
+                        options=MacroMonitorEngine.get_cycle_country_options(),
+                        value="US",
+                        clearable=False,
+                        className="text-dark",
+                    ),
+                ], md=4),
+            ], className="mt-3")
+        ], id="cycle-map-country-wrapper"),
+
+        dcc.Loading(html.Div(_render_default_macro_data_view(), id="macro-monitor-tab-content", className="mt-4"))
+    ])
+
+
+layout = _build_layout()
 
 
 

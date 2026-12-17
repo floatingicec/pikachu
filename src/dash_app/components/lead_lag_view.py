@@ -75,14 +75,14 @@ def _json_safe_row(row: Mapping[str, Any]) -> dict[str, Any]:
 def _apply_dark_fig(fig: go.Figure, title: str, y_title: str, height: int = 330) -> go.Figure:
     """Apply consistent institutional dark Plotly layout."""
     fig.update_layout(
-        title=dict(text=title, x=0.01, font=dict(size=13, color=_TEXT_MAIN)),
+        title=dict(text=title, x=0.01, y=0.96, yanchor="top", font=dict(size=13, color=_TEXT_MAIN)),
         template="plotly_dark",
         paper_bgcolor=_BG_DARK,
         plot_bgcolor=_BG_DARK,
         height=height,
-        margin=dict(l=52, r=42, t=54, b=38),
+        margin=dict(l=52, r=42, t=72, b=38),
         hovermode="x unified",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0.0, font=dict(size=10)),
+        legend=dict(orientation="h", yanchor="bottom", y=1.01, x=0.0, font=dict(size=10)),
         yaxis_title=y_title,
     )
     fig.update_xaxes(showgrid=True, gridcolor=_GRID_COLOR, zeroline=False)
