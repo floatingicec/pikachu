@@ -46,11 +46,16 @@ MLE review should compose existing review surfaces:
 - Market data (Bloomberg, etc.) authentication tokens are not hardcoded
 
 ### Backtesting Integrity
-- Backtest uses out-of-sample data or walk-forward validation
+Review against the five canonical project methodologies in `docs/03_methodologies/Backtest_Robustness_Methodology.md`:
+- **Purged & embargoed k-fold / walk-forward CV**: Out-of-sample splits enforce purge and embargo gaps around test windows so overlapping labels or serial correlation cannot leak
+- **Resampling & bootstrapping**: Realized returns are evaluated with block bootstrapping (stationary / circular block) to preserve local dependence and curb single-path overfitting
+- **Multiple randomized backtests**: For multi-asset/long-history strategies, check cross-subset and contiguous time-window stability while preserving chronological order
+- **Historical scenario & stress testing**: Tough/distinct regimes (recessions, high inflation, flash crashes, liquidity squeezes) and spiked slippage/spreads are isolated rather than averaged out
+- **Parameter sensitivity (neighborhood) testing**: Nearby parameter values (e.g., MA windows, RSI lengths) form a broad, smooth plateau (`compute_plateau_score`) rather than a fragile spike
 - Transaction costs, slippage, and bid-ask spread are modeled
 - Look-ahead bias is avoided — signals computed at bar close only
 - Benchmark and strategy returns are compared fairly
-- Overfitting checks: regularization, out-of-sample validation
+- Overfitting checks: regularization, PSR/DSR, and CSCV PBO across all tested trials
 
 ### Strategy/Signal Quality
 - Signal generation is deterministic given the same data

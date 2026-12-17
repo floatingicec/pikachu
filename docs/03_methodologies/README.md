@@ -12,7 +12,7 @@ This directory contains key institutional research and methodology documents tha
 *   [DB_QC_TSM_MR.md](DB_QC_TSM_MR.md) - Deutsche Bank strategy note on Time Series Momentum (TSM) and Mean Reversion.
 
 ## Statistical Arbitrage & Factors
-*   [Backtest_Robustness_Methodology.md](Backtest_Robustness_Methodology.md) - Purged expanding/rolling walk-forward CV, 1D/2D parameter sensitivity plateau scoring (DSR & CSCV PBO), and Politis-Romano block bootstrapping (`/backtest`).
+*   [Backtest_Robustness_Methodology.md](Backtest_Robustness_Methodology.md) - Five canonical backtesting validation methodologies: resampling & block bootstrapping, purged & embargoed k-fold / walk-forward CV, multiple randomized backtests, historical scenario & stress testing (inc. regime slicing & slippage spikes), and parameter sensitivity (neighborhood) plateau testing, plus PSR/DSR & CSCV PBO (`/backtest`).
 *   [DB_QC_meanreversion.md](DB_QC_meanreversion.md) - Deutsche Bank methodology covering mean reversion strategies and market impact models.
 *   [DB_QC_Factors_Monitor.md](DB_QC_Factors_Monitor.md) - Deutsche Bank guide on tracking quantitative factors and cross-asset factor monitoring.
 *   [DB_QC_tail_hedging.md](DB_QC_tail_hedging.md) - Deutsche Bank methodology on systematic tail hedging strategies.

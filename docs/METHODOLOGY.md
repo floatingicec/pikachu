@@ -23,3 +23,11 @@ To ensure theoretical rigor, all pricing modules must align with the following s
     - **Freshness**: Any asset exceeding 24h freshness threshold MUST return `DataStatus.STALE`.
     - **Failure Propagation**: Pricing engines must return `DataStatus.UNAVAILABLE` instead of throwing unmanaged exceptions.
 - **Audit Logging**: Mandatory `loguru` middleware for all non-OK state transitions to ensure traceable error provenance.
+
+## 4. Standard Backtesting Methodologies
+All strategy and signal backtests must align with the five canonical validation pillars defined in [`docs/03_methodologies/Backtest_Robustness_Methodology.md`](03_methodologies/Backtest_Robustness_Methodology.md):
+1. **Resampling and Bootstrapping**: Sampling with replacement or in blocks (stationary, circular-block, IID) over historical returns/data to construct alternative test paths and curb single-path overfitting.
+2. **Purged and Embargoed k-Fold Cross-Validation**: Multi-segment $k$-fold and causal walk-forward splits with purging and embargo gaps around test windows to prevent overlapping-label and serial-correlation leakage (paired with CSCV PBO).
+3. **Multiple Randomized Backtests**: Repeated walk-forward-style evaluations across randomized subsets of assets and contiguous time windows, preserving chronological order across alternative slices of history *(specification defined; runner planned)*.
+4. **Historical Scenario and Stress Testing**: Isolating adverse or distinct market regimes (recessions, high-inflation stretches, flash crashes, liquidity squeezes, and slippage/spread spikes) instead of relying solely on full-sample averages.
+5. **Parameter Sensitivity (Neighborhood) Testing**: Perturbing nearby parameter values (e.g., moving-average windows, RSI lengths) around the chosen baseline to verify returns sit on a broad, smooth plateau rather than a fragile spike.

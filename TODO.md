@@ -248,6 +248,11 @@
 - [x] **Transaction Costs & Slippage Modeling**
 - [x] **Amendable Roll Assumptions**
 - [ ] Add incremental return impact analysis workflows for complex multi-leg cross-asset strategies.
+- [ ] **Backtesting Methodology Gaps (`docs/03_methodologies/Backtest_Robustness_Methodology.md`)**:
+  - [ ] Wire `PurgedWalkForwardCV(mode="kfold")` (disjoint pre/post purged & embargoed training segments) into `PurgedWalkForwardAnalysis`, `run_walk_forward_backtest`, and `/backtest` `bt-wf-mode`.
+  - [ ] Implement **Multiple Randomized Backtests** runner sampling deterministic seeded asset subsets and contiguous chronological time windows with cross-draw OOS distribution metrics.
+  - [ ] Add `/backtest` (`bt-tab-robustness`) **Historical Scenario & Stress Replay** (named macro/crisis windows plus $1\times\text{–}5\times$ slippage/spread shock sweeps).
+  - [ ] Add optional pre-signal **input market-series block bootstrapping** (strictly labeled as resampled canonical history under Zero-Mock rules).
 
 ## Completed Milestones
 - [x] **Vrate Rates Strategy Migration & Rolldown/Vol Analytics**

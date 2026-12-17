@@ -73,7 +73,7 @@ docs/
 │   ├── MASTER_SPECIFICATION.md# Engineering specifications, algorithms & storage
 │   └── DATA_INGESTION.md # Data feed dictionary, dual storage backends, and schemas
 ├── 03_methodologies/     # Mathematical research papers & quantitative models
-│   ├── Backtest_Robustness_Methodology.md # Walk-forward CV, sensitivity plateau scoring & block bootstrapping
+│   ├── Backtest_Robustness_Methodology.md # 5 backtesting pillars: bootstrap, purged k-fold CV, randomized backtests, stress regimes & parameter plateaus
 │   ├── NFP_Nowcasting_Methodology.md # Point-in-time NFP nowcasting, DFM/ElasticNet, Beveridge V/U, CSCV PBO
 │   ├── CFETS_Engine.md   # PBOC fixing, Bloomberg CIX formula, cross-currency basis
 │   ├── FX_Vol_Surface.md # SABR, SVI, Vanna-Volga pricing
