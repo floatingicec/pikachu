@@ -8,7 +8,12 @@
 
 ## 1. System Overview & Technology Stack
 
-## Institutional Standards (V2.7.2)
+## Institutional Standards (V2.8.1)
+- **6-Dealer RAG Research Harvester Fleet & Operational Hardening (V2.8.1)**:
+  - **Expanded Institutional Coverage**: Supports 6 authenticated sell-side research portals — **JPMM**, **Citi Velocity**, **Goldman Sachs Marquee** (headed Chrome + silent SSO refresh via `/s/home`), **BNP Paribas Markets 360** (`PUT /contentportal/research-service/v1.1/research_documents` + `/evo/slink/` PDF capture), **Deutsche Bank Research** (`GET /research/api/1.0/research/latest?itemsPerPage=20` + `namedFileProxy` PDF capture), and **Morgan Stanley Matrix** (`portal-content-service` + `frontmatter`).
+  - **Subscription-Aware Scope & 4-Layer Deduplication**: Every harvester merges the analyst's live portal subscription list (`discover_subscription_reports()`, tagged `from_subscription=True`) alongside the main feed and watchlist searches, enforcing `max_lookback_days` (14d) with 4-layer dedup (`report_id`, normalized title, `.manifest.json`, and post-download SHA-256).
+  - **Organic Human-Like Pacing & Declarative Recipes**: `sample_human_delay()` enforces right-skewed Beta(2.0, 3.2) dwell intervals (`35s–180s`), initial 2.5–6.5s page-glance pauses, subtle scroll jitter, and 8–22s inter-portal switch delays across all 6 downloaders; **Teach Navigation** records browser sessions into deterministic YAML recipes (`config/harvester_recipes/<portal>.yaml`).
+  - **Fleet Observability & Restart Reliability**: Persistent **Last Fleet Run** summary strip & per-card fetched/stored PDF counts in `/research-rag`, backed by `fleet_summary` trace spans; `SERVER_BOOT_ID` (`/healthz` `boot_id`) verification across `pika.ps1`, `scripts/restart_runner.py`, and `restart_modal.py`.
 - **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council across 52 routes / 49 functional tabs.
 - **Strict Zero-Mock Policy**: Strictly enforced across all 52 dashboard routes / 49 functional tabs, backend calculation engines, live LangGraph multi-agent debate (`/tagents`), portfolio optimization (`/portfolio`, `/skfolio`), live risk overlays (`src/strategies/risk_overlays.py`), Signal Radar (`/signal-radar`), Data Analysis (`/data-analysis`), and the read-only MCP/REST Gateway (`src/gateway/`). When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
 - **3-Track Audit Remediation & Critical Security Hardening (V2.7.2)**:

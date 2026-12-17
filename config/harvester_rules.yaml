@@ -174,7 +174,7 @@ db:
   enabled: true
   name: Deutsche Bank Research
   login_url: https://research.db.com/Research/
-  research_url: https://research.db.com/Research/
+  research_url: https://research.db.com/research/Research/Latest
   min_download_interval_sec: 35.0
   max_download_interval_sec: 180.0
   categories:

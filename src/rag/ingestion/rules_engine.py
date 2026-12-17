@@ -210,6 +210,25 @@ class HarvesterRulesEngine:
         """Returns a list of all currently enabled canonical portal identifiers."""
         return [p for p, cfg in self._portal_configs.items() if cfg.enabled]
 
+    def is_within_lookback(self, portal: str, pub_date: Optional[str] = None) -> bool:
+        """Returns True if portal is enabled and pub_date (when parseable) is within max_lookback_days."""
+        cfg = self.get_portal_config(portal)
+        if not cfg or not cfg.enabled:
+            return False
+        if not pub_date:
+            return True
+        try:
+            dt = date_parser.parse(pub_date)
+            if dt.tzinfo is not None:
+                now = datetime.now(timezone.utc)
+            else:
+                now = datetime.now(timezone.utc).replace(tzinfo=None)
+            age_days = (now - dt).total_seconds() / 86400.0
+            return age_days <= cfg.max_lookback_days
+        except Exception as e:
+            logger.debug(f"Could not parse pub_date '{pub_date}', bypassing date check: {e}")
+            return True
+
     def should_harvest(
         self,
         portal: str,
@@ -233,18 +252,8 @@ class HarvesterRulesEngine:
             return False
 
         # 1. Date Lookback Check
-        if pub_date:
-            try:
-                dt = date_parser.parse(pub_date)
-                if dt.tzinfo is not None:
-                    now = datetime.now(timezone.utc)
-                else:
-                    now = datetime.now(timezone.utc).replace(tzinfo=None)
-                age_days = (now - dt).total_seconds() / 86400.0
-                if age_days > cfg.max_lookback_days:
-                    return False
-            except Exception as e:
-                logger.debug(f"Could not parse pub_date '{pub_date}', bypassing date check: {e}")
+        if not self.is_within_lookback(portal, pub_date):
+            return False
 
         # 2. Author Watchlist Check
         author_matched = False

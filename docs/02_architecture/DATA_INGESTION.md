@@ -1,8 +1,8 @@
 # Data Ingestion & Market Feed Dictionary
 ## Pikachu Quantitative Analytics Platform
 
-**Document Version:** 2.4.0  
-**Scope:** Canonical Data Ingestion, Feeds, Schedules, Fallback Priorities, Dual Storage Dialects, Schema Contracts, Sell-Side Research Harvester Fleet, and Real-Time SLA Lineage Governance
+**Document Version:** 2.5.0  
+**Scope:** Canonical Data Ingestion, Feeds, Schedules, Fallback Priorities, Dual Storage Dialects, Schema Contracts, 6-Dealer Sell-Side Research Harvester Fleet (Subscription-Aware + Human-Like Pacing + Navigation Recipes), and Real-Time SLA Lineage Governance
 
 ---
 
@@ -198,101 +198,104 @@ Navigate to **`/data-ingestion`** on the Dash platform (`http://localhost:8050/d
 ## 4. Institutional Sell-Side Research Harvester Fleet & Ingestion Pipeline
 
 ### 4.1 Overview & Architecture
-The Sell-Side Research Harvester Fleet provides an automated, authenticated ingestion pipeline for top-tier institutional macroeconomic and quantitative strategy research from major sell-side portals:
-- **J.P. Morgan Markets (JPMM)** (`https://jpmm.com`)
-- **Citi Velocity** (`https://www.citivelocity.com/login/`)
-- **Goldman Sachs Marquee** (`https://marquee.gs.com/welcome/login/`)
+The Sell-Side Research Harvester Fleet provides an automated, authenticated ingestion pipeline for institutional macroeconomic, FX, rates, credit, and quantitative strategy research across **6 major sell-side portals**:
+
+| Portal ID | Dealer | Live Discovery & PDF Acquisition | Subscription Feed (`discover_subscription_reports`) |
+| :--- | :--- | :--- | :--- |
+| `jpmm` | **J.P. Morgan Markets** | Research feed + `graphql/query-v2` search + PDF capture | `/research/myalert/personalization/` → `/research/myalert/alerts/{contactId}?subscriptionType=research` |
+| `citi` | **Citi Velocity** | MarketBuzz Content feed + search API + PDF download | `/marketbuzz-content-service/content/loadTabs` (custom tabs & followed analysts/signals) |
+| `gs` | **Goldman Sachs Marquee** | Headed Chrome (`prefer_headed=True`), silent SSO refresh via `/s/home`, AEM report/blog links + PDF | `my-content.html` & `following.html` personalized feeds |
+| `bnp` | **BNP Paribas Markets 360** | `PUT /contentportal/research-service/v1.1/research_documents` + in-browser `/evo/slink/` PDF fetch | `contact/me` → `/evo/api-auth/auth/myFeed/{enablementContactId}` (Bearer `evoApiAuthToken`) |
+| `db` | **Deutsche Bank Research** | `GET /research/api/1.0/research/latest?itemsPerPage=20` + `/research/Document?rid=...` → `namedFileProxy/*.pdf` via Chrome `fetch()` | `/research/api/1.0/alerts/saved` (`periodicalIds` & `topicIds`) |
+| `ms` | **Morgan Stanley Matrix** | `portal-content-service/content/Home` (+ regional feeds) + `frontmatter?uuid=` → `pdfRenditionUrl` | `/eqr/research/webapp/rlservices/subscriptionservice/v3/get` (active `AllResearch` subscriptions) |
 
 ```
-┌────────────────────────────────────────────────────────────────────────┐
-│               Authenticated Research Harvester Fleet                   │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-    ┌───────────────────────────────┼───────────────────────────────┐
-    ▼                               ▼                               ▼
-JPMMHarvester             CitiVelocityHarvester            GSMarqueeHarvester
-(J.P. Morgan)                (Citi Velocity)               (Goldman Sachs)
-    │                               │                               │
-    └───────────────────────────────┼───────────────────────────────┘
-                                    │
-                                    ▼
-                     HarvesterRulesEngine & Pacing
-                     (Watchlist, Keywords, Categories)
-                     (Human-Like Jitter Delay: 20s–120s)
-                                    │
-                                    ▼
-                          ManifestStore (DuckDB)
-                          (Deduplication: SHA-256 & ID)
-                                    │
-                                    ▼
-                         RAGPipeline (Auto-Ingest)
-                         (Docling, Trade Ideas, Vector Index)
-                                    │
-                                    ▼
-                          RAGTracer & AuditLogger
-                          (Span Waterfall & Audit Events)
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│                 6-Dealer Authenticated Research Harvester Fleet                  │
+│   JPMM  ·  Citi Velocity  ·  GS Marquee  ·  BNP Markets 360  ·  DB  ·  MS Matrix │
+└────────────────────────────────────────┬─────────────────────────────────────────┘
+                                         │
+             ┌───────────────────────────┼───────────────────────────┐
+             ▼                           ▼                           ▼
+     Main Feed / API             Subscription List             Watchlist Search
+   (or Learned Recipe)      (from_subscription=True)         (authors & keywords)
+             └───────────────────────────┼───────────────────────────┘
+                                         ▼
+              4-Layer Deduplication + Rules Engine (max_lookback_days=14)
+              (1. report_id  2. normalized title  3. .manifest.json  4. SHA-256)
+                                         │
+                                         ▼
+           Organic Human-Like Pacing (sample_human_delay: Beta(2, 3.2), 35s–180s)
+           + 2.5–6.5s initial glance pause · smooth scroll jitter · 8–22s portal switch
+                                         │
+                                         ▼
+                  RAGPipeline Auto-Ingest (Docling → DuckDB → Sidecars)
+                  + RAGTracer (fleet_summary span) & ExternalSourceAuditLogger
 ```
 
 ### 4.2 Interactive Authentication & Session Management (`PortalAuthManager`)
 - **Location**: [`src/rag/ingestion/portal_auth.py`](file:///u:/PythonN/src/rag/ingestion/portal_auth.py)
-- **Security & Zero-Credential Policy**: Plaintext passwords and API secrets are never stored. Authentication relies on interactive browser sessions launched via Playwright (`headless=False`).
+- **Security & Zero-Credential Policy**: Plaintext passwords and API secrets are never stored. Authentication relies on interactive browser sessions launched via Playwright (`headless=False`, `auto_close_on_url=False` so Chrome stays open until the analyst finishes MFA and closes the window; 300s timeout) or manual Cookie/cURL import.
 - **Browser Priority**:
   1. Google Chrome (primary: `channel="chrome"`).
   2. Microsoft Edge (fallback: `channel="msedge"`).
-- **Session Storage**: Cookies, localStorage, and authentication tokens are serialized to `config/browser_state/{portal}_auth.json`. This directory is git-ignored (`.gitignore`) to isolate analyst credentials.
+- **Session Storage**: Cookies, localStorage, and authentication tokens are serialized to `config/browser_state/{portal}_auth.json` (git-ignored).
 - **Session Health Probing**:
-  - `check_session_status(portal_id)` inspects session files for existence, parsing integrity, and cookie expiration timestamps.
-  - Tracking/analytics cookies (`_ga`, `AMCV_`, `_cf`, `s_vi`, etc.) are filtered out so that long-lived marketing cookies do not skew actual portal authentication lifespan.
-  - Calculates `hours_remaining` and returns structured `SessionStatus(is_authenticated, hours_remaining, user_display, last_authenticated)`.
+  - `check_session_status(portal_id)` filters out tracking, analytics, and public landing cookies (`_ga`, `AMCV_`, `_cf`, `s_vi`, `wt3_`, `wt_`, `4900.loginreturnurl`, `citi_site`, `qluser`, `serverid`, `pll_language`, etc.) so unauthenticated marketing cookies never produce false `ACTIVE` states.
+  - Explicitly blocks public landing/registration paths (`/eppublic`, `globalmarkets.cib.bnpparibas`, `/research/Register`, etc.) from counting as authenticated sessions.
 
-### 4.3 Harvester Rules Engine (`HarvesterRulesEngine`)
+### 4.3 Harvester Rules Engine, Subscriptions & Declarative Recipes
 - **Configuration File**: [`config/harvester_rules.yaml`](file:///u:/PythonN/config/harvester_rules.yaml)
 - **Engine**: [`src/rag/ingestion/rules_engine.py`](file:///u:/PythonN/src/rag/ingestion/rules_engine.py)
-- **Schema & Parameters**:
-  - `enabled`: Boolean toggle for portal crawling.
-  - `download_pacing`: `pacing_min_seconds` (default 20.0s) and `pacing_max_seconds` (default 120.0s).
-  - `watchlists`:
-    - `authors`: Preferred strategists (e.g., *"Bruce Kasman"*, *"Dirk Willer"*, *"Jan Hatzius"*).
-    - `tickers`: Tracked cross-asset symbols (e.g., `SPX`, `US10Y`, `EURUSD`, `USDCNH`).
-    - `keywords`: Macro & tactical themes (e.g., *"neutral rate"*, *"term premium"*, *"soft landing"*).
-    - `categories`: High-conviction publication series (e.g., *"Global Data Watch"*, *"Emerging Markets Strategy"*).
-- **Matching Logic**:
-  - `should_download(metadata)` checks if candidate reports match enabled rules (author, ticker, keyword, or category).
-  - `save_portal_config(portal_id, updates)` updates in-memory dictionaries and atomically writes updated configuration back to disk with immediate hot-reloading.
+- **Scope & Approval Logic**:
+  - **Date Lookback Gate (`AND`)**: All reports must be within `max_lookback_days` (default **14 days**).
+  - **Subscribed Reports (`from_subscription=True`)**: Reports returned by `discover_subscription_reports()` bypass narrow category/keyword exclusions while still enforcing `max_lookback_days` and all 4 deduplication gates.
+  - **Feed / Search Reports (`OR`)**: Approved if matching any of `author_watchlist`, `keyword_watchlist`, or `categories`, capped at `max_downloads_per_run` (**20 reports/portal**).
+- **Declarative Navigation Recipes & Teach Mode**:
+  - [`recipe_engine.py`](file:///u:/PythonN/src/rag/ingestion/harvesters/recipe_engine.py) & [`session_recorder.py`](file:///u:/PythonN/src/rag/ingestion/harvesters/session_recorder.py) allow analysts to click **Teach Navigation** on any dealer card (or run `python -m src.rag.ingestion.teach --portal <pid>`) to passively record authenticated navigation/downloads and compile a deterministic YAML recipe (`config/harvester_recipes/<portal>.yaml`).
 
-### 4.4 Human-Like Randomized Download Pacing
-- **Implementation**: [`src/rag/ingestion/harvest_manager.py`](file:///u:/PythonN/src/rag/ingestion/harvest_manager.py)
-- **Rationale**: Prevents sell-side bot detection, rate limiting, and aggressive socket throttling by simulating authentic institutional analyst reading and browsing intervals.
+### 4.4 Organic Human-Like Download Pacing
+- **Implementation**: `sample_human_delay()` in [`base.py`](file:///u:/PythonN/src/rag/ingestion/harvesters/base.py) and inter-portal transition pacing in [`harvest_manager.py`](file:///u:/PythonN/src/rag/ingestion/harvest_manager.py).
+- **Rationale**: Prevents sell-side bot detection and aggressive rate-limiting by modeling authentic institutional analyst reading cadence across all 6 downloaders.
 - **Behavior**:
-  - Prior to initiating each download in a batch after the first document (`if idx > 0 and max_sec > 0:`), the harvester calculates a randomized float delay:
-    $$\Delta t \sim \mathcal{U}(\text{min\_sec}, \text{max\_sec})$$
-  - Emits a structured `PACING_WAIT` event to `ExternalSourceAuditLogger` recording exact sleep duration, report title, and target dealer portal.
-  - Interactive pacing controls are editable directly on each portal card in the Dash UI (`#card-pacing-min-{pid}`, `#card-pacing-max-{pid}`) and inside the Watchlist Modal Editor.
+  - **Initial Glance Pause**: Waits **2.5–6.5s** after landing on a live research page before initiating the first PDF download.
+  - **Skewed Dwell Between Downloads**: Samples from a right-skewed $\text{Beta}(2.0, 3.2)$ distribution (with a 15% chance of a longer upper-band deep-read pause) + sub-second jitter strictly bounded to `[min_download_interval_sec, max_download_interval_sec]` (default **35s–180s** across all 6 portals).
+  - **Active Reader Micro-Behavior**: Performs subtle smooth scroll jitter (`window.scrollBy`) between downloads on live browsers and emits a `PACING_WAIT` audit event for every delay.
+  - **Inter-Portal Switch Pause**: Waits **8–22s** between consecutive dealer portals during `HarvestManager.run_all()`.
 
-### 4.5 Deduplication Manifest Store (`ManifestStore`)
+### 4.5 4-Layer Deduplication & Manifest Store (`ManifestStore`)
 - **Location**: [`src/rag/ingestion/manifest_store.py`](file:///u:/PythonN/src/rag/ingestion/manifest_store.py)
-- **Storage Target**: `data/research_manifest/manifest.duckdb`
+- **Storage Target**: `data/raw_research/.manifest.json` (PDFs stored under `data/raw_research/{portal}/`)
 - **Deduplication Gates**:
-  1. `is_downloaded(report_id, file_hash)`: Verifies if the dealer document ID or SHA-256 file hash already exists in the manifest table.
-  2. `record_download(record)`: Atomically registers newly acquired PDFs with file path, dealer source, publication date, title, authors, file size, SHA-256 hash, and ingestion timestamp.
+  1. **Cross-Source `report_id` dedup** across main feed + subscriptions + watchlist search (upgrades matching feed items to `from_subscription=True` in place).
+  2. **Normalized title dedup** within each batch (prevents re-downloading when a portal assigns alternate IDs across endpoints).
+  3. **Persistent manifest check** (`is_duplicate(portal, report_id)`) prior to download.
+  4. **Post-download SHA-256 content hash check** (deletes and skips if identical PDF bytes were already stored).
 
-### 4.6 Telemetry: Tracing & Audit Logging
-- **`RAGTracer` ([`src/rag/tracing/tracer.py`](file:///u:/PythonN/src/rag/tracing/tracer.py))**: Hierarchical span profiler persisting job metadata, overall status, and child span breakdowns (`download`, `parser`, `trade_extractor`, `vector_indexing`, `sidecar_generation`) to `data/rag_traces/{job_id}.json`.
-- **`ExternalSourceAuditLogger` ([`src/rag/audit/audit_logger.py`](file:///u:/PythonN/src/rag/audit/audit_logger.py))**: Append-only DuckDB audit log (`data/audit/external_sources.duckdb`) tracking all dealer interactions (`LOGIN`, `SESSION_CHECK`, `QUERY`, `DOWNLOAD`, `PACING_WAIT`, `PARSE`, `INDEX`, `ERROR`) with full JSON context.
+### 4.6 Telemetry, Tracing & Fleet Summary UI
+- **`RAGTracer` ([`src/rag/tracing/tracer.py`](file:///u:/PythonN/src/rag/tracing/tracer.py))**: Persists hierarchical spans (`source_acquisition`, `fleet_summary`, `docling_parse`, `schema_extraction`, `trade_normalization`, `vector_indexing`, `sidecar_generation`) to `data/logs/rag_job_traces.jsonl` and DuckDB.
+- **`ExternalSourceAuditLogger` ([`src/rag/audit/audit_logger.py`](file:///u:/PythonN/src/rag/audit/audit_logger.py))**: Tracks all dealer interactions (`LOGIN`, `SESSION_CHECK`, `DISCOVERY`, `REPORT_DOWNLOAD`, `PACING_WAIT`, `SELECTOR_DRIFT`, `ERROR`) with JSONL lock-safe fallback.
+- **Dash Fleet Control Center ([`rag_harvester_view.py`](file:///u:/PythonN/src/dash_app/components/rag_harvester_view.py))**: Displays a persistent **Last Fleet Run** summary strip (total reports fetched, discovered, ingested, per-dealer badges, total stored PDFs), per-card `Last run: X fetched (Y found) | Stored: N PDFs`, 1-click Login / Harvest / Cookie Import / Teach Navigation / Recipe YAML editor, and Execution Waterfall.
 
 ### 4.7 Execution CLI
-Run interactive login bootstrap or batch harvesting from the terminal:
+Run interactive login bootstrap, recipe teaching, or batch harvesting from the terminal:
 ```bash
 # 1. Interactive browser login bootstrap (launches Chrome / Edge)
 python -m src.rag.ingestion.auth --portal jpmm
-python -m src.rag.ingestion.auth --portal citi_velocity
-python -m src.rag.ingestion.auth --portal gs_marquee
+python -m src.rag.ingestion.auth --portal citi
+python -m src.rag.ingestion.auth --portal gs
+python -m src.rag.ingestion.auth --portal bnp
+python -m src.rag.ingestion.auth --portal db
+python -m src.rag.ingestion.auth --portal ms
 
-# 2. Check session status across all portals
+# 2. Check session status across all 6 portals
 python -m src.rag.ingestion.auth --check
 
-# 3. Execute harvester batch with auto-ingestion into RAG pipeline
-python -m src.rag.ingestion.harvest --portal jpmm --limit 10 --auto-ingest
+# 3. Record a declarative navigation recipe interactively
+python -m src.rag.ingestion.teach --portal bnp
+
+# 4. Execute harvester batch with auto-ingestion into RAG pipeline
+python -m src.rag.ingestion.harvest --portal db --limit 10 --auto-ingest
 python -m src.rag.ingestion.harvest --all --auto-ingest
 ```
 

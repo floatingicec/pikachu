@@ -27,6 +27,10 @@ _GS_DEFAULT_EXTRA_URLS = (
     "https://marquee.gs.com/content/research/themes/homepage-fx.html",
     "https://marquee.gs.com/content/research/themes/homepage-commodities.html",
 )
+_GS_SUBSCRIPTION_URLS = (
+    "https://marquee.gs.com/content/site/my-content.html",
+    "https://marquee.gs.com/content/site/following.html",
+)
 _GS_BLOCKED_TOKENS = ("/welcome/login", "/login", "/signin", "/register", "idfs.gs.com", "sso.gs.com")
 
 
@@ -305,6 +309,39 @@ class GSMarqueeHarvester(BasePortalHarvester):
                 download_url_or_selector=dl_url, extra_metadata={"html_url": full_url, "kind": kind},
             ))
         return reports
+
+    def discover_subscription_reports(
+        self,
+        page: Any,
+        limit: int = 20,
+    ) -> List[DiscoveredReport]:
+        """Discovers personalized subscribed reports from GS Marquee `my-content.html` and `following.html`."""
+        if _is_mock_page(page) or limit <= 0 or not hasattr(page, "goto"):
+            return []
+
+        reports: List[DiscoveredReport] = []
+        seen_ids: set[str] = set()
+        for url in _GS_SUBSCRIPTION_URLS:
+            if len(reports) >= limit:
+                break
+            try:
+                page.goto(url, timeout=30000, wait_until="domcontentloaded")
+                if hasattr(page, "wait_for_selector"):
+                    try:
+                        page.wait_for_selector("a[href*='reports/'], a[href*='blogs/']", timeout=10000)
+                    except Exception:
+                        pass
+                if hasattr(page, "wait_for_timeout"):
+                    page.wait_for_timeout(2000)
+                cur_url = (getattr(page, "url", "") or "").lower()
+                if any(tok in cur_url for tok in _GS_BLOCKED_TOKENS):
+                    continue
+                for rep in self._discover_live_links(page, limit - len(reports), seen_ids):
+                    rep.from_subscription = True
+                    reports.append(rep)
+            except Exception as exc:
+                logger.debug("[%s] GS subscription page %s failed: %s", self.portal_id, url, exc)
+        return reports[:limit]
 
     def search_reports(
         self,

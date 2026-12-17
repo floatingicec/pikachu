@@ -245,6 +245,93 @@ class BNPParibasHarvester(ConfigurableWebHarvester):
                 reports.append(rep)
         return reports[:limit]
 
+    def discover_subscription_reports(
+        self,
+        page: Any,
+        limit: int = 20,
+    ) -> List[DiscoveredReport]:
+        """Reads BNP Markets 360 `My Feed` (`/evo/api-auth/auth/myFeed/{enablementContactId}`) for subscribed content."""
+        if is_mock_page(page) or not hasattr(page, "evaluate") or limit <= 0:
+            return []
+        try:
+            payload = page.evaluate(
+                """async () => {
+                    try {
+                        const mr = await fetch('/contentportal/spandex-refdatasvc/singletrack_api/v1.0/refdata/contact/me?fields=full&app=GM', {credentials: 'include'});
+                        if (!mr.ok) return null;
+                        const me = await mr.json();
+                        const cid = me && me.enablementContactId;
+                        const tok = me && me.evoApiAuthToken;
+                        if (!cid) return null;
+                        const headers = tok ? {'Authorization': 'Bearer ' + tok} : {};
+                        const fr = await fetch('/evo/api-auth/auth/myFeed/' + encodeURIComponent(cid) + '?category=ALL&startIndex=0', {
+                            credentials: 'include',
+                            headers,
+                        });
+                        if (!fr.ok) return null;
+                        return await fr.json();
+                    } catch (e) {
+                        return null;
+                    }
+                }"""
+            )
+        except Exception as exc:
+            logger.debug("[%s] BNP myFeed fetch failed: %s", self.portal_id, exc)
+            return []
+
+        if not isinstance(payload, (dict, list)):
+            return []
+
+        raw_docs = (
+            payload
+            if isinstance(payload, list)
+            else (
+                payload.get("researchDocuments")
+                or payload.get("documents")
+                or payload.get("items")
+                or payload.get("data")
+                or []
+            )
+        )
+        if not isinstance(raw_docs, list):
+            return []
+
+        reports: List[DiscoveredReport] = []
+        seen_ids: set[str] = set()
+        for item in raw_docs:
+            if not isinstance(item, dict) or len(reports) >= limit:
+                continue
+            title = re.sub(r"\s+", " ", str(item.get("title") or item.get("headline") or "")).strip()
+            doc_link = str(item.get("documentLink") or item.get("pdfUrl") or item.get("url") or "").strip()
+            if not title or not doc_link:
+                continue
+            rid = str(item.get("id") or item.get("documentId") or "").strip()
+            if not rid or rid in seen_ids:
+                continue
+            seen_ids.add(rid)
+            tags = item.get("tags") if isinstance(item.get("tags"), dict) else {}
+            raw_authors = tags.get("authors") or item.get("authors") or []
+            authors = [str(a).strip() for a in raw_authors if str(a).strip()] if isinstance(raw_authors, list) else []
+            if not authors and item.get("primaryAuthor"):
+                authors = [str(item["primaryAuthor"]).strip()]
+            raw_date = str(item.get("publishDate") or item.get("publishedDate") or "").strip()
+            pub_date = _parse_bnp_date(raw_date)
+            asset_classes = tags.get("assetClasses") if isinstance(tags.get("assetClasses"), list) else []
+            category = self._map_asset_classes(asset_classes, title)
+            reports.append(
+                DiscoveredReport(
+                    portal=self.portal_id,
+                    report_id=rid,
+                    title=title,
+                    authors=authors[:8],
+                    publication_date=pub_date,
+                    category=category,
+                    download_url_or_selector=doc_link,
+                    from_subscription=True,
+                )
+            )
+        return reports
+
     def search_reports(
         self,
         page: Any,

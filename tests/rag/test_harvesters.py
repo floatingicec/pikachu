@@ -1071,6 +1071,280 @@ def test_bnp_research_documents_put_api_and_slink_pdf_download(tmp_path):
     assert saved is not None and saved.read_bytes() == fake_pdf
 
 
+def test_db_research_latest_api_and_named_file_proxy_pdf_download(tmp_path):
+    from src.rag.ingestion.harvesters.deutsche_bank import DeutscheBankHarvester
+
+    fake_pdf = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF"
+
+    class _FakeResp:
+        def __init__(self, url: str, ct: str, body: bytes):
+            self.url = url
+            self.status = 200
+            self.headers = {"content-type": ct}
+            self._body = body
+
+        def body(self):
+            return self._body
+
+    class _FakeDocPage:
+        def __init__(self):
+            self._handlers = []
+            self.url = ""
+
+        def on(self, evt, fn):
+            if evt == "response":
+                self._handlers.append(fn)
+
+        def goto(self, url, **_kw):
+            proxy_url = "https://research.db.com/research/namedFileProxy/2795-01M9YWY/01M9YWY.pdf?filetoken=abc"
+            self.url = proxy_url
+            for fn in self._handlers:
+                fn(_FakeResp(proxy_url, "application/pdf", fake_pdf))
+
+        def wait_for_timeout(self, _ms):
+            pass
+
+        def close(self):
+            pass
+
+    class _FakeCtx:
+        def new_page(self):
+            return _FakeDocPage()
+
+    class _FakeDBPage:
+        url = "https://research.db.com/research/Research/Latest"
+        context = _FakeCtx()
+
+        def evaluate(self, script, arg=None):
+            if isinstance(arg, str) and "/research/api/1.0/research/latest" in arg:
+                return {
+                    "ok": True,
+                    "status": 200,
+                    "data": {
+                        "data": {
+                            "count": 2,
+                            "items": [
+                                {
+                                    "documentKey": "2795-01M9YWYED38D33GMEZM62026Q6-20261217",
+                                    "title": "Focus Europe: ECB Reaction: Let the data decide ",
+                                    "dateAsOf": "2026-12-17T18:45:14.999Z",
+                                    "analysts": [{"name": "Mark Wall"}, {"name": "Peter Sidorov"}],
+                                    "topics": [{"name": "European Economics"}],
+                                    "presComponentFormat": "PDF",
+                                },
+                                {
+                                    "documentKey": "2795-AUDIO1-20261217",
+                                    "title": "Podcast Episode",
+                                    "dateAsOf": "2026-12-17T18:00:00.000Z",
+                                    "presComponentFormat": "AUDIO",
+                                },
+                            ],
+                        }
+                    },
+                }
+            return None
+
+    db = DeutscheBankHarvester(output_dir=tmp_path / "db")
+    page = _FakeDBPage()
+    reps = db.discover_reports(page, limit=10)
+    assert len(reps) == 1
+    assert reps[0].report_id == "01M9YWYED38D33GMEZM62026Q6"
+    assert reps[0].publication_date == "2026-12-17"
+    assert reps[0].authors == ["Mark Wall", "Peter Sidorov"]
+    assert reps[0].category == "Global Economics"
+    assert "rid=01M9YWYED38D33GMEZM62026Q6" in reps[0].download_url_or_selector
+
+    saved = db.download_report(page, reps[0])
+    assert saved is not None and saved.read_bytes() == fake_pdf
+
+
+def test_subscription_reports_merged_deduplicated_and_approved(tmp_path):
+    from src.rag.ingestion.harvesters.deutsche_bank import DeutscheBankHarvester
+    from src.rag.ingestion.harvesters.base import DiscoveredReport
+    from src.rag.ingestion.manifest_store import ManifestStore
+    from src.rag.ingestion.rules_engine import HarvesterRulesEngine
+
+    manifest = ManifestStore(manifest_path=tmp_path / "manifest.json")
+    manifest.record_download("db", "ALREADY_DL", "Already Downloaded", [], "2026-12-17", "x.pdf", "sha1", 10)
+    rules = HarvesterRulesEngine()
+
+    db = DeutscheBankHarvester(
+        rules_engine=rules,
+        manifest_store=manifest,
+        output_dir=tmp_path / "db",
+    )
+
+    # 1. Subscribed report with non-matching category should still be approved (within lookback)
+    # 2. Duplicate by report_id or normalized title in the same batch should be collapsed
+    # 3. Report already in manifest should be skipped
+    # 4. Subscribed report older than lookback should be rejected
+    candidates = [
+        DiscoveredReport("db", "SUB_1", "Unique Niche Subscribed Note", [], "2026-12-17", "Unlisted Category", "u1", from_subscription=True),
+        DiscoveredReport("db", "SUB_1", "Unique Niche Subscribed Note", [], "2026-12-17", "Unlisted Category", "u1", from_subscription=True),
+        DiscoveredReport("db", "SUB_1_ALT", "Unique Niche Subscribed Note!", [], "2026-12-17", "Unlisted Category", "u2", from_subscription=True),
+        DiscoveredReport("db", "ALREADY_DL", "Already Downloaded", [], "2026-12-17", "Global Economics", "u3", from_subscription=True),
+        DiscoveredReport("db", "OLD_SUB", "Ancient Subscribed Report", [], "2020-01-01", "Global Economics", "u4", from_subscription=True),
+    ]
+    approved = db.filter_and_deduplicate(candidates)
+    assert [r.report_id for r in approved] == ["SUB_1"]
+
+
+def test_db_discover_subscription_reports_uses_saved_alerts(tmp_path):
+    from src.rag.ingestion.harvesters.deutsche_bank import DeutscheBankHarvester
+
+    class _FakeSubDBPage:
+        url = "https://research.db.com/research/Research/Latest"
+
+        def evaluate(self, script, arg=None):
+            if arg == "/research/api/1.0/alerts/saved":
+                return {
+                    "ok": True,
+                    "data": {
+                        "data": {
+                            "items": [
+                                {"alertType": "periodical", "alertTypeId": "47301", "criteria": '{"periodicalIds":["47301"]}', "isSubscribed": True},
+                                {"alertType": "topic", "alertTypeId": "RS0039", "criteria": '{"topicIds":["RS0039"]}', "isSubscribed": True},
+                            ]
+                        }
+                    },
+                }
+            if isinstance(arg, str) and "periodicalIds=47301" in arg:
+                return {
+                    "ok": True,
+                    "data": {
+                        "data": {
+                            "items": [
+                                {
+                                    "documentKey": "2795-SUBDOC1-20261217",
+                                    "title": "Asia Macro Strategy Notes: China Liquidity",
+                                    "dateAsOf": "2026-12-17T12:00:00Z",
+                                    "analysts": [{"name": "Perry Kojodjojo"}],
+                                    "topics": [{"name": "Asia Macro Strategy"}],
+                                    "presComponentFormat": "PDF",
+                                }
+                            ]
+                        }
+                    },
+                }
+            if isinstance(arg, str) and "topicIds=RS0039" in arg:
+                return {
+                    "ok": True,
+                    "data": {
+                        "data": {
+                            "items": [
+                                {
+                                    "documentKey": "2795-SUBDOC1-20261217",
+                                    "title": "Asia Macro Strategy Notes: China Liquidity",
+                                    "dateAsOf": "2026-12-17T12:00:00Z",
+                                    "presComponentFormat": "PDF",
+                                }
+                            ]
+                        }
+                    },
+                }
+            return {"ok": False}
+
+    db = DeutscheBankHarvester(output_dir=tmp_path / "db")
+    reps = db.discover_subscription_reports(_FakeSubDBPage(), limit=10)
+    assert len(reps) == 1
+    assert reps[0].report_id == "SUBDOC1"
+    assert reps[0].from_subscription is True
+
+
+def test_gs_discover_subscription_reports_from_my_content(tmp_path):
+    from src.rag.ingestion.harvesters.gs_marquee import GSMarqueeHarvester
+
+    class _FakeGSPage:
+        url = ""
+
+        def goto(self, url, **_kw):
+            self.url = url
+
+        def wait_for_selector(self, *_a, **_kw):
+            pass
+
+        def wait_for_timeout(self, *_a, **_kw):
+            pass
+
+        def evaluate(self, _script):
+            if "my-content.html" in self.url:
+                return [
+                    {
+                        "href": "https://marquee.gs.com/content/research/en/reports/2026/12/17/42eb61c7-13e.html",
+                        "text": "European Daily: ECB Recap",
+                        "byline": "By Sven Jari Stehn",
+                    }
+                ]
+            return []
+
+    gs = GSMarqueeHarvester(output_dir=tmp_path / "gs")
+    reps = gs.discover_subscription_reports(_FakeGSPage(), limit=10)
+    assert len(reps) == 1
+    assert reps[0].report_id == "42eb61c7-13e"
+    assert reps[0].from_subscription is True
+    assert reps[0].publication_date == "2026-12-17"
+
+
+def test_all_six_fleet_harvesters_enforce_human_like_download_pacing(tmp_path, monkeypatch):
+    from src.rag.ingestion.harvesters import get_harvester
+    from src.rag.ingestion.harvesters.base import sample_human_delay
+
+    samples = [sample_human_delay(35.0, 180.0) for _ in range(50)]
+    assert all(35.0 <= s <= 180.0 for s in samples)
+    assert len(set(samples)) > 20  # organic non-constant timing
+
+    for pid in ("jpmm", "citi", "gs", "bnp", "db", "ms"):
+        out_dir = tmp_path / f"pace_{pid}"
+        rules_mock = MagicMock(spec=HarvesterRulesEngine)
+        rules_mock.get_portal_config.return_value = PortalRuleConfig(
+            enabled=True,
+            min_download_interval_sec=35.0,
+            max_download_interval_sec=180.0,
+        )
+        rules_mock.should_harvest.return_value = True
+        audit_mock = MagicMock(spec=ExternalSourceAuditLogger)
+        manifest_mock = MagicMock(spec=ManifestStore)
+        manifest_mock.is_duplicate.return_value = False
+        manifest_mock.compute_sha256.side_effect = lambda p: f"sha_{p.name}"
+        auth_mock = MagicMock(spec=PortalAuthManager)
+        auth_mock.check_session_status.return_value = {"status": "ACTIVE"}
+
+        h = get_harvester(
+            pid,
+            auth_manager=auth_mock,
+            rules_engine=rules_mock,
+            manifest_store=manifest_mock,
+            audit_logger=audit_mock,
+            output_dir=out_dir,
+        )
+        r1 = DiscoveredReport(portal=pid, report_id=f"{pid}_1", title="Macro Outlook One", download_url_or_selector="https://example.com/1.pdf")
+        r2 = DiscoveredReport(portal=pid, report_id=f"{pid}_2", title="Macro Outlook Two", download_url_or_selector="https://example.com/2.pdf")
+
+        sleeps = []
+        monkeypatch.setattr("time.sleep", lambda s: sleeps.append(s))
+        monkeypatch.setattr(h, "navigate_to_research", lambda _p: True)
+        monkeypatch.setattr(h, "discover_reports", lambda _p, limit=25: [r1, r2])
+        monkeypatch.setattr(h, "discover_subscription_reports", lambda _p, limit=20: [])
+
+        def _fake_dl(_p, r, _out=out_dir):
+            _out.mkdir(parents=True, exist_ok=True)
+            fp = _out / f"{r.report_id}.pdf"
+            fp.write_bytes(b"%PDF-1.7 test")
+            return fp
+
+        monkeypatch.setattr(h, "download_report", _fake_dl)
+        downloaded = h.harvest_new_reports(page=MagicMock(), max_reports=2)
+        assert len(downloaded) == 2, f"{pid} did not download 2 reports"
+        assert len(sleeps) == 1, f"{pid} did not sleep between downloads"
+        assert 35.0 <= sleeps[0] <= 180.0, f"{pid} sleep {sleeps[0]} outside [35, 180]"
+        pacing_evts = [c for c in audit_mock.log_event.call_args_list if c.kwargs.get("action_type") == "PACING_WAIT"]
+        assert len(pacing_evts) == 1, f"{pid} missing PACING_WAIT audit log"
+
+
+
+
+
+
 
 
 

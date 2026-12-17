@@ -7,6 +7,7 @@ and manages automated ingestion into the RAG pipeline with end-to-end trace prop
 
 import logging
 from pathlib import Path
+import time
 from typing import Dict, List, Optional, Union, Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -18,6 +19,7 @@ from src.rag.ingestion.manifest_store import ManifestStore
 from src.rag.ingestion.rules_engine import HarvesterRulesEngine
 from src.rag.ingestion.portal_auth import PortalAuthManager
 from src.rag.ingestion.harvesters import get_harvester, BasePortalHarvester
+from src.rag.ingestion.harvesters.base import sample_human_delay
 
 logger = logging.getLogger(__name__)
 
@@ -216,8 +218,14 @@ class HarvestManager:
             initiator="SYSTEM",
         ) as overall_job:
             portal_results: Dict[str, Dict[str, Any]] = {}
+            prev_ran_browser = False
             for portal in portals_to_run:
                 page = (page_map or {}).get(portal)
+                # Human-like pause between switching institutional portals during live fleet runs
+                if prev_ran_browser and page is None and page_map is None:
+                    inter_portal_sec = sample_human_delay(8.0, 22.0)
+                    logger.info(f"[fleet] Human-like portal switch pause: waiting {inter_portal_sec:.1f}s before {portal}...")
+                    time.sleep(inter_portal_sec)
                 res = self.run_harvest(
                     portal=portal,
                     auto_ingest=auto_ingest,
@@ -227,9 +235,11 @@ class HarvestManager:
                     page=page,
                 )
                 portal_results[portal] = res
+                prev_ran_browser = res.get("status") != "ABSTAIN"
                 if res.get("downloaded_files"):
                     overall_job.artifacts_created.extend(res["downloaded_files"])
 
+            total_disc = sum(r.get("discovered_count", 0) for r in portal_results.values())
             total_dl = sum(r.get("downloaded_count", 0) for r in portal_results.values())
             total_ing = sum(r.get("ingested_count", 0) for r in portal_results.values())
             all_succeeded = all(r.get("status") == "SUCCESS" for r in portal_results.values())
@@ -242,11 +252,33 @@ class HarvestManager:
             else:
                 overall_status = "FAILED"
 
+            overall_job.status = overall_status
+            with self.tracer.span(
+                "fleet_summary",
+                input_data={"portals": list(portals_to_run)},
+                parent_job=overall_job,
+            ) as summary_span:
+                summary_span.output_summary = {
+                    "total_discovered": total_disc,
+                    "total_downloaded": total_dl,
+                    "total_ingested": total_ing,
+                    "portals": {
+                        pid: {
+                            "status": r.get("status", "UNKNOWN"),
+                            "discovered": int(r.get("discovered_count", 0)),
+                            "downloaded": int(r.get("downloaded_count", 0)),
+                            "ingested": int(r.get("ingested_count", 0)),
+                        }
+                        for pid, r in portal_results.items()
+                    },
+                }
+
             return {
                 "trace_id": overall_job.trace_id,
                 "status": overall_status,
                 "portals": portal_results,
                 "results": portal_results,
+                "total_discovered": total_disc,
                 "total_downloaded": total_dl,
                 "total_ingested": total_ing,
             }
