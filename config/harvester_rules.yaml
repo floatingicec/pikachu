@@ -1,8 +1,3 @@
-# Institutional Research Harvester Rules Configuration
-# Production configuration for multi-dealer research portals:
-# J.P. Morgan Markets (JPMM), Citi Velocity, and Goldman Sachs Marquee.
-# Filters publications by author watchlist, title keywords, categories, lookback window, and human-like download pacing.
-
 browser:
   default_channel: chrome
   timeout_seconds: 300
@@ -11,7 +6,7 @@ jpmm:
   enabled: true
   name: J.P. Morgan Markets
   login_url: https://jpmm.com
-  research_url: https://markets.jpmorgan.com/research/CFP?page=home
+  research_url: https://markets.jpmorgan.com/jpmm/research
   min_download_interval_sec: 35.0
   max_download_interval_sec: 180.0
   categories:
@@ -55,11 +50,13 @@ jpmm:
   - Earnings
   max_lookback_days: 14
   max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 3
 citi:
   enabled: true
   name: Citi Velocity
-  login_url: https://www.citivelocity.com/login/
-  research_url: https://www.citivelocity.com/cv/research/
+  login_url: https://www.citivelocity.com/
+  research_url: https://www.citivelocity.com/cv2/go/Content
   min_download_interval_sec: 35.0
   max_download_interval_sec: 180.0
   categories:
@@ -90,11 +87,13 @@ citi:
   - Asset Allocation Monthly
   max_lookback_days: 14
   max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 3
 gs:
   enabled: true
   name: Goldman Sachs Marquee
-  login_url: https://marquee.gs.com/welcome/login/
-  research_url: https://marquee.gs.com/content/research/portal
+  login_url: https://marquee.gs.com/s/home
+  research_url: https://marquee.gs.com/content/research/themes/homepage.html
   min_download_interval_sec: 35.0
   max_download_interval_sec: 180.0
   categories:
@@ -125,3 +124,129 @@ gs:
   - Global Markets Daily
   max_lookback_days: 14
   max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 3
+  extra_research_urls:
+  - https://marquee.gs.com/content/research/themes/homepage-macro-global.html
+  - https://marquee.gs.com/content/research/themes/homepage-rates.html
+  - https://marquee.gs.com/content/research/themes/homepage-fx.html
+  - https://marquee.gs.com/content/research/themes/homepage-commodities.html
+bnp:
+  enabled: true
+  name: BNP Paribas Markets 360
+  login_url: https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360
+  research_url: https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360
+  min_download_interval_sec: 35.0
+  max_download_interval_sec: 180.0
+  categories:
+  - Global Economics
+  - Macro Quantitative Strategy
+  - G10 FX Strategy
+  - Global Rates Strategy
+  - Emerging Markets
+  - Credit Strategy
+  - Cross-Asset Strategy
+  author_watchlist:
+  - Michael Sneyd
+  - Sam Lynton-Brown
+  - Luigi Speranza
+  - Paul Hollingsworth
+  - Shahid Ladha
+  - Calvin Tse
+  - Parisha Saimbi
+  - Oleksandr Tsymbalov
+  keyword_watchlist:
+  - Markets 360
+  - MarFA
+  - STEER
+  - Global Outlook
+  - FX Strategy
+  - Rates Strategy
+  - FOMC
+  - ECB
+  - Inflation
+  - Cross-Asset
+  max_lookback_days: 14
+  max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 3
+db:
+  enabled: true
+  name: Deutsche Bank Research
+  login_url: https://research.db.com/Research/
+  research_url: https://research.db.com/Research/
+  min_download_interval_sec: 35.0
+  max_download_interval_sec: 180.0
+  categories:
+  - Global Economics
+  - FX Strategy
+  - Rates Research
+  - Credit Strategy
+  - Quantitative Strategy
+  - Emerging Markets
+  - Macro Research
+  author_watchlist:
+  - George Saravelos
+  - Jim Reid
+  - Matthew Luzzetti
+  - Francis Yared
+  - Robin Winkler
+  - Sameer Goel
+  - Alan Ruskin
+  - Tim Wessel
+  keyword_watchlist:
+  - Early Morning Reid
+  - FX Blueprint
+  - Global Economic Perspectives
+  - US Fixed Income Weekly
+  - FOMC
+  - Yield Curve
+  - Inflation
+  - Cross-Asset
+  - QuantCraft
+  max_lookback_days: 14
+  max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 3
+ms:
+  enabled: true
+  name: Morgan Stanley Matrix
+  login_url: https://ny.matrix.ms.com/
+  research_url: https://ny.matrix.ms.com/eqr/research/portal/home/global
+  min_download_interval_sec: 35.0
+  max_download_interval_sec: 180.0
+  categories:
+  - Global Macro Strategy
+  - Global Economics
+  - G10 FX Strategy
+  - Global Rates Strategy
+  - Emerging Markets
+  - Equity Strategy
+  - Cross-Asset Strategy
+  author_watchlist:
+  - Michael Gapen
+  - Michael T Gapen
+  - Seth Carpenter
+  - Matthew Hornbach
+  - David Adams
+  - Michael Wilson
+  - Chetan Ahya
+  - James Lord
+  - Vishwanath Tirupattur
+  - Serena Tang
+  keyword_watchlist:
+  - Global Macro Strategist
+  - Federal Reserve Monitor
+  - Weekly Warm-up
+  - Sunday Start
+  - FX Pulse
+  - Global Macro Commentary
+  - FOMC
+  - US Economics
+  - Yield Curve
+  - Equity Strategy
+  - Volatility
+  max_lookback_days: 14
+  max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 3

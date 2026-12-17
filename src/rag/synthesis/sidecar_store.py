@@ -14,7 +14,14 @@ class SidecarStore:
     """
 
     def __init__(self, processed_root: Optional[Path] = None):
-        self.processed_root = processed_root or Path("data/processed")
+        if processed_root is not None:
+            self.processed_root = Path(processed_root)
+        else:
+            try:
+                from src.core.config import PROCESSED_RESEARCH_DIR
+                self.processed_root = PROCESSED_RESEARCH_DIR
+            except Exception:
+                self.processed_root = Path("data/processed")
         self.processed_root.mkdir(parents=True, exist_ok=True)
 
     def list_documents(self) -> List[Dict[str, Any]]:

@@ -29,6 +29,23 @@ PORTAL_ALIASES: Dict[str, str] = {
     "gs_marquee": "gs",
     "goldman": "gs",
     "goldman_sachs": "gs",
+    "bnp": "bnp",
+    "bnp_paribas": "bnp",
+    "bnpparibas": "bnp",
+    "markets360": "bnp",
+    "bnp_markets360": "bnp",
+    "db": "db",
+    "deutsche": "db",
+    "deutsche_bank": "db",
+    "dbresearch": "db",
+    "db_research": "db",
+    "autobahn": "db",
+    "ms": "ms",
+    "morgan_stanley": "ms",
+    "morganstanley": "ms",
+    "ms_matrix": "ms",
+    "ms_research": "ms",
+    "matrix": "ms",
 }
 
 
@@ -41,9 +58,16 @@ class ManifestStore:
     def __init__(self, manifest_path: Optional[Union[str, Path]] = None):
         """
         Initializes the manifest store.
-        Defaults to data/raw_research/.manifest.json if manifest_path is omitted.
+        Defaults to RAW_RESEARCH_DIR/.manifest.json (honoring PIKACHU_UNIFIED_DATA_ROOT).
         """
-        self.manifest_path: Path = Path(manifest_path) if manifest_path else Path("data/raw_research/.manifest.json")
+        if manifest_path is not None:
+            self.manifest_path: Path = Path(manifest_path)
+        else:
+            try:
+                from src.core.config import RAW_RESEARCH_DIR
+                self.manifest_path = RAW_RESEARCH_DIR / ".manifest.json"
+            except Exception:
+                self.manifest_path = Path("data/raw_research/.manifest.json")
         self._lock = threading.Lock()
         self._portal_report_ids: Set[Tuple[str, str]] = set()
         self._sha256_set: Set[str] = set()

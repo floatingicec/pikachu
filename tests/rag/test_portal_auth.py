@@ -251,6 +251,12 @@ def test_is_authenticated_url_gs():
     assert mgr.is_authenticated_url("gs", "https://marquee.gs.com/welcome/")
     assert mgr.is_authenticated_url("gs", "https://marquee.gs.com/research/markets")
     assert mgr.is_authenticated_url("gs", "https://marquee.gs.com/dashboard")
+    assert mgr.is_authenticated_url("gs", "https://research.gs.com/content/research/en/home")
+    assert mgr.is_authenticated_url("gs", "https://gir.gs.com/research")
+    assert mgr.is_authenticated_url("gs", "https://marquee.gs.com/s/research?from=login")
+    # SSO / auth subdomains must remain unauthenticated
+    assert not mgr.is_authenticated_url("gs", "https://sso.gs.com/idp/SSO.saml2")
+    assert not mgr.is_authenticated_url("gs", "https://id.gs.com/oauth2/authorize")
 
 
 def test_tracking_cookies_excluded_and_hours_capped(tmp_path):
@@ -315,7 +321,11 @@ def test_tracking_cookies_excluded_and_hours_capped(tmp_path):
 
 
 def test_launch_interactive_login_closed_window_captures_cookies(tmp_path):
-    mgr = PortalAuthManager(browser_state_dir=tmp_path)
+    audit_logger = ExternalSourceAuditLogger(
+        jsonl_path=tmp_path / "audit.jsonl",
+        db_path=tmp_path / "audit.duckdb",
+    )
+    mgr = PortalAuthManager(browser_state_dir=tmp_path, audit_logger=audit_logger)
     state_file = mgr.get_storage_state_path("jpmm")
 
     mock_page = MagicMock()
@@ -351,6 +361,48 @@ def test_launch_interactive_login_closed_window_captures_cookies(tmp_path):
     assert status["status"] == "ACTIVE"
 
 
+def test_gs_prelogin_bot_cookies_do_not_report_active_or_timeout_success(tmp_path):
+    """Pre-login Akamai/PerimeterX/PingFederate cookies on idfs.gs.com must never mark GS ACTIVE."""
+    audit_logger = ExternalSourceAuditLogger(
+        jsonl_path=tmp_path / "audit.jsonl",
+        db_path=tmp_path / "audit.duckdb",
+    )
+    mgr = PortalAuthManager(browser_state_dir=tmp_path, audit_logger=audit_logger)
+    state_file = mgr.get_storage_state_path("gs")
+    future = time.time() + 7200
+    prelogin_cookies = [
+        {"name": "akacd_AWS_origin", "value": "x", "domain": "marquee.gs.com", "expires": -1},
+        {"name": "ak_bmsc", "value": "x", "domain": ".gs.com", "expires": future},
+        {"name": "PF", "value": "x", "domain": "idfs.gs.com", "expires": -1},
+        {"name": "pxcts", "value": "x", "domain": "idfs.gs.com", "expires": -1},
+        {"name": "_pxvid", "value": "x", "domain": "idfs.gs.com", "expires": future},
+    ]
+    state_file.write_text(json.dumps({"cookies": prelogin_cookies, "origins": []}), encoding="utf-8")
+    assert mgr.check_session_status("gs")["status"] == "EXPIRED"
+
+    # Also ensure timeout while sitting on idfs.gs.com/signin returns False and doesn't save a bogus file
+    state_file.unlink()
+    mock_page = MagicMock()
+    mock_page.is_closed.return_value = False
+    mock_page.url = "https://idfs.gs.com/signin?flowId=test"
+    mock_context = MagicMock()
+    mock_context.new_page.return_value = mock_page
+    mock_context.pages = [mock_page]
+    mock_context.cookies.return_value = prelogin_cookies
+    mock_context.storage_state.return_value = {"cookies": prelogin_cookies, "origins": []}
+    mock_browser = MagicMock()
+    mock_browser.new_context.return_value = mock_context
+    mock_pw = MagicMock()
+    mock_pw.chromium.launch.return_value = mock_browser
+
+    with patch("src.rag.ingestion.portal_auth.sync_playwright") as mock_sync:
+        mock_sync.return_value.__enter__.return_value = mock_pw
+        ok = mgr.launch_interactive_login(portal="gs", timeout_seconds=0)
+
+    assert ok is False
+    assert not state_file.exists()
+
+
 def test_get_authenticated_context_corrupted_storage_state(tmp_path):
     mgr = PortalAuthManager(browser_state_dir=tmp_path)
     state_file = mgr.get_storage_state_path("jpmm")
@@ -379,4 +431,145 @@ def test_get_authenticated_context_corrupted_storage_state(tmp_path):
     # Must fall back cleanly and report is_authenticated = False
     assert is_auth is False
     assert ctx == mock_fallback_context
+
+
+def test_import_session_cookies_formats_and_secret_redaction(tmp_path):
+    """import_session_cookies accepts cURL, Cookie header, Cookie-Editor JSON, and Playwright JSON without logging secrets."""
+    audit_jsonl = tmp_path / "audit.jsonl"
+    audit = ExternalSourceAuditLogger(jsonl_path=audit_jsonl, db_path=tmp_path / "audit.duckdb")
+    mgr = PortalAuthManager(browser_state_dir=tmp_path, audit_logger=audit)
+
+    secret_tok = "SUPER_SECRET_GS_TOKEN_98765"
+
+    # 1. Copy as cURL (bash with -b)
+    curl_cmd = (
+        "curl 'https://marquee.gs.com/s/home' \\\n"
+        "  -H 'accept: text/html' \\\n"
+        f"  -b 'ak_bmsc=noise; MarqueeIdToken={secret_tok}; MarqueeLogin=1'"
+    )
+    res = mgr.import_session_cookies("gs", curl_cmd)
+    assert res["success"] is True
+    assert res["format"] == "curl"
+    assert res["cookie_count"] == 3
+    assert res["valid_cookie_count"] == 2
+    assert res["session_status"]["status"] == "ACTIVE"
+    assert mgr.get_storage_state_path("gs").exists()
+
+    # Audit log must NEVER contain the raw secret cookie value
+    assert secret_tok not in audit_jsonl.read_text(encoding="utf-8")
+
+    # 2. Pre-login bot cookies only -> rejected, existing valid gs_auth.json preserved
+    bad = mgr.import_session_cookies("gs", "Cookie: ak_bmsc=abc; pxcts=def; _pxvid=ghi; PF=jkl")
+    assert bad["success"] is False
+    assert mgr.check_session_status("gs")["status"] == "ACTIVE"
+    assert secret_tok in mgr.get_storage_state_path("gs").read_text(encoding="utf-8")
+
+    # 3. Raw Cookie header for Citi
+    res_citi = mgr.import_session_cookies("citi", "Cookie: SMSESSION=tok_citi_123; ak_bmsc=skip")
+    assert res_citi["success"] is True
+    assert res_citi["format"] == "cookie_header"
+    assert res_citi["valid_cookie_count"] == 1
+    assert mgr.check_session_status("citi")["status"] == "ACTIVE"
+
+    # 4. Cookie-Editor JSON array for JPMM
+    future = time.time() + 7200
+    ce_json = json.dumps([
+        {"name": "hart", "value": "jpm_val", "domain": ".jpmorgan.com", "expirationDate": future, "sameSite": "no_restriction"}
+    ])
+    res_jpm = mgr.import_session_cookies("jpmm", ce_json)
+    assert res_jpm["success"] is True
+    assert res_jpm["format"] == "cookie_json_array"
+    assert mgr.check_session_status("jpmm")["status"] == "ACTIVE"
+
+    # 5. Playwright storage_state JSON
+    pw_json = json.dumps({
+        "cookies": [{"name": "MarqueeIdToken", "value": "pw_tok", "domain": ".marquee.gs.com", "expires": future}],
+        "origins": [{"origin": "https://marquee.gs.com", "localStorage": []}],
+    })
+    res_pw = mgr.import_session_cookies("gs", pw_json)
+    assert res_pw["success"] is True
+    assert res_pw["format"] == "playwright_storage_state"
+    assert mgr.check_session_status("gs")["status"] == "ACTIVE"
+
+
+def test_citi_root_not_authenticated_and_login_waits_for_real_auth_transition(tmp_path):
+    """Regression: bare citivelocity.com/ and initial gs/s/home must not close Chrome prematurely."""
+    audit_logger = ExternalSourceAuditLogger(
+        jsonl_path=tmp_path / "audit.jsonl",
+        db_path=tmp_path / "audit.duckdb",
+    )
+    mgr = PortalAuthManager(browser_state_dir=tmp_path, audit_logger=audit_logger)
+
+    assert not mgr.is_authenticated_url("citi", "https://www.citivelocity.com/")
+    assert not mgr.is_authenticated_url("citi", "https://www.citivelocity.com")
+    assert not mgr.is_authenticated_url("citi", "https://www.citivelocity.com/eppublic/welcome")
+    assert mgr.is_authenticated_url("citi", "https://www.citivelocity.com/cv2/go/Content")
+
+    # Seed an EXPIRED gs_auth.json and verify launch_interactive_login does NOT preload it or instant-close
+    expired_file = mgr.get_storage_state_path("gs")
+    expired_file.write_text(
+        json.dumps({"cookies": [{"name": "MarqueeLogin", "value": "old", "domain": ".marquee.gs.com", "expires": time.time() - 3600}], "origins": []}),
+        encoding="utf-8",
+    )
+    assert mgr.check_session_status("gs")["status"] == "EXPIRED"
+
+    class _FakePage:
+        url = "https://marquee.gs.com/s/home"
+
+        def bring_to_front(self):
+            return None
+
+        def goto(self, _u, **_kw):
+            return None
+
+        def is_closed(self):
+            return False
+
+        def evaluate(self, _js):
+            return False
+
+    class _FakeCtx:
+        def __init__(self):
+            self._page = _FakePage()
+            self.pages = [self._page]
+
+        def new_page(self):
+            return self._page
+
+        def cookies(self):
+            # Only pre-login tracking cookies, no new auth cookies
+            return [{"name": "ak_bmsc", "value": "bot", "domain": ".gs.com"}]
+
+        def storage_state(self, path=None):
+            data = {"cookies": self.cookies(), "origins": []}
+            if path:
+                Path(path).write_text(json.dumps(data), encoding="utf-8")
+            return data
+
+    new_ctx_kwargs = []
+
+    class _FakeBrowser:
+        def new_context(self, **kwargs):
+            new_ctx_kwargs.append(kwargs)
+            return _FakeCtx()
+
+        def close(self):
+            return None
+
+    class _FakePW:
+        class _Chromium:
+            def launch(self, **_kw):
+                return _FakeBrowser()
+
+        chromium = _Chromium()
+
+    with patch("src.rag.ingestion.portal_auth.sync_playwright") as mock_sync:
+        mock_sync.return_value.__enter__.return_value = _FakePW()
+        # With no auth transition and no new auth cookies, it must NOT instant-close as SUCCESS
+        ok = mgr.launch_interactive_login("gs", timeout_seconds=0.8)
+
+    assert ok is False
+    assert new_ctx_kwargs and "storage_state" not in new_ctx_kwargs[0]
+
+
 

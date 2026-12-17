@@ -19,9 +19,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--portal",
-        choices=["jpmm", "citi", "gs", "all"],
+        choices=["jpmm", "citi", "gs", "bnp", "db", "ms", "all"],
         default="all",
-        help="Dealer portal to harvest ('jpmm', 'citi', 'gs', or 'all', default: all)",
+        help="Dealer portal to harvest ('jpmm', 'citi', 'gs', 'bnp', 'db', 'ms', or 'all', default: all)",
     )
     parser.add_argument(
         "--no-ingest",

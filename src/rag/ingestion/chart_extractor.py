@@ -51,7 +51,14 @@ class ChartExtractor:
     """
 
     def __init__(self, artifacts_base_dir: Optional[Path] = None):
-        self.artifacts_base_dir = artifacts_base_dir or Path("data/artifacts")
+        if artifacts_base_dir is not None:
+            self.artifacts_base_dir = Path(artifacts_base_dir)
+        else:
+            try:
+                from src.core.config import PROCESSED_RESEARCH_DIR
+                self.artifacts_base_dir = PROCESSED_RESEARCH_DIR / "_artifacts"
+            except Exception:
+                self.artifacts_base_dir = Path("data/processed/_artifacts")
 
     def extract_from_pdf(self, pdf_path: Path, output_subfolder: Optional[str] = None) -> List[ExtractedChart]:
         """

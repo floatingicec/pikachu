@@ -61,7 +61,7 @@ class MockTestHarvester(BasePortalHarvester):
                 report_id="10101",
                 title="Global Data Watch and FOMC Outlook",
                 authors=["Bruce Kasman"],
-                publication_date="2026-10-09",
+                publication_date=datetime.now().strftime("%Y-%m-%d"),
                 category="Economic Research",
                 download_url_or_selector="https://jpmm.com/download/10101",
             )

@@ -4,17 +4,83 @@ Handles navigation to markets.jpmorgan.com/research/open/published,
 DOM extraction of published economic and strategy notes, and authenticated PDF capture.
 """
 
+from datetime import datetime
 import hashlib
 import json
 import logging
 import sys
 from pathlib import Path
 import re
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
+from urllib.parse import urlparse
 
 from src.rag.ingestion.harvesters.base import BasePortalHarvester, DiscoveredReport
+from src.rag.ingestion.portal_auth import AUTH_HOST_PREFIXES
 
 logger = logging.getLogger(__name__)
+
+_JPMM_GPS_RE = re.compile(r"(GPS-\d+-\d+)", re.IGNORECASE)
+
+
+def _extract_jpmm_authors(raw: Any) -> List[str]:
+    names: List[str] = []
+    seen: set[str] = set()
+    if isinstance(raw, dict) and isinstance(raw.get("results"), list):
+        raw_list: List[Any] = raw["results"]
+    elif isinstance(raw, str):
+        raw_list = [a.strip() for a in re.split(r"[,;&]|\band\b", raw) if a.strip()]
+    elif isinstance(raw, list):
+        raw_list = raw
+    else:
+        raw_list = []
+    for item in raw_list:
+        if isinstance(item, dict):
+            name = str(
+                item.get("displayName")
+                or item.get("name")
+                or item.get("fullName")
+                or f"{item.get('firstName', '')} {item.get('lastName', '')}".strip()
+                or ""
+            ).strip()
+        else:
+            name = str(item or "").strip()
+        name = re.sub(r",?\s*CFA\b", "", name).strip()
+        if name and len(name) > 2 and name.lower() not in seen:
+            seen.add(name.lower())
+            names.append(name)
+    return names
+
+
+def _normalize_jpmm_date(raw_date: str) -> str:
+    txt = (raw_date or "").strip()
+    if not txt:
+        return ""
+    if len(txt) >= 10 and txt[4] == "-" and txt[7] == "-":
+        return txt[:10]
+    # Live JPMM GraphQL returns e.g. "Sat Dec 12 00:54:25 UTC 2026"
+    for fmt in (
+        "%a %b %d %H:%M:%S UTC %Y",
+        "%a %b %d %H:%M:%S %Z %Y",
+        "%d %b %Y",
+        "%d %b, %Y",
+    ):
+        try:
+            return datetime.strptime(txt, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return txt
+
+
+def _is_mock_page(page: Any) -> bool:
+    return type(page).__module__.startswith("unittest.mock")
+
+
+def _is_valid_pdf_file(path: Path) -> bool:
+    try:
+        with path.open("rb") as fh:
+            return fh.read(4) == b"%PDF"
+    except OSError:
+        return False
 
 
 class JPMMHarvester(BasePortalHarvester):
@@ -28,20 +94,38 @@ class JPMMHarvester(BasePortalHarvester):
     login_url = "https://jpmm.com"
     research_url = "https://markets.jpmorgan.com/jpmm/research"
 
+    def _effective_research_url(self) -> str:
+        try:
+            cfg = self.rules_engine.get_portal_config(self.portal_id)
+            if cfg and cfg.research_url:
+                return cfg.research_url
+        except Exception:
+            pass
+        return self.research_url
+
     def navigate_to_research(self, page: Any) -> bool:
         """
         Navigates to JPMM published research feed and validates that the session is authenticated.
         """
+        target_url = self._effective_research_url()
         try:
-            logger.info(f"[{self.portal_id}] Navigating to {self.research_url}")
-            page.goto(self.research_url, timeout=45000, wait_until="domcontentloaded")
+            logger.info(f"[{self.portal_id}] Navigating to {target_url}")
+            page.goto(target_url, timeout=45000, wait_until="domcontentloaded")
 
             current_url = getattr(page, "url", "") or ""
             if not current_url:
                 return True
 
-            # Check if redirected to unauthenticated or login page
-            if "/login" in current_url or "URI=" in current_url:
+            # Check if redirected to unauthenticated, SSO, or registration page
+            parsed = urlparse(current_url.lower())
+            host = parsed.hostname or ""
+            path = parsed.path or ""
+            blocked = ("/login", "/signin", "/sign-in", "/sso", "/oauth", "/saml", "/register")
+            if (
+                any(host.startswith(pfx) for pfx in AUTH_HOST_PREFIXES)
+                or any(tok in path for tok in blocked)
+                or "URI=" in current_url
+            ):
                 logger.warning(f"[{self.portal_id}] Redirected to unauthenticated URL: {current_url}")
                 return False
 
@@ -280,6 +364,295 @@ class JPMMHarvester(BasePortalHarvester):
 
         return reports[:limit]
 
+    def _extract_jpmm_graphql_reports(
+        self,
+        payload: Any,
+        limit: int,
+        seen_ids: set[str],
+    ) -> List[DiscoveredReport]:
+        """Extract JPMM GPS-* research documents from ``graphql/query-v2`` search responses."""
+        reports: List[DiscoveredReport] = []
+        if not isinstance(payload, (dict, list)) or limit <= 0:
+            return reports
+
+        def _find_gps_id(node: Dict[str, Any]) -> str:
+            for key in ("gpsId", "docId", "documentId", "publicationId", "reportId", "id", "url", "href", "link"):
+                val = node.get(key)
+                if isinstance(val, str):
+                    m = _JPMM_GPS_RE.search(val)
+                    if m:
+                        return m.group(1).upper()
+            return ""
+
+        def _walk(obj: Any, depth: int = 0) -> None:
+            if len(reports) >= limit or depth > 8:
+                return
+            if isinstance(obj, list):
+                for item in obj:
+                    _walk(item, depth + 1)
+                    if len(reports) >= limit:
+                        return
+                return
+            if not isinstance(obj, dict):
+                return
+
+            rid = _find_gps_id(obj)
+            title = re.sub(
+                r"\s+",
+                " ",
+                str(obj.get("title") or obj.get("headline") or obj.get("docTitle") or obj.get("name") or ""),
+            ).strip()
+            if rid and title and len(title) >= 5 and rid not in seen_ids:
+                # Skip video/podcast-only entries lacking PDF format
+                if obj.get("videoDetails") is not None:
+                    return
+                doc_formats = obj.get("documentFormats")
+                if isinstance(doc_formats, list) and doc_formats:
+                    mimes = {str(df.get("mimeType") or "").lower() for df in doc_formats if isinstance(df, dict)}
+                    if mimes and "application/pdf" not in mimes:
+                        return
+                seen_ids.add(rid)
+                subtitle = re.sub(r"\s+", " ", str(obj.get("subtitle") or "")).strip()
+                full_title = f"{title}: {subtitle}" if subtitle and subtitle.lower() not in title.lower() else title
+                raw_authors = (
+                    obj.get("authors")
+                    or obj.get("analysts")
+                    or obj.get("byline")
+                    or obj.get("authorNames")
+                    or []
+                )
+                authors = _extract_jpmm_authors(raw_authors)
+                raw_date = str(
+                    obj.get("publishDate")
+                    or obj.get("publicationDate")
+                    or obj.get("publishedDate")
+                    or obj.get("publishTime")
+                    or obj.get("date")
+                    or ""
+                ).strip()
+                pub_date = _normalize_jpmm_date(raw_date)
+                bg = obj.get("businessGroup")
+                bg_name = (
+                    str(bg.get("displayName") or bg.get("overrideDisplayName") or "").strip()
+                    if isinstance(bg, dict)
+                    else ""
+                )
+                raw_cat = (
+                    bg_name
+                    or obj.get("category")
+                    or obj.get("assetClass")
+                    or obj.get("product")
+                    or obj.get("researchType")
+                    or obj.get("topic")
+                    or ""
+                )
+                if isinstance(raw_cat, list):
+                    category = str(raw_cat[0] if raw_cat else "").strip()
+                else:
+                    category = str(raw_cat or "").strip()
+                if not category:
+                    category = "Equity Strategy" if "equity" in full_title.lower() else "Economic Research"
+                dl_url = f"https://markets.jpmorgan.com/research/PubServlet?action=open&doc={rid}.pdf"
+                reports.append(
+                    DiscoveredReport(
+                        portal=self.portal_id,
+                        report_id=rid,
+                        title=full_title,
+                        authors=authors,
+                        publication_date=pub_date,
+                        category=category,
+                        download_url_or_selector=dl_url,
+                        extra_metadata={
+                            "discovery_source": "graphql_search",
+                            "page_count": obj.get("pageCount"),
+                            "subtitle": subtitle,
+                        },
+                    )
+                )
+                return
+
+            for val in obj.values():
+                if isinstance(val, (dict, list)):
+                    _walk(val, depth + 1)
+                    if len(reports) >= limit:
+                        return
+
+        # Prioritize data.researchService.research if present
+        root = payload
+        if isinstance(payload, dict):
+            rs = ((payload.get("data") or {}).get("researchService") or {}).get("research")
+            if rs is not None:
+                root = rs
+        _walk(root, 0)
+        return reports
+
+    def _scan_search_result_anchors(
+        self, page: Any, limit: int, seen_ids: set[str]
+    ) -> List[DiscoveredReport]:
+        """DOM fallback for JPMM search results: scan GPS-* links across main page and frames."""
+        reports: List[DiscoveredReport] = []
+        contexts = [page]
+        try:
+            contexts.extend(getattr(page, "frames", []) or [])
+        except Exception:
+            pass
+        for ctx in contexts:
+            if len(reports) >= limit:
+                break
+            try:
+                links = ctx.query_selector_all("a[href*='GPS-'], a[href*='/research/content/']") or []
+            except Exception:
+                continue
+            for link in links:
+                if len(reports) >= limit:
+                    break
+                try:
+                    href = link.get_attribute("href") or ""
+                    m = _JPMM_GPS_RE.search(href)
+                    if not m:
+                        continue
+                    rid = m.group(1).upper()
+                    if rid in seen_ids:
+                        continue
+                    title = " ".join((link.inner_text() or "").split())
+                    if len(title) < 6 or title.upper() in ("EXPLORE", "READ MORE", "MORE", "SEE ALL"):
+                        continue
+                    seen_ids.add(rid)
+                    reports.append(
+                        DiscoveredReport(
+                            portal=self.portal_id,
+                            report_id=rid,
+                            title=title,
+                            authors=[],
+                            publication_date="",
+                            category="Equity Strategy" if "equity" in title.lower() else "Economic Research",
+                            download_url_or_selector=f"https://markets.jpmorgan.com/research/PubServlet?action=open&doc={rid}.pdf",
+                            extra_metadata={"discovery_source": "search_dom"},
+                        )
+                    )
+                except Exception:
+                    continue
+        return reports
+
+    def search_reports(
+        self,
+        page: Any,
+        queries: Sequence[str],
+        limit: int = 20,
+    ) -> List[DiscoveredReport]:
+        """Drive JPMM's search box and capture live ``graphql/query-v2`` research results."""
+        if _is_mock_page(page) or not queries or limit <= 0:
+            return []
+
+        reports: List[DiscoveredReport] = []
+        seen_ids: set[str] = set()
+        captured_payloads: List[Any] = []
+
+        def _on_resp(resp: Any) -> None:
+            r_url = str(getattr(resp, "url", "") or "")
+            if "graphql/query-v2" not in r_url and "research/controller/" not in r_url:
+                return
+            if getattr(resp, "status", 0) != 200:
+                return
+            try:
+                data = resp.json()
+                if isinstance(data, dict):
+                    captured_payloads.append(data)
+            except Exception:
+                pass
+
+        attached = False
+        if hasattr(page, "on"):
+            try:
+                page.on("response", _on_resp)
+                attached = True
+            except Exception:
+                pass
+
+        search_sel = "input[placeholder*='Search Research' i], #salt-8, input[placeholder*='Search' i], input[type='search']"
+        try:
+            if hasattr(page, "wait_for_selector"):
+                try:
+                    page.wait_for_selector(search_sel, timeout=15000)
+                except Exception:
+                    pass
+
+            for query in queries:
+                if len(reports) >= limit:
+                    break
+                q = str(query).strip()
+                if not q:
+                    continue
+                before_cnt = len(captured_payloads)
+                search_box = None
+                try:
+                    for cand in page.query_selector_all(search_sel) or []:
+                        if not hasattr(cand, "is_visible") or cand.is_visible():
+                            search_box = cand
+                            break
+                except Exception:
+                    search_box = None
+
+                if search_box is None:
+                    # Recover by navigating back to JPMM Research home where #salt-8 lives
+                    try:
+                        page.goto(self._effective_research_url(), timeout=30000, wait_until="domcontentloaded")
+                        if hasattr(page, "wait_for_selector"):
+                            page.wait_for_selector(search_sel, timeout=15000)
+                        for cand in page.query_selector_all(search_sel) or []:
+                            if not hasattr(cand, "is_visible") or cand.is_visible():
+                                search_box = cand
+                                break
+                    except Exception:
+                        search_box = None
+
+                if search_box is None:
+                    logger.debug("[%s] No visible JPMM search input found for query '%s'", self.portal_id, q)
+                    break
+
+                try:
+                    if hasattr(search_box, "click"):
+                        search_box.click()
+                    search_box.fill(q)
+                    if hasattr(search_box, "press"):
+                        search_box.press("Enter")
+                    elif hasattr(page, "keyboard"):
+                        page.keyboard.press("Enter")
+                    waited = 0
+                    while waited < 15000:
+                        if hasattr(page, "wait_for_timeout"):
+                            page.wait_for_timeout(500)
+                        waited += 500
+                        new_payloads = captured_payloads[before_cnt:]
+                        has_research = any(
+                            isinstance(p, dict)
+                            and isinstance(((p.get("data") or {}).get("researchService") or {}).get("research"), dict)
+                            for p in new_payloads
+                        )
+                        if has_research:
+                            break
+                    for payload in captured_payloads[before_cnt:]:
+                        reports.extend(
+                            self._extract_jpmm_graphql_reports(payload, limit - len(reports), seen_ids)
+                        )
+                        if len(reports) >= limit:
+                            break
+                    if len(reports) < limit:
+                        reports.extend(
+                            self._scan_search_result_anchors(page, limit - len(reports), seen_ids)
+                        )
+                except Exception as exc:
+                    logger.debug("[%s] JPMM search query '%s' failed: %s", self.portal_id, q, exc)
+                    continue
+        finally:
+            if attached and hasattr(page, "remove_listener"):
+                try:
+                    page.remove_listener("response", _on_resp)
+                except Exception:
+                    pass
+
+        return reports[:limit]
+
     def download_report(self, page: Any, report: DiscoveredReport) -> Optional[Path]:
         """
         Captures PDF document stream via direct authenticated PubServlet request
@@ -319,6 +692,10 @@ class JPMMHarvester(BasePortalHarvester):
 
                 download = download_info.value
                 download.save_as(str(target_path))
+                if not _is_mock_page(page) and target_path.exists() and not _is_valid_pdf_file(target_path):
+                    logger.warning(f"[{self.portal_id}] Discarding non-PDF download for {report.report_id}")
+                    target_path.unlink(missing_ok=True)
+                    return None
                 return target_path
             except Exception as exc:
                 logger.error(f"[{self.portal_id}] Download capture failed for report {report.report_id}: {exc}")

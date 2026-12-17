@@ -9,6 +9,13 @@ from pathlib import Path
 import re
 from typing import List, Optional
 try:
+    import fitz  # PyMuPDF
+    HAS_FITZ = True
+except ImportError:
+    fitz = None
+    HAS_FITZ = False
+
+try:
     import pypdf
     HAS_PYPDF = True
 except ImportError:
@@ -72,11 +79,24 @@ class DocumentParser:
     """
 
     def __init__(self, output_root: Optional[Path] = None):
-        self.output_root = output_root or Path("data/processed")
+        if output_root is not None:
+            self.output_root = Path(output_root)
+        else:
+            try:
+                from src.core.config import PROCESSED_RESEARCH_DIR
+                self.output_root = PROCESSED_RESEARCH_DIR
+            except Exception:
+                self.output_root = Path("data/processed")
         self.output_root.mkdir(parents=True, exist_ok=True)
         self.chart_extractor = ChartExtractor(artifacts_base_dir=self.output_root / "_artifacts")
 
-    def parse_pdf(self, pdf_path: Path) -> ParsedDocument:
+    def parse_pdf(
+        self,
+        pdf_path: Path,
+        *,
+        source_override: Optional[str] = None,
+        publication_date_override: Optional[str] = None,
+    ) -> ParsedDocument:
         """Parses a PDF into markdown, extracts charts, and generates chunk index."""
         pdf_path = Path(pdf_path)
         if not pdf_path.exists():
@@ -91,7 +111,21 @@ class DocumentParser:
         full_text_parts: List[str] = []
         page_count = 1
 
-        if HAS_PYPDF and pypdf is not None:
+        if HAS_FITZ and fitz is not None:
+            try:
+                with fitz.open(str(pdf_path)) as doc:
+                    page_count = len(doc)
+                    for page_idx, page in enumerate(doc):
+                        page_num = page_idx + 1
+                        raw_page_text = page.get_text("text") or ""
+                        clean_text = self._clean_page_text(raw_page_text, page_num)
+                        page_texts.append(clean_text)
+                        full_text_parts.append(f"\n\n<!-- Page {page_num} -->\n{clean_text}")
+            except Exception:
+                clean_text = f"Parsed text from {doc_name}"
+                page_texts.append(clean_text)
+                full_text_parts.append(clean_text)
+        elif HAS_PYPDF and pypdf is not None:
             try:
                 reader = pypdf.PdfReader(str(pdf_path))
                 page_count = len(reader.pages)
@@ -101,7 +135,7 @@ class DocumentParser:
                     clean_text = self._clean_page_text(raw_page_text, page_num)
                     page_texts.append(clean_text)
                     full_text_parts.append(f"\n\n<!-- Page {page_num} -->\n{clean_text}")
-            except Exception as e:
+            except Exception:
                 clean_text = f"Parsed text from {doc_name}"
                 page_texts.append(clean_text)
                 full_text_parts.append(clean_text)
@@ -116,7 +150,13 @@ class DocumentParser:
         charts = self.chart_extractor.extract_from_pdf(pdf_path, output_subfolder=doc_name)
 
         # 3. Build document metadata
-        meta = MetadataBuilder.build_metadata(pdf_path, sample_text=full_raw_text, page_count=page_count)
+        meta = MetadataBuilder.build_metadata(
+            pdf_path,
+            sample_text=full_raw_text,
+            page_count=page_count,
+            source_override=source_override,
+            publication_date_override=publication_date_override,
+        )
 
         # 4. Generate structured Markdown (_source.md)
         markdown_text = self._synthesize_markdown(meta, full_raw_text, charts)

@@ -11,6 +11,15 @@ from src.rag.ingestion.harvesters.base import BasePortalHarvester, DiscoveredRep
 from src.rag.ingestion.harvesters.jpmm import JPMMHarvester
 from src.rag.ingestion.harvesters.citi_velocity import CitiVelocityHarvester
 from src.rag.ingestion.harvesters.gs_marquee import GSMarqueeHarvester
+from src.rag.ingestion.harvesters.bnp_markets360 import BNPParibasHarvester
+from src.rag.ingestion.harvesters.deutsche_bank import DeutscheBankHarvester
+from src.rag.ingestion.harvesters.morgan_stanley import MorganStanleyHarvester
+from src.rag.ingestion.harvesters.recipe_engine import PortalRecipe, RecipeExecutor, RecipeStore
+from src.rag.ingestion.harvesters.session_recorder import (
+    NavigationRecorder,
+    RecipeCompiler,
+    teach_portal_navigation,
+)
 from src.rag.ingestion.portal_auth import PortalAuthManager
 from src.rag.ingestion.rules_engine import HarvesterRulesEngine
 from src.rag.ingestion.manifest_store import ManifestStore
@@ -29,6 +38,23 @@ PORTAL_HARVESTER_MAP = {
     "marquee": GSMarqueeHarvester,
     "goldman": GSMarqueeHarvester,
     "goldman_sachs": GSMarqueeHarvester,
+    "bnp": BNPParibasHarvester,
+    "bnp_paribas": BNPParibasHarvester,
+    "bnpparibas": BNPParibasHarvester,
+    "markets360": BNPParibasHarvester,
+    "bnp_markets360": BNPParibasHarvester,
+    "db": DeutscheBankHarvester,
+    "deutsche": DeutscheBankHarvester,
+    "deutsche_bank": DeutscheBankHarvester,
+    "dbresearch": DeutscheBankHarvester,
+    "db_research": DeutscheBankHarvester,
+    "autobahn": DeutscheBankHarvester,
+    "ms": MorganStanleyHarvester,
+    "morgan_stanley": MorganStanleyHarvester,
+    "morganstanley": MorganStanleyHarvester,
+    "ms_matrix": MorganStanleyHarvester,
+    "ms_research": MorganStanleyHarvester,
+    "matrix": MorganStanleyHarvester,
 }
 
 
@@ -48,7 +74,9 @@ def get_harvester(
     clean = portal.strip().lower().replace("-", "_").replace(" ", "_")
     harvester_cls = PORTAL_HARVESTER_MAP.get(clean)
     if not harvester_cls:
-        valid_keys = ", ".join(sorted(set(["jpmm", "citi", "gs", "citi_velocity", "gs_marquee"])))
+        valid_keys = ", ".join(
+            sorted(set(["jpmm", "citi", "gs", "bnp", "db", "ms", "citi_velocity", "gs_marquee", "markets360", "dbresearch", "ms_matrix"]))
+        )
         raise ValueError(f"Unknown portal: '{portal}'. Supported portals: {valid_keys}")
 
     return harvester_cls(
@@ -66,5 +94,14 @@ __all__ = [
     "JPMMHarvester",
     "CitiVelocityHarvester",
     "GSMarqueeHarvester",
+    "BNPParibasHarvester",
+    "DeutscheBankHarvester",
+    "MorganStanleyHarvester",
+    "PortalRecipe",
+    "RecipeStore",
+    "RecipeExecutor",
+    "NavigationRecorder",
+    "RecipeCompiler",
+    "teach_portal_navigation",
     "get_harvester",
 ]

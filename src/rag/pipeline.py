@@ -26,7 +26,14 @@ class RAGPipeline:
         data_root: Optional[Path] = None,
         tracer: Optional[RAGTracer] = None,
     ):
-        self.data_root = data_root or Path("data")
+        if data_root is not None:
+            self.data_root = Path(data_root)
+        else:
+            try:
+                from src.core.config import DATA_DIR
+                self.data_root = DATA_DIR
+            except Exception:
+                self.data_root = Path("data")
         self.processed_dir = self.data_root / "processed"
         self.db_dir = self.data_root / "db"
 
@@ -43,6 +50,8 @@ class RAGPipeline:
         pdf_path: Path,
         tracer: Optional[RAGTracer] = None,
         trace: Optional[RAGJobTrace] = None,
+        source_override: Optional[str] = None,
+        publication_date_override: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Runs the full 4-stage pipeline on a research PDF.
@@ -55,7 +64,11 @@ class RAGPipeline:
 
         print(f"[RAG Ingestion] 1/5 Parsing PDF: {pdf_path.name}")
         with effective_tracer.span("document_parsing", input_data={"pdf_path": str(pdf_path)}, parent_job=active_job) as span:
-            parsed_doc = self.parser.parse_pdf(pdf_path)
+            parsed_doc = self.parser.parse_pdf(
+                pdf_path,
+                source_override=source_override,
+                publication_date_override=publication_date_override,
+            )
             if span:
                 span.output_summary = {
                     "doc_id": parsed_doc.metadata.doc_id,
