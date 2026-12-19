@@ -1,9 +1,9 @@
 # Pikachu — Quantitative Analytics & Macro Trading Platform
 
-**Version:** V2.8.0  
-**Audit & Governance Status:** 101-Route / 60-Tab Institutional Fleet Certified (`1,014/1,014` active tests passing, `8/8` `verify_issues_eliminated.py`), Zero-Mock Policy Compliant, Four-Pillar Quant Research Suite (Multi-Asset Factor & Carry Basket Lab, Unified 498-Indicator Macro Lead-Lag Signal Factory, Multi-Dealer CTA Consensus & Reversal Radar, Information Capture RAG + Bloomberg Commentary + Google Trends) + DAO/TLS/Alert Hygiene Verified  
+**Version:** V2.9.0  
+**Audit & Governance Status:** 101-Route / 60-Tab Institutional Fleet Certified (`8/8` `verify_issues_eliminated.py`, `225` callbacks), Zero-Mock Policy Compliant, 3-Layer Quantitative Pricing Architecture (`MarketEnvironment` + `ValuationResult` + `PricerProtocol`), IBKR TWS Read-Only Live Futures Dealer Gamma (GEX) & Positioning Suite (`ES1, NQ1, TY1, FV1, TU1`), UBS Neo Parity FX Exotics Structuring Suite, Four-Pillar Quant Research Suite + DAO/TLS/Alert Hygiene Verified  
 
-Pikachu is an institutional-grade quantitative analytics, pricing, portfolio optimization, and risk management platform designed for macro trading, rates RV, options pricing, systematic backtesting, multi-agent research, and read-only AI/MCP interoperability across `101` dashboard routes (`57` routed targets / `60` tab modules / `218` callbacks).
+Pikachu is an institutional-grade quantitative analytics, pricing, portfolio optimization, and risk management platform designed for macro trading, rates RV, FX & futures options pricing, systematic backtesting, multi-agent research, and read-only AI/MCP interoperability across `101` dashboard routes (`57` routed targets / `60` tab modules / `225` callbacks).
 
 ---
 
@@ -15,7 +15,7 @@ Pikachu Platform Architecture (101 Routes / 60 Tab Modules / 10 Functional Group
 │   ├── Unified Front-to-Back Rates Curve Engine: Live & DB canonical `1W/ON–30Y` SOFR (`USOSFR*`), HIBOR (`HIHD*`+`HDSW*`), CNY NDIRS (`CNRR007`+`CCSWNI*`), ESTR, SONIA, TONA & SORA shared across `ForwardScanner`, `IRCurve`, `/rates` & `/quantlib`
 │   ├── SOFR/IRS term structures, Key-Rate DV01, OIS bootstrapping (/rates, /curve-hub, /curve-monitor)
 │   ├── Vanilla IRS multi-curve pricing with Pay/Receive Fixed directional selection (/rates)
-│   ├── Singapore Rates dynamic workbench: Live SORA curves, SGS auction calendar, cross-market RV (/singapore-rates)
+│   ├── Singapore Rates dynamic workbench: Live SORA curves, Piecewise Forward Sliced Yields with Implied SGD Rate (live FX Swap CIP + `SGD-OFFSHORE` + `USD_SOFR_OIS`), SGS auction calendar, cross-market RV (/singapore-rates)
 │   ├── Interbank Liquidity: Singapore (SORA vs MAS Corridor) & India (RBI LAF Corridor, WACR, TREPS, NDOIS IMM) (/interbank-liquidity)
 │   ├── 2s5s10s / 5s10s30s butterfly spreads, swap spreads, DV01-neutral weights (/rates-rv)
 │   └── Cross-Currency Basis Forward Matrix: 0x3M, 3x6M, 6x9M, 9x12M term structure, basis slope & butterfly curvature (/rates-rv)
@@ -23,8 +23,8 @@ Pikachu Platform Architecture (101 Routes / 60 Tab Modules / 10 Functional Group
 │   ├── CFETS RMB fixing & PBOC parity predictor with CIX tracking (/cfets)
 │   ├── Bloomberg BFIX snapshot parity & PBOC 3-Component Parity Predictor with live DAO defaults (/bfix)
 │   ├── Multi-Asset Factor & Carry Basket Lab (FX 16-pair Citi ToT Top-3/Bottom-3, ΔRate-Diff (n,m) Sweeps, 7×5 Aggregation/Sizing Matrix, P&L Cycle Diagnostics across FX/Rates/Equities/Commodities/Credit) + CIP Carry & LSEG FX Turns (/fx-carry, /cross-asset)
-│   ├── Central Bank FX Intervention, Intraday Microstructure Liquidity Profile & 5-Chart Interactive Options Scanner Visual Dashboard (/fxvol)
-│   └── 3D Volatility Surfaces (Gatheral SVI 6×25 mesh + live Bloomberg Equity IV surfaces on /equity), Garman-Kohlhagen DNS/PA-Delta smiles, Hagan SABR, Calendar/Butterfly & Dupire diagnostics (/fxvol, /equity, /vol-lab)
+│   ├── FX Exotics Structuring Suite & UBS Neo Parity: 5-pillar Residual-Spline-SABR, Breeden-Litzenberger Digital/ERKO, 65/35 Multi-Tenor Dupire-LV/VV TS-SLV, 2D Craig-Sneyd ADI Heston-SLV PDE, One-Touch/No-Touch/DNT & 2-Pair Gaussian-Copula Dual Digital grids, plus Intraday Microstructure VWAP/Liquidity Profile (/fxvol)
+│   └── 3D Volatility Surfaces (Gatheral SVI numeric √T/Linear-T mesh + live Butterfly/Calendar No-Arbitrage & QuantLib JointCalendar Value-Date Strip + live Bloomberg Equity IV surfaces on /equity), Garman-Kohlhagen DNS/PA-Delta smiles & Hagan SABR (/fxvol, /equity, /vol-lab)
 ├── 📊 Group 2: Equities & Regional Market Microstructure (Desk Beta)
 │   ├── Cash equity monitor, index depth & microstructural imbalance (/equity)
 │   └── Korea market flows: KRX foreign institutional flow, SEIBRO depository holdings, BOK BOP (/korea-flows)
@@ -45,7 +45,8 @@ Pikachu Platform Architecture (101 Routes / 60 Tab Modules / 10 Functional Group
 │   ├── Institutional Backtest Validation & Factor Diagnostics: Purged/Embargoed Expanding & Rolling WF CV (`run_walk_forward_backtest`), 1D/2D Parameter Sensitivity & Plateau Stability (`analyze_parameter_sensitivity`), Politis-Romano Block Bootstrapping (`bootstrap_performance_ci`), PSR/DSR, CSCV PBO, Spearman Rank IC/Quantile tearsheets, NumPy Vectorized Sweep, Robustness UI tab & 1-click HTML5 Tearsheet export (/backtest)
 │   ├── Empirical AUD/NZD Double No-Touch (DNT) Barrier Backtester & Knockout Matrix (/backtest)
 │   ├── Seasonality Day-of-Year path overlay, 10Y scanner & monthly win-rate heatmaps (/seasonality)
-│   ├── Multi-Dealer CTA Positioning & Reversal Risk Radar: UBS Q-Series (22 assets / 5 classes, MC 2W expected signals, exact Signal/Vol flow decomposition, SPX crisis-alpha) + Barclays/SocGen Breakout Flip Triggers + BofA/GS TSMOM + Live CFTC COT + RAG Dealer Context (/cta)
+│   ├── 3-Layer Quantitative Pricing Architecture & Cross-Asset Book Stress Lab: Immutable `MarketEnvironment` + `ValuationResult` + `PricerProtocol` (`src/pricing/common/`), specialist Rates/FX/Commodities/Vol adapters & `PricerRegistry`, interactive cross-asset scenario shocks + 2nd-order Greek P&L attribution (`Delta/Gamma/Theta/Vega/Vanna/Volga/DV01/Cega`) (/scenario)
+│   ├── Multi-Dealer CTA Positioning, Reversal Radar & Live Futures Dealer Gamma (GEX): UBS Q-Series (22 assets / 5 classes) + Barclays Breakout + BofA TSMOM + Live CFTC TFF COT + IBKR TWS Read-Only Futures OI & FOP Chains (`ES1, NQ1, TY1, FV1, TU1`: live Black-76 GEX profile, Gamma Flip, Call/Put Walls, DV01/bp Gamma & Composite Positioning) (/cta)
 │   ├── QuantLib Option Strategy Builder & continuous DNT / barrier Greeks pricer (/quantlib, /trade-expression)
 │   ├── Paper/Live OMS Execution Bridge: PaperOMS, IBKROMS (dual-authorized live-port guard), FIX 4.4 FIXOMS & PreTradeRiskGuard kill-switches (src/core/oms*.py)
 │   └── Trade Idea Funnel: Multi-factor scoring, z-score filters, candidate sizing (/funnel, /trade-scanner)
@@ -70,7 +71,8 @@ docs/
 ├── 02_architecture/      # Engineering blueprints, schemas & data ingestion
 │   ├── SYSTEM_ARCHITECTURE.md # System architecture, layers, and IPC
 │   ├── MASTER_SPECIFICATION.md# Engineering specifications, algorithms & storage
-│   └── DATA_INGESTION.md # Data feed dictionary, dual storage backends, and schemas
+│   ├── THREE_LAYER_PRICING_ARCHITECTURE.md # 3-Layer Quant Kernel, adapters & cross-asset registry
+│   └── DATA_INGESTION.md # Data feed dictionary, dual storage backends, IBKR/BBG feeds & schemas
 ├── 03_methodologies/     # Mathematical research papers & quantitative models
 │   ├── Backtest_Robustness_Methodology.md # Walk-forward CV, sensitivity plateau scoring & block bootstrapping
 │   ├── NFP_Nowcasting_Methodology.md # Point-in-time NFP nowcasting, DFM/ElasticNet, Beveridge V/U, CSCV PBO

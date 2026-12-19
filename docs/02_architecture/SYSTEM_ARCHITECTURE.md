@@ -1,9 +1,10 @@
 # System Architecture
 
-This document serves as the "North Star" for the Pikachu quantitative analytics and dashboard platform. It outlines how data flows from external providers into the dual storage engine and analytical data hub, gets processed by domain-specific engines, and is served across `101` dashboard routes (`57` routed targets / `60` tab modules / `218` callbacks) via Dash.
+This document serves as the "North Star" for the Pikachu quantitative analytics and dashboard platform. It outlines how data flows from external providers into the dual storage engine and analytical data hub, gets processed by domain-specific engines, and is served across `101` dashboard routes (`57` routed targets / `60` tab modules / `225` callbacks) via Dash.
 
-## Institutional Standards (V2.8.0)
-- **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, and Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council (`1,014/1,014` active tests green, `8/8` `verify_issues_eliminated.py`).
+## Institutional Standards (V2.9.0)
+- **3-Layer Quantitative Pricing Architecture**: `src/pricing/common/` (Layer 1 shared `MarketEnvironment`, `ValuationResult`, `PricerProtocol`, QuantLib `JointCalendar`, static Butterfly/Calendar no-arbitrage checks, 2nd-order Greek P&L attribution) → `src/pricing/{rates,fx,commodities,vol}/` (Layer 2 specialist adapters & PEP 562 lazy facades) → `src/pricing/registry.py` (Layer 3 cross-asset book revaluation & scenario stress). See `docs/02_architecture/THREE_LAYER_PRICING_ARCHITECTURE.md`.
+- **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, and Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council (`8/8` `verify_issues_eliminated.py`, `60/60` tabs imported cleanly).
 - **Strict Zero-Mock Policy**: Strictly enforced across all `101` dashboard routes / `60` tab modules and backend calculation engines. When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
 - **Dual Storage Dialect Neutrality & Canonical Ordering**: Primary production uses MariaDB (`pikachu_v2` on `192.168.8.113:3307`), with zero-config standalone fallback to SQLite (`data/db/market.db`). Staging queries bind `id_col = "rowid" if dialect == "sqlite" else "id"`, and MariaDB reads order by canonical authority (`dataset_version IS NOT NULL`, `COALESCE(ingested_at, created_at)`, `close_price`, `id`) so stale legacy `OHLC` rows never shadow newer canonical records.
 - **PyArrow Pushdown Filtering**: PyArrow dataset filters on `date32[day]` columns enforce Python `datetime.date` typing, bypassing DuckDB random seek latency over network shares.
@@ -20,6 +21,7 @@ graph TD
     %% Data Sources
     subgraph "External Providers & Institutional Feeds"
         BBG[Bloomberg / pdblp]
+        IBKR[IBKR TWS Read-Only: ES/NQ/ZN/ZF/ZT OI & FOP Chains]
         Wind[WindPy]
         YF[Yahoo Finance]
         AK[AkShare]
