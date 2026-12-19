@@ -54,6 +54,7 @@ from src.risk.scenario_engine import ScenarioShock, TradeIdea, PREDEFINED_SCENAR
 from src.risk.scenario_optimizer import rank_trades
 from src.analytics.engines.portfolio_engine import PortfolioEngine
 from src.analytics.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
+from src.dash_app.components.cross_asset_book_lab import build_cross_asset_book_lab_layout
 
 engine = PortfolioEngine()
 
@@ -265,6 +266,7 @@ def layout():
                 dbc.Tab(label="Scenario Builder", tab_id="scenario-builder", children=[html.Div(_create_scenario_builder_layout(), className="p-3 border border-top-0 rounded-bottom")]),
                 dbc.Tab(label="Trade Ideas", tab_id="trade-ideas", children=[html.Div(_create_trade_ideas_layout(), className="p-3 border border-top-0 rounded-bottom")]),
                 dbc.Tab(label="Results", tab_id="results", children=[html.Div(_create_results_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                dbc.Tab(label="🌐 3-Layer Cross-Asset Book Lab", tab_id="three-layer-book", children=[html.Div(build_cross_asset_book_lab_layout(), className="p-3 border border-top-0 rounded-bottom")]),
             ],
             id="scenario-tabs",
             active_tab="scenario-builder",

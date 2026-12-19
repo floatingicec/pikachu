@@ -240,3 +240,27 @@ def test_lazy_domain_package_imports_zero_breakage() -> None:
     assert hasattr(vol.variance_swap, "__name__")
     reg = default_pricer_registry()
     assert {"irs", "fx_vanilla", "fx_digital", "fx_barrier", "fx_touch", "fx_dual_digital", "commodity_future", "commodity_option"}.issubset(set(reg.supported_kinds()))
+
+
+def test_fxvol_surface_noarb_strip_and_cross_asset_book_lab_ui() -> None:
+    from src.dash_app.components.cross_asset_book_lab import update_cross_asset_book_lab
+    from src.dash_app.tabs import fxvol_tab
+
+    strip = fxvol_tab._build_surface_noarb_strip("EURUSD")
+    strip_str = str(strip)
+    assert "Butterfly No-Arb" in strip_str
+    assert "Calendar No-Arb" in strip_str
+    assert "Joint(EUR,USD)" in strip_str
+
+    kpis, rows, fig_scen, fig_greek = update_cross_asset_book_lab(
+        "three-layer-book", 1, 50.0, 25.0, -2.0, 2.0, 1.5, 0.10, 3.0
+    )
+    assert kpis is not None
+    assert len(rows) >= 4
+    assert rows[-1]["instrument_id"] == "TOTAL"
+    json.dumps(rows, allow_nan=False)
+    json.dumps(fig_scen.to_plotly_json(), allow_nan=False)
+    json.dumps(fig_greek.to_plotly_json(), allow_nan=False)
+    assert len(fig_scen.data) == 3
+    assert len(fig_greek.data) == 1
+
