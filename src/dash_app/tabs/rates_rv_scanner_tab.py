@@ -108,13 +108,42 @@ def _parse_tenor_to_days(t):
     return 0.0
 
 @cache.memoize(timeout=300)
-def cached_load_rates_rv_scan(currency, curve_key, lookback, forward_months, weighting_scheme="Duration-Weighted", repo_rate_bps=0.0):
-    return RatesRVScannerEngine.load_rates_rv_scan(currency, curve_key, lookback, forward_months, weighting_scheme, repo_rate_bps)
+def cached_load_rates_rv_scan(
+    currency,
+    curve_key,
+    lookback,
+    forward_months,
+    weighting_scheme="Duration-Weighted",
+    repo_rate_bps=0.0,
+    dislocation_mode="pca_3f",
+    post_shift_only=False,
+    min_residual_bps=2.0,
+):
+    return RatesRVScannerEngine.load_rates_rv_scan(
+        currency,
+        curve_key,
+        lookback,
+        forward_months,
+        weighting_scheme,
+        repo_rate_bps,
+        dislocation_mode=dislocation_mode,
+        post_shift_only=post_shift_only,
+        min_residual_bps=min_residual_bps,
+    )
+
+
+DISLOCATION_MODE_LABELS = {
+    "pca_3f": "PCA 3-Factor Neutral RV (Level+Slope+Curvature)",
+    "pca_2f": "PCA 2-Factor Neutral RV (Level+Slope)",
+    "policy_spread": "Policy-Spread RV (vs. Front Anchor)",
+    "raw_level": "Raw Outright Level (Unadjusted)",
+}
+
 
 def layout():
     return dbc.Container([
         html.H2("🔍 RiskV Pre-Trade Analytics & Rates RV Scanner", className="mb-4 text-primary"),
-        html.P("Cross-sectional RV scanner identifying anomalies across global fixed income using PCA residuals, z-scores, and carry.", className="lead text-muted"),
+        html.P("Cross-sectional RV scanner identifying true swap curve anomalies using policy-neutral PCA residuals, minimum economic residual hurdles, and roll-adjusted carry.", className="lead text-muted"),
         
         dbc.Row([
             dbc.Col([
@@ -137,7 +166,39 @@ def layout():
 
         dbc.Row([
             dbc.Col([
-                html.Label("Weighting Scheme"),
+                html.Label("Dislocation Model"),
+                dcc.Dropdown(
+                    id="rrv-dislocation-mode",
+                    options=[
+                        {"label": "PCA 3-Factor Neutral RV (Fed-Hike Immune)", "value": "pca_3f"},
+                        {"label": "PCA 2-Factor (Level + Slope Neutral)", "value": "pca_2f"},
+                        {"label": "Policy-Spread (vs. Front Anchor)", "value": "policy_spread"},
+                        {"label": "Raw Outright Level (Unadjusted)", "value": "raw_level"},
+                    ],
+                    value="pca_3f",
+                    clearable=False,
+                    className="text-dark",
+                )
+            ], width=4),
+            dbc.Col([
+                html.Label("Regime Window"),
+                dcc.Dropdown(
+                    id="rrv-regime-window",
+                    options=[
+                        {"label": "Full Lookback Window", "value": "full"},
+                        {"label": "Post-Policy-Shift Only (Auto)", "value": "post_shift"},
+                    ],
+                    value="full",
+                    clearable=False,
+                    className="text-dark",
+                )
+            ], width=2),
+            dbc.Col([
+                html.Label("Min Residual Hurdle (bp)"),
+                dbc.Input(id="rrv-min-residual-bps", type="number", min=0.0, max=25.0, step=0.5, value=2.0)
+            ], width=2),
+            dbc.Col([
+                html.Label("Fly Weighting"),
                 dcc.Dropdown(
                     id="rrv-weighting-scheme",
                     options=[
@@ -149,11 +210,11 @@ def layout():
                     clearable=False,
                     className="text-dark",
                 )
-            ], width=3),
+            ], width=2),
             dbc.Col([
-                html.Label("Repo Financing Spread (bp)"),
+                html.Label("Repo Spread (bp)"),
                 dbc.Input(id="rrv-repo-rate", type="number", value=0.0, step=0.5)
-            ], width=3),
+            ], width=2),
         ], className="mb-4"),
         
         dbc.Button("▶ Run RV Scan", id="rrv-scan-btn", color="primary", className="mb-4"),
@@ -238,36 +299,71 @@ def sync_curve_key_with_currency(currency):
     Input("rrv-scan-btn", "n_clicks"),
     Input("rrv-weighting-scheme", "value"),
     Input("rrv-lookback", "value"),
+    Input("rrv-dislocation-mode", "value"),
+    Input("rrv-regime-window", "value"),
+    Input("rrv-min-residual-bps", "value"),
     State("rrv-currency", "value"),
     State("rrv-curve-key", "value"),
     State("rrv-forward-months", "value"),
     State("rrv-repo-rate", "value"),
     prevent_initial_call=True
 )
-def compute_rates_rv(n_clicks, weighting_scheme="Duration-Weighted", lookback=65, currency="USD", curve_key="USD-IRS", forward_months=3, repo_rate=0.0):
+def compute_rates_rv(
+    n_clicks,
+    weighting_scheme="Duration-Weighted",
+    lookback=65,
+    dislocation_mode="pca_3f",
+    regime_window="full",
+    min_residual_bps=2.0,
+    currency="USD",
+    curve_key="USD-IRS",
+    forward_months=3,
+    repo_rate=0.0,
+):
     # Support legacy positional call signature compute_rates_rv(1, currency, curve_key, lookback, forward_months, weighting_scheme, repo_rate)
     if isinstance(weighting_scheme, str) and weighting_scheme in {"USD", "EUR", "HKD", "CNH", "SGD", "KRW"}:
         currency, curve_key, lookback, forward_months, weighting_scheme, repo_rate = (
-            weighting_scheme, lookback, currency, curve_key, forward_months, repo_rate
+            weighting_scheme,
+            lookback,
+            dislocation_mode,
+            regime_window,
+            min_residual_bps,
+            currency,
         )
+        dislocation_mode = "pca_3f"
+        regime_window = "full"
+        min_residual_bps = 2.0
+
     lookback_val = max(10, int(lookback or 65))
     repo_rate_val = float(repo_rate) if repo_rate is not None else 0.0
     weighting_scheme_val = str(weighting_scheme) if weighting_scheme else "Duration-Weighted"
+    mode_val = str(dislocation_mode or "pca_3f").strip().lower()
+    post_shift_only = str(regime_window or "full").strip().lower() == "post_shift"
+    min_res_val = max(0.0, float(min_residual_bps if min_residual_bps is not None else 2.0))
+
     try:
-        res = cached_load_rates_rv_scan(currency, curve_key, lookback_val, forward_months, weighting_scheme_val, repo_rate_val)
+        res = cached_load_rates_rv_scan(
+            currency,
+            curve_key,
+            lookback_val,
+            forward_months,
+            weighting_scheme_val,
+            repo_rate_val,
+            mode_val,
+            post_shift_only,
+            min_res_val,
+        )
         if len(res) == 4:
             snapshot, carry_roll, candidates, fly_df = res
         else:
             snapshot, carry_roll, candidates = res
             fly_df = pd.DataFrame()
-    except Exception as e:
+    except Exception:
         snapshot, carry_roll, candidates, fly_df = pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
 
     if snapshot.empty:
         # Zero-Mock policy: when the governed curve snapshot is unavailable we report
-        # DataStatus.UNAVAILABLE instead of synthesising statistics.  The previous fallback
-        # fabricated 1D Chg / Mean / Std and a constant Z-Score = 0.42 for every tenor, which
-        # presented invented dislocations as computed metrics.
+        # DataStatus.UNAVAILABLE instead of synthesising statistics.
         return html.Div([
             dbc.Alert(
                 f"DataStatus.UNAVAILABLE: Yield curve data for {currency} ({curve_key}) is unpopulated in Unified DAO. "
@@ -280,28 +376,85 @@ def compute_rates_rv(n_clicks, weighting_scheme="Duration-Weighted", lookback=65
         ])
 
     import datetime as dt
+    regime_info = dict(snapshot.attrs.get("policy_regime", {}) or {})
+    raw_outright_extremes = int(snapshot.attrs.get("raw_outright_extremes", 0))
+    mode_label = DISLOCATION_MODE_LABELS.get(mode_val, mode_val)
+
     # Ensure strict chronological tenor order (2Y < 10Y, outrights before spreads)
     snapshot = snapshot.copy()
     if "Tenor" in snapshot.columns:
         snapshot["_sort_k"] = snapshot["Tenor"].map(tenor_sort_key)
         snapshot = snapshot.sort_values("_sort_k", kind="mergesort").drop(columns=["_sort_k"]).reset_index(drop=True)
 
+    # Build Policy Regime Shift Guard Banner
+    regime_banner = html.Div()
+    if regime_info.get("detected"):
+        anchor_t = regime_info.get("anchor_tenor") or "Front"
+        net_bp = float(regime_info.get("net_move_bps", 0.0))
+        step_bp = float(regime_info.get("max_step_bps", 0.0))
+        shift_dt = regime_info.get("shift_date") or "recent"
+        post_obs = int(regime_info.get("post_shift_obs", 0))
+        eff_obs = int(regime_info.get("effective_obs", lookback_val))
+        if mode_val == "raw_level":
+            regime_banner = dbc.Alert(
+                [
+                    html.Strong("⚠️ Policy Regime Shift Contamination (Raw Level Mode): "),
+                    f"{currency} {anchor_t} moved {net_bp:+.1f} bp across the lookback (max step {step_bp:+.1f} bp around {shift_dt}). "
+                    f"Raw level Z-scores are flagging {raw_outright_extremes} policy-driven outright extremes. "
+                    "Switch Dislocation Model to 'PCA 3-Factor Neutral RV' to isolate true curve RV dislocations.",
+                ],
+                color="danger",
+                className="mb-3",
+            )
+        else:
+            win_note = (
+                f"Post-shift window active ({eff_obs} obs from {shift_dt})."
+                if regime_info.get("post_shift_window_applied")
+                else f"Full window active ({eff_obs} obs; {post_obs} obs since {shift_dt})."
+            )
+            regime_banner = dbc.Alert(
+                [
+                    html.Strong("🛡️ Policy Regime Shift Guard Active: "),
+                    f"{currency} {anchor_t} shifted {net_bp:+.1f} bp (max step {step_bp:+.1f} bp around {shift_dt}). "
+                    f"Raw Level Z would have triggered {raw_outright_extremes} false policy-level extreme(s) — neutralized using "
+                    f"{mode_label} with ≥{min_res_val:.1f} bp hurdle. {win_note}",
+                ],
+                color="warning",
+                className="mb-3",
+            )
+
     # Format dataframe for display
     display_df = snapshot.copy()
-    
-    # Insert End Date
     today = dt.date.today()
     display_df.insert(1, "End Date", display_df["Tenor"].apply(lambda x: (today + dt.timedelta(days=_parse_tenor_to_days(x))).strftime('%Y-%m-%d')))
-    
+    preferred_cols = [
+        "Tenor",
+        "End Date",
+        "RV Scope",
+        "Live",
+        "Fair Value",
+        "Residual (bp)",
+        "Z-Score",
+        "Raw Level Z",
+        "1D Chg (bp)",
+        "Mean",
+        "Std",
+    ]
+    ordered_cols = [c for c in preferred_cols if c in display_df.columns] + [
+        c for c in display_df.columns if c not in preferred_cols and c not in {"Actionable", "Chg Gap (BD)"}
+    ]
+    display_df = display_df[ordered_cols]
+
     for c in display_df.columns:
-        if "bp" in c or "Z-Score" in c or "Live" in c:
-            display_df[c] = display_df[c].round(4)
-            
+        if any(tok in c for tok in ("bp", "Z-Score", "Raw Level Z", "Live", "Fair Value", "Mean", "Std")):
+            if pd.api.types.is_numeric_dtype(display_df[c]):
+                display_df[c] = display_df[c].round(4)
+
     from src.dash_app.components.ag_grid import create_ag_grid
     table = create_ag_grid(
         display_df,
         id="rrv-snapshot-ag",
-        title=f"{currency} Curve Dislocation Snapshot",
+        title=f"{currency} Curve Dislocation Snapshot — {mode_label}",
         height=420,
         auto_height=len(display_df) <= 14,
         pagination=len(display_df) > 14,
@@ -309,39 +462,87 @@ def compute_rates_rv(n_clicks, weighting_scheme="Duration-Weighted", lookback=65
         quick_filter=True,
         csv_filename=f"rates_rv_{currency.lower()}_snapshot.csv",
         pin_left=("Tenor",) if "Tenor" in display_df.columns else (),
-        pnl_cols=("Z-Score",) if "Z-Score" in display_df.columns else (),
+        pnl_cols=tuple(c for c in ("Residual (bp)", "Z-Score", "Raw Level Z") if c in display_df.columns),
     )
-    
-    # Bar plot: Z-Score on proportional numeric maturity axis (outrights in true years, spreads trailing)
+
+    # Bar plot: Active RV Z-Score on proportional numeric maturity axis (outrights in true years, spreads trailing)
     fig = go.Figure()
     tenor_labels = snapshot["Tenor"].astype(str).tolist()
     x_years, _, _ = build_numeric_tenor_axis(tenor_labels)
-    z_scores = snapshot["Z-Score"].fillna(0.0).tolist()
-    colors = ["#ff1744" if z > 1.5 else "#00c853" if z < -1.5 else "#78909c" for z in z_scores]
+    z_scores = [float(v) if pd.notna(v) and pd.api.types.is_number(v) else 0.0 for v in snapshot["Z-Score"].tolist()]
+    raw_zs = [
+        float(v) if pd.notna(v) and pd.api.types.is_number(v) else 0.0
+        for v in (snapshot["Raw Level Z"].tolist() if "Raw Level Z" in snapshot.columns else z_scores)
+    ]
+    resids = [
+        float(v) if pd.notna(v) and pd.api.types.is_number(v) else 0.0
+        for v in (snapshot["Residual (bp)"].tolist() if "Residual (bp)" in snapshot.columns else [0.0] * len(z_scores))
+    ]
+    lives = [float(v) if pd.notna(v) else 0.0 for v in snapshot["Live"].tolist()]
+    fvs = [
+        float(v) if pd.notna(v) else lives[i]
+        for i, v in enumerate(snapshot["Fair Value"].tolist() if "Fair Value" in snapshot.columns else lives)
+    ]
+    scopes = snapshot["RV Scope"].astype(str).tolist() if "RV Scope" in snapshot.columns else ["Swap RV"] * len(z_scores)
+    actionables = snapshot["Actionable"].astype(bool).tolist() if "Actionable" in snapshot.columns else [abs(z) >= 1.5 for z in z_scores]
+
+    colors = []
+    for z, is_act, sc in zip(z_scores, actionables, scopes):
+        if is_act and z > 0:
+            colors.append("#ff1744")   # Actionable Receive
+        elif is_act and z < 0:
+            colors.append("#00c853")   # Actionable Pay
+        elif abs(z) >= 1.5 and sc not in ("Policy / MM (<1Y)", "Policy Anchor"):
+            colors.append("#ffb300")   # Sub-hurdle noise (below min residual bp)
+        else:
+            colors.append("#78909c")   # Neutral / Policy-neutralized
+
+    customdata = [
+        [t, sc, res, fv, lv, rz]
+        for t, sc, res, fv, lv, rz in zip(tenor_labels, scopes, resids, fvs, lives, raw_zs)
+    ]
     bar_w = max(0.35, min(0.85, (max(x_years) - min(x_years)) * 0.025)) if len(x_years) > 1 else 0.5
     fig.add_trace(go.Bar(
         x=x_years,
         y=z_scores,
-        customdata=tenor_labels,
+        customdata=customdata,
         width=bar_w,
         marker_color=colors,
-        hovertemplate="<b>%{customdata}</b><br>Z-Score: %{y:+.2f}σ<extra></extra>",
+        hovertemplate=(
+            "<b>%{customdata[0]}</b> (%{customdata[1]})<br>"
+            "RV Z-Score: %{y:+.2f}σ<br>"
+            "Residual: %{customdata[2]:+.2f} bp<br>"
+            "Live: %{customdata[4]:.3f}% | Fair: %{customdata[3]:.3f}%<br>"
+            "Raw Level Z: %{customdata[5]:+.2f}σ<extra></extra>"
+        ),
     ))
     fig.add_hline(y=1.5, line_dash="dash", line_color="#ff1744")
     fig.add_hline(y=-1.5, line_dash="dash", line_color="#00c853")
     fig.update_layout(
-        title=f"{currency} Curve Dislocations (Proportional Maturity Axis)",
-        yaxis_title="Z-Score",
+        title=f"{currency} Curve Dislocations — {mode_label} (Hurdle ≥ {min_res_val:.1f} bp)",
+        yaxis_title="RV Z-Score (σ)" if mode_val != "raw_level" else "Raw Level Z-Score (σ)",
         height=450,
         template="plotly_dark",
     )
     apply_numeric_tenor_xaxis(fig, tenor_labels, title="Maturity (Years)")
     plot_div = dcc.Graph(figure=fig)
 
+    act_receive = int(((snapshot["Actionable"]) & (snapshot["Z-Score"] > 1.5)).sum()) if "Actionable" in snapshot.columns else int((snapshot["Z-Score"] > 1.5).sum())
+    act_pay = int(((snapshot["Actionable"]) & (snapshot["Z-Score"] < -1.5)).sum()) if "Actionable" in snapshot.columns else int((snapshot["Z-Score"] < -1.5).sum())
+    if regime_info.get("detected"):
+        guard_title = f"POLICY GUARD ({regime_info.get('anchor_tenor', 'FRONT')})"
+        guard_value = f"{float(regime_info.get('net_move_bps', 0.0)):+.0f} bp | {raw_outright_extremes} raw"
+        guard_color = "text-danger" if mode_val == "raw_level" else "text-warning"
+    else:
+        guard_title = "POLICY REGIME"
+        guard_value = "Stable"
+        guard_color = "text-success"
+
     metrics = dbc.Row([
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("TOTAL TENORS", className="text-muted"), html.H4(len(snapshot))])), width=4),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("EXTREME RECEIVE (Z > 1.5)", className="text-muted"), html.H4(len(snapshot[snapshot["Z-Score"] > 1.5]))])), width=4),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("EXTREME PAY (Z < -1.5)", className="text-muted"), html.H4(len(snapshot[snapshot["Z-Score"] < -1.5]))])), width=4),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("TOTAL TENORS", className="text-muted"), html.H4(len(snapshot))])), width=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("ACTIONABLE RECEIVE (Z > 1.5)", className="text-muted"), html.H4(act_receive, className="text-danger" if act_receive else "")])), width=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("ACTIONABLE PAY (Z < -1.5)", className="text-muted"), html.H4(act_pay, className="text-success" if act_pay else "")])), width=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small(guard_title, className="text-muted"), html.H5(guard_value, className=f"mb-0 mt-1 {guard_color}")])), width=3),
     ], className="mb-4")
 
     # Carry & Roll-down table
@@ -542,6 +743,7 @@ def compute_rates_rv(n_clicks, weighting_scheme="Duration-Weighted", lookback=65
     ])
 
     return html.Div([
+        regime_banner,
         metrics,
         plot_div,
         html.Br(),
