@@ -290,27 +290,35 @@ def _render_singapore_view(lookback_days: int) -> html.Div:
         xaxis_title="Date",
     )
 
-    # Chart 2: SORA OIS Term Structure
+    # Chart 2: SORA OIS Term Structure (Proportional Numeric Maturity Axis)
     sora_curve = pd.DataFrame(sg.get("sora_curve", []))
     fig_curve = go.Figure()
-    if not sora_curve.empty:
+    if not sora_curve.empty and "tenor" in sora_curve.columns:
+        from src.analytics.curves.tenor_utils import apply_numeric_tenor_xaxis, tenor_sort_key, tenor_to_years
+        sora_curve = sora_curve.copy()
+        sora_curve["_sort_k"] = sora_curve["tenor"].map(tenor_sort_key)
+        sora_curve = sora_curve.sort_values("_sort_k", kind="mergesort").drop(columns=["_sort_k"]).reset_index(drop=True)
+        sc_tenors = sora_curve["tenor"].astype(str).tolist()
+        sc_x = [tenor_to_years(t) for t in sc_tenors]
         fig_curve.add_trace(
             go.Scatter(
-                x=sora_curve["tenor"],
+                x=sc_x,
                 y=sora_curve["rate_pct"],
+                customdata=sc_tenors,
                 mode="lines+markers",
                 name="SORA OIS Curve (YCSW0527 Index)",
                 line=dict(color="#6f42c1", width=2.5),
                 marker=dict(size=7),
+                hovertemplate="SORA <b>%{customdata}</b> (%{x:.2f}Y): %{y:.3f}%<extra></extra>",
             )
         )
+        apply_numeric_tenor_xaxis(fig_curve, sc_tenors, title="Maturity (Years)")
     fig_curve.update_layout(
-        title="SORA OIS Curve Term Structure",
+        title="SORA OIS Curve Term Structure (Proportional Maturity Axis)",
         template="plotly_dark",
         height=360,
         margin=dict(l=40, r=20, t=50, b=40),
         yaxis_title="Rate (% p.a.)",
-        xaxis_title="Tenor",
     )
 
     # 6-Factor Pillar Stress Table

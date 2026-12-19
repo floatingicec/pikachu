@@ -5,6 +5,11 @@ from src.dash_app.components.ag_grid import create_ag_grid
 import pandas as pd
 import plotly.graph_objects as go
 import plotly.express as px
+from src.analytics.curves.tenor_utils import (
+    apply_numeric_tenor_xaxis,
+    build_numeric_tenor_axis,
+    tenor_sort_key,
+)
 from src.analytics.engines.rates_rv_scanner_engine import (
     RatesRVScannerEngine,
     XCCY_PAIR_SPECS,
@@ -25,27 +30,40 @@ def _build_xccy_components(pair: str = "USDKRW"):
     usd_fwd = [s["usd_fwd_rate_pct"] for s in segments]
     basis_bps = [s["implied_basis_bps"] for s in segments]
 
+    seg_x, seg_tickvals, seg_ticktext = build_numeric_tenor_axis(seg_labels, min_tick_gap_frac=0.0)
     curve_fig = go.Figure()
-    curve_fig.add_trace(go.Scatter(x=seg_labels, y=fwd_irs, mode="lines+markers", name="Forward IRS (%)"))
-    curve_fig.add_trace(go.Scatter(x=seg_labels, y=fx_imp, mode="lines+markers", name="FX Implied Yield (%)"))
-    curve_fig.add_trace(go.Scatter(x=seg_labels, y=usd_fwd, mode="lines+markers", name="USD SOFR Forward (%)", line=dict(dash="dot")))
+    curve_fig.add_trace(go.Scatter(
+        x=seg_x, y=fwd_irs, customdata=seg_labels, mode="lines+markers", name="Forward IRS (%)",
+        hovertemplate="<b>%{customdata}</b> (%{x:.2f}Y): %{y:.3f}%<extra></extra>",
+    ))
+    curve_fig.add_trace(go.Scatter(
+        x=seg_x, y=fx_imp, customdata=seg_labels, mode="lines+markers", name="FX Implied Yield (%)",
+        hovertemplate="<b>%{customdata}</b> (%{x:.2f}Y): %{y:.3f}%<extra></extra>",
+    ))
+    curve_fig.add_trace(go.Scatter(
+        x=seg_x, y=usd_fwd, customdata=seg_labels, mode="lines+markers", name="USD SOFR Forward (%)", line=dict(dash="dot"),
+        hovertemplate="<b>%{customdata}</b> (%{x:.2f}Y): %{y:.3f}%<extra></extra>",
+    ))
     curve_fig.update_layout(
         title=f"{matrix.get('pair', pair)} Forward IRS vs FX Implied Curve",
-        xaxis_title="Forward Quarter",
         yaxis_title="Rate (%)",
         height=360,
         template="plotly_dark",
     )
+    apply_numeric_tenor_xaxis(curve_fig, seg_labels, title="Forward Quarter (Years)", min_tick_gap_frac=0.0)
 
     bar_colors = ["#ff1744" if b < -40 else "#00c853" if b > 0 else "#ffa000" for b in basis_bps]
-    spec_fig = go.Figure(data=[go.Bar(x=seg_labels, y=basis_bps, marker_color=bar_colors, name="Implied Basis (bps)")])
+    spec_fig = go.Figure(data=[go.Bar(
+        x=seg_x, y=basis_bps, customdata=seg_labels, width=0.14, marker_color=bar_colors, name="Implied Basis (bps)",
+        hovertemplate="<b>%{customdata}</b> (%{x:.2f}Y): %{y:+.1f} bps<extra></extra>",
+    )])
     spec_fig.update_layout(
         title=f"{matrix.get('pair', pair)} Cross-Currency Basis Term Structure (bps)",
-        xaxis_title="Forward Quarter",
         yaxis_title="Implied Basis (bps)",
         height=360,
         template="plotly_dark",
     )
+    apply_numeric_tenor_xaxis(spec_fig, seg_labels, title="Forward Quarter (Years)", min_tick_gap_frac=0.0)
 
     status_label = str(matrix.get("data_status", "DEGRADED"))
     status_color = "success" if status_label == "LIVE" else "warning"
@@ -262,6 +280,12 @@ def compute_rates_rv(n_clicks, weighting_scheme="Duration-Weighted", lookback=65
         ])
 
     import datetime as dt
+    # Ensure strict chronological tenor order (2Y < 10Y, outrights before spreads)
+    snapshot = snapshot.copy()
+    if "Tenor" in snapshot.columns:
+        snapshot["_sort_k"] = snapshot["Tenor"].map(tenor_sort_key)
+        snapshot = snapshot.sort_values("_sort_k", kind="mergesort").drop(columns=["_sort_k"]).reset_index(drop=True)
+
     # Format dataframe for display
     display_df = snapshot.copy()
     
@@ -288,24 +312,30 @@ def compute_rates_rv(n_clicks, weighting_scheme="Duration-Weighted", lookback=65
         pnl_cols=("Z-Score",) if "Z-Score" in display_df.columns else (),
     )
     
-    # Scatter plot: Z-Score
+    # Bar plot: Z-Score on proportional numeric maturity axis (outrights in true years, spreads trailing)
     fig = go.Figure()
-    z_scores = snapshot["Z-Score"].fillna(0.0)
+    tenor_labels = snapshot["Tenor"].astype(str).tolist()
+    x_years, _, _ = build_numeric_tenor_axis(tenor_labels)
+    z_scores = snapshot["Z-Score"].fillna(0.0).tolist()
     colors = ["#ff1744" if z > 1.5 else "#00c853" if z < -1.5 else "#78909c" for z in z_scores]
+    bar_w = max(0.35, min(0.85, (max(x_years) - min(x_years)) * 0.025)) if len(x_years) > 1 else 0.5
     fig.add_trace(go.Bar(
-        x=snapshot["Tenor"], 
+        x=x_years,
         y=z_scores,
-        marker_color=colors
+        customdata=tenor_labels,
+        width=bar_w,
+        marker_color=colors,
+        hovertemplate="<b>%{customdata}</b><br>Z-Score: %{y:+.2f}σ<extra></extra>",
     ))
     fig.add_hline(y=1.5, line_dash="dash", line_color="#ff1744")
     fig.add_hline(y=-1.5, line_dash="dash", line_color="#00c853")
     fig.update_layout(
-        title=f"{currency} Curve Dislocations",
-        xaxis_title="Tenor",
+        title=f"{currency} Curve Dislocations (Proportional Maturity Axis)",
         yaxis_title="Z-Score",
         height=450,
-        template="plotly_dark"
+        template="plotly_dark",
     )
+    apply_numeric_tenor_xaxis(fig, tenor_labels, title="Maturity (Years)")
     plot_div = dcc.Graph(figure=fig)
 
     metrics = dbc.Row([

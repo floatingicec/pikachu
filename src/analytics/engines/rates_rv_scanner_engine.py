@@ -2,6 +2,7 @@ import datetime as dt
 import numpy as np
 import pandas as pd
 
+from src.analytics.curves.tenor_utils import tenor_sort_key
 from src.analytics.engines.trade_idea_funnel_engine import CANDIDATE_COLUMNS
 
 SNAPSHOT_COLUMNS = ["Tenor", "Live", "1D Chg (bp)", "Mean", "Std", "Z-Score"]
@@ -61,7 +62,11 @@ class RatesRVScannerEngine:
                 "Chg Label": np.full(len(latest), chg_label, dtype=object),
             }
         )
-        return result.dropna(subset=["Live"]).reset_index(drop=True)
+        result = result.dropna(subset=["Live"]).copy()
+        if not result.empty:
+            result["_sort_k"] = result["Tenor"].map(tenor_sort_key)
+            result = result.sort_values("_sort_k", kind="mergesort").drop(columns=["_sort_k"]).reset_index(drop=True)
+        return result
 
     @staticmethod
     def _carry_columns(carry_roll: pd.DataFrame) -> tuple[str | None, str | None]:
@@ -280,6 +285,10 @@ class RatesRVScannerEngine:
             latest_rates if isinstance(latest_rates, dict) else {},
             forward_months=forward_months,
         )
+        if not carry_roll.empty and "Tenor" in carry_roll.columns:
+            carry_roll = carry_roll.copy()
+            carry_roll["_sort_k"] = carry_roll["Tenor"].map(tenor_sort_key)
+            carry_roll = carry_roll.sort_values("_sort_k", kind="mergesort").drop(columns=["_sort_k"]).reset_index(drop=True)
         candidates = RatesRVScannerEngine.build_rates_rv_candidates(snapshot, carry_roll, currency)
         
         # Calculate historical wide yield matrix & per-structure historical fly series for lookback reactivity
