@@ -1198,11 +1198,18 @@ def run_roll_monitor(n_clicks, pair, target, roll, lookback, bfix_cut="BGN"):
         if multi.get("success"):
             df_multi = multi.get("df_multi")
             if {"Quoted Prem (%)", "Realized Prem (%)"} <= set(df_multi.columns):
+                from src.analytics.curves.tenor_utils import apply_numeric_tenor_xaxis, build_numeric_tenor_axis, tenor_sort_key
+                df_multi = df_multi.copy()
                 x_col = "Tenor" if "Tenor" in df_multi.columns else df_multi.columns[0]
+                df_multi["_sort_k"] = df_multi[x_col].map(tenor_sort_key)
+                df_multi = df_multi.sort_values("_sort_k", kind="mergesort").drop(columns=["_sort_k"]).reset_index(drop=True)
+                t_labels = df_multi[x_col].astype(str).tolist()
+                t_x, _, _ = build_numeric_tenor_axis(t_labels, min_tick_gap_frac=0.04)
                 fig_multi = go.Figure()
-                fig_multi.add_bar(x=df_multi[x_col], y=df_multi["Quoted Prem (%)"], name="Quoted Premium")
-                fig_multi.add_bar(x=df_multi[x_col], y=df_multi["Realized Prem (%)"], name=f"Realized via {roll}")
-                fig_multi.update_layout(title=f"{pair} Quoted vs Realized Premium by Tenor", barmode="group", height=320)
+                fig_multi.add_bar(x=t_x, y=df_multi["Quoted Prem (%)"], customdata=t_labels, name="Quoted Premium")
+                fig_multi.add_bar(x=t_x, y=df_multi["Realized Prem (%)"], customdata=t_labels, name=f"Realized via {roll}")
+                fig_multi.update_layout(title=f"{pair} Quoted vs Realized Premium by Maturity", barmode="group", height=320)
+                apply_numeric_tenor_xaxis(fig_multi, t_labels, title="Maturity (Years)", min_tick_gap_frac=0.04)
                 apply_plotly_theme(fig_multi)
 
         return summary, metrics, _data_table(res.get("df_latest"), "ql-roll-output-table"), fig_diff, fig_multi

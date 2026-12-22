@@ -13,16 +13,20 @@ import re
 from typing import Any, Mapping, Sequence
 
 import pandas as pd
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
+from ..pit_vintages import PIT_GRADE_AUTHENTIC, compute_eop_lag_bdays, record_pit_vintages
 from ..requests import HistoryRequest
-from ..types import DataStatus
+from ..types import AccessPolicy, DataStatus
 from .base import (
     CanonicalBatch,
     CanonicalVersion,
     DataStoreReadError,
     DataStoreWriteError,
 )
+
+logger = logging.getLogger(__name__)
+_AUDIT_VALUE_FIELDS = ("open_price", "high_price", "low_price", "close_price", "sett_price")
 
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -67,38 +71,148 @@ def _quoted_identifier(value: str, label: str) -> str:
     return value
 
 
-def _sqlite_bind_value(value: object) -> object:
-    """Serialize date/datetime values to ISO strings for Python 3.12+ sqlite3 binds."""
-    if isinstance(value, datetime):
-        return value.isoformat(sep=" ")
-    if isinstance(value, date):
-        return value.isoformat()
-    return value
-
-
-def _sqlite_bind_params(params: Mapping[str, object]) -> dict[str, object]:
-    """Return a copy of SQL bind parameters with date/datetime values formatted for SQLite."""
-    return {k: _sqlite_bind_value(v) for k, v in params.items()}
-
-
-def _database_datetime(value: datetime | None, *, sqlite_iso: bool = False) -> datetime | str | None:
+def _database_datetime(value: datetime | None) -> datetime | None:
     if value is None:
         return None
-    dt_val = value.astimezone(UTC).replace(tzinfo=None)
-    return dt_val.isoformat(sep=" ") if sqlite_iso else dt_val
+    return value.astimezone(UTC).replace(tzinfo=None)
 
 
-def _database_value(value: object, *, sqlite_iso: bool = False) -> object | None:
+def _database_value(value: object) -> object | None:
     if value is None or value is pd.NA:
         return None
     if isinstance(value, pd.Timestamp):
-        d_val = value.date()
-        return d_val.isoformat() if sqlite_iso else d_val
+        return value.date()
     if isinstance(value, float) and pd.isna(value):
         return None
-    if sqlite_iso and isinstance(value, (date, datetime)):
-        return _sqlite_bind_value(value)
     return value
+
+
+def _extract_col_float(row: Mapping[str, object], key: str) -> float | None:
+    raw = row.get(key)
+    if raw is not None and not pd.isna(raw):
+        return float(raw)
+    return None
+
+
+def _values_differ(old_val: float | None, new_val: float | None) -> bool:
+    if old_val is None and new_val is None:
+        return False
+    if old_val is None or new_val is None:
+        return True
+    return abs(old_val - new_val) > 1e-12
+
+
+def _coerce_audit_ts(raw: object, fallback: datetime) -> datetime:
+    if raw is None or pd.isna(raw):
+        return fallback.astimezone(UTC)
+    converted = _aware_database_datetime(raw, "available_at", optional=True)
+    return converted if converted is not None else fallback.astimezone(UTC)
+
+
+def _make_price_vintage_row(
+    *,
+    dataset_id: str,
+    symbol: str,
+    col_name: str,
+    period_end: date,
+    avail_utc: datetime,
+    vintage_id: str,
+    value: float | None,
+    source: str,
+) -> dict[str, object]:
+    real_date = avail_utc.date()
+    return {
+        "dataset_id": dataset_id,
+        "series_id": f"{symbol}:{col_name}",
+        "period_end": period_end,
+        "real_date": real_date,
+        "available_at": avail_utc,
+        "vintage_id": vintage_id,
+        "value": value,
+        "eop_lag": compute_eop_lag_bdays(period_end, real_date),
+        "mop_lag": None,
+        "grading": PIT_GRADE_AUTHENTIC,
+        "source": source,
+    }
+
+
+def _query_price_revision_candidates(
+    connection: Any,
+    target_table: str,
+    staging: str,
+    dialect: str,
+    *,
+    has_source: bool,
+) -> dict[tuple[str, str, object], Mapping[str, object]]:
+    id_col = "rowid" if dialect == "sqlite" else "id"
+    src_sql = "t.source AS old_source," if has_source else ""
+    sql = (
+        f"SELECT s.symbol, s.field, s.trade_date, "
+        f"t.open_price AS old_open_price, t.high_price AS old_high_price, "
+        f"t.low_price AS old_low_price, t.close_price AS old_close_price, "
+        f"t.sett_price AS old_sett_price, t.dataset_version AS old_version, "
+        f"t.available_at AS old_available_at, t.ingested_at AS old_ingested_at, {src_sql} "
+        f"s.open_price AS new_open_price, s.high_price AS new_high_price, "
+        f"s.low_price AS new_low_price, s.close_price AS new_close_price, "
+        f"s.sett_price AS new_sett_price, s.dataset_version AS new_version, "
+        f"s.available_at AS new_available_at "
+        f"FROM {staging} s JOIN {target_table} t "
+        f"ON t.symbol = s.symbol AND t.field = s.field AND t.trade_date = s.trade_date "
+        f"ORDER BY t.{id_col} ASC"
+    )
+    latest: dict[tuple[str, str, object], Mapping[str, object]] = {}
+    for row in connection.execute(text(sql)).mappings().all():
+        latest[(str(row["symbol"]), str(row["field"]), row["trade_date"])] = row
+    return latest
+
+
+def _append_row_column_revisions(
+    audit_rows: list[dict[str, object]],
+    row: Mapping[str, object],
+    symbol: str,
+    batch: CanonicalBatch,
+) -> None:
+    period_end = pd.Timestamp(row["trade_date"]).date()
+    old_fallback = datetime(period_end.year, period_end.month, period_end.day, tzinfo=UTC)
+    old_avail = _coerce_audit_ts(row.get("old_available_at") or row.get("old_ingested_at"), old_fallback)
+    new_avail = _coerce_audit_ts(row.get("new_available_at"), batch.available_at)
+    old_ver = str(row.get("old_version") or f"legacy_{period_end.isoformat()}")
+    new_ver = str(row.get("new_version") or batch.version_id)
+    old_src = str(row.get("old_source") or batch.source)
+    for col in _AUDIT_VALUE_FIELDS:
+        old_val = _extract_col_float(row, f"old_{col}")
+        new_val = _extract_col_float(row, f"new_{col}")
+        eff_new = new_val if new_val is not None else old_val
+        if not _values_differ(old_val, eff_new):
+            continue
+        audit_rows.append(_make_price_vintage_row(
+            dataset_id=batch.dataset_id, symbol=symbol, col_name=col, period_end=period_end,
+            avail_utc=old_avail, vintage_id=old_ver, value=old_val, source=old_src,
+        ))
+        audit_rows.append(_make_price_vintage_row(
+            dataset_id=batch.dataset_id, symbol=symbol, col_name=col, period_end=period_end,
+            avail_utc=new_avail, vintage_id=new_ver, value=eff_new, source=batch.source,
+        ))
+
+
+def _build_price_revision_audit_rows(
+    connection: Any,
+    *,
+    target_table: str,
+    staging: str,
+    dialect: str,
+    batch: CanonicalBatch,
+    has_source: bool,
+) -> list[dict[str, object]]:
+    if target_table.split(".")[-1] != "daily_prices" or not inspect(connection).has_table("pit_vintages"):
+        return []
+    candidates = _query_price_revision_candidates(
+        connection, target_table, staging, dialect, has_source=has_source,
+    )
+    audit_rows: list[dict[str, object]] = []
+    for (symbol, _field, _raw_dt), row in candidates.items():
+        _append_row_column_revisions(audit_rows, row, symbol, batch)
+    return audit_rows
 
 
 def _aware_database_datetime(value: object, label: str, *, optional: bool = False) -> datetime | None:
@@ -296,6 +410,19 @@ class MariaDBMarketStore:
             name = name.split(".")[-1]
         return name
 
+    def _run_post_publish_hooks(self, batch: CanonicalBatch) -> None:
+        if batch.dataset_id == "analytics.fx_carry.history":
+            try:
+                from scripts.populate_ir_fx import populate_fx_carry
+                populate_fx_carry()
+            except Exception as exc:
+                logger.warning("populate_fx_carry failed post-publish: %s", exc)
+        elif batch.dataset_id == "positioning.cot":
+            try:
+                _populate_cot_data(self.engine)
+            except Exception as exc:
+                logger.warning("_populate_cot_data failed post-publish: %s", exc)
+
     def publish_version(self, batch: CanonicalBatch) -> CanonicalVersion:
         """Atomically make one fully staged canonical batch visible to readers."""
         if batch.dataset_id != self.dataset_id and batch.dataset_id not in self.DATASET_TABLE_MAP:
@@ -304,9 +431,7 @@ class MariaDBMarketStore:
         base_columns = self._publication_columns(batch.dataset_id)
         frame = _prepare_frame(batch.frame, _PRICE_COLUMNS)
         staging = _quoted_identifier(f"_uda_prices_{batch.version_id[:24]}", "staging table")
-
-        # Staging and atomic publication within a single connection
-        # (TEMPORARY tables in MariaDB/MySQL are connection-scoped)
+        audit_rows: list[dict[str, object]] = []
         try:
             with self.engine.begin() as connection:
                 dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
@@ -314,40 +439,31 @@ class MariaDBMarketStore:
                     self._ensure_sqlite_tables(connection, table_name)
                 include_source = self._table_has_source_column(connection, table_name)
                 columns = (*base_columns, "source") if include_source and "source" not in base_columns else base_columns
-                sqlite_iso = dialect == "sqlite"
-                rows = _publication_rows(frame, batch, include_source=include_source, sqlite_iso=sqlite_iso)
+                rows = _publication_rows(frame, batch, include_source=include_source)
                 self._create_staging_table(connection, staging, table_name=table_name, columns=columns)
                 self._insert_rows(connection, staging, rows)
-                self._insert_version(connection, batch, sqlite_iso=sqlite_iso)
+                self._insert_version(connection, batch)
+                audit_rows = _build_price_revision_audit_rows(
+                    connection, target_table=table_name, staging=staging,
+                    dialect=dialect, batch=batch, has_source=include_source,
+                )
                 self._copy_staged_rows(connection, staging, table_name=table_name, columns=columns)
                 self._publish_version(connection, batch.version_id)
                 self._drop_staging_table(connection, staging)
         except DataStoreWriteError:
             raise
         except Exception as exc:
-            import traceback
-            traceback.print_exc()
             raise DataStoreWriteError("could not atomically publish canonical market data") from exc
-        
-        if batch.dataset_id == "analytics.fx_carry.history":
+        if audit_rows:
             try:
-                from scripts.populate_ir_fx import populate_fx_carry
-                populate_fx_carry()
+                record_pit_vintages(self.engine, audit_rows)
             except Exception as exc:
-                import logging
-                logging.getLogger(__name__).warning("populate_fx_carry failed post-publish: %s", exc)
-        elif batch.dataset_id == "positioning.cot":
-            try:
-                _populate_cot_data(self.engine)
-            except Exception as exc:
-                import logging
-                logging.getLogger(__name__).warning("_populate_cot_data failed post-publish: %s", exc)
-
+                logger.warning("daily_prices revision audit write failed: %s", exc)
+        self._run_post_publish_hooks(batch)
         out_frame = frame.reindex(columns=_PRICE_COLUMNS).copy()
         for requested_field in batch.request.fields:
             if requested_field not in out_frame.columns and requested_field in ("value", "price", "net_position") and "close_price" in out_frame.columns:
                 out_frame[requested_field] = out_frame["close_price"]
-
         notify_publish_listeners(batch.dataset_id)
         return _version_from_batch(batch, out_frame)
 
@@ -497,8 +613,8 @@ class MariaDBMarketStore:
         statement = "DROP TABLE IF EXISTS" if dialect == "sqlite" else "DROP TEMPORARY TABLE"
         connection.execute(text(f"{statement} {staging}"))
 
-    def _insert_version(self, connection: Any, batch: CanonicalBatch, *, sqlite_iso: bool = False) -> None:
-        values = _version_parameters(batch, published=False, sqlite_iso=sqlite_iso)
+    def _insert_version(self, connection: Any, batch: CanonicalBatch) -> None:
+        values = _version_parameters(batch, published=False)
         columns = ", ".join(_VERSION_COLUMNS)
         placeholders = ", ".join(f":{column}" for column in _VERSION_COLUMNS)
         connection.execute(
@@ -567,8 +683,7 @@ class MariaDBMarketStore:
             params["version_id"] = version_id
         if knowledge_cutoff is not None:
             clauses.append("available_at <= :knowledge_cutoff")
-            dialect = getattr(getattr(connection, "dialect", None), "name", "")
-            params["knowledge_cutoff"] = _database_datetime(knowledge_cutoff, sqlite_iso=(dialect == "sqlite"))
+            params["knowledge_cutoff"] = _database_datetime(knowledge_cutoff)
         where_sql = " AND ".join(clauses)
         result = connection.execute(
             text(
@@ -615,11 +730,7 @@ class MariaDBMarketStore:
                 f"AND (dp.field IN ({fields}) OR dp.field IN ('OHLC', 'value') OR dp.field LIKE 'OHLC%') "
                 "AND (dp.close_price IS NOT NULL OR dp.sett_price IS NOT NULL OR dp.open_price IS NOT NULL)"
                 f"{dp_extra} "
-                "ORDER BY dp.trade_date, dp.symbol, "
-                "CASE WHEN dp.dataset_version IS NOT NULL THEN 1 ELSE 0 END ASC, "
-                "COALESCE(dp.ingested_at, dp.created_at) ASC, "
-                "CASE WHEN dp.field IN ('close_price', 'PX_LAST') THEN 1 ELSE 0 END ASC, "
-                "dp.id ASC"
+                "ORDER BY dp.trade_date, dp.symbol, dp.id"
             )
         id_col = "rowid" if dialect == "sqlite" else "id"
         return (
@@ -632,6 +743,39 @@ class MariaDBMarketStore:
             "GROUP BY symbol, trade_date, field) m "
             f"ON dp.{id_col} = m.max_id ORDER BY dp.trade_date, dp.symbol, dp.{id_col}"
         )
+
+    def _warn_backtest_null_available_at(self, frame: pd.DataFrame, request: HistoryRequest) -> None:
+        if getattr(request, "policy", None) != AccessPolicy.BACKTEST or "available_at" not in frame.columns:
+            return
+        null_count = int(frame["available_at"].isna().sum())
+        if null_count > 0:
+            logger.warning(
+                "BACKTEST read_history returned %d row(s) with NULL available_at "
+                "(dataset=%s, symbols=%s); fell back to trade_date PIT filter.",
+                null_count,
+                getattr(request, "dataset_id", None) or self.dataset_id,
+                request.symbols[:5],
+            )
+
+    def _finalize_read_frame(self, rows: Sequence[Mapping[str, object]], request: HistoryRequest) -> tuple[pd.DataFrame, bool]:
+        if not rows:
+            return pd.DataFrame(columns=_PRICE_COLUMNS), False
+        frame = pd.DataFrame(rows)
+        self._warn_backtest_null_available_at(frame, request)
+        is_manual_override = _single_manual_override(frame["is_manual_override"])
+        frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="raise")
+        for column in _PRICE_COLUMNS[3:8]:
+            if column in frame.columns:
+                frame[column] = pd.to_numeric(frame[column], errors="coerce").astype("float64")
+        if "volume" in frame.columns:
+            frame["volume"] = pd.to_numeric(frame["volume"], errors="coerce")
+            if not frame["volume"].isna().any():
+                frame["volume"] = frame["volume"].astype("int64")
+        ret_frame = frame.reindex(columns=_PRICE_COLUMNS).copy()
+        for requested_field in request.fields:
+            if requested_field not in ret_frame.columns and requested_field in ("value", "price", "net_position") and "close_price" in ret_frame.columns:
+                ret_frame[requested_field] = ret_frame["close_price"]
+        return ret_frame, is_manual_override
 
     def _read_rows(
         self,
@@ -663,39 +807,11 @@ class MariaDBMarketStore:
         symbols = _bound_in_clause("symbol", request.symbols, parameters)
         fields = _bound_in_clause("field", request.fields, parameters)
         query = self._build_read_rows_sql(
-            dialect,
-            target_table,
-            symbols,
-            fields,
-            filter_version=eff_filter_version,
-            filter_cutoff=eff_cutoff is not None,
+            dialect, target_table, symbols, fields,
+            filter_version=eff_filter_version, filter_cutoff=eff_cutoff is not None,
         )
-        if dialect == "sqlite":
-            parameters = _sqlite_bind_params(parameters)
-        result = connection.execute(text(query), parameters)
-        rows = result.mappings().all()
-
-        if not rows:
-            return pd.DataFrame(columns=_PRICE_COLUMNS), False
-            
-        frame = pd.DataFrame(rows)
-        is_manual_override = _single_manual_override(frame["is_manual_override"])
-        
-        frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="raise")
-        for column in _PRICE_COLUMNS[3:8]:
-            if column in frame.columns:
-                frame[column] = pd.to_numeric(frame[column], errors="coerce").astype("float64")
-        if "volume" in frame.columns:
-            frame["volume"] = pd.to_numeric(frame["volume"], errors="coerce")
-            if not frame["volume"].isna().any():
-                frame["volume"] = frame["volume"].astype("int64")
-
-        ret_frame = frame.reindex(columns=_PRICE_COLUMNS).copy()
-        for requested_field in request.fields:
-            if requested_field not in ret_frame.columns and requested_field in ("value", "price", "net_position") and "close_price" in ret_frame.columns:
-                ret_frame[requested_field] = ret_frame["close_price"]
-
-        return ret_frame, is_manual_override
+        rows = connection.execute(text(query), parameters).mappings().all()
+        return self._finalize_read_frame(rows, request)
 
     def _prepare_coverage_table(self, connection: Any, dataset_id: str | None) -> str:
         target_id = dataset_id or self.dataset_id
@@ -736,15 +852,13 @@ class MariaDBMarketStore:
         try:
             with self.engine.connect() as connection:
                 tbl = self._prepare_coverage_table(connection, dataset_id)
-                dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
                 sql = (
                     f"SELECT symbol, COUNT(*) AS row_count, MIN(trade_date) AS min_date, "
                     f"MAX(trade_date) AS max_date FROM {tbl} WHERE symbol IN ({bound}) "
                     f"AND (close_price IS NOT NULL OR sett_price IS NOT NULL) {filter_sql} "
                     f"GROUP BY symbol"
                 )
-                exec_params = _sqlite_bind_params(params) if dialect == "sqlite" else params
-                for row in connection.execute(text(sql), exec_params).mappings().all():
+                for row in connection.execute(text(sql), params).mappings().all():
                     sym = str(row["symbol"])
                     mn = pd.Timestamp(row["min_date"]).date() if row["min_date"] is not None else None
                     mx = pd.Timestamp(row["max_date"]).date() if row["max_date"] is not None else None
@@ -775,16 +889,6 @@ class MariaDBMarketStore:
         dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
         id_col = "rowid" if dialect == "sqlite" else "id"
         out: dict[str, dict[str, Any]] = {}
-        series_by_sym: dict[str, list[tuple[date, float]]] = {}
-        order_clause = (
-            "ORDER BY trade_date ASC, "
-            "CASE WHEN dataset_version IS NOT NULL THEN 1 ELSE 0 END ASC, "
-            "COALESCE(ingested_at, created_at) ASC, "
-            "CASE WHEN field IN ('close_price', 'PX_LAST') THEN 1 ELSE 0 END ASC, "
-            f"{id_col} ASC"
-            if (dialect != "sqlite" and self._resolve_table_name(dataset_id).split(".")[-1] == "daily_prices")
-            else f"ORDER BY trade_date ASC, {id_col} ASC"
-        )
         try:
             with self.engine.connect() as connection:
                 tbl = self._prepare_coverage_table(connection, dataset_id)
@@ -792,61 +896,47 @@ class MariaDBMarketStore:
                     f"SELECT symbol, trade_date, COALESCE(close_price, sett_price) AS px "
                     f"FROM {tbl} WHERE symbol IN ({bound}) "
                     f"AND trade_date BETWEEN :start_dt AND :end_dt "
-                    f"{order_clause}"
+                    f"ORDER BY trade_date ASC, {id_col} ASC"
                 )
-                exec_params = _sqlite_bind_params(params) if dialect == "sqlite" else params
-                for row in connection.execute(text(sql), exec_params).mappings().all():
+                for row in connection.execute(text(sql), params).mappings().all():
                     val = pd.to_numeric(row["px"], errors="coerce")
                     if pd.notna(val):
-                        sym = str(row["symbol"])
-                        series_by_sym.setdefault(sym, []).append(
-                            (pd.Timestamp(row["trade_date"]).date(), float(val))
-                        )
-            from ..units import find_positive_unit_outlier_positions
-
-            for sym, pts in series_by_sym.items():
-                bad_pos = find_positive_unit_outlier_positions([v for _, v in pts])
-                clean_pts = [pt for idx, pt in enumerate(pts) if idx not in bad_pos]
-                if not clean_pts:
-                    clean_pts = pts
-                last_dt, last_val = clean_pts[-1]
-                out[sym] = {"value": last_val, "trade_date": last_dt}
+                        out[str(row["symbol"])] = {
+                            "value": float(val),
+                            "trade_date": pd.Timestamp(row["trade_date"]).date(),
+                        }
         except Exception as exc:
             logging.getLogger(__name__).warning("read_latest_quotes failed: %s", exc)
         return out
 
 
 def _publication_rows(
-    frame: pd.DataFrame,
-    batch: CanonicalBatch,
-    *,
-    include_source: bool = False,
-    sqlite_iso: bool = False,
+    frame: pd.DataFrame, batch: CanonicalBatch, *, include_source: bool = False
 ) -> list[dict[str, object]]:
     metadata: dict[str, object] = {
         "dataset_version": batch.version_id,
-        "provider_timestamp": _database_datetime(batch.provider_timestamp, sqlite_iso=sqlite_iso),
-        "available_at": _database_datetime(batch.available_at, sqlite_iso=sqlite_iso),
-        "ingested_at": _database_datetime(batch.ingested_at, sqlite_iso=sqlite_iso),
+        "provider_timestamp": _database_datetime(batch.provider_timestamp),
+        "available_at": _database_datetime(batch.available_at),
+        "ingested_at": _database_datetime(batch.ingested_at),
         "is_manual_override": batch.is_manual_override,
     }
     if include_source:
         metadata["source"] = batch.source
     rows: list[dict[str, object]] = []
     for record in frame.to_dict(orient="records"):
-        rows.append({**{key: _database_value(value, sqlite_iso=sqlite_iso) for key, value in record.items()}, **metadata})
+        rows.append({**{key: _database_value(value) for key, value in record.items()}, **metadata})
     return rows
 
 
-def _version_parameters(batch: CanonicalBatch, *, published: bool, sqlite_iso: bool = False) -> dict[str, object]:
+def _version_parameters(batch: CanonicalBatch, *, published: bool) -> dict[str, object]:
     return {
         "version_id": batch.version_id,
         "dataset_id": batch.dataset_id,
         "contract_version": batch.contract_version,
         "source": batch.source,
-        "provider_timestamp": _database_datetime(batch.provider_timestamp, sqlite_iso=sqlite_iso),
-        "available_at": _database_datetime(batch.available_at, sqlite_iso=sqlite_iso),
-        "ingested_at": _database_datetime(batch.ingested_at, sqlite_iso=sqlite_iso),
+        "provider_timestamp": _database_datetime(batch.provider_timestamp),
+        "available_at": _database_datetime(batch.available_at),
+        "ingested_at": _database_datetime(batch.ingested_at),
         "quality_status": batch.quality_status.value,
         "coverage": batch.coverage,
         "raw_uri": batch.raw_uri,

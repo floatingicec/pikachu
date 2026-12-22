@@ -15,6 +15,7 @@ from .hybrid_search import HybridSearchEngine
 from .reranker import RecencyCrossEncoderReranker, RerankedResult
 from src.rag.schemas.strategists import detect_strategist_from_text, STRATEGIST_REGISTRY
 from src.rag.catalog.institutional_catalog import match_sources_for_query
+from src.rag.ingestion.metadata_builder import MetadataBuilder
 
 logger = logging.getLogger(__name__)
 
@@ -161,30 +162,9 @@ class QueryPlanner:
             if any(ref in clean_q.lower() for ref in ["what about it", "how does that", "and for", "why?", "compare them"]):
                 rewritten = f"{last_turn} {clean_q}"
 
-        # 2. Rule-based Region Detection
-        low = rewritten.lower()
-        region = None
-        if any(w in low for w in ["fed", "fomc", "treasury", "ust", "usd", "cpi", "us economy"]):
-            region = "US"
-        elif any(w in low for w in ["ecb", "bund", "oat", "btp", "euro", "eurozone", "lagarde"]):
-            region = "Euro"
-        elif any(w in low for w in ["boe", "bank of england", "gilt", "sonia", "uk"]):
-            region = "UK"
-        elif any(w in low for w in ["boj", "bank of japan", "jgb", "jpy", "ueda"]):
-            region = "Japan"
-        elif any(w in low for w in ["china", "pboc", "india", "rbi", "em", "asia", "sgd", "mas"]):
-            region = "EM"
-
-        # 3. Rule-based Topic Detection
-        topic = None
-        if any(w in low for w in ["cpi", "inflation", "pce", "core inflation", "shelter"]):
-            topic = "Inflation"
-        elif any(w in low for w in ["yield curve", "swap", "rates", "steepener", "flattener", "fly", "duration"]):
-            topic = "Rates"
-        elif any(w in low for w in ["fx", "dollar", "yen", "euro", "volatility", "options", "sgd", "sneer", "s$neer"]):
-            topic = "FX"
-        elif any(w in low for w in ["hike", "cut", "central bank", "monetary policy", "hawk", "dove", "mas"]):
-            topic = "Monetary Policy"
+        # 2. Shared Specificity-Scored Region & Topic Detection (aligned with MetadataBuilder & dashboard desks)
+        region = MetadataBuilder.detect_region(rewritten, require_match=True)
+        topic = MetadataBuilder.detect_topic(rewritten, require_match=True)
 
         # 4. Strategist Persona Detection
         detected_strat = detect_strategist_from_text(rewritten)

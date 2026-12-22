@@ -8,8 +8,9 @@ SGD liquidity stress analytics with direct MAS website data provenance.
 from __future__ import annotations
 import datetime
 import logging
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
+import numpy as np
 import pandas as pd
 from dash import html, dcc, dash_table, Input, Output, State, callback_context
 import dash_bootstrap_components as dbc
@@ -92,9 +93,28 @@ def _build_kpi_cards(
         if not matching.empty:
             slice_1y1y = matching.iloc[0]
 
-    sora_1y1y = f"{slice_1y1y['sora_yield_pct']:.3f}%" if slice_1y1y is not None else "--"
-    basket_1y1y = f"{slice_1y1y['basket_yield_pct']:.3f}%" if slice_1y1y is not None else "--"
-    spread_1y1y = f"{slice_1y1y['spread_bps']:+.1f} bps" if slice_1y1y is not None else "--"
+    def _fmt_pct(val: Any) -> str:
+        try:
+            f = float(val)
+            return f"{f:.3f}%" if np.isfinite(f) else "--"
+        except (TypeError, ValueError):
+            return "--"
+
+    def _fmt_bps(val: Any) -> str:
+        try:
+            f = float(val)
+            return f"{f:+.1f} bps" if np.isfinite(f) else "--"
+        except (TypeError, ValueError):
+            return "--"
+
+    sora_1y1y = _fmt_pct(slice_1y1y["sora_yield_pct"]) if slice_1y1y is not None else "--"
+    implied_1y1y = (
+        _fmt_pct(slice_1y1y["implied_sgd_yield_pct"])
+        if (slice_1y1y is not None and "implied_sgd_yield_pct" in slice_1y1y.index)
+        else "--"
+    )
+    basket_1y1y = _fmt_pct(slice_1y1y["basket_yield_pct"]) if slice_1y1y is not None else "--"
+    spread_1y1y = _fmt_bps(slice_1y1y["spread_bps"]) if slice_1y1y is not None else "--"
 
     return dbc.Row(
         className="g-2",
@@ -133,11 +153,21 @@ def _build_kpi_cards(
                 dbc.Card(
                     className="py-2 px-3 border-0 shadow-sm text-center",
                     children=[
+                        html.Small("1y1y Implied SGD", className="text-muted"),
+                        html.H5(implied_1y1y, className="mb-0 fw-bold", style={"color": "#fd7e14"}),
+                    ],
+                ),
+                width=2,
+            ),
+            dbc.Col(
+                dbc.Card(
+                    className="py-2 px-3 border-0 shadow-sm text-center",
+                    children=[
                         html.Small("1y1y Basket Yield", className="text-muted"),
                         html.H5(basket_1y1y, className="mb-0 fw-bold text-info"),
                     ],
                 ),
-                width=3,
+                width=2,
             ),
             dbc.Col(
                 dbc.Card(
@@ -147,7 +177,7 @@ def _build_kpi_cards(
                         html.H5(spread_1y1y, className="mb-0 fw-bold text-success"),
                     ],
                 ),
-                width=3,
+                width=2,
             ),
         ],
     )
@@ -356,7 +386,7 @@ def layout() -> html.Div:
                                 className="fw-bold",
                             ),
                             html.Span(
-                                "Exact QuantLib ISDA Dual-Curve Slicing (Actual/365 Fixed vs Actual/360)",
+                                "Exact QuantLib ISDA Dual-Curve Slicing · SORA OIS, FX-Implied SGD & S$NEER Basket",
                                 className="text-muted small",
                             ),
                         ],
@@ -366,16 +396,18 @@ def layout() -> html.Div:
                         children=create_ag_grid(
                             init_comp_table_data,
                             id="sg-rates-comparison-table",
-                            title="SORA vs NEER Basket Forward Comparison",
+                            title="SORA vs Implied SGD vs NEER Basket Forward Comparison",
                             auto_height=True,
                             pagination=False,
                             floating_filter=False,
                             csv_filename="sg_rates_comparison.csv",
                             column_defs=[
-                                {"field": "slice_label", "headerName": "FORWARD SLICE", "pinned": "left", "minWidth": 120},
-                                {"field": "start_tenor", "headerName": "START", "minWidth": 84},
-                                {"field": "end_tenor", "headerName": "END", "minWidth": 84},
+                                {"field": "slice_label", "headerName": "FORWARD SLICE", "pinned": "left", "minWidth": 115},
+                                {"field": "start_tenor", "headerName": "START", "minWidth": 76},
+                                {"field": "end_tenor", "headerName": "END", "minWidth": 76},
                                 {"field": "sora_yield_pct", "headerName": "SORA (%)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toFixed(3)"}},
+                                {"field": "implied_sgd_yield_pct", "headerName": "IMPLIED SGD (%)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "tooltipField": "implied_sgd_source", "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toFixed(3)"}},
+                                {"field": "implied_sgd_source", "headerName": "IMP. SOURCE", "minWidth": 112},
                                 {"field": "basket_yield_pct", "headerName": "BASKET (%)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toFixed(3)"}},
                                 {"field": "spread_bps", "headerName": "SPREAD (BPS)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "cellRenderer": "StitchPnlCell", "valueFormatter": {"function": "params.value == null ? '—' : (Number(params.value) >= 0 ? '+' : '') + Number(params.value).toFixed(1)"}},
                                 {"field": "usd_sgd_xccy_basis_bps", "headerName": "USD/SGD BASIS (BPS)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "cellRenderer": "StitchPnlCell", "valueFormatter": {"function": "params.value == null ? '—' : (Number(params.value) >= 0 ? '+' : '') + Number(params.value).toFixed(1)"}},
@@ -396,7 +428,7 @@ def layout() -> html.Div:
                         children=dbc.Card(
                             className="shadow-sm h-100",
                             children=[
-                                dbc.CardHeader("Forward Slices: SORA vs Basket Yield Curve", className="py-2 fw-semibold"),
+                                dbc.CardHeader("Forward Slices: SORA vs. Implied SGD vs. S$NEER Basket", className="py-2 fw-semibold"),
                                 dbc.CardBody(dcc.Graph(id="sg-rates-fwd-curve-graph", figure=init_fig1, style={"height": "320px"})),
                             ],
                         ),
@@ -952,18 +984,77 @@ def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
         ),
     )
 
-    # 5. Graph 1: Forward Curve Slices
+    # 5. Graph 1: Forward Curve Slices (SORA vs Implied SGD vs Basket)
+    def _clean_series(col_name: str) -> List[Optional[float]]:
+        if col_name not in df.columns:
+            return []
+        vals: List[Optional[float]] = []
+        for v in df[col_name].tolist():
+            try:
+                f = float(v)
+                vals.append(f if np.isfinite(f) else None)
+            except (TypeError, ValueError):
+                vals.append(None)
+        return vals
+
+    from src.analytics.curves.tenor_utils import apply_numeric_tenor_xaxis, build_numeric_tenor_axis, tenor_sort_key
+
     fig1 = go.Figure()
     slices = df["slice_label"].tolist()
-    fig1.add_trace(go.Scatter(x=slices, y=df["sora_yield_pct"], mode="lines+markers", name="SORA Fwd Yield", line=dict(color="#0d6efd", width=2.5)))
-    fig1.add_trace(go.Scatter(x=slices, y=df["basket_yield_pct"], mode="lines+markers", name="Basket Fwd Yield", line=dict(color="#198754", width=2.5)))
-    fig1.update_layout(margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0), template="plotly_white")
+    slice_x, _, _ = build_numeric_tenor_axis(slices, min_tick_gap_frac=0.04)
+    fig1.add_trace(go.Scatter(
+        x=slice_x,
+        y=_clean_series("sora_yield_pct"),
+        customdata=slices,
+        mode="lines+markers",
+        name="SORA Fwd Yield",
+        line=dict(color="#0d6efd", width=2.5),
+        hovertemplate="<b>%{customdata}</b> (mid %{x:.2f}Y)<br>SORA: %{y:.3f}%<extra></extra>",
+    ))
+    if "implied_sgd_yield_pct" in df.columns:
+        imp_sources = df["implied_sgd_source"].tolist() if "implied_sgd_source" in df.columns else [""] * len(slices)
+        fig1.add_trace(go.Scatter(
+            x=slice_x,
+            y=_clean_series("implied_sgd_yield_pct"),
+            customdata=list(zip(slices, imp_sources)),
+            mode="lines+markers",
+            name="Implied SGD Fwd",
+            line=dict(color="#fd7e14", width=2.5, dash="dashdot"),
+            marker=dict(symbol="diamond", size=7),
+            hovertemplate="<b>%{customdata[0]}</b> (mid %{x:.2f}Y)<br>Implied SGD: %{y:.3f}%<br>Source: %{customdata[1]}<extra></extra>",
+        ))
+    fig1.add_trace(go.Scatter(
+        x=slice_x,
+        y=_clean_series("basket_yield_pct"),
+        customdata=slices,
+        mode="lines+markers",
+        name="Basket Fwd Yield",
+        line=dict(color="#198754", width=2.5),
+        hovertemplate="<b>%{customdata}</b> (mid %{x:.2f}Y)<br>Basket: %{y:.3f}%<extra></extra>",
+    ))
+    fig1.update_layout(
+        margin=dict(l=45, r=20, t=24, b=38),
+        yaxis=dict(ticksuffix="%"),
+        legend=dict(orientation="h", y=1.15, x=0),
+        template="plotly_white",
+    )
+    apply_numeric_tenor_xaxis(fig1, slices, title="Forward Midpoint (Years)", min_tick_gap_frac=0.04)
 
-    # 6. Graph 2: XCCY Basis Term Structure
+    # 6. Graph 2: XCCY Basis Term Structure (Proportional Forward Time Axis)
     fig2 = go.Figure()
-    fig2.add_trace(go.Bar(x=slices, y=df["usd_sgd_xccy_basis_bps"], name="USD/SGD Basis (bps)", marker_color="#6f42c1"))
-    fig2.add_trace(go.Scatter(x=slices, y=df["basket_xccy_basis_bps"], mode="lines+markers", name="Basket Basis (bps)", line=dict(color="#fd7e14", width=2)))
-    fig2.update_layout(margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0), template="plotly_white")
+    bar_w2 = max(0.18, min(0.45, (max(slice_x) - min(slice_x)) * 0.04)) if len(slice_x) > 1 else 0.25
+    fig2.add_trace(go.Bar(
+        x=slice_x, y=df["usd_sgd_xccy_basis_bps"], customdata=slices, width=bar_w2,
+        name="USD/SGD Basis (bps)", marker_color="#6f42c1",
+        hovertemplate="<b>%{customdata}</b> (mid %{x:.2f}Y): %{y:+.1f} bps<extra></extra>",
+    ))
+    fig2.add_trace(go.Scatter(
+        x=slice_x, y=df["basket_xccy_basis_bps"], customdata=slices,
+        mode="lines+markers", name="Basket Basis (bps)", line=dict(color="#fd7e14", width=2),
+        hovertemplate="<b>%{customdata}</b> (mid %{x:.2f}Y): %{y:+.1f} bps<extra></extra>",
+    ))
+    fig2.update_layout(margin=dict(l=40, r=20, t=20, b=38), legend=dict(orientation="h", y=1.15, x=0), template="plotly_white")
+    apply_numeric_tenor_xaxis(fig2, slices, title="Forward Midpoint (Years)", min_tick_gap_frac=0.04)
 
     # 7. SORA Compounded Rates Monitor (X-axis = Compounding Duration in Days)
     df_comp = SingaporeRatesEngine.compute_sora_compounded_rates(as_of_date=as_of)
@@ -1076,26 +1167,46 @@ def update_workbench_spread(n_clicks, curve_a, curve_b, chart_mode):
         fig.add_annotation(text="No shared tenor data found.", showarrow=False)
         return fig, []
 
-    tenors = df["tenor"].tolist()
+    from src.analytics.curves.tenor_utils import apply_numeric_tenor_xaxis, build_numeric_tenor_axis, tenor_sort_key
+
+    df = df.copy()
+    if "tenor" in df.columns:
+        df["_sort_k"] = df["tenor"].map(tenor_sort_key)
+        df = df.sort_values("_sort_k", kind="mergesort").drop(columns=["_sort_k"]).reset_index(drop=True)
+    tenors = df["tenor"].astype(str).tolist()
+    x_yrs, _, _ = build_numeric_tenor_axis(tenors)
 
     if chart_mode == "overlay":
         y_a = [None if (v is None or pd.isna(v)) else float(v) for v in df["curve_a_rate"]]
         y_b = [None if (v is None or pd.isna(v)) else float(v) for v in df["curve_b_rate"]]
-        fig.add_trace(go.Scatter(x=tenors, y=y_a, mode="lines+markers", name=f"{curve_a} (%)", line=dict(color="#0d6efd", width=2.5)))
-        fig.add_trace(go.Scatter(x=tenors, y=y_b, mode="lines+markers", name=f"{curve_b} (%)", line=dict(color="#fd7e14", width=2.5)))
-        fig.update_layout(yaxis_title="Yield (%)", template="plotly_white", margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0))
+        fig.add_trace(go.Scatter(
+            x=x_yrs, y=y_a, customdata=tenors, mode="lines+markers", name=f"{curve_a} (%)",
+            line=dict(color="#0d6efd", width=2.5),
+            hovertemplate=f"{curve_a} <b>%{{customdata}}</b> (%{{x:.2f}}Y): %{{y:.3f}}%<extra></extra>",
+        ))
+        fig.add_trace(go.Scatter(
+            x=x_yrs, y=y_b, customdata=tenors, mode="lines+markers", name=f"{curve_b} (%)",
+            line=dict(color="#fd7e14", width=2.5),
+            hovertemplate=f"{curve_b} <b>%{{customdata}}</b> (%{{x:.2f}}Y): %{{y:.3f}}%<extra></extra>",
+        ))
+        fig.update_layout(yaxis_title="Yield (%)", template="plotly_white", margin=dict(l=40, r=20, t=20, b=38), legend=dict(orientation="h", y=1.15, x=0))
     else:
         # Spread mode (B - A in bps)
         spread_vals = [None if (v is None or pd.isna(v)) else float(v) for v in df["spread_bps"]]
+        wb_w = max(0.35, min(0.85, (max(x_yrs) - min(x_yrs)) * 0.028)) if len(x_yrs) > 1 else 0.5
         fig.add_trace(go.Bar(
-            x=tenors,
+            x=x_yrs,
             y=spread_vals,
+            customdata=tenors,
+            width=wb_w,
             name=f"Spread: {curve_b} - {curve_a} (bps)",
             marker_color=["#198754" if (v is not None and v >= 0) else "#dc3545" for v in spread_vals],
             text=[f"{v:+.1f} bps" if v is not None else "" for v in spread_vals],
             textposition="auto",
+            hovertemplate="<b>%{customdata}</b> (%{x:.2f}Y): %{y:+.1f} bps<extra></extra>",
         ))
-        fig.update_layout(yaxis_title="Spread (bps)", template="plotly_white", margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0))
+        fig.update_layout(yaxis_title="Spread (bps)", template="plotly_white", margin=dict(l=40, r=20, t=20, b=38), legend=dict(orientation="h", y=1.15, x=0))
+    apply_numeric_tenor_xaxis(fig, tenors, title="Maturity (Years)")
 
     return fig, _sg_json_safe_records(df)
 

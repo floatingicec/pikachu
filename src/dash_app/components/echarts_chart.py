@@ -385,6 +385,7 @@ def build_echarts_signed_bar(
     unit: str = " bps",
     decimals: int = 0,
     invert_colors: bool = False,
+    bar_colors: Sequence[str] | None = None,
     series_name: str = "Value",
     height: int = 360,
     png_filename: str | None = None,
@@ -394,14 +395,20 @@ def build_echarts_signed_bar(
     cats = [str(c) for c in categories]
     pos_clr = "$token:accent-red" if invert_colors else "$token:accent-green"
     neg_clr = "$token:accent-green" if invert_colors else "$token:accent-red"
+    custom_colors = list(bar_colors) if bar_colors is not None else None
     data_items: list[dict[str, Any]] = []
-    for v in values:
+    for idx, v in enumerate(values):
         fv = float(v) if (v is not None and _math.isfinite(float(v))) else 0.0
         lbl_txt = f"{fv:+.{int(decimals)}f}{unit.rstrip()}" if decimals > 0 else f"{fv:+.0f}{unit}"
+        item_clr = (
+            str(custom_colors[idx])
+            if (custom_colors is not None and idx < len(custom_colors) and custom_colors[idx])
+            else (pos_clr if fv >= 0 else neg_clr)
+        )
         data_items.append({
             "value": round(fv, max(2, int(decimals))),
             "itemStyle": {
-                "color": pos_clr if fv >= 0 else neg_clr,
+                "color": item_clr,
                 "borderRadius": [3, 3, 0, 0] if fv >= 0 else [0, 0, 3, 3],
             },
             "label": {

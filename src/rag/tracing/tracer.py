@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import threading
 import time
 import traceback
 from typing import List, Optional, Dict, Any, Union
@@ -116,6 +117,7 @@ class RAGTracer:
 
         self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
         self._init_db()
 
     def _init_db(self) -> None:
@@ -240,7 +242,11 @@ class RAGTracer:
             span_obj.duration_ms = round((end_perf - start_perf) * 1000.0, 2)
 
     def record_job_trace(self, job: RAGJobTrace) -> None:
-        """Persists the completed job and all associated child spans to JSONL and DuckDB."""
+        """Persists the completed job and all associated child spans to JSONL and DuckDB (thread-safe)."""
+        with self._lock:
+            self._record_job_trace_unlocked(job)
+
+    def _record_job_trace_unlocked(self, job: RAGJobTrace) -> None:
         # 1. Append to JSONL log
         try:
             self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)

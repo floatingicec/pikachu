@@ -239,13 +239,13 @@ def _hydrate_fx_forwards_from_daily_prices(pairs: List[str], lookback_days: int 
         return pd.DataFrame()
 
     try:
-        res = unified_dao.market.history(
+        from src.data.access.live_helpers import load_live_history
+        res = load_live_history(
+            unified_dao,
             symbols=tuple(sorted(sym_set)),
             start=start_dt,
             end=end_dt,
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=datetime.now(timezone.utc),
         )
         raw = getattr(res, "data", None)
     except Exception:
@@ -329,13 +329,13 @@ def load_spot_from_forwards(pair: str) -> Optional[pd.DataFrame]:
     """Infer spot from canonical daily_prices."""
     ticker = f"{pair} Curncy" if len(pair) == 6 else f"{pair[:3]} Curncy"
     try:
-        frame = unified_dao.market.history(
+        from src.data.access.live_helpers import load_live_history
+        frame = load_live_history(
+            unified_dao,
             symbols=(ticker,),
             start=date.today() - timedelta(days=756),
             end=date.today(),
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=datetime.now(timezone.utc),
         ).require_usable()
         return frame.rename(columns={"trade_date": "date", "close_price": "spot"})
     except Exception:

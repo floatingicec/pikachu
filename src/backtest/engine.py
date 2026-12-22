@@ -18,6 +18,7 @@ from .data import BacktestData, DataIterator
 from .strategy import Strategy, Signal, SignalType, create_strategy
 from .portfolio import Portfolio, Order, OrderType, OrderSide
 from .metrics import PerformanceMetrics, RiskMetrics, calculate_metrics_from_equity
+from src.data.access.storage.intraday_parquet import infer_periods_per_year
 from .pnl_vector import (
     RollSpec,
     build_equity_pnl_vector,
@@ -512,13 +513,30 @@ class BacktestEngine:
             pd.to_numeric(trades_df["Return (%)"], errors="coerce").dropna()
             if not trades_df.empty else pd.Series(dtype=float)
         )
+        src_df = self.data.data.get(symbol)
+        bar_size = (
+            (src_df.attrs.get("bar_size") if src_df is not None and hasattr(src_df, "attrs") else None)
+            or getattr(self.data, "_bar_size", None)
+        )
+        asset_class = (
+            (src_df.attrs.get("asset_class") if src_df is not None and hasattr(src_df, "attrs") else None)
+            or getattr(self.data, "_asset_class", "fx")
+        )
+        ppy = infer_periods_per_year(
+            equity.index,
+            bar_size=bar_size,
+            asset_class=asset_class,
+            default=252.0,
+        )
         perf_metrics = PerformanceMetrics(
             returns=returns,
             equity_curve=equity,
             initial_capital=self.initial_capital,
             trade_returns=trade_returns,
+            periods_per_year=ppy,
+            asset_class=asset_class,
         )
-        risk_metrics = RiskMetrics(returns=returns)
+        risk_metrics = RiskMetrics(returns=returns, periods_per_year=ppy, asset_class=asset_class)
         
         # Create result
         self.results = BacktestResult(
@@ -665,13 +683,34 @@ class VectorizedBacktestEngine:
                 pd.to_numeric(trades_df['Return (%)'], errors='coerce').dropna()
                 if not trades_df.empty else pd.Series(dtype=float)
             )
+        src_df = self.data.data.get(symbol)
+        bar_size = (
+            (src_df.attrs.get("bar_size") if src_df is not None and hasattr(src_df, "attrs") else None)
+            or getattr(self.data, "_bar_size", None)
+        )
+        asset_class = (
+            (src_df.attrs.get("asset_class") if src_df is not None and hasattr(src_df, "attrs") else None)
+            or getattr(self.data, "_asset_class", "fx")
+        )
+        ppy = infer_periods_per_year(
+            equity.index,
+            bar_size=bar_size,
+            asset_class=asset_class,
+            default=252.0,
+        )
         perf_metrics = PerformanceMetrics(
             returns=strategy_returns.dropna(),
             equity_curve=equity,
             initial_capital=self.initial_capital,
             trade_returns=trade_returns,
+            periods_per_year=ppy,
+            asset_class=asset_class,
         )
-        risk_metrics = RiskMetrics(returns=strategy_returns.dropna())
+        risk_metrics = RiskMetrics(
+            returns=strategy_returns.dropna(),
+            periods_per_year=ppy,
+            asset_class=asset_class,
+        )
         position_history = pd.DataFrame({symbol: target_positions}, index=df.index)
         
         # Create results

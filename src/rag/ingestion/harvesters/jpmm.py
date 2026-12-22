@@ -534,6 +534,56 @@ class JPMMHarvester(BasePortalHarvester):
                     continue
         return reports
 
+    def discover_subscription_reports(
+        self,
+        page: Any,
+        limit: int = 20,
+    ) -> List[DiscoveredReport]:
+        """Reads JPMM MyAlert subscriptions and searches JPMM for subscribed publications/analysts."""
+        if _is_mock_page(page) or not hasattr(page, "evaluate") or limit <= 0:
+            return []
+        try:
+            labels = page.evaluate(
+                """async () => {
+                    try {
+                        const pr = await fetch('/research/myalert/personalization/', {credentials: 'include'});
+                        if (!pr.ok) return [];
+                        const pdata = await pr.json();
+                        const cid = pdata && pdata.contactId;
+                        if (!cid) return [];
+                        const ar = await fetch('/research/myalert/alerts/' + cid + '?subscriptionType=research', {credentials: 'include'});
+                        if (!ar.ok) return [];
+                        const alerts = await ar.json();
+                        if (!Array.isArray(alerts)) return [];
+                        return alerts
+                            .filter(a => a && a.active !== false && a.label)
+                            .map(a => String(a.label).trim())
+                            .filter(Boolean);
+                    } catch (e) {
+                        return [];
+                    }
+                }"""
+            )
+        except Exception as exc:
+            logger.debug("[%s] JPMM subscription list fetch failed: %s", self.portal_id, exc)
+            return []
+
+        if not isinstance(labels, list) or not labels:
+            return []
+
+        unique_labels: List[str] = []
+        seen_l: set[str] = set()
+        for lbl in labels:
+            k = str(lbl).strip().lower()
+            if k and k not in seen_l:
+                seen_l.add(k)
+                unique_labels.append(str(lbl).strip())
+
+        found = self.search_reports(page, queries=unique_labels[:8], limit=limit)
+        for rep in found:
+            rep.from_subscription = True
+        return found
+
     def search_reports(
         self,
         page: Any,

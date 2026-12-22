@@ -1433,13 +1433,13 @@ def update_single_stock_dcf(ticker: str = "NVDA US Equity", wacc_pct: float = 9.
     var_95_1d = None
     as_of = "N/A"
     try:
-        res = unified_dao.market.history(
+        from src.data.access.live_helpers import load_live_history
+        res = load_live_history(
+            unified_dao,
             symbols=(tkr,),
             start=_dt.date.today() - _dt.timedelta(days=180),
             end=_dt.date.today(),
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=_dt.datetime.now(_dt.timezone.utc),
         )
         df = getattr(res, "data", None)
         if df is not None and not df.empty:

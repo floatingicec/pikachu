@@ -11,6 +11,8 @@ import numpy as np
 from typing import Any, Dict, Optional, Union
 from dataclasses import dataclass
 
+from src.data.access.storage.intraday_parquet import infer_periods_per_year
+
 from .validation import (
     PurgedWalkForwardCV,
     VectorizedSweepEngine,
@@ -55,6 +57,8 @@ class PerformanceMetrics:
     risk_free_rate: float = 0.0
     trade_returns: pd.Series = None
     n_trials: int = 1
+    periods_per_year: Optional[float] = None
+    asset_class: str = "fx"
     
     # Calculated fields
     total_return: float = 0.0
@@ -83,6 +87,8 @@ class PerformanceMetrics:
     
     # Time metrics
     trading_days: int = 0
+    num_periods: int = 0
+    effective_periods_per_year: float = 252.0
     avg_holding_period: float = 0.0
     
     # Additional metrics
@@ -110,15 +116,26 @@ class PerformanceMetrics:
         self._calculate_validation_metrics()
         return self.to_dict()
         
+    def _resolve_periods_per_year(self) -> float:
+        if self.periods_per_year is not None and float(self.periods_per_year) > 0:
+            return float(self.periods_per_year)
+        idx = self.returns.index if self.returns is not None else None
+        if not isinstance(idx, pd.DatetimeIndex) and self.equity_curve is not None:
+            idx = self.equity_curve.index
+        return infer_periods_per_year(idx, asset_class=self.asset_class, default=252.0)
+
     def _calculate_return_metrics(self):
         """Calculate return-based metrics"""
         # Total return
         self.total_return = (1 + self.returns).prod() - 1
         
-        # Annualized return (assuming 252 trading days)
-        self.trading_days = len(self.returns)
-        if self.trading_days > 0:
-            years = self.trading_days / 252
+        ppy = self._resolve_periods_per_year()
+        self.effective_periods_per_year = ppy
+        self.num_periods = len(self.returns)
+        # Keep trading_days populated for backward compatibility; equals bar count on daily data.
+        self.trading_days = self.num_periods
+        if self.num_periods > 0:
+            years = self.num_periods / ppy
             if years > 0:
                 self.annualized_return = (1 + self.total_return) ** (1 / years) - 1
                 
@@ -126,9 +143,10 @@ class PerformanceMetrics:
         """Calculate risk metrics"""
         if len(self.returns) == 0:
             return
+        ppy = self.effective_periods_per_year or self._resolve_periods_per_year()
             
         # Volatility (annualized)
-        self.volatility = self.returns.std() * np.sqrt(252)
+        self.volatility = self.returns.std() * np.sqrt(ppy)
         
         # Sharpe Ratio
         if self.volatility > 0:
@@ -136,14 +154,14 @@ class PerformanceMetrics:
             self.sharpe_ratio = excess_return / self.volatility
             
         # Sortino Ratio: target downside deviation over ALL N observations
-        #   DD = sqrt( (1/N) * sum_t min(r_t - MAR, 0)^2 ) * sqrt(252)
-        # with MAR = daily risk-free rate (Sortino & Price 1994). Using the
+        #   DD = sqrt( (1/N) * sum_t min(r_t - MAR, 0)^2 ) * sqrt(ppy)
+        # with MAR = per-period risk-free rate (Sortino & Price 1994). Using the
         # std of only the negative subset understates downside risk.
-        mar_daily = self.risk_free_rate / 252.0
-        shortfall = np.minimum(self.returns.to_numpy(dtype=float) - mar_daily, 0.0)
+        mar_per_period = self.risk_free_rate / ppy
+        shortfall = np.minimum(self.returns.to_numpy(dtype=float) - mar_per_period, 0.0)
         n_obs = len(shortfall)
         if n_obs > 0:
-            downside_dev = float(np.sqrt(np.mean(shortfall ** 2)) * np.sqrt(252))
+            downside_dev = float(np.sqrt(np.mean(shortfall ** 2)) * np.sqrt(ppy))
             if downside_dev > 0:
                 excess_return = self.annualized_return - self.risk_free_rate
                 self.sortino_ratio = excess_return / downside_dev
@@ -243,8 +261,9 @@ class PerformanceMetrics:
         """Calculate Probabilistic Sharpe Ratio (PSR) and Deflated Sharpe Ratio (DSR)."""
         if self.returns is None or len(self.returns) == 0:
             return
+        ppy = self.effective_periods_per_year or self._resolve_periods_per_year()
         excess = (
-            self.returns - (float(self.risk_free_rate) / 252.0)
+            self.returns - (float(self.risk_free_rate) / ppy)
             if self.risk_free_rate
             else self.returns
         )
@@ -252,7 +271,7 @@ class PerformanceMetrics:
             excess,
             n_trials=max(1, int(self.n_trials or 1)),
             sr_benchmark=0.0,
-            annualization=252,
+            annualization=ppy,
         )
         self.probabilistic_sharpe = float(dsr_res["psr"])
         self.deflated_sharpe = float(dsr_res["dsr"])
@@ -298,6 +317,7 @@ class PerformanceMetrics:
             'avg_trade_return': self.avg_trade_return,
             'profit_factor': self.profit_factor,
             'volatility': self.volatility,
+            'periods_per_year': self.effective_periods_per_year,
             'skewness': self.skewness,
             'kurtosis': self.kurtosis,
             'tail_ratio': self.tail_ratio,
@@ -327,6 +347,8 @@ class RiskMetrics:
     """
     returns: pd.Series = None
     positions: pd.DataFrame = None  # Position weights over time
+    periods_per_year: Optional[float] = None
+    asset_class: str = "fx"
     
     # VaR metrics
     var_95: float = 0.0
@@ -376,13 +398,19 @@ class RiskMetrics:
         self.cvar_95 = self.returns[self.returns <= self.var_95].mean()
         self.cvar_99 = self.returns[self.returns <= self.var_99].mean()
         
+    def _resolve_periods_per_year(self) -> float:
+        if self.periods_per_year is not None and float(self.periods_per_year) > 0:
+            return float(self.periods_per_year)
+        idx = self.returns.index if self.returns is not None else None
+        return infer_periods_per_year(idx, asset_class=self.asset_class, default=252.0)
+
     def _calculate_volatility(self):
         """Calculate volatility metrics"""
         if len(self.returns) == 0:
             return
-            
+        ppy = self._resolve_periods_per_year()
         self.daily_vol = self.returns.std()
-        self.annualized_vol = self.daily_vol * np.sqrt(252)
+        self.annualized_vol = self.daily_vol * np.sqrt(ppy)
         
     def _calculate_drawdown(self):
         """Calculate drawdown metrics"""
@@ -457,13 +485,14 @@ class RiskMetrics:
             
         # Active returns
         active_returns = aligned.iloc[:, 0] - aligned.iloc[:, 1]
+        ppy = self._resolve_periods_per_year()
         
         # Tracking error (annualized)
-        self.tracking_error = active_returns.std() * np.sqrt(252)
+        self.tracking_error = active_returns.std() * np.sqrt(ppy)
         
         # Information ratio
         if self.tracking_error > 0:
-            active_return = active_returns.mean() * 252
+            active_return = active_returns.mean() * ppy
             self.information_ratio = active_return / self.tracking_error
             
     def to_dict(self) -> Dict[str, float]:
@@ -490,7 +519,9 @@ class RiskMetrics:
 
 def calculate_metrics_from_equity(equity_curve: pd.Series, 
                                    initial_capital: float = 100000.0,
-                                   risk_free_rate: float = 0.0) -> PerformanceMetrics:
+                                   risk_free_rate: float = 0.0,
+                                   periods_per_year: Optional[float] = None,
+                                   asset_class: str = "fx") -> PerformanceMetrics:
     """
     Calculate performance metrics from equity curve
     
@@ -498,6 +529,8 @@ def calculate_metrics_from_equity(equity_curve: pd.Series,
         equity_curve: Series of equity values
         initial_capital: Starting capital
         risk_free_rate: Risk-free rate for Sharpe calculation
+        periods_per_year: Optional explicit annualization factor (auto-inferred when None)
+        asset_class: Asset class trading calendar hint for intraday inference
         
     Returns:
         PerformanceMetrics object
@@ -509,7 +542,9 @@ def calculate_metrics_from_equity(equity_curve: pd.Series,
         returns=returns,
         equity_curve=equity_curve,
         initial_capital=initial_capital,
-        risk_free_rate=risk_free_rate
+        risk_free_rate=risk_free_rate,
+        periods_per_year=periods_per_year,
+        asset_class=asset_class,
     )
 
 

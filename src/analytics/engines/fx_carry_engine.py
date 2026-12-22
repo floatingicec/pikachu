@@ -3,9 +3,10 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
+from sqlalchemy import text
 
 from src.data import dao, unified_dao
-from src.data.access.types import AccessPolicy
+from src.data.access.live_helpers import load_live_history
 from src.pricing.fx_forward_pricer import FXForwardPricer
 
 
@@ -43,13 +44,12 @@ class FXCarryEngine:
         )
         end_d = date.today()
         start_d = end_d - timedelta(days=lookback_days)
-        res = unified_dao.market.history(
+        res = load_live_history(
+            unified_dao,
             symbols=symbols,
             start=start_d,
             end=end_d,
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=datetime.now(timezone.utc),
         )
         raw = getattr(res, "data", None)
         if raw is None or raw.empty:
@@ -111,6 +111,79 @@ class FXCarryEngine:
             return pd.DataFrame()
         out = pd.concat(frames, ignore_index=True)
         return out.sort_values(["analysis_date", "pair"]).reset_index(drop=True)
+
+    @classmethod
+    def fetch_latest_fx_carry(cls, lookback_days: int = 365) -> pd.DataFrame:
+        """Return latest live CIP-implied FX carry snapshot per pair from canonical daily_prices."""
+        df = cls._fetch_from_canonical_swaps(lookback_days=lookback_days)
+        if df is None or df.empty:
+            return pd.DataFrame()
+        latest = (
+            df.sort_values("analysis_date")
+            .groupby("pair", as_index=False)
+            .last()
+            .sort_values("carry_bps", ascending=False)
+            .reset_index(drop=True)
+        )
+        latest["source"] = "DAO_LIVE_CIP"
+        return latest
+
+    @staticmethod
+    def _upsert_fx_carry_rows(to_write: pd.DataFrame) -> int:
+        """Idempotently upsert FX carry rows by (pair, analysis_date)."""
+        del_sql = text("DELETE FROM fx_carry_analysis WHERE pair = :pair AND analysis_date = :analysis_date")
+        ins_sql = text(
+            "INSERT INTO fx_carry_analysis "
+            "(pair, analysis_date, carry_bps, carry_zscore, fwd_zscore, basis_zscore, updated_at) "
+            "VALUES (:pair, :analysis_date, :carry_bps, :carry_zscore, :fwd_zscore, :basis_zscore, :updated_at)"
+        )
+        now = datetime.now()
+        count = 0
+        with unified_dao.canonical_transaction() as conn:
+            for r in to_write.itertuples(index=False):
+                basis_val = None if pd.isna(r.basis_zscore) else float(r.basis_zscore)
+                params = {
+                    "pair": str(r.pair),
+                    "analysis_date": r.analysis_date,
+                    "carry_bps": float(r.carry_bps),
+                    "carry_zscore": float(r.carry_zscore),
+                    "fwd_zscore": float(r.fwd_zscore),
+                    "basis_zscore": basis_val,
+                    "updated_at": now,
+                }
+                conn.execute(del_sql, {"pair": params["pair"], "analysis_date": params["analysis_date"]})
+                conn.execute(ins_sql, params)
+                count += 1
+        return count
+
+    @classmethod
+    def sync_live_fx_carry_table(
+        cls,
+        force: bool = False,
+        lookback_days: int = 365,
+    ) -> dict:
+        """Compute live CIP FX carry rows and idempotently upsert fresh dates into fx_carry_analysis."""
+        df = cls._fetch_from_canonical_swaps(lookback_days=lookback_days)
+        if df is None or df.empty:
+            return {"status": "FAILED", "records_updated": 0, "as_of": None, "message": "No canonical FX swap history."}
+        df = df.copy()
+        df["analysis_date"] = pd.to_datetime(df["analysis_date"]).dt.date
+        max_existing: date | None = None
+        if not force:
+            try:
+                latest_res = unified_dao.datasets.load("analytics.fx_carry.latest", max_age_hours=8760.0)
+                if latest_res.data is not None and not latest_res.data.empty and "analysis_date" in latest_res.data.columns:
+                    max_val = pd.to_datetime(latest_res.data["analysis_date"], errors="coerce").dropna().max()
+                    if pd.notna(max_val):
+                        max_existing = max_val.date()
+            except Exception:
+                max_existing = None
+        cutoff = max_existing if max_existing is not None else (date.today() - timedelta(days=90))
+        to_write = df[df["analysis_date"] >= cutoff].copy()
+        if to_write.empty:
+            return {"status": "NOOP", "records_updated": 0, "as_of": df["analysis_date"].max().isoformat()}
+        count = cls._upsert_fx_carry_rows(to_write)
+        return {"status": "SUCCESS", "records_updated": count, "as_of": to_write["analysis_date"].max().isoformat()}
 
     @classmethod
     def fetch_fx_carry_data(cls) -> pd.DataFrame:

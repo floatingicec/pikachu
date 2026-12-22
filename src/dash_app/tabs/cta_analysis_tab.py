@@ -19,6 +19,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 
+from src.dash_app.components.futures_gamma_positioning_view import build_futures_gamma_positioning_layout
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from src.dash_app.components.tv_chart import build_line_records, create_tv_chart
 from src.dash_app.utils import apply_plotly_theme
@@ -71,13 +72,7 @@ def layout():
         color="secondary",
         className="py-2 small",
     )
-    return dbc.Container([
-        html.H2("📐 CTA Analysis & Trend Positioning (UBS Q-Series)", className="mb-3 text-primary"),
-        html.P(
-            "Systemic multi-horizon EWMA trend-following positioning [1M/3M/6M/12M], Monte Carlo 2-week expected signals, "
-            "additive Signal/Vol flow decomposition, cross-asset signal correlation, and S&P 500 crisis-alpha analytics.",
-            className="lead text-muted",
-        ),
+    cta_panel = html.Div([
         dbc.Row([
             dbc.Col([
                 html.Label("Target Volatility (Annualized)", className="small text-muted"),
@@ -109,6 +104,27 @@ def layout():
         dcc.Loading([
             html.Div(id="cta-output-container", children=initial_content)
         ]),
+    ], className="pt-3")
+
+    return dbc.Container([
+        html.H2("📐 CTA Analysis, Dealer Gamma (GEX) & Macro Positioning", className="mb-2 text-primary"),
+        html.P(
+            "UBS Q-Series multi-horizon CTA trend positioning plus live IBKR Dealer Gamma (GEX), Gamma Flip/Walls, "
+            "and CFTC TFF + Futures OI positioning across ES1, NQ1, TY1, FV1, and TU1.",
+            className="lead text-muted mb-3",
+        ),
+        dbc.Tabs(
+            [
+                dbc.Tab(label="📐 CTA Trend & Multi-Dealer Consensus", tab_id="cta-tab-main", children=[cta_panel]),
+                dbc.Tab(
+                    label="⚡ Live Futures Gamma (GEX) & Positioning (ES1 · NQ1 · TY1 · FV1 · TU1)",
+                    tab_id="cta-tab-futures-gex",
+                    children=[html.Div(build_futures_gamma_positioning_layout(), className="pt-3")],
+                ),
+            ],
+            id="cta-top-tabs",
+            active_tab="cta-tab-main",
+        ),
     ], fluid=True, className="mt-4")
 
 

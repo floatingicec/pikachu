@@ -127,13 +127,13 @@ def _fetch_live_adv_musd(symbols: List[str], lookback_days: int = 45) -> Dict[st
     end = date.today()
     start = end - timedelta(days=max(20, int(lookback_days)))
     try:
-        result = dao.market.history(
+        from src.data.access.live_helpers import load_live_history
+        result = load_live_history(
+            dao,
             symbols=tuple(equity_syms),
             start=start,
             end=end,
             fields=("close_price", "volume"),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=datetime.now(timezone.utc),
         )
         df = result.data if hasattr(result, "data") else result
         if df is None or not isinstance(df, pd.DataFrame) or df.empty:
@@ -173,13 +173,13 @@ def fetch_cta_prices(symbols: List[str], lookback_days: int = 500) -> pd.DataFra
     end = date.today()
     start = end - timedelta(days=max(1, int(lookback_days)))
     try:
-        result = dao.market.history(
+        from src.data.access.live_helpers import load_live_history
+        result = load_live_history(
+            dao,
             symbols=tuple(symbols),
             start=start,
             end=end,
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=datetime.now(timezone.utc),
         )
     except TypeError:
         result = dao.market.history(

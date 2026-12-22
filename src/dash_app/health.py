@@ -12,10 +12,13 @@ without importing the whole Dash application.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+import os
+import time
 from typing import Any
 
 PROBE_SYMBOL = "EURUSD Curncy"
 PROBE_LOOKBACK_DAYS = 30
+SERVER_BOOT_ID = f"{os.getpid()}-{time.time_ns()}"
 
 
 def build_health_payload(probe: bool = False, now: datetime | None = None) -> dict[str, Any]:
@@ -25,6 +28,8 @@ def build_health_payload(probe: bool = False, now: datetime | None = None) -> di
         "status": "ok",
         "service": "pikachu-dash",
         "time": moment.isoformat(timespec="seconds"),
+        "pid": os.getpid(),
+        "boot_id": SERVER_BOOT_ID,
     }
     if not probe:
         return payload

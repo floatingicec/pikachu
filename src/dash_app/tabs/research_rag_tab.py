@@ -12,9 +12,6 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 import json
-import os
-import threading
-import time
 
 import dash
 from dash import ALL, Input, Output, State, callback, callback_context, dcc, html, no_update
@@ -24,11 +21,7 @@ from dash_iconify import DashIconify
 import pandas as pd
 from src.dash_app.components.ag_grid import create_ag_grid
 
-from src.rag.pipeline import RAGPipeline
-from src.rag.retrieval.query_planner import QueryPlanner
-from src.rag.synthesis.sidecar_store import SidecarStore
-from src.rag.synthesis.macro_themes import MacroThemesAggregator
-from src.rag.synthesis.topical_digest import TopicalDigestAggregator
+from src.data import dao as unified_dao
 from src.rag.pricing.dao_pricer import DAOPricer
 from src.rag.schemas.trade_idea import TradeNormalisation
 from src.rag.catalog.institutional_catalog import (
@@ -42,96 +35,25 @@ from src.core.llm_profiles import get_active_profile, get_backup_profile
 from src.dash_app.components.rag_harvester_view import render_harvester_fleet_view
 
 
-# Lazy singletons for the dashboard (anchored to canonical unified DATA_DIR)
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 try:
     from src.core.config import DATA_DIR as _DATA_DIR
 except Exception:
     _DATA_DIR = _REPO_ROOT / "data"
-_PIPELINE: Optional[RAGPipeline] = None
-_SIDECAR_STORE: Optional[SidecarStore] = None
-_QUERY_PLANNER: Optional[QueryPlanner] = None
 
 
-def get_pipeline() -> RAGPipeline:
-    global _PIPELINE
-    if _PIPELINE is None:
-        _PIPELINE = RAGPipeline(data_root=_DATA_DIR)
-    return _PIPELINE
-
-
-def get_sidecar_store() -> SidecarStore:
-    global _SIDECAR_STORE
-    if _SIDECAR_STORE is None:
-        _SIDECAR_STORE = SidecarStore(processed_root=_DATA_DIR / "processed")
-    return _SIDECAR_STORE
-
-
-def get_query_planner() -> QueryPlanner:
-    global _QUERY_PLANNER
-    if _QUERY_PLANNER is None:
-        p = get_pipeline()
-        _QUERY_PLANNER = QueryPlanner(p.vector_index)
-    return _QUERY_PLANNER
-
-
-_DOC_COUNT_TTL_SEC = 60.0
-_DOC_COUNT_LOCK = threading.Lock()
-_DOC_COUNT_STATE: dict = {"count": None, "ts": 0.0, "refreshing": False}
-
-
-def _scan_sidecar_doc_count(processed_dir: Path) -> int:
-    """Count ``*/*_sidecar.json`` files using a single os.scandir pass per subdirectory."""
-    if not processed_dir.exists():
-        return 0
-    total = 0
-    with os.scandir(processed_dir) as top:
-        for entry in top:
-            if not entry.is_dir(follow_symlinks=False):
-                continue
-            try:
-                with os.scandir(entry.path) as sub:
-                    total += sum(1 for f in sub if f.name.endswith("_sidecar.json") and f.is_file())
-            except OSError:
-                continue
-    return total
-
-
-def _refresh_doc_count_async(processed_dir: Path) -> None:
-    with _DOC_COUNT_LOCK:
-        if _DOC_COUNT_STATE["refreshing"]:
-            return
-        _DOC_COUNT_STATE["refreshing"] = True
-
-    def _worker() -> None:
-        try:
-            cnt = _scan_sidecar_doc_count(processed_dir)
-            with _DOC_COUNT_LOCK:
-                _DOC_COUNT_STATE["count"] = cnt
-                _DOC_COUNT_STATE["ts"] = time.monotonic()
-        except Exception:
-            pass
-        finally:
-            with _DOC_COUNT_LOCK:
-                _DOC_COUNT_STATE["refreshing"] = False
-
-    threading.Thread(target=_worker, name="rag-doc-count", daemon=True).start()
-
-
-def _cached_sidecar_doc_count() -> Optional[int]:
-    """Non-blocking stale-while-revalidate sidecar count so layout() never walks the filesystem."""
-    processed_dir = _DATA_DIR / "processed"
-    with _DOC_COUNT_LOCK:
-        cnt = _DOC_COUNT_STATE["count"]
-        age = time.monotonic() - _DOC_COUNT_STATE["ts"]
-    if cnt is None or age > _DOC_COUNT_TTL_SEC:
-        _refresh_doc_count_async(processed_dir)
-    return cnt
+def _dao_list_documents(limit: int = 500) -> tuple[List[Dict], str]:
+    """Fetch canonical research documents through Unified DAO (backend-agnostic)."""
+    res = unified_dao.research.documents(limit=limit)
+    src = str(res.source or "research_rag")
+    if res.data is not None and not res.data.empty:
+        return res.data.to_dict("records"), src
+    return [], src
 
 
 def layout():
-    doc_count = _cached_sidecar_doc_count()
-    doc_badge_text = f"{doc_count} Reports" if doc_count is not None else "Reports Indexed"
+    docs, _ = _dao_list_documents(limit=500)
+    doc_count = len(docs)
 
     active_profile = get_active_profile()
     backup_profile = get_backup_profile()
@@ -158,7 +80,7 @@ def layout():
                 html.Div([
                     dbc.Badge(f"⭐ Active: {active_model}", color="success", className="p-2 me-1 fs-6"),
                     dbc.Badge(f"🛡️ Backup: {backup_model}", color="info", className="p-2 me-1 fs-6"),
-                    dbc.Badge(doc_badge_text, color="primary", className="p-2 me-1 fs-6"),
+                    dbc.Badge(f"{doc_count} Reports", color="primary", className="p-2 me-1 fs-6"),
                     dbc.Badge("Unified DAO Active", color="dark", className="p-2 fs-6 border border-secondary text-light"),
                 ], className="d-flex justify-content-end align-items-center h-100 flex-wrap gap-1")
             ], width=5),
@@ -237,10 +159,14 @@ def _render_harvester_fleet_view():
 
 def _render_rag_search_view(docs: Optional[List[Dict]] = None, *, defer_table: bool = False):
     preset_queries = [
-        "What is Goldman Sachs view on US core CPI inflation and shelter moderation?",
-        "What are dealer trade recommendations for yield curve steepeners?",
-        "What are Morgan Stanley signals on FX volatility and EUR/USD positioning?",
-        "China excess reserves and PBoC RRR policy outlook",
+        "What is dealer consensus on US core CPI inflation, shelter lag, and NFP payrolls?",
+        "Yield curve steepeners, Treasury refunding supply, XCCY basis, and swap spreads",
+        "Singapore MAS S$NEER policy, SORA interbank liquidity, and India RBI/MIBOR outlook",
+        "Korea FX flows, BPM6 balance of payments, NPS hedging, and USD/KRW",
+        "China stimulus, PBoC RRR/LPR, CFETS fixing, and CNH outlook",
+        "FX volatility skew, carry trade, CTA positioning, and Vanda retail flows",
+        "Commodities outlook: WTI/Brent crude, gold, copper, and agricultural supply",
+        "Equity earnings, AI capex, semiconductors, and style factor rotation",
     ]
 
     query_chips = [
@@ -307,8 +233,14 @@ def _render_rag_search_view(docs: Optional[List[Dict]] = None, *, defer_table: b
                                 {"label": "US / North America", "value": "US"},
                                 {"label": "Eurozone / Europe", "value": "Euro"},
                                 {"label": "UK / Gilt", "value": "UK"},
-                                {"label": "Japan / Asia", "value": "Japan"},
-                                {"label": "Emerging Markets / China", "value": "EM"},
+                                {"label": "Japan / BoJ / JGB", "value": "Japan"},
+                                {"label": "China / PBoC / CFETS", "value": "China"},
+                                {"label": "Asia ex-China (SG / KR / IN / ASEAN)", "value": "Asia"},
+                                {"label": "Australia / NZ", "value": "Australia/NZ"},
+                                {"label": "LatAm", "value": "LatAm"},
+                                {"label": "CEEMEA", "value": "CEEMEA"},
+                                {"label": "Emerging Markets (Broad)", "value": "EM"},
+                                {"label": "Global", "value": "Global"},
                             ],
                             value="All",
                             size="sm",
@@ -321,10 +253,22 @@ def _render_rag_search_view(docs: Optional[List[Dict]] = None, *, defer_table: b
                             options=[
                                 {"label": "All Topics (Auto-Detect)", "value": "All"},
                                 {"label": "Inflation / CPI / PCE", "value": "Inflation"},
-                                {"label": "Rates & Yield Curve", "value": "Rates"},
-                                {"label": "FX & Volatility", "value": "FX"},
+                                {"label": "Economics / Growth / NFP", "value": "Economics"},
                                 {"label": "Monetary Policy & Central Banks", "value": "Monetary Policy"},
-                                {"label": "Money Markets & Reserves", "value": "Money Markets"},
+                                {"label": "Fiscal Policy & Supply", "value": "Fiscal Policy"},
+                                {"label": "Rates & Yield Curve", "value": "Rates"},
+                                {"label": "Relative Value / XCCY / Basis", "value": "Relative Value"},
+                                {"label": "Money Markets & Liquidity", "value": "Money Markets"},
+                                {"label": "FX & Carry", "value": "FX"},
+                                {"label": "Volatility & Options", "value": "Volatility"},
+                                {"label": "Positioning, CTA & Flows", "value": "Positioning & Flows"},
+                                {"label": "Balance of Payments & Capital Flows", "value": "Balance of Payments"},
+                                {"label": "Commodities & Agri", "value": "Commodities"},
+                                {"label": "Credit & Private Credit", "value": "Credit"},
+                                {"label": "Equities, Earnings & Factors", "value": "Equities"},
+                                {"label": "Cross-Asset & Risk/XVA", "value": "Cross-Asset"},
+                                {"label": "Geopolitics & Tariffs", "value": "Geopolitics"},
+                                {"label": "Crypto & Digital Assets", "value": "Crypto & Digital Assets"},
                             ],
                             value="All",
                             size="sm",
@@ -364,8 +308,10 @@ def _render_rag_search_view(docs: Optional[List[Dict]] = None, *, defer_table: b
 
 
 def _render_live_coverage_table(docs: Optional[List[Dict]] = None):
-    """Render live indexed sidecar research coverage table without static mock rows (Zero-Mock)."""
-    docs = docs if docs is not None else get_sidecar_store().list_documents()
+    """Render live indexed sidecar research coverage table via Unified DAO (showing DAO-returned source)."""
+    dao_source = "research_rag"
+    if docs is None:
+        docs, dao_source = _dao_list_documents(limit=500)
     if not docs:
         return dbc.Alert(
             "No ingested dealer research reports found in data/processed/. Run the Research Harvester to ingest documents.",
@@ -387,7 +333,7 @@ def _render_live_coverage_table(docs: Optional[List[Dict]] = None):
     return create_ag_grid(
         live_rows,
         id="rag-live-coverage-table",
-        title="Indexed Sell-Side Research Coverage",
+        title=f"Indexed Sell-Side Research Coverage (DAO Source: {dao_source})",
         height=390,
         page_size=10,
         floating_filter=True,
@@ -423,24 +369,23 @@ def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str
     if not query or not query.strip():
         return html.Div("Please enter a research query above.", className="text-muted")
 
-    planner = get_query_planner()
     try:
         hl_days = float(halflife_str) if halflife_str else 90.0
-        planner.reranker.half_life_days = hl_days
-        planner.reranker.decay_constant = 0.693147 / hl_days
     except Exception:
-        pass
+        hl_days = 90.0
 
     try:
         eff_region = None if region_filter in (None, "", "All") else region_filter
         eff_topic = None if topic_filter in (None, "", "All") else topic_filter
-        response = planner.execute_rag(
+        dao_res = unified_dao.research.search(
             query,
             top_sources=4,
             strategist_id=strategist_id,
             region=eff_region,
             topic=eff_topic,
+            half_life_days=hl_days,
         )
+        response = dao_res.require_usable()
     except Exception as e:
         return dbc.Alert(f"RAG execution error: {e}", color="danger")
 
@@ -551,8 +496,7 @@ def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str
 # =============================================================================
 
 def _render_sidecar_docs_view():
-    sidecar_store = get_sidecar_store()
-    docs = sidecar_store.list_documents()
+    docs, dao_source = _dao_list_documents(limit=500)
 
     if not docs:
         return dbc.Alert("No research documents found in data/processed/. Please run ingestion.", color="warning")
@@ -614,8 +558,8 @@ def render_sidecar_detail(doc_id):
     if not doc_id:
         return html.Div("Select a document above.", className="text-muted")
 
-    sidecar_store = get_sidecar_store()
-    doc_data = sidecar_store.get_document(doc_id)
+    sc_res = unified_dao.research.sidecar(doc_id)
+    doc_data = sc_res.data
     if not doc_data:
         return dbc.Alert(f"Sidecar for {doc_id} could not be loaded.", color="danger")
 
@@ -701,12 +645,11 @@ def render_sidecar_detail(doc_id):
 # =============================================================================
 
 def _render_chart_gallery_view():
-    sidecar_store = get_sidecar_store()
-    docs = sidecar_store.list_documents()
+    docs, _ = _dao_list_documents(limit=500)
 
     chart_cards = []
     for d in docs:
-        doc_data = sidecar_store.get_document(d["doc_id"])
+        doc_data = unified_dao.research.sidecar(d["doc_id"]).data
         if not doc_data:
             continue
         charts = doc_data.get("charts", [])
@@ -749,12 +692,11 @@ def _render_chart_gallery_view():
 # =============================================================================
 
 def _render_trade_blotter_view():
-    sidecar_store = get_sidecar_store()
-    docs = sidecar_store.list_documents()
+    docs, _ = _dao_list_documents(limit=500)
 
     all_normalized_trades: List[TradeNormalisation] = []
     for d in docs:
-        doc_data = sidecar_store.get_document(d["doc_id"])
+        doc_data = unified_dao.research.sidecar(d["doc_id"]).data
         if doc_data and "normalized_trades" in doc_data:
             for t_dict in doc_data["normalized_trades"]:
                 try:
@@ -851,26 +793,38 @@ def _render_trade_blotter_view():
 # =============================================================================
 
 def _render_macro_themes_view():
-    sidecar_store = get_sidecar_store()
-    themes_agg = MacroThemesAggregator(sidecar_store)
-    themes = themes_agg.build_themes_digest(window_days=10)
+    dao_source = "research_rag"
+    themes = []
+    try:
+        th_res = unified_dao.research.macro_themes(window_days=10)
+        dao_source = str(th_res.source or "research_rag")
+        if th_res.data is not None and not th_res.data.empty:
+            themes = th_res.data.to_dict("records")
+    except Exception:
+        themes = []
 
-    topics_agg = TopicalDigestAggregator(sidecar_store)
-    clusters = topics_agg.generate_digest(timeframe="1w")
+    clusters = []
+    try:
+        cl_res = unified_dao.research.topical_digest(timeframe="1w")
+        if cl_res.data:
+            clusters = list(cl_res.data)
+    except Exception:
+        clusters = []
 
     # Theme Cards
     theme_cards = []
     for th in themes:
-        sent_color = "success" if th.consensus_sentiment == "bullish" else ("danger" if th.consensus_sentiment == "bearish" or th.consensus_sentiment == "escalating" else "warning")
+        sentiment = str(th.get("consensus_sentiment", "neutral"))
+        sent_color = "success" if sentiment == "bullish" else ("danger" if sentiment in ("bearish", "escalating") else "warning")
         card = dbc.Col(
             dbc.Card([
                 dbc.CardHeader([
-                    html.Span(th.theme_name, className="fw-bold text-primary"),
-                    dbc.Badge(th.consensus_sentiment.upper(), color=sent_color, className="float-end"),
+                    html.Span(th.get("theme_name", ""), className="fw-bold text-primary"),
+                    dbc.Badge(sentiment.upper(), color=sent_color, className="float-end"),
                 ], className="py-2 bg-transparent"),
                 dbc.CardBody([
-                    html.P(th.synthesis_summary, className="small text-secondary mb-2"),
-                    html.Div(f"Dealer Mentions: {th.mention_count}", className="small text-muted"),
+                    html.P(th.get("synthesis_summary", ""), className="small text-secondary mb-2"),
+                    html.Div(f"Dealer Mentions: {int(th.get('mention_count', 0) or 0)}", className="small text-muted"),
                 ], className="py-2"),
             ], className="h-100 shadow-sm border-secondary border-opacity-25"),
             width=6, className="mb-3"
@@ -883,20 +837,50 @@ def _render_macro_themes_view():
         card = dbc.Col(
             dbc.Card([
                 dbc.CardHeader([
-                    html.Span(cl.topic_label, className="fw-bold text-info"),
-                    dbc.Badge(f"{cl.document_count} Reports", color="secondary", className="float-end"),
+                    html.Span(cl.get("topic_label", ""), className="fw-bold text-info"),
+                    dbc.Badge(f"{int(cl.get('document_count', 0) or 0)} Reports", color="secondary", className="float-end"),
                 ], className="py-2 bg-transparent"),
                 dbc.CardBody([
-                    html.Div(f"Dealers: {', '.join(cl.primary_dealers)}", className="small text-muted mb-2"),
-                    html.Ul([html.Li(pt, className="small text-secondary mb-1") for pt in cl.representative_points], className="ps-3 mb-0"),
+                    html.Div(f"Dealers: {', '.join(cl.get('primary_dealers') or [])}", className="small text-muted mb-2"),
+                    html.Ul([html.Li(pt, className="small text-secondary mb-1") for pt in (cl.get("representative_points") or [])], className="ps-3 mb-0"),
                 ], className="py-2"),
             ], className="h-100 shadow-sm border-secondary border-opacity-25"),
             width=6, className="mb-3"
         )
         cluster_cards.append(card)
 
+    # Canonical Positioning snapshot card — source chosen by Unified DAO
+    pos_strip = html.Div()
+    try:
+        pos_res = unified_dao.positioning.latest(limit=10)
+        if pos_res.data is not None and not pos_res.data.empty:
+            pos_src = str(pos_res.source or "unknown").upper()
+            pos_rows = pos_res.data.head(6).to_dict("records")
+            pos_strip = dbc.Card([
+                dbc.CardHeader([
+                    html.Span("Canonical Cross-Asset Positioning (Top Crowded)", className="fw-bold text-light"),
+                    dbc.Badge(f"DAO Source: {pos_src}", color="info", className="float-end"),
+                ], className="py-2 bg-transparent"),
+                dbc.CardBody([
+                    html.Div([
+                        dbc.Badge(
+                            f"[{r.get('asset_type')}] {r.get('name')}: {float(r.get('value', 0)):+.2f}",
+                            color="success" if float(r.get("value", 0)) >= 0 else "danger",
+                            className="me-2 mb-2 p-2",
+                        )
+                        for r in pos_rows
+                    ], className="d-flex flex-wrap")
+                ], className="py-2"),
+            ], className="mb-4 shadow-sm border-secondary border-opacity-25")
+    except Exception:
+        pass
+
     return html.Div([
-        html.H5("Stream B: Rolling 10-Day 9 Macro Themes Digest", className="fw-bold mb-3"),
+        pos_strip,
+        html.Div([
+            html.H5(f"Stream B: Rolling 10-Day {len(themes)} Macro Themes Digest", className="fw-bold mb-0"),
+            dbc.Badge(f"DAO Source: {dao_source}", color="secondary", className="ms-2"),
+        ], className="d-flex align-items-center mb-3"),
         dbc.Row(theme_cards, className="mb-4"),
 
         html.H5("Stream C: Dynamic Topical Clusters (1-Week Horizon)", className="fw-bold mb-3"),

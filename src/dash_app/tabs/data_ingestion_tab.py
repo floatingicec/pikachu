@@ -179,7 +179,7 @@ def layout():
                 html.Div([
                     html.Div([
                         html.Span("🛡️ Proactive DAO Watchdog & Auto-Healer", className="fw-bold text-white fs-6 me-2"),
-                        html.Small("Tier 1 Core (30m) • Tier 2 Full Universe (24h)", className="text-info font-monospace"),
+                        html.Small("Tier 1 Core (30m auto) • Tier 2 Full DB (manual · BBG quota guarded)", className="text-info font-monospace"),
                     ]),
                     html.Div([
                         dbc.Button(
@@ -199,7 +199,7 @@ def layout():
                             className="fw-bold me-2",
                         ),
                         dbc.Button(
-                            "🧹 Resolve Stale Alerts (>24h)",
+                            "🧹 Resolve Open Alerts",
                             id="dp-watchdog-resolve-stale-btn",
                             color="success",
                             size="sm",
@@ -225,6 +225,8 @@ def layout():
             ),
         ]),
         dcc.Interval(id="readiness-interval", interval=30_000, n_intervals=0),
+        dcc.Store(id="dp-watchdog-refresh-seq", data=0),
+        dcc.Store(id="dp-pipeline-refresh-seq", data=0),
         readiness_table,
 
         # --- Governed Dataset Refresh Pipelines ---
@@ -392,13 +394,10 @@ def _build_static_readiness_table():
     + [Output(f"readiness-msg-{key}", "children") for key, *_ in _TAB_DATASETS]
     + [Output("dp-pipeline-freshness-container", "children")],
     Input("readiness-interval", "n_intervals"),
-    [Input(f"readiness-btn-{key}", "n_clicks") for key, *_ in _TAB_DATASETS],
-    Input("dp-pipeline-freshness-btn", "n_clicks"),
-    Input("dp-watchdog-resolve-stale-btn", "n_clicks"),
-    Input("dp-watchdog-tier1-btn", "n_clicks"),
-    Input("dp-watchdog-tier2-btn", "n_clicks"),
-    # Probe on page entry as well as on the 30-second interval so the matrix
-    # does not sit in an indeterminate "Checking" state after navigation.
+    Input("dp-watchdog-refresh-seq", "data"),
+    Input("dp-pipeline-refresh-seq", "data"),
+    # Probe on page entry, every 30s, and strictly AFTER any Watchdog action or
+    # pipeline refresh finishes (via completion sequence stores, avoiding races).
     prevent_initial_call=False,
     running=[
         (Output("readiness-interval", "disabled"), True, False),
@@ -411,7 +410,8 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
     from src.data import dao
 
     # Probe proactive Watchdog state when available so Readiness Matrix & Freshness
-    # do not display misleading all-green READY/FRESH badges amid active data gaps.
+    # reflect genuine Core (Tier 1) data health without letting historical Tier-2
+    # archive backlogs permanently poison healthy Core tabs.
     wd_status = None
     issue_cnt = 0
     tier1_unhealed = 0
@@ -436,11 +436,10 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
         wd_status = None
 
     tier1_healthy = tier1_status in {"HEALTHY", "HEALED"} and tier1_unhealed == 0
-    has_unhealed_gaps = wd_status is not None and (tier1_unhealed > 0 or tier2_unhealed > 0)
-    # Only degrade Readiness/Freshness when genuine unhealed Watchdog gaps exist,
-    # or when open alerts exist without a clean Tier-1 HEALTHY confirmation.
-    has_watchdog_gaps = wd_status is not None and (
-        has_unhealed_gaps or (issue_cnt > 0 and not tier1_healthy)
+    # Degrade Core Readiness/Freshness only when Core (Tier-1) symbols have unhealed
+    # gaps, or when open alerts exist without a clean Tier-1 HEALTHY confirmation.
+    has_core_gaps = wd_status is not None and (
+        tier1_unhealed > 0 or (issue_cnt > 0 and not tier1_healthy)
     )
 
     labels, colors, disabled_flags, card_classes, messages = [], [], [], [], []
@@ -469,33 +468,33 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
                 continue
             count = result.data if result.data is not None else 0
             if count > 0:
-                if has_watchdog_gaps and table == "daily_prices":
-                    gap_note = f"{tier1_unhealed} Core / {tier2_unhealed:,} DB gapped" if (tier1_unhealed or tier2_unhealed) else f"{issue_cnt:,} gaps"
+                if has_core_gaps and table == "daily_prices":
+                    gap_note = f"{tier1_unhealed} Core gapped" if tier1_unhealed else f"{issue_cnt:,} open alerts"
                     labels.append(f"⚠️ PARTIAL — {count:,} rows")
                     colors.append("warning")
                     disabled_flags.append(False)
                     card_classes.append("align-middle border-warning border-opacity-50 bg-black")
                     messages.append(html.Span(f"Probed {probe_utc_str} • {count:,} rows ({gap_note})", style={"color": "#fbbf24"}))
-                elif has_watchdog_gaps and count < 100:
-                    labels.append(f"⚠️ SPARSE — {count:,} rows")
-                    colors.append("warning")
-                    disabled_flags.append(False)
-                    card_classes.append("align-middle border-warning border-opacity-50 bg-black")
-                    messages.append(html.Span(f"Probed {probe_utc_str} • {count:,} rows (low coverage / {issue_cnt:,} DB gap alerts)", style={"color": "#fbbf24"}))
-                elif has_watchdog_gaps and tier1_unhealed > 0:
+                elif has_core_gaps and tier1_unhealed > 0:
                     labels.append(f"⚠️ WATCHDOG WARN — {count:,} rows")
                     colors.append("warning")
                     disabled_flags.append(False)
                     card_classes.append("align-middle border-secondary border-opacity-50 bg-black")
-                    messages.append(html.Span(f"Probed {probe_utc_str} • {count:,} rows ({issue_cnt:,} active Watchdog alerts)", style={"color": "#e2e8f0"}))
+                    messages.append(html.Span(f"Probed {probe_utc_str} • {count:,} rows ({tier1_unhealed} Core gaps active)", style={"color": "#e2e8f0"}))
                 else:
                     labels.append(f"✅ READY — {count:,} rows")
                     colors.append("success")
                     disabled_flags.append(False)
                     card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
                     note = f"Last probed: {probe_utc_str} • {count:,} active rows"
-                    if tier1_healthy and issue_cnt > 0 and table == "daily_prices":
-                        note = f"{note} (Tier-1 HEALTHY • {issue_cnt:,} open alerts)"
+                    if table == "daily_prices" and tier1_healthy:
+                        extras = []
+                        if tier2_unhealed > 0:
+                            extras.append(f"{tier2_unhealed:,} archive pending")
+                        if issue_cnt > 0:
+                            extras.append(f"{issue_cnt:,} open alerts")
+                        if extras:
+                            note = f"{note} (Tier-1 HEALTHY • {' · '.join(extras)})"
                     messages.append(html.Span(note, className="text-light opacity-100"))
             else:
                 labels.append("⚠️ EMPTY — Ingest Now")
@@ -555,12 +554,13 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
                 as_of_date = as_of_val
                 eval_res = evaluate_freshness("market.daily_prices", as_of_date) if as_of_date else None
                 sla_stat = eval_res.sla_status if eval_res else "UNKNOWN"
-                if has_watchdog_gaps:
-                    sla_stat = f"{sla_stat} ({issue_cnt:,} gap alerts)"
+                if has_core_gaps:
+                    gap_desc = f"{tier1_unhealed} core gaps" if tier1_unhealed else f"{issue_cnt:,} gap alerts"
+                    sla_stat = f"{sla_stat} ({gap_desc})"
 
                 banner_status = (
                     DataStatus.DEGRADED
-                    if (as_of_date is None or (eval_res and eval_res.is_stale) or has_watchdog_gaps)
+                    if (as_of_date is None or (eval_res and eval_res.is_stale) or has_core_gaps)
                     else DataStatus.VALID
                 )
 
@@ -588,10 +588,16 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
 # Callback: Execute buttons + readiness-badge clicks -> trigger refresh job
 # ---------------------------------------------------------------------------
 @app.callback(
-    Output("dp-status-alert", "children"),
+    [
+        Output("dp-status-alert", "children"),
+        Output("dp-pipeline-refresh-seq", "data"),
+    ],
     [Input(btn_id, "n_clicks") for btn_id in _EXEC_DATASET_MAP]
     + [Input(f"readiness-btn-{key}", "n_clicks") for key, *_ in _TAB_DATASETS],
-    State("dp-symbols", "value"),
+    [
+        State("dp-symbols", "value"),
+        State("dp-pipeline-refresh-seq", "data"),
+    ],
     prevent_initial_call=True,
     running=[
         (Output(btn_id, "disabled"), True, False)
@@ -600,12 +606,19 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
 )
 def trigger_pipeline(*args):
     """Trigger the data ingestion pipeline based on the clicked execute button."""
-    symbol_text = args[-1] if args else None
+    current_seq = args[-1] if len(args) >= 2 else 0
+    symbol_text = args[-2] if len(args) >= 2 else (args[-1] if args else None)
     try:
+        triggered_entries = getattr(dash.ctx, "triggered", None) or []
+        if triggered_entries and not triggered_entries[0].get("value"):
+            # Ignore spurious triggers when dynamic buttons (e.g. dp-pipeline-freshness-btn)
+            # are re-mounted by refresh_readiness_badges with n_clicks=None/0.
+            return dash.no_update, dash.no_update
         triggered_id = dash.ctx.triggered_id or "dp-prices-btn"
     except Exception:
         triggered_id = "dp-prices-btn"
     now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    next_seq = int(current_seq or 0) + 1
 
     # Resolve which dataset_id to refresh
     dataset_id = _EXEC_DATASET_MAP.get(triggered_id)
@@ -614,13 +627,16 @@ def trigger_pipeline(*args):
     try:
         symbols = _resolve_dataset_symbols(dataset_id, symbol_text)
     except Exception as exc:  # pylint: disable=broad-exception-caught
-        return dbc.Alert(
-            f"[{now_str}] {dataset_id} refresh not started: {exc}",
-            color="danger",
-            className="mb-3 border-secondary shadow-sm",
+        return (
+            dbc.Alert(
+                f"[{now_str}] {dataset_id} refresh not started: {exc}",
+                color="danger",
+                className="mb-3 border-secondary shadow-sm",
+            ),
+            next_seq,
         )
 
-    return _run_refresh(dataset_id, now_str, symbols=symbols)
+    return _run_refresh(dataset_id, now_str, symbols=symbols), next_seq
 
 
 def _resolve_daily_price_symbols(symbol_text: str | None) -> tuple[str, ...]:
@@ -831,9 +847,30 @@ def _render_watchdog_body(st) -> html.Div:
     issue_badge = dbc.Badge(
         f"Open Alerts: {issue_cnt:,}",
         color=issue_color,
+        className="me-2",
     )
+    badges = [daemon_badge, issue_badge]
+    try:
+        from src.data import dao as _q_dao
+        if hasattr(_q_dao, "admin") and callable(getattr(_q_dao.admin, "bloomberg_quota_status", None)):
+            qst = _q_dao.admin.bloomberg_quota_status()
+            if qst is not None:
+                q_color = (
+                    "success"
+                    if qst.status == "HEALTHY"
+                    else ("warning" if qst.status == "WARNING" else "danger")
+                )
+                badges.append(
+                    dbc.Badge(
+                        f"BBG Quota: {qst.daily_points_used:,}/{qst.daily_hit_limit:,} pts/d ({qst.daily_pct:.1f}%) · "
+                        f"{qst.monthly_unique_securities:,}/{qst.monthly_security_limit:,} syms/mo",
+                        color=q_color,
+                    )
+                )
+    except Exception:
+        pass
     return html.Div([
-        html.Div([daemon_badge, issue_badge], className="mb-2"),
+        html.Div(badges, className="mb-2 d-flex flex-wrap gap-1 align-items-center"),
         _format_sweep_line("Tier 1 (Core Tabs)", lt1),
         _format_sweep_line("Tier 2 (Full DB)", lt2),
     ], style={"color": "#e2e8f0"})
@@ -863,17 +900,21 @@ def _execute_and_render_watchdog(triggered_id: str | None):
             )
     elif triggered_id == "dp-watchdog-resolve-stale-btn":
         try:
-            resolved_cnt = int(dao.admin.resolve_stale_alerts(max_age_hours=24.0) or 0)
+            resolved_cnt = int(dao.admin.resolve_stale_alerts(max_age_hours=0.0) or 0)
             alert_node = dbc.Alert(
-                f"[RESOLVED] Marked {resolved_cnt:,} stale data quality alert(s) (>24h old) as resolved "
-                f"(non-destructive; audit history preserved).",
+                (
+                    f"[RESOLVED] Marked {resolved_cnt:,} open data quality alert(s) as resolved "
+                    f"(non-destructive; audit history preserved)."
+                    if resolved_cnt > 0
+                    else "[CLEAN] No open data quality alerts to resolve."
+                ),
                 color="success" if resolved_cnt > 0 else "info",
                 dismissable=True,
                 className="py-2 mb-2 small",
             )
         except Exception as exc:
             alert_node = dbc.Alert(
-                f"Resolve stale alerts failed: {exc}",
+                f"Resolve open alerts failed: {exc}",
                 color="danger",
                 dismissable=True,
                 className="py-2 mb-2 small",
@@ -890,6 +931,7 @@ def _execute_and_render_watchdog(triggered_id: str | None):
     [
         Output("dp-watchdog-status-body", "children"),
         Output("dp-watchdog-action-alert", "children"),
+        Output("dp-watchdog-refresh-seq", "data"),
     ],
     [
         Input("readiness-interval", "n_intervals"),
@@ -897,16 +939,34 @@ def _execute_and_render_watchdog(triggered_id: str | None):
         Input("dp-watchdog-tier2-btn", "n_clicks"),
         Input("dp-watchdog-resolve-stale-btn", "n_clicks"),
     ],
+    State("dp-watchdog-refresh-seq", "data"),
     running=[
         (Output("dp-watchdog-tier1-btn", "disabled"), True, False),
         (Output("dp-watchdog-tier2-btn", "disabled"), True, False),
         (Output("dp-watchdog-resolve-stale-btn", "disabled"), True, False),
     ],
 )
-def refresh_watchdog_panel(_n_intervals, _t1_clicks, _t2_clicks, _resolve_clicks=None):
-    """Refresh watchdog status telemetry, run Tier 1/2 sweep, or resolve stale (>24h) alerts."""
+def refresh_watchdog_panel(
+    _n_intervals,
+    _t1_clicks,
+    _t2_clicks,
+    _resolve_clicks=None,
+    current_seq=0,
+):
+    """Refresh watchdog status telemetry, run Tier 1/2 sweep, or resolve open alerts."""
+    action_buttons = {
+        "dp-watchdog-tier1-btn",
+        "dp-watchdog-tier2-btn",
+        "dp-watchdog-resolve-stale-btn",
+    }
     try:
+        triggered_entries = getattr(dash.ctx, "triggered", None) or []
         triggered_id = dash.ctx.triggered_id
+        if triggered_id in action_buttons and triggered_entries and not triggered_entries[0].get("value"):
+            triggered_id = None
     except Exception:
         triggered_id = None
-    return _execute_and_render_watchdog(triggered_id)
+
+    body, alert_node = _execute_and_render_watchdog(triggered_id)
+    next_seq = int(current_seq or 0) + 1 if triggered_id in action_buttons else dash.no_update
+    return body, alert_node, next_seq

@@ -31,6 +31,7 @@ import datetime as dt
 import logging
 import copy
 import json
+import os
 logger = logging.getLogger('api_bloomberg')
 
 
@@ -248,14 +249,63 @@ def _format_overrides_for_xbbg(overrides):
     return {}
 
 
-def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
+def _get_quota_governor():
+    """Return the shared DAO BloombergQuotaGovernor (never raises)."""
+    try:
+        from src.data.access.providers.bbg_quota import get_bloomberg_quota_governor
+        return get_bloomberg_quota_governor()
+    except Exception:
+        return None
+
+
+def _default_ttl(env_name: str, fallback: int) -> int:
+    try:
+        raw = os.environ.get(env_name)
+        return max(60, int(raw)) if raw else fallback
+    except Exception:
+        return fallback
+
+
+def bdp(tickers_,field_,overrides=None, *, raise_errors=False, use_cache=True, cache_ttl=None):
     if overrides is None:
         overrides = []
     field_ = _as_list(field_)
     tickers_ = _as_list(tickers_)
     field = list(dict.fromkeys(field_))
     tickers = list(dict.fromkeys(tickers_))
-    
+
+    gov = _get_quota_governor()
+    ttl = int(cache_ttl) if cache_ttl is not None else _default_ttl("PIKACHU_BBG_BDP_CACHE_TTL_SECONDS", 900)
+    cache_key = None
+    if gov is not None and use_cache:
+        from src.data.access.providers.bbg_quota import make_bbg_cache_key
+        cache_key = make_bbg_cache_key("BDP", sorted(tickers), field_, overrides)
+        cached_val, is_fresh = gov.cache_get(cache_key, max_age_seconds=ttl)
+        if cached_val is not None and is_fresh:
+            return cached_val
+        allowed, reason = gov.check_budget(tickers, max(1, len(tickers) * len(field)), call_type="BDP")
+        if not allowed:
+            stale_val, _ = gov.cache_get(cache_key, allow_stale=True)
+            if stale_val is not None:
+                logger.warning("Bloomberg quota guard active (%s); serving persisted BDP cache.", reason)
+                return stale_val
+            if raise_errors:
+                raise BloombergUnavailable(reason)
+            return pd.DataFrame()
+    elif gov is not None:
+        allowed, reason = gov.check_budget(tickers, max(1, len(tickers) * len(field)), call_type="BDP")
+        if not allowed:
+            if raise_errors:
+                raise BloombergUnavailable(reason)
+            return pd.DataFrame()
+
+    def _finish_bdp(df_out: pd.DataFrame) -> pd.DataFrame:
+        if gov is not None and isinstance(df_out, pd.DataFrame) and not df_out.empty:
+            gov.record_usage(tickers, max(len(tickers), df_out.shape[0] * max(1, len(field))), call_type="BDP")
+            if cache_key is not None and use_cache:
+                gov.cache_set(cache_key, "BDP", tickers, df_out, ttl_seconds=ttl)
+        return df_out
+
     # Try xbbg first if available
     if HAS_XBBG and blp is not None:
         try:
@@ -276,13 +326,13 @@ def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
                             r = r[field_]
                         if len(field_) == 1 and "value" not in r.columns:
                             r["value"] = r.iloc[:, 0]
-                        return r
+                        return _finish_bdp(r)
                     # If xbbg already pivoted to DataFrame (index=tickers, columns=fields)
                     elif isinstance(res, pd.DataFrame):
                         r = res.reindex(index=tickers)
                         if len(field_) == 1 and "value" not in r.columns and len(r.columns) > 0:
                             r["value"] = r.iloc[:, 0]
-                        return r
+                        return _finish_bdp(r)
         except Exception as e:
             logger.debug(f"xbbg bdp attempt failed, falling back to pdblp/con: {e}")
             if raise_errors and not HAS_BLP:
@@ -301,7 +351,7 @@ def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
             r = r[field_]   # rearrange col names
         if len(field_) == 1 and "value" not in r.columns and len(r.columns) > 0:
             r["value"] = r.iloc[:, 0]
-        return r
+        return _finish_bdp(r)
     except Exception as e:
         logger.error("bw: bdp error")
         logger.error(e)
@@ -310,6 +360,11 @@ def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
             global _bloomberg_failed
             _bloomberg_failed = True
         close_connection()  # Always close connection to prevent dirty state leakage
+        if gov is not None and cache_key is not None and use_cache and not raise_errors:
+            stale_val, _ = gov.cache_get(cache_key, allow_stale=True)
+            if stale_val is not None:
+                logger.warning("Bloomberg BDP failed; serving persisted stale cache.")
+                return stale_val
         if raise_errors:
             if isinstance(e, BloombergError):
                 raise
@@ -318,9 +373,10 @@ def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
     
     
 #bdh 
-def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=None, *, raise_errors=False):
+def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=None, *, raise_errors=False, use_cache=True, cache_ttl=None):
     """
     Compatibility facade for the provider-owned Bloomberg BDH client.
+    Backed by persistent DAO SQL cache + Bloomberg quota governor.
     """
     if date1 is None:
         date1 = dt.datetime.now()-dt.timedelta(days=365)
@@ -330,6 +386,47 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
         overrides = []
     if elements is None:
         elements = []
+
+    norm_tickers = _as_list(tickers_)
+    norm_fields = _as_list(field)
+    d1_str = date1.strftime("%Y-%m-%d") if hasattr(date1, "strftime") else str(date1)
+    d2_str = date2.strftime("%Y-%m-%d") if hasattr(date2, "strftime") else str(date2)
+    today_iso = dt.date.today().isoformat()
+    # Strictly historical windows (end < today) rarely change -> 7-day persistent TTL
+    default_bdh_ttl = 604800 if d2_str[:10] < today_iso else _default_ttl("PIKACHU_BBG_BDH_CACHE_TTL_SECONDS", 43200)
+    ttl = int(cache_ttl) if cache_ttl is not None else default_bdh_ttl
+
+    gov = _get_quota_governor()
+    cache_key = None
+    if gov is not None and use_cache:
+        from src.data.access.providers.bbg_quota import make_bbg_cache_key
+        cache_key = make_bbg_cache_key("BDH", tickers_, field, d1_str[:10], d2_str[:10], overrides, elements)
+        cached_val, is_fresh = gov.cache_get(cache_key, max_age_seconds=ttl)
+        if cached_val is not None and is_fresh:
+            if dates is not None and not (isinstance(dates, list) and not dates) and isinstance(cached_val, pd.DataFrame):
+                return cached_val.reindex(index=dates).ffill()
+            return cached_val
+
+    if gov is not None:
+        est_pts = max(1, len(norm_tickers) * max(1, len(norm_fields)) * 20)
+        allowed, reason = gov.check_budget(norm_tickers, est_pts, call_type="BDH")
+        if not allowed:
+            if cache_key is not None and use_cache:
+                stale_val, _ = gov.cache_get(cache_key, allow_stale=True)
+                if stale_val is not None:
+                    logger.warning("Bloomberg quota guard active (%s); serving persisted BDH cache.", reason)
+                    return stale_val
+            if raise_errors:
+                raise BloombergUnavailable(reason)
+            return pd.DataFrame()
+
+    def _finish_bdh(df_out: pd.DataFrame) -> pd.DataFrame:
+        if gov is not None and isinstance(df_out, pd.DataFrame) and not df_out.empty:
+            pts = max(len(norm_tickers), df_out.shape[0] * max(1, df_out.shape[1]))
+            gov.record_usage(norm_tickers, pts, call_type="BDH")
+            if cache_key is not None and use_cache:
+                gov.cache_set(cache_key, "BDH", norm_tickers, df_out, ttl_seconds=ttl)
+        return df_out
 
     from src.data.access.providers.bloomberg import (
         BloombergQueryFailure,
@@ -361,10 +458,10 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
                         res[date_col] = pd.to_datetime(res[date_col])
                         pivoted = res.pivot(index=date_col, columns=["ticker", "field"], values="value")
                         shaped = _shape_legacy_bdh_response(pivoted, tickers_, field, dates=dates)
-                        return shaped
+                        return _finish_bdh(shaped)
                     elif isinstance(res, pd.DataFrame):
                         shaped = _shape_legacy_bdh_response(res, tickers_, field, dates=dates)
-                        return shaped
+                        return _finish_bdh(shaped)
         except Exception as e:
             logger.debug(f"xbbg bdh attempt failed, falling back to legacy client: {e}")
             if raise_errors and not HAS_BLP:
@@ -376,7 +473,7 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
     )
     try:
         logger.info(f"Fetching {tickers_} from Live Bloomberg API...")
-        return client.bdh(
+        shaped = client.bdh(
             tickers_,
             field,
             date1,
@@ -386,6 +483,7 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
             longdata=False,
             dates=dates,
         )
+        return _finish_bdh(shaped)
     except BloombergSessionUnavailable as e:
         logger.error("bw: bdh error")
         logger.error(e)
@@ -481,6 +579,24 @@ def bdbars(tickers_,date1,date2,barsize=5,timezone='Asia/Singapore'):
         date2=date2.replace(tzinfo=sg).astimezone(utc)
         date2=date2.strftime("%Y-%m-%dT%H:%M:%S")
 
+    gov = _get_quota_governor()
+    norm_tkr = _as_list(tickers_)
+    ttl = _default_ttl("PIKACHU_BBG_BDBARS_CACHE_TTL_SECONDS", 300)
+    cache_key = None
+    if gov is not None:
+        from src.data.access.providers.bbg_quota import make_bbg_cache_key
+        cache_key = make_bbg_cache_key("BDBARS", norm_tkr, date1, date2, barsize, timezone)
+        cached_val, is_fresh = gov.cache_get(cache_key, max_age_seconds=ttl)
+        if cached_val is not None and is_fresh:
+            return cached_val
+        allowed, reason = gov.check_budget(norm_tkr, max(1, len(norm_tkr) * 50), call_type="BDBARS")
+        if not allowed:
+            stale_val, _ = gov.cache_get(cache_key, allow_stale=True)
+            if stale_val is not None:
+                logger.warning("Bloomberg quota guard active (%s); serving persisted BDBARS cache.", reason)
+                return stale_val
+            return pd.DataFrame()
+
     con = get_connection(timeout=8000)
     if con is None:
         return pd.DataFrame()
@@ -492,12 +608,41 @@ def bdbars(tickers_,date1,date2,barsize=5,timezone='Asia/Singapore'):
     else:
         local_time = quotes.index.tz_localize('UTC').tz_convert(timezone)
         quotes.index = local_time
+        if gov is not None:
+            gov.record_usage(norm_tkr, max(len(norm_tkr), len(quotes)), call_type="BDBARS")
+            if cache_key is not None:
+                gov.cache_set(cache_key, "BDBARS", norm_tkr, quotes, ttl_seconds=ttl)
 
-   
-        
     return quotes
 
-def bulkref(tickers_,field,ovrds=None):
+def bulkref(tickers_,field,ovrds=None, *, use_cache=True, cache_ttl=None):
+    norm_tickers = _as_list(tickers_)
+    gov = _get_quota_governor()
+    ttl = int(cache_ttl) if cache_ttl is not None else _default_ttl("PIKACHU_BBG_BDS_CACHE_TTL_SECONDS", 86400)
+    cache_key = None
+    if gov is not None and use_cache:
+        from src.data.access.providers.bbg_quota import make_bbg_cache_key
+        cache_key = make_bbg_cache_key("BDS", norm_tickers, field, ovrds)
+        cached_val, is_fresh = gov.cache_get(cache_key, max_age_seconds=ttl)
+        if cached_val is not None and is_fresh:
+            return cached_val
+    if gov is not None:
+        allowed, reason = gov.check_budget(norm_tickers, max(1, len(norm_tickers) * 20), call_type="BDS")
+        if not allowed:
+            if cache_key is not None and use_cache:
+                stale_val, _ = gov.cache_get(cache_key, allow_stale=True)
+                if stale_val is not None:
+                    logger.warning("Bloomberg quota guard active (%s); serving persisted BDS cache.", reason)
+                    return stale_val
+            return pd.DataFrame()
+
+    def _finish_bds(df_out: pd.DataFrame) -> pd.DataFrame:
+        if gov is not None and isinstance(df_out, pd.DataFrame) and not df_out.empty:
+            gov.record_usage(norm_tickers, max(len(norm_tickers), len(df_out)), call_type="BDS")
+            if cache_key is not None and use_cache:
+                gov.cache_set(cache_key, "BDS", norm_tickers, df_out, ttl_seconds=ttl)
+        return df_out
+
     if HAS_XBBG and blp is not None:
         try:
             ovr_kwargs = _format_overrides_for_xbbg(ovrds)
@@ -505,19 +650,19 @@ def bulkref(tickers_,field,ovrds=None):
             raw = blp.bds(tickers=tickers_, flds=field, **ovr_kwargs)
             df_xbbg = raw.to_pandas() if hasattr(raw, "to_pandas") else pd.DataFrame(raw)
             if not df_xbbg.empty:
-                return df_xbbg
+                return _finish_bds(df_xbbg)
         except Exception as e:
             logger.debug(f"xbbg bds attempt failed, falling back to con.bulkref: {e}")
 
     con = get_connection(timeout=8000)
     with _bbg_io_lock:
         bkref = con.bulkref(tickers_,field,ovrds)
-    return bkref
+    return _finish_bds(bkref)
 
 
-def bds(tickers_, field, ovrds=None):
+def bds(tickers_, field, ovrds=None, *, use_cache=True, cache_ttl=None):
     """Alias for bulkref using xbbg bds semantics."""
-    return bulkref(tickers_, field, ovrds)
+    return bulkref(tickers_, field, ovrds, use_cache=use_cache, cache_ttl=cache_ttl)
 
 def beqs(namew="Core Capital Ratios",screen_typew="GLOBAL",optionw={"Group": "General"}):
     if bq is not None and hasattr(bq, 'beqs'):
@@ -531,17 +676,45 @@ import concurrent.futures
 _bql_executor = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="bql_worker")
 
 
-def bql(bqlstr, timeout=120000):
+def bql(bqlstr, timeout=120000, *, use_cache=True, cache_ttl=None):
     """
     Executes a Bloomberg BQL string query and returns a Pandas DataFrame.
     Uses 'blp' library as the primary engine with a persistent BlpQuery session.
+    Backed by persistent DAO SQL cache + Bloomberg quota governor.
     Example: bql("get(PX_LAST) for(['AAPL US Equity', 'MSFT US Equity'])")
     """
+    gov = _get_quota_governor()
+    ttl = int(cache_ttl) if cache_ttl is not None else _default_ttl("PIKACHU_BBG_BQL_CACHE_TTL_SECONDS", 900)
+    cache_key = None
+    if gov is not None and use_cache:
+        from src.data.access.providers.bbg_quota import make_bbg_cache_key
+        cache_key = make_bbg_cache_key("BQL", str(bqlstr).strip())
+        cached_val, is_fresh = gov.cache_get(cache_key, max_age_seconds=ttl)
+        if cached_val is not None and is_fresh:
+            return cached_val
+    if gov is not None:
+        allowed, reason = gov.check_budget(["__BQL__"], 10, call_type="BQL")
+        if not allowed:
+            if cache_key is not None and use_cache:
+                stale_val, _ = gov.cache_get(cache_key, allow_stale=True)
+                if stale_val is not None:
+                    logger.warning("Bloomberg quota guard active (%s); serving persisted BQL cache.", reason)
+                    return stale_val
+            return None
+
+    def _finish_bql(out):
+        if gov is not None and out is not None:
+            pts = len(out) if hasattr(out, "__len__") else 1
+            gov.record_usage(["__BQL__"], max(1, pts), call_type="BQL")
+            if cache_key is not None and use_cache and isinstance(out, pd.DataFrame) and not out.empty:
+                gov.cache_set(cache_key, "BQL", ["__BQL__"], out, ttl_seconds=ttl)
+        return out
+
     if blp_api is not None:
         try:
             bquery = get_bql_query(timeout=timeout)
             res = bquery.bql(bqlstr)
-            return res
+            return _finish_bql(res)
         except Exception as e:
             logger.error(f"blp BQL Error: {e}")
 
@@ -553,11 +726,11 @@ def bql(bqlstr, timeout=120000):
             fut = _bql_executor.submit(bq.execute, bqlstr)
             response = fut.result(timeout=timeout_sec)
             try:
-                return bql_module.combined_df(response).reset_index()
+                return _finish_bql(bql_module.combined_df(response).reset_index())
             except AttributeError:
                 if hasattr(response, 'to_df'):
-                    return response.to_df()
-                return response
+                    return _finish_bql(response.to_df())
+                return _finish_bql(response)
         except concurrent.futures.TimeoutError:
             logger.error(f"Native BQL execution timed out after {timeout_sec}s")
             return None
@@ -680,6 +853,9 @@ def clear_bbg_cache() -> None:
     """Clear all cached Bloomberg responses (call after a data update)."""
     with _bbg_cache_lock:
         _bbg_cache.clear()
+    gov = _get_quota_governor()
+    if gov is not None:
+        gov.clear_memory_cache()
     logger.info("Bloomberg response cache cleared.")
 
 

@@ -2,17 +2,37 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Callable, Mapping, Protocol
 
 from sqlalchemy import text
 
+from .canonical_sources import CANONICAL_DATASET_IDS, load_canonical_dataset
+from .context import get_current_context
+from .dataset_pit_gate import (
+    apply_backtest_gate,
+    default_contract_registry,
+    ensure_backtest_allowed,
+    prepare_backtest_sql_override,
+    resolve_backtest_cutoff,
+    try_load_fred_pit,
+)
 from .requests import BfixSnapshotPublishRequest, DatasetRequest
-from .types import DataResult, DataStatus, DataWarning, DatasetPublishResult
+from .types import (
+    AccessPolicy,
+    DataAccessError,
+    DataResult,
+    DataStatus,
+    DataWarning,
+    DatasetPublishResult,
+)
 
 if TYPE_CHECKING:
     import pandas as pd
     from sqlalchemy.engine import Engine
+
+    from .contracts import DatasetRegistry
 
 
 _DATASET_QUERIES = {
@@ -77,6 +97,22 @@ _DATASET_QUERIES = {
         FROM curve_objects
         GROUP BY curve_key
     """,
+    "curves.latest_all": """
+        SELECT c.curve_key, c.currency, c.curve_type, c.as_of_date,
+               c.source, c.tenor_rates
+        FROM curve_objects c
+        INNER JOIN (
+            SELECT curve_key, MAX(as_of_date) AS max_date
+            FROM curve_objects
+            GROUP BY curve_key
+        ) m ON c.curve_key = m.curve_key AND c.as_of_date = m.max_date
+        ORDER BY c.curve_key
+    """,
+    "market.available_symbols": """
+        SELECT DISTINCT symbol
+        FROM daily_prices
+        ORDER BY symbol
+    """,
     "macro.central_bank_communications.history": """
         SELECT communication_date AS Date,
                central_bank AS Bank,
@@ -103,6 +139,15 @@ _DATASET_QUERIES = {
         FROM commodity_supply_demand
         WHERE commodity = :commodity AND report_year = :year
         LIMIT 1
+    """,
+    "market.commodity_metrics.history": """
+        SELECT symbol, trade_date, iv_30d_atm, iv_1m_mny, iv_2m_mny,
+               agg_volume, agg_open_interest, source, available_at
+        FROM commodity_market_metrics
+        WHERE (:symbol IS NULL OR symbol = :symbol)
+          AND (:start_date IS NULL OR trade_date >= :start_date)
+          AND (:end_date IS NULL OR trade_date <= :end_date)
+        ORDER BY symbol, trade_date
     """,
     "macro.scores.latest": """
         SELECT country_code, report_date, bop_score, inflation_score,
@@ -756,6 +801,43 @@ _DATASET_QUERIES = {
         WHERE rn = 1
         ORDER BY report_type, asset_class, contract_code
     """,
+    "free.lse_options_chain.latest": """
+        WITH latest_dt AS (
+            SELECT underlying, MAX(as_of_date) AS max_dt
+            FROM lse_options_chain_backup
+            WHERE (:underlying IS NULL OR underlying = :underlying)
+            GROUP BY underlying
+        )
+        SELECT c.as_of_date, c.underlying, c.contract_ticker, c.contract_type,
+               c.expiry_date, c.strike, c.dte, c.underlying_price, c.last_price,
+               c.iv, c.delta, c.gamma, c.theta, c.vega,
+               c.volume_today, c.premium_today, c.greeks_as_of, c.last_trade_at,
+               c.source, c.dataset_version
+        FROM lse_options_chain_backup c
+        INNER JOIN latest_dt l
+          ON c.underlying = l.underlying AND c.as_of_date = l.max_dt
+        WHERE (:contract_type IS NULL OR c.contract_type = :contract_type)
+          AND (:min_dte IS NULL OR c.dte >= :min_dte)
+          AND (:max_dte IS NULL OR c.dte <= :max_dte)
+        ORDER BY c.underlying, c.expiry_date, c.strike, c.contract_type
+        LIMIT :limit
+    """,
+    "free.lse_options_chain.history": """
+        SELECT as_of_date, underlying, contract_ticker, contract_type,
+               expiry_date, strike, dte, underlying_price, last_price,
+               iv, delta, gamma, theta, vega,
+               volume_today, premium_today, greeks_as_of, last_trade_at,
+               source, dataset_version
+        FROM lse_options_chain_backup
+        WHERE (:underlying IS NULL OR underlying = :underlying)
+          AND (:contract_type IS NULL OR contract_type = :contract_type)
+          AND (:start_date IS NULL OR as_of_date >= :start_date)
+          AND (:end_date IS NULL OR as_of_date <= :end_date)
+          AND (:min_dte IS NULL OR dte >= :min_dte)
+          AND (:max_dte IS NULL OR dte <= :max_dte)
+        ORDER BY as_of_date DESC, underlying, expiry_date, strike, contract_type
+        LIMIT :limit
+    """,
 }
 
 
@@ -768,279 +850,260 @@ class DatasetRepository(Protocol):
     ) -> DatasetPublishResult: ...
 
 
+_KOREA_FLOW_DATASETS = frozenset(
+    {
+        "equity.korea.flows",
+        "equity.korea.retail",
+        "equity.korea.seibro",
+        "bop.korea.current_account",
+        "bop.korea.nps_flows",
+        "bop.korea.household_foreign_assets",
+        "bop.korea.foreign_local_holdings",
+        "trade.korea.customs_flash",
+    }
+)
+_KOREA_DUCKDB_TABLES: Mapping[str, tuple[str, ...]] = {
+    "equity.korea.flows": ("krx_investor_flows", "krx_flows"),
+    "equity.korea.retail": ("kofia_retail_flows",),
+    "equity.korea.seibro": ("seibro_outbound_flows",),
+    "bop.korea.current_account": ("bok_bop_current_account",),
+    "bop.korea.nps_flows": ("nps_overseas_investment",),
+    "bop.korea.household_foreign_assets": ("household_overseas_investment",),
+    "bop.korea.foreign_local_holdings": ("krx_kospi_foreign_holdings",),
+    "trade.korea.customs_flash": ("kcs_customs_trade_flash",),
+}
+_REQUIRED_FILTER_SPECS: Mapping[str, tuple[str, ...]] = {
+    "curves.dates": ("curve_key",),
+    "curves.snapshot": ("curve_key", "as_of_date"),
+    "curves.history": ("curve_key", "start_date", "end_date"),
+    "fx_forwards.dates": ("pair",),
+    "fx_forwards.snapshot": ("pair", "as_of_date"),
+    "fx_forwards.history": ("pair", "start_date"),
+    "fx_forwards.history_all": ("start_date",),
+    "risk.limits.by_portfolio": ("portfolio_id",),
+    "rates.ois.history": ("ccy", "start_date"),
+    "rates.deposits.snapshot": ("ccy", "as_of_date"),
+    "rates.swaps.snapshot": ("ccy", "as_of_date"),
+    "rates.government_yields.latest": ("tenor",),
+    "macro.central_bank_policy.latest": ("central_bank",),
+    "macro.central_bank_communications.history": ("start_date", "end_date"),
+    "commodities.inventory.history": ("commodity", "source", "start_date"),
+    "commodities.supply_demand.year": ("commodity", "year"),
+    "positioning.gamma.history": ("currency", "start_date"),
+    "macro.event_releases.history": ("event_name", "start_date"),
+    "fx.bfix.snapshot": ("target_date",),
+    "macro.taylor.inputs.history": ("country_code", "start_date"),
+}
+_OPTIONAL_FILTER_SPECS: Mapping[str, tuple[str, ...]] = {
+    "analytics.fx_carry.history": ("start_date",),
+    "fx.vol_surfaces.history": ("tenor", "start_date"),
+    "macro.taylor.inputs.latest_all": ("region",),
+    "market.daily_prices": ("symbol", "start_date", "end_date"),
+    "market.commodity_metrics.history": ("symbol", "start_date", "end_date"),
+    "macro.china.property.history": (
+        "indicator_code", "category", "tier", "frequency", "start_date", "end_date",
+    ),
+    "macro.china.property.latest": ("category", "frequency", "tier"),
+    "macro.china.fiscal.history": (
+        "indicator_code", "govt_level", "account_type", "period_type", "start_date", "end_date",
+    ),
+    "macro.china.fiscal.latest": ("govt_level", "account_type", "period_type"),
+    "macro.china.provincial_fiscal.history": (
+        "province_code", "region", "metric_code", "frequency", "start_date", "end_date",
+    ),
+    "macro.china.provincial_fiscal.latest": ("metric_code", "region", "frequency"),
+    "free.fred.history": ("series_id", "category", "frequency", "start_date", "end_date"),
+    "free.fred.latest": ("category", "frequency"),
+    "free.ken_french.history": ("portfolio_set", "factor_name", "frequency", "start_date", "end_date"),
+    "free.ken_french.latest": ("portfolio_set", "frequency"),
+    "free.sec_edgar.filings": ("ticker", "form_type", "start_date", "end_date"),
+    "free.sec_edgar.facts": ("ticker", "concept", "form_type", "start_date", "end_date"),
+    "free.shiller.history": ("start_date", "end_date"),
+    "free.us_treasury.history": ("tenor", "start_date", "end_date"),
+    "free.kaggle.registry": ("dataset_slug",),
+    "free.crypto.history": ("symbol", "exchange", "start_date", "end_date"),
+    "free.finra.short_interest": ("symbol", "start_date", "end_date"),
+    "free.finra.regsho": ("symbol", "start_date", "end_date"),
+    "free.cftc_cot.history": ("report_type", "contract_code", "asset_class", "start_date", "end_date"),
+    "free.cftc_cot.latest": ("report_type", "asset_class"),
+    "free.lse_options_chain.latest": ("underlying", "contract_type", "min_dte", "max_dte"),
+    "free.lse_options_chain.history": ("underlying", "contract_type", "start_date", "end_date", "min_dte", "max_dte"),
+}
+_LIMIT_SPECS: Mapping[str, tuple[int, int]] = {
+    "analytics.fx_signals.recent": (200, 10_000),
+    "market.intraday.recent": (10_000, 100_000),
+    "bonds.issuance.calendar": (5_000, 10_000),
+    "bonds.issuance.volume": (5_000, 10_000),
+    "equity.china.connect_flows": (5_000, 10_000),
+    "equity.china.credit_impulse": (5_000, 10_000),
+    "equity.china.industry": (5_000, 10_000),
+    "equity.china.ah_premium": (5_000, 10_000),
+    "equity.china.market_temperature": (5_000, 10_000),
+    "equity.china.dragon_tiger": (5_000, 10_000),
+    "market.daily_prices": (5_000, 10_000),
+    "macro.china.property.history": (10_000, 100_000),
+    "macro.china.fiscal.history": (10_000, 50_000),
+    "macro.china.provincial_fiscal.history": (10_000, 50_000),
+    "free.fred.history": (25_000, 200_000),
+    "free.ken_french.history": (25_000, 200_000),
+    "free.sec_edgar.filings": (5_000, 50_000),
+    "free.sec_edgar.facts": (10_000, 100_000),
+    "free.shiller.history": (5_000, 50_000),
+    "free.us_treasury.history": (25_000, 200_000),
+    "free.kaggle.registry": (1_000, 10_000),
+    "free.crypto.history": (25_000, 200_000),
+    "free.finra.short_interest": (10_000, 100_000),
+    "free.finra.regsho": (10_000, 100_000),
+    "free.cftc_cot.history": (25_000, 200_000),
+    "free.lse_options_chain.latest": (5_000, 50_000),
+    "free.lse_options_chain.history": (10_000, 100_000),
+}
+
+
+def _bind_dataset_params(request: DatasetRequest) -> dict[str, object]:
+    ds_id = request.dataset_id
+    params: dict[str, object] = {}
+    for key in _REQUIRED_FILTER_SPECS.get(ds_id, ()):
+        params[key] = _required_filter(request, key)
+    for key in _OPTIONAL_FILTER_SPECS.get(ds_id, ()):
+        params[key] = request.filters.get(key)
+    if ds_id == "macro.scores.latest":
+        params["country_code"] = _required_filter(request, "country_code")
+        params["end_date"] = request.filters.get("end_date")
+    elif ds_id == "macro.indicators.history":
+        params["country_code"] = _required_filter(request, "country_code")
+        params["start_date"] = request.filters.get("start_date") or date(2000, 1, 1)
+    elif ds_id == "rates.government_yields.history":
+        params["start_date"] = _required_filter(request, "start_date")
+        params["ccy"] = request.filters.get("ccy")
+    elif ds_id == "market.intraday.recent":
+        params["symbol"] = _required_filter(request, "symbol")
+    elif ds_id in _KOREA_FLOW_DATASETS:
+        params["start_date"] = request.filters.get("start_date")
+        params["end_date"] = request.filters.get("end_date")
+    if ds_id in _LIMIT_SPECS:
+        default_limit, max_limit = _LIMIT_SPECS[ds_id]
+        params["limit"] = _bounded_limit(
+            request.filters.get("limit", default_limit),
+            max_limit=max_limit,
+        )
+    return params
+
+
+def _load_korea_duckdb(
+    dataset_id: str,
+    start_date: object,
+    end_date: object,
+) -> pd.DataFrame:
+    import pandas as pd
+
+    try:
+        from src.data.korea_flows.bop import init_bop_tables
+
+        init_bop_tables()
+    except Exception:
+        pass
+    try:
+        from src.data.korea_flows.cache import KOREA_FLOWS_DB, _get_conn
+
+        if not KOREA_FLOWS_DB.exists():
+            return pd.DataFrame()
+        conn = _get_conn(read_only=True)
+        try:
+            tables = {t[0] for t in conn.execute("SHOW TABLES").fetchall()}
+            target = next(
+                (t for t in _KOREA_DUCKDB_TABLES.get(dataset_id, ()) if t in tables),
+                None,
+            )
+            if not target:
+                return pd.DataFrame()
+            df = conn.execute(f"SELECT * FROM {target}").fetchdf()
+            date_col = next(
+                (c for c in ("date", "trade_date", "report_date") if c in df.columns),
+                None,
+            )
+            if date_col:
+                df["trade_date"] = pd.to_datetime(df[date_col])
+                if start_date:
+                    df = df[df["trade_date"] >= pd.to_datetime(start_date)]
+                if end_date:
+                    df = df[df["trade_date"] <= pd.to_datetime(end_date)]
+            return df
+        finally:
+            conn.close()
+    except Exception:
+        return pd.DataFrame()
+
+
 class SQLDatasetRepository:
     """Read allow-listed analytical datasets through a supplied SQL engine."""
 
-    def __init__(self, engine: Engine) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        *,
+        snapshot_store: object | None = None,
+        contract_registry: DatasetRegistry | None = None,
+    ) -> None:
         self._engine = engine
+        self._snapshot_store = snapshot_store
+        self._contract_registry = contract_registry
 
-    def load(self, request: DatasetRequest) -> pd.DataFrame:
+    def _execute_dataset_query(
+        self,
+        request: DatasetRequest,
+        *,
+        cutoff_utc: datetime | None = None,
+    ) -> pd.DataFrame:
         import pandas as pd
 
-        try:
-            statement = _DATASET_QUERIES[request.dataset_id]
-        except KeyError as exc:
-            raise LookupError(f"dataset is not registered: {request.dataset_id}") from exc
-        params: dict[str, object] = {}
-        if request.dataset_id == "analytics.fx_signals.recent":
-            params["limit"] = _bounded_limit(request.filters.get("limit", 200))
-        elif request.dataset_id == "analytics.fx_carry.history":
-            params["start_date"] = request.filters.get("start_date")
-        elif request.dataset_id in {"curves.dates", "curves.snapshot", "curves.history"}:
-            params["curve_key"] = _required_filter(request, "curve_key")
-            if request.dataset_id == "curves.snapshot":
-                params["as_of_date"] = _required_filter(request, "as_of_date")
-            elif request.dataset_id == "curves.history":
-                params["start_date"] = _required_filter(request, "start_date")
-                params["end_date"] = _required_filter(request, "end_date")
-        elif request.dataset_id == "macro.scores.latest":
-            params["country_code"] = _required_filter(request, "country_code")
-            params["end_date"] = request.filters.get("end_date")
-        elif request.dataset_id in {
-            "fx_forwards.dates",
-            "fx_forwards.snapshot",
-            "fx_forwards.history",
-        }:
-            params["pair"] = _required_filter(request, "pair")
-            if request.dataset_id == "fx_forwards.snapshot":
-                params["as_of_date"] = _required_filter(request, "as_of_date")
-            elif request.dataset_id == "fx_forwards.history":
-                params["start_date"] = _required_filter(request, "start_date")
-        elif request.dataset_id == "fx.vol_surfaces.history":
-            params["tenor"] = request.filters.get("tenor")
-            params["start_date"] = request.filters.get("start_date")
-        elif request.dataset_id == "fx_forwards.history_all":
-            params["start_date"] = _required_filter(request, "start_date")
-        elif request.dataset_id == "risk.limits.by_portfolio":
-            params["portfolio_id"] = _required_filter(request, "portfolio_id")
-        elif request.dataset_id == "macro.indicators.history":
-            params["country_code"] = _required_filter(request, "country_code")
-            params["start_date"] = request.filters.get("start_date") or date(2000, 1, 1)
-        elif request.dataset_id == "rates.ois.history":
-            params["ccy"] = _required_filter(request, "ccy")
-            params["start_date"] = _required_filter(request, "start_date")
-        elif request.dataset_id in {
-            "rates.deposits.snapshot",
-            "rates.swaps.snapshot",
-        }:
-            params["ccy"] = _required_filter(request, "ccy")
-            params["as_of_date"] = _required_filter(request, "as_of_date")
-        elif request.dataset_id == "rates.government_yields.history":
-            params["start_date"] = _required_filter(request, "start_date")
-            params["ccy"] = request.filters.get("ccy")
-        elif request.dataset_id == "rates.government_yields.latest":
-            params["tenor"] = _required_filter(request, "tenor")
-        elif request.dataset_id == "macro.central_bank_policy.latest":
-            params["central_bank"] = _required_filter(request, "central_bank")
-        elif request.dataset_id == "macro.central_bank_communications.history":
-            params["start_date"] = _required_filter(request, "start_date")
-            params["end_date"] = _required_filter(request, "end_date")
-        elif request.dataset_id == "commodities.inventory.history":
-            params["commodity"] = _required_filter(request, "commodity")
-            params["source"] = _required_filter(request, "source")
-            params["start_date"] = _required_filter(request, "start_date")
-        elif request.dataset_id == "commodities.supply_demand.year":
-            params["commodity"] = _required_filter(request, "commodity")
-            params["year"] = _required_filter(request, "year")
-        elif request.dataset_id == "positioning.gamma.history":
-            params["currency"] = _required_filter(request, "currency")
-            params["start_date"] = _required_filter(request, "start_date")
-        elif request.dataset_id == "macro.event_releases.history":
-            params["event_name"] = _required_filter(request, "event_name")
-            params["start_date"] = _required_filter(request, "start_date")
-        elif request.dataset_id == "fx.bfix.snapshot":
-            params["target_date"] = _required_filter(request, "target_date")
-        elif request.dataset_id == "macro.taylor.inputs.latest_all":
-            params["region"] = request.filters.get("region")
-        elif request.dataset_id == "macro.taylor.inputs.history":
-            params["country_code"] = _required_filter(request, "country_code")
-            params["start_date"] = _required_filter(request, "start_date")
-        elif request.dataset_id == "market.intraday.recent":
-            params["symbol"] = _required_filter(request, "symbol")
-            params["limit"] = _bounded_limit(
-                request.filters.get("limit", 10_000),
-                max_limit=100_000,
+        statement = _DATASET_QUERIES[request.dataset_id]
+        params = _bind_dataset_params(request)
+        if cutoff_utc is not None:
+            statement, params = prepare_backtest_sql_override(
+                request.dataset_id, statement, params, cutoff_utc
             )
-        elif request.dataset_id in {
-            "bonds.issuance.calendar",
-            "bonds.issuance.volume",
-            "equity.china.connect_flows",
-            "equity.china.credit_impulse",
-            "equity.china.industry",
-            "equity.china.ah_premium",
-            "equity.china.market_temperature",
-            "equity.china.dragon_tiger",
-        }:
-            if request.dataset_id == "market.intraday.recent":
-                params["symbol"] = _required_filter(request, "symbol")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 5_000))
-        elif request.dataset_id == "market.daily_prices":
-            params["symbol"] = request.filters.get("symbol")
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 5_000))
-        elif request.dataset_id == "macro.china.property.history":
-            params["indicator_code"] = request.filters.get("indicator_code")
-            params["category"] = request.filters.get("category")
-            params["tier"] = request.filters.get("tier")
-            params["frequency"] = request.filters.get("frequency")
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 10_000), max_limit=100_000)
-        elif request.dataset_id == "macro.china.property.latest":
-            params["category"] = request.filters.get("category")
-            params["frequency"] = request.filters.get("frequency")
-            params["tier"] = request.filters.get("tier")
-        elif request.dataset_id == "macro.china.fiscal.history":
-            params["indicator_code"] = request.filters.get("indicator_code")
-            params["govt_level"] = request.filters.get("govt_level")
-            params["account_type"] = request.filters.get("account_type")
-            params["period_type"] = request.filters.get("period_type")
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 10_000), max_limit=50_000)
-        elif request.dataset_id == "macro.china.fiscal.latest":
-            params["govt_level"] = request.filters.get("govt_level")
-            params["account_type"] = request.filters.get("account_type")
-            params["period_type"] = request.filters.get("period_type")
-        elif request.dataset_id == "macro.china.provincial_fiscal.history":
-            params["province_code"] = request.filters.get("province_code")
-            params["region"] = request.filters.get("region")
-            params["metric_code"] = request.filters.get("metric_code")
-            params["frequency"] = request.filters.get("frequency")
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 10_000), max_limit=50_000)
-        elif request.dataset_id == "macro.china.provincial_fiscal.latest":
-            params["metric_code"] = request.filters.get("metric_code")
-            params["region"] = request.filters.get("region")
-            params["frequency"] = request.filters.get("frequency")
-        elif request.dataset_id == "free.fred.history":
-            params["series_id"] = request.filters.get("series_id")
-            params["category"] = request.filters.get("category")
-            params["frequency"] = request.filters.get("frequency")
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 25_000), max_limit=200_000)
-        elif request.dataset_id == "free.fred.latest":
-            params["category"] = request.filters.get("category")
-            params["frequency"] = request.filters.get("frequency")
-        elif request.dataset_id == "free.ken_french.history":
-            params["portfolio_set"] = request.filters.get("portfolio_set")
-            params["factor_name"] = request.filters.get("factor_name")
-            params["frequency"] = request.filters.get("frequency")
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 25_000), max_limit=200_000)
-        elif request.dataset_id == "free.ken_french.latest":
-            params["portfolio_set"] = request.filters.get("portfolio_set")
-            params["frequency"] = request.filters.get("frequency")
-        elif request.dataset_id == "free.sec_edgar.filings":
-            params["ticker"] = request.filters.get("ticker")
-            params["form_type"] = request.filters.get("form_type")
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 5_000), max_limit=50_000)
-        elif request.dataset_id == "free.sec_edgar.facts":
-            params["ticker"] = request.filters.get("ticker")
-            params["concept"] = request.filters.get("concept")
-            params["form_type"] = request.filters.get("form_type")
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 10_000), max_limit=100_000)
-        elif request.dataset_id == "free.shiller.history":
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 5_000), max_limit=50_000)
-        elif request.dataset_id == "free.us_treasury.history":
-            params["tenor"] = request.filters.get("tenor")
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 25_000), max_limit=200_000)
-        elif request.dataset_id == "free.kaggle.registry":
-            params["dataset_slug"] = request.filters.get("dataset_slug")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 1_000), max_limit=10_000)
-        elif request.dataset_id == "free.crypto.history":
-            params["symbol"] = request.filters.get("symbol")
-            params["exchange"] = request.filters.get("exchange")
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 25_000), max_limit=200_000)
-        elif request.dataset_id in {"free.finra.short_interest", "free.finra.regsho"}:
-            params["symbol"] = request.filters.get("symbol")
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 10_000), max_limit=100_000)
-        elif request.dataset_id == "free.cftc_cot.history":
-            params["report_type"] = request.filters.get("report_type")
-            params["contract_code"] = request.filters.get("contract_code")
-            params["asset_class"] = request.filters.get("asset_class")
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
-            params["limit"] = _bounded_limit(request.filters.get("limit", 25_000), max_limit=200_000)
-        elif request.dataset_id == "free.cftc_cot.latest":
-            params["report_type"] = request.filters.get("report_type")
-            params["asset_class"] = request.filters.get("asset_class")
-        elif request.dataset_id in (
-            "equity.korea.flows", "equity.korea.retail", "equity.korea.seibro",
-            "bop.korea.current_account", "bop.korea.nps_flows",
-            "bop.korea.household_foreign_assets", "bop.korea.foreign_local_holdings",
-            "trade.korea.customs_flash"
-        ):
-            params["start_date"] = request.filters.get("start_date")
-            params["end_date"] = request.filters.get("end_date")
+        if request.dataset_id in _KOREA_FLOW_DATASETS:
             df = pd.DataFrame()
             try:
                 df = pd.read_sql(text(statement), self._engine, params=params)
             except Exception:
                 pass
             if df.empty:
-                try:
-                    from src.data.korea_flows.bop import init_bop_tables
-                    init_bop_tables()
-                except Exception:
-                    pass
-                try:
-                    from src.data.korea_flows.cache import _get_conn, KOREA_FLOWS_DB
-                    if KOREA_FLOWS_DB.exists():
-                        conn = _get_conn(read_only=True)
-                        try:
-                            tables = [t[0] for t in conn.execute("SHOW TABLES").fetchall()]
-                            if request.dataset_id == "equity.korea.flows":
-                                target = "krx_investor_flows" if "krx_investor_flows" in tables else ("krx_flows" if "krx_flows" in tables else None)
-                            elif request.dataset_id == "equity.korea.retail":
-                                target = "kofia_retail_flows" if "kofia_retail_flows" in tables else None
-                            elif request.dataset_id == "equity.korea.seibro":
-                                target = "seibro_outbound_flows" if "seibro_outbound_flows" in tables else None
-                            elif request.dataset_id == "bop.korea.current_account":
-                                target = "bok_bop_current_account" if "bok_bop_current_account" in tables else None
-                            elif request.dataset_id == "bop.korea.nps_flows":
-                                target = "nps_overseas_investment" if "nps_overseas_investment" in tables else None
-                            elif request.dataset_id == "bop.korea.household_foreign_assets":
-                                target = "household_overseas_investment" if "household_overseas_investment" in tables else None
-                            elif request.dataset_id == "bop.korea.foreign_local_holdings":
-                                target = "krx_kospi_foreign_holdings" if "krx_kospi_foreign_holdings" in tables else None
-                            elif request.dataset_id == "trade.korea.customs_flash":
-                                target = "kcs_customs_trade_flash" if "kcs_customs_trade_flash" in tables else None
-                            else:
-                                target = None
-
-                            if target:
-                                df = conn.execute(f"SELECT * FROM {target}").fetchdf()
-                                date_col = next((c for c in ("date", "trade_date", "report_date") if c in df.columns), None)
-                                if date_col:
-                                    df["trade_date"] = pd.to_datetime(df[date_col])
-                                    if params["start_date"]:
-                                        df = df[df["trade_date"] >= pd.to_datetime(params["start_date"])]
-                                    if params["end_date"]:
-                                        df = df[df["trade_date"] <= pd.to_datetime(params["end_date"])]
-                        finally:
-                            conn.close()
-                except Exception:
-                    pass
+                df = _load_korea_duckdb(
+                    request.dataset_id,
+                    params.get("start_date"),
+                    params.get("end_date"),
+                )
             return df
-        # market.daily_prices.probe has no bind parameters
         return pd.read_sql(text(statement), self._engine, params=params)
+
+    def load(self, request: DatasetRequest) -> pd.DataFrame:
+        if request.dataset_id in CANONICAL_DATASET_IDS:
+            return load_canonical_dataset(
+                request.dataset_id,
+                filters=request.filters,
+                engine=self._engine,
+                registry=self._contract_registry,
+            )
+        if request.dataset_id not in _DATASET_QUERIES:
+            raise LookupError(f"dataset is not registered: {request.dataset_id}")
+        if request.policy != AccessPolicy.BACKTEST:
+            return self._execute_dataset_query(request)
+        cutoff_utc = resolve_backtest_cutoff(request, self._engine, self._snapshot_store)
+        pit_df = try_load_fred_pit(self._engine, request, cutoff_utc)
+        if pit_df is not None:
+            return pit_df
+        registry = self._contract_registry or default_contract_registry()
+        ensure_backtest_allowed(request.dataset_id, self._engine, registry)
+        df = self._execute_dataset_query(request, cutoff_utc=cutoff_utc)
+        return apply_backtest_gate(
+            df,
+            request=request,
+            cutoff_utc=cutoff_utc,
+            engine=self._engine,
+            registry=registry,
+        )
 
     def publish_bfix_snapshot(
         self,
@@ -1083,6 +1146,50 @@ class SQLDatasetRepository:
         )
 
 
+def _resolve_service_request(
+    request: DatasetRequest | str,
+    filters: Mapping[str, object] | None,
+) -> DatasetRequest:
+    if isinstance(request, str):
+        resolved = DatasetRequest(dataset_id=request, filters=filters or {})
+    elif filters is not None:
+        raise TypeError("filters may only be supplied with a dataset identifier")
+    elif not isinstance(request, DatasetRequest):
+        raise TypeError("request must be a DatasetRequest or dataset identifier")
+    else:
+        resolved = request
+    ctx = get_current_context()
+    if ctx is None:
+        return resolved
+    eff_policy = (
+        AccessPolicy.BACKTEST
+        if ctx.policy is AccessPolicy.BACKTEST
+        else resolved.policy
+    )
+    eff_cutoff = (
+        resolved.knowledge_cutoff
+        if resolved.knowledge_cutoff is not None
+        else ctx.knowledge_cutoff
+    )
+    eff_snap = (
+        resolved.snapshot_id
+        if resolved.snapshot_id is not None
+        else ctx.requested_snapshots.get(resolved.dataset_id)
+    )
+    if (
+        eff_policy == resolved.policy
+        and eff_cutoff == resolved.knowledge_cutoff
+        and eff_snap == resolved.snapshot_id
+    ):
+        return resolved
+    return replace(
+        resolved,
+        policy=eff_policy,
+        knowledge_cutoff=eff_cutoff,
+        snapshot_id=eff_snap,
+    )
+
+
 class DatasetService:
     """Return stored datasets with explicit availability and warning metadata."""
 
@@ -1095,16 +1202,10 @@ class DatasetService:
         *,
         filters: Mapping[str, object] | None = None,
     ) -> DataResult[pd.DataFrame]:
-        if isinstance(request, str):
-            request = DatasetRequest(dataset_id=request, filters=filters or {})
-        elif filters is not None:
-            raise TypeError("filters may only be supplied with a dataset identifier")
-        if not isinstance(request, DatasetRequest):
-            raise TypeError("request must be a DatasetRequest or dataset identifier")
-
+        resolved = _resolve_service_request(request, filters)
         return _read_result(
-            dataset_id=request.dataset_id,
-            read=lambda: self._repository.load(request),
+            dataset_id=resolved.dataset_id,
+            read=lambda: self._repository.load(resolved),
         )
 
     def publish_bfix_snapshot(
@@ -1133,6 +1234,60 @@ def _required_filter(request: DatasetRequest, name: str) -> object:
         ) from exc
 
 
+_AS_OF_DATE_COLUMNS = (
+    "trade_date",
+    "filing_date",
+    "settlement_date",
+    "report_date",
+    "period_end",
+    "date",
+    "as_of_date",
+    "val_date",
+)
+
+
+def _extract_as_of_and_freshness(
+    frame: pd.DataFrame,
+    retrieved_at: datetime,
+) -> tuple[datetime, float | None]:
+    date_col = next((col for col in _AS_OF_DATE_COLUMNS if col in frame.columns), None)
+    if not date_col:
+        return retrieved_at, None
+    try:
+        import pandas as _pd
+
+        max_dt = _pd.to_datetime(frame[date_col], errors="coerce").dropna().max()
+        if _pd.notna(max_dt):
+            as_of = max_dt.to_pydatetime()
+            if as_of.tzinfo is None:
+                as_of = as_of.replace(tzinfo=timezone.utc)
+            return as_of, max(0.0, (retrieved_at - as_of).total_seconds())
+    except Exception:
+        pass
+    return retrieved_at, None
+
+
+def _extract_status_and_warnings(
+    frame: pd.DataFrame,
+) -> tuple[DataStatus, tuple[DataWarning, ...]]:
+    attrs = getattr(frame, "attrs", {}) or {}
+    raw_status = attrs.get("data_status")
+    status = DataStatus.DEGRADED if raw_status == DataStatus.DEGRADED.value else DataStatus.VALID
+    warn_code = attrs.get("pit_warning_code")
+    if warn_code:
+        warning = DataWarning(
+            code=str(warn_code),
+            message=str(
+                attrs.get("pit_warning_message")
+                or f"Dataset loaded under degraded PIT grading ({warn_code})."
+            ),
+            severity="warning",
+            details=dict(attrs.get("pit_warning_details") or {}),
+        )
+        return status, (warning,)
+    return status, ()
+
+
 def _read_result(
     *,
     dataset_id: str,
@@ -1142,59 +1297,54 @@ def _read_result(
     try:
         frame = read()
     except Exception as exc:
-        return _unavailable(dataset_id, retrieved_at, type(exc).__name__)
+        extra = tuple(exc.warnings) if isinstance(exc, DataAccessError) else ()
+        return _unavailable(dataset_id, retrieved_at, type(exc).__name__, extra_warnings=extra)
     if frame is None or frame.empty:
         return _unavailable(dataset_id, retrieved_at, "empty_result")
-    # Compute financial as_of and freshness_seconds if time-series data contains date/trade_date
-    as_of = retrieved_at
-    freshness_seconds = None
-    date_col = next(
-        (
-            col
-            for col in (
-                "trade_date",
-                "filing_date",
-                "settlement_date",
-                "report_date",
-                "period_end",
-                "date",
-                "as_of_date",
-                "val_date",
-            )
-            if col in frame.columns
-        ),
-        None,
-    )
-    if date_col:
-        try:
-            import pandas as _pd
-            max_dt = _pd.to_datetime(frame[date_col], errors="coerce").dropna().max()
-            if _pd.notna(max_dt):
-                as_of = max_dt.to_pydatetime()
-                if as_of.tzinfo is None:
-                    as_of = as_of.replace(tzinfo=timezone.utc)
-                freshness_seconds = max(0.0, (retrieved_at - as_of).total_seconds())
-        except Exception:
-            pass
-
+    as_of, freshness_seconds = _extract_as_of_and_freshness(frame, retrieved_at)
     from .freshness import evaluate_freshness
 
-    eval_res = evaluate_freshness(dataset_id, as_of)
-    sla_status = eval_res.sla_status
-    ingested_at = retrieved_at
-
+    sla_status = evaluate_freshness(dataset_id, as_of).sla_status
+    status, warnings = _extract_status_and_warnings(frame)
+    resolved_source = _resolve_result_source(frame)
     return DataResult(
         data=frame,
-        status=DataStatus.VALID,
-        source="canonical",
+        status=status,
+        source=resolved_source,
         as_of=as_of,
         retrieved_at=retrieved_at,
-        ingested_at=ingested_at,
+        ingested_at=retrieved_at,
         sla_status=sla_status,
         freshness_seconds=freshness_seconds,
         coverage=1.0,
+        warnings=warnings,
         dataset_id=dataset_id,
     )
+
+
+def _resolve_result_source(frame: pd.DataFrame) -> str:
+    """Resolve the winning source name for DataResult.source without leaking storage details."""
+    attrs = getattr(frame, "attrs", {}) or {}
+    explicit = str(attrs.get("dao_source") or "").strip()
+    if explicit:
+        return explicit
+    if "source" in frame.columns:
+        try:
+            vals = [
+                str(v).strip()
+                for v in frame["source"].dropna().unique().tolist()
+                if str(v).strip()
+            ]
+            if len(vals) == 1:
+                return vals[0]
+            if len(vals) > 1:
+                ordered = sorted(vals)
+                if len(ordered) <= 3:
+                    return ",".join(ordered)
+                return f"{ordered[0]},{ordered[1]}+{len(ordered) - 2}"
+        except Exception:
+            pass
+    return "canonical"
 
 
 def _unavailable(
@@ -1202,7 +1352,16 @@ def _unavailable(
     retrieved_at: datetime,
     reason: str,
     sla_status: str = "UNKNOWN",
+    *,
+    extra_warnings: tuple[DataWarning, ...] = (),
 ) -> DataResult[pd.DataFrame]:
+    base_warning = DataWarning(
+        code="DATASET_UNAVAILABLE",
+        message=f"Required dataset {dataset_id!r} is unavailable.",
+        severity="critical",
+        details={"dataset_id": dataset_id, "reason": reason},
+    )
+    warnings = extra_warnings if extra_warnings else (base_warning,)
     return DataResult(
         data=None,
         status=DataStatus.UNAVAILABLE,
@@ -1211,14 +1370,7 @@ def _unavailable(
         dataset_id=dataset_id,
         sla_status=sla_status,
         missing=(dataset_id,),
-        warnings=(
-            DataWarning(
-                code="DATASET_UNAVAILABLE",
-                message=f"Required dataset {dataset_id!r} is unavailable.",
-                severity="critical",
-                details={"dataset_id": dataset_id, "reason": reason},
-            ),
-        ),
+        warnings=warnings,
     )
 
 

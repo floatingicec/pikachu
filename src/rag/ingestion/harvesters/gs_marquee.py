@@ -27,6 +27,10 @@ _GS_DEFAULT_EXTRA_URLS = (
     "https://marquee.gs.com/content/research/themes/homepage-fx.html",
     "https://marquee.gs.com/content/research/themes/homepage-commodities.html",
 )
+_GS_SUBSCRIPTION_URLS = (
+    "https://marquee.gs.com/content/site/my-content.html",
+    "https://marquee.gs.com/content/site/following.html",
+)
 _GS_BLOCKED_TOKENS = ("/welcome/login", "/login", "/signin", "/register", "idfs.gs.com", "sso.gs.com")
 
 
@@ -108,7 +112,9 @@ class GSMarqueeHarvester(BasePortalHarvester):
     def navigate_to_research(self, page: Any) -> bool:
         """Navigate to GS Marquee Macro Research homepage and validate active session."""
         target_url = self._effective_research_url()
-        try:
+        blocked = ("/welcome/login", "/login", "/signin", "/register", "idfs.gs.com", "sso.gs.com")
+
+        def _goto_target() -> str:
             logger.info("[%s] Navigating to %s", self.portal_id, target_url)
             page.goto(target_url, timeout=35000, wait_until="domcontentloaded")
             if not _is_mock_page(page):
@@ -119,11 +125,41 @@ class GSMarqueeHarvester(BasePortalHarvester):
                         pass
                 if hasattr(page, "wait_for_timeout"):
                     page.wait_for_timeout(3000)
-            current_url = getattr(page, "url", "") or ""
+            return getattr(page, "url", "") or ""
+
+        try:
+            current_url = _goto_target()
             if not current_url:
                 return True
-            blocked = ("/welcome/login", "/login", "/signin", "/register", "idfs.gs.com", "sso.gs.com")
             if any(tok in current_url.lower() for tok in blocked):
+                # Marquee's content CDN can bounce to idfs.gs.com when MarqueeIdToken
+                # ages out even though idfsSSO + MarqueeLogin are still valid.
+                # Visiting marquee.gs.com/s/home silently refreshes MarqueeIdToken.
+                if not _is_mock_page(page) and self.login_url and self.login_url != target_url:
+                    logger.info(
+                        "[%s] Redirected to %s; attempting silent SSO refresh via %s",
+                        self.portal_id,
+                        current_url,
+                        self.login_url,
+                    )
+                    try:
+                        page.goto(self.login_url, timeout=30000, wait_until="domcontentloaded")
+                        if hasattr(page, "wait_for_timeout"):
+                            page.wait_for_timeout(5000)
+                        home_url = (getattr(page, "url", "") or "").lower()
+                        if home_url and not any(tok in home_url for tok in blocked):
+                            current_url = _goto_target()
+                            if current_url and not any(tok in current_url.lower() for tok in blocked):
+                                try:
+                                    ctx = getattr(page, "context", None)
+                                    if ctx is not None and hasattr(ctx, "storage_state"):
+                                        state_path = self.auth_manager.get_storage_state_path(self.portal_id)
+                                        ctx.storage_state(path=str(state_path))
+                                except Exception:
+                                    pass
+                                return True
+                    except Exception as refresh_exc:
+                        logger.debug("[%s] Silent SSO refresh failed: %s", self.portal_id, refresh_exc)
                 logger.warning("[%s] Redirected to login: %s", self.portal_id, current_url)
                 return False
             return True
@@ -273,6 +309,39 @@ class GSMarqueeHarvester(BasePortalHarvester):
                 download_url_or_selector=dl_url, extra_metadata={"html_url": full_url, "kind": kind},
             ))
         return reports
+
+    def discover_subscription_reports(
+        self,
+        page: Any,
+        limit: int = 20,
+    ) -> List[DiscoveredReport]:
+        """Discovers personalized subscribed reports from GS Marquee `my-content.html` and `following.html`."""
+        if _is_mock_page(page) or limit <= 0 or not hasattr(page, "goto"):
+            return []
+
+        reports: List[DiscoveredReport] = []
+        seen_ids: set[str] = set()
+        for url in _GS_SUBSCRIPTION_URLS:
+            if len(reports) >= limit:
+                break
+            try:
+                page.goto(url, timeout=30000, wait_until="domcontentloaded")
+                if hasattr(page, "wait_for_selector"):
+                    try:
+                        page.wait_for_selector("a[href*='reports/'], a[href*='blogs/']", timeout=10000)
+                    except Exception:
+                        pass
+                if hasattr(page, "wait_for_timeout"):
+                    page.wait_for_timeout(2000)
+                cur_url = (getattr(page, "url", "") or "").lower()
+                if any(tok in cur_url for tok in _GS_BLOCKED_TOKENS):
+                    continue
+                for rep in self._discover_live_links(page, limit - len(reports), seen_ids):
+                    rep.from_subscription = True
+                    reports.append(rep)
+            except Exception as exc:
+                logger.debug("[%s] GS subscription page %s failed: %s", self.portal_id, url, exc)
+        return reports[:limit]
 
     def search_reports(
         self,

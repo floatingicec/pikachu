@@ -38,6 +38,33 @@ def _is_mock_obj(obj: Any) -> bool:
     return type(obj).__module__.startswith("unittest.mock")
 
 
+def _normalize_title_key(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (title or "").lower())
+
+
+def sample_human_delay(min_sec: float, max_sec: float) -> float:
+    """
+    Samples a human-like dwell delay strictly within [min_sec, max_sec].
+    Uses a right-skewed Beta distribution (mostly brisk skimming, occasionally
+    a longer deep-read pause) so consecutive download intervals look organic
+    rather than metronomic or uniformly flat.
+    """
+    lo = max(0.0, float(min_sec))
+    hi = max(lo, float(max_sec))
+    if hi <= lo:
+        return lo
+    span = hi - lo
+    # 15% chance of a longer "reading a dense report" pause in the upper band
+    if random.random() < 0.15:
+        u = 0.55 + 0.45 * random.betavariate(2.0, 2.2)
+    else:
+        u = random.betavariate(2.0, 3.2)
+    delay = lo + span * u
+    # Sub-second natural jitter, clamped to [lo, hi]
+    delay = min(hi, max(lo, delay + random.uniform(-0.4, 0.4)))
+    return round(delay, 2)
+
+
 @dataclass
 class DiscoveredReport:
     """Represents a discovered research report publication before ingestion."""
@@ -49,6 +76,7 @@ class DiscoveredReport:
     category: str = ""
     download_url_or_selector: str = ""
     extra_metadata: Dict[str, Any] = field(default_factory=dict)
+    from_subscription: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         """Serializes DiscoveredReport to a dictionary."""
@@ -238,6 +266,18 @@ class BasePortalHarvester(ABC):
             logger.debug("[%s] Drift diagnostics capture skipped: %s", self.portal_id, exc)
             return None
 
+    def discover_subscription_reports(
+        self,
+        page: Any,
+        limit: int = 20,
+    ) -> List[DiscoveredReport]:
+        """
+        Optional hook for portals that expose a user subscription / followed-feed API.
+        Returns reports explicitly matched to the user's portal subscriptions, marked
+        with ``from_subscription=True``. Default no-op returns an empty list.
+        """
+        return []
+
     def filter_and_deduplicate(
         self,
         reports: List[DiscoveredReport],
@@ -246,32 +286,82 @@ class BasePortalHarvester(ABC):
         """
         Evaluates candidate reports against ManifestStore deduplication and HarvesterRulesEngine criteria.
         Filters out already downloaded reports and publications not matching author/keyword/category watchlists.
+        Reports marked ``from_subscription=True`` are approved whenever within ``max_lookback_days``.
         Respects max_reports cap if specified.
         """
         passed: List[DiscoveredReport] = []
+        seen_batch_ids: set[str] = set()
+        seen_batch_titles: set[str] = set()
         limit = max_reports if (max_reports is not None and max_reports > 0) else None
 
         for r in reports:
             if limit is not None and len(passed) >= limit:
                 break
 
+            # 0. In-batch deduplication (by report_id and normalized title)
+            tkey = _normalize_title_key(r.title)
+            if r.report_id in seen_batch_ids or (len(tkey) >= 12 and tkey in seen_batch_titles):
+                continue
+
             # 1. Deduplication check against manifest store
             if self.manifest_store.is_duplicate(self.portal_id, r.report_id):
                 logger.debug(f"[{self.portal_id}] Skipping duplicate report {r.report_id}: {r.title}")
                 continue
 
-            # 2. Rule evaluation (author watchlist, keyword watchlist, category, lookback)
-            should_harvest = self.rules_engine.should_harvest(
-                portal=self.portal_id,
-                title=r.title,
-                authors=r.authors,
-                category=r.category,
-                pub_date=r.publication_date,
-            )
+            # 2. Rule evaluation (subscribed reports bypass narrow keyword/category filter, still respect lookback)
+            if getattr(r, "from_subscription", False):
+                if hasattr(self.rules_engine, "is_within_lookback"):
+                    should_harvest = self.rules_engine.is_within_lookback(
+                        portal=self.portal_id,
+                        pub_date=r.publication_date,
+                    )
+                else:
+                    should_harvest = True
+            else:
+                extra = r.extra_metadata if isinstance(r.extra_metadata, dict) else {}
+                raw_tags = extra.get("tags") or extra.get("topics") or extra.get("keywords") or []
+                if isinstance(raw_tags, list):
+                    tag_list = [
+                        str(t.get("name") if isinstance(t, dict) else t).strip()
+                        for t in raw_tags
+                        if t
+                    ]
+                elif isinstance(raw_tags, str) and raw_tags.strip():
+                    tag_list = [t.strip() for t in re.split(r"[,;|]", raw_tags) if t.strip()]
+                else:
+                    tag_list = []
+                summary_txt = str(
+                    extra.get("summary")
+                    or extra.get("abstract")
+                    or extra.get("description")
+                    or extra.get("subtitle")
+                    or ""
+                ).strip()[:600]
+                try:
+                    should_harvest = self.rules_engine.should_harvest(
+                        portal=self.portal_id,
+                        title=r.title,
+                        authors=r.authors,
+                        category=r.category,
+                        pub_date=r.publication_date,
+                        tags=tag_list or None,
+                        summary=summary_txt,
+                    )
+                except TypeError:
+                    should_harvest = self.rules_engine.should_harvest(
+                        portal=self.portal_id,
+                        title=r.title,
+                        authors=r.authors,
+                        category=r.category,
+                        pub_date=r.publication_date,
+                    )
             if not should_harvest:
                 logger.debug(f"[{self.portal_id}] Report {r.report_id} did not match harvest rules: {r.title}")
                 continue
 
+            seen_batch_ids.add(r.report_id)
+            if len(tkey) >= 12:
+                seen_batch_titles.add(tkey)
             passed.append(r)
 
         return passed
@@ -297,6 +387,7 @@ class BasePortalHarvester(ABC):
             "outcome": "SUCCESS",
             "discovered": 0,
             "watchlist_discovered": 0,
+            "subscription_discovered": 0,
             "filtered": 0,
             "downloaded": 0,
             "failed_downloads": 0,
@@ -378,7 +469,37 @@ class BasePortalHarvester(ABC):
             # Discover (keep a floor of 25 so small max_reports skips past prior duplicates)
             fetch_limit = max(max_reports * 5, 25) if max_reports else 30
             discovered = self.discover_reports(active_page, limit=fetch_limit)
-            seen_ids = {r.report_id for r in discovered}
+            by_id: Dict[str, DiscoveredReport] = {r.report_id: r for r in discovered}
+            by_title: Dict[str, DiscoveredReport] = {}
+            for r in discovered:
+                tk = _normalize_title_key(r.title)
+                if len(tk) >= 12 and tk not in by_title:
+                    by_title[tk] = r
+
+            # Merge portal subscription list reports into scope (deduped by report_id + title)
+            try:
+                sub_reports = self.discover_subscription_reports(active_page, limit=fetch_limit) or []
+                sub_added = 0
+                for srep in sub_reports:
+                    srep.from_subscription = True
+                    tk = _normalize_title_key(srep.title)
+                    existing = by_id.get(srep.report_id) or (by_title.get(tk) if len(tk) >= 12 else None)
+                    if existing is not None:
+                        existing.from_subscription = True
+                        continue
+                    by_id[srep.report_id] = srep
+                    if len(tk) >= 12:
+                        by_title[tk] = srep
+                    discovered.append(srep)
+                    sub_added += 1
+                self._last_run_meta["subscription_discovered"] = sub_added
+                if sub_reports:
+                    logger.info(
+                        f"[{self.portal_id}] Subscription list yielded {len(sub_reports)} reports "
+                        f"({sub_added} net new after dedup)."
+                    )
+            except Exception as sub_exc:
+                logger.debug(f"[{self.portal_id}] Subscription list discovery skipped: {sub_exc}")
 
             # Optional Active Watchlist Search (fills beyond homepage when fewer than desired reports found)
             target_cap = max_reports if (max_reports is not None and max_reports > 0) else 20
@@ -393,10 +514,14 @@ class BasePortalHarvester(ABC):
                         extra = self.search_reports(active_page, queries=queries, limit=fetch_limit) or []
                         added = 0
                         for rep in extra:
-                            if rep.report_id not in seen_ids:
-                                seen_ids.add(rep.report_id)
-                                discovered.append(rep)
-                                added += 1
+                            tk = _normalize_title_key(rep.title)
+                            if rep.report_id in by_id or (len(tk) >= 12 and tk in by_title):
+                                continue
+                            by_id[rep.report_id] = rep
+                            if len(tk) >= 12:
+                                by_title[tk] = rep
+                            discovered.append(rep)
+                            added += 1
                         self._last_run_meta["watchlist_discovered"] = added
                         if added:
                             logger.info(f"[{self.portal_id}] Active watchlist search added {added} extra candidate reports.")
@@ -444,11 +569,24 @@ class BasePortalHarvester(ABC):
 
             # Download and register
             successful_paths: List[Path] = []
+            is_live_browser = not _is_mock_obj(active_page) and page is None
             for idx, r in enumerate(filtered):
+                # Short natural "glance at page" pause before first download on real browsers
+                if idx == 0 and is_live_browser and max_sec > 0:
+                    init_pause = sample_human_delay(2.5, min(6.5, max(2.5, min_sec)))
+                    logger.debug(f"[{self.portal_id}] Initial human glance pause: {init_pause:.1f}s")
+                    time.sleep(init_pause)
+
                 # Apply human-like randomized pacing delay between consecutive downloads
                 if idx > 0 and max_sec > 0:
-                    pacing_sec = random.uniform(min_sec, max(min_sec, max_sec))
+                    pacing_sec = sample_human_delay(min_sec, max(min_sec, max_sec))
                     logger.info(f"[{self.portal_id}] Human-like pacing: waiting {pacing_sec:.1f}s before downloading next report...")
+                    if is_live_browser and hasattr(active_page, "evaluate"):
+                        try:
+                            scroll_delta = random.randint(120, 480) * random.choice((-1, 1))
+                            active_page.evaluate("(dy) => { try { window.scrollBy({top: dy, behavior: 'smooth'}); } catch(e) {} }", scroll_delta)
+                        except Exception:
+                            pass
                     if self.audit_logger:
                         self.audit_logger.log_event(
                             source_id=self.portal_id,

@@ -50,6 +50,38 @@ BASKET_DEFINITIONS = {
 
 BASE_CCY = {'EUR', 'GBP', 'AUD', 'NZD'}
 
+# Verified live Bloomberg FX forward-point specs: (spot_ticker, fwd_prefix, pip_divisor)
+CCY_LIVE_FWD_SPEC: Dict[str, Tuple[str, str, float]] = {
+    'CNY': ('USDCNH Curncy', 'CNH', 10000.0),
+    'EUR': ('EURUSD Curncy', 'EUR', 10000.0),
+    'GBP': ('GBPUSD Curncy', 'GBP', 10000.0),
+    'AUD': ('AUDUSD Curncy', 'AUD', 10000.0),
+    'NZD': ('NZDUSD Curncy', 'NZD', 10000.0),
+    'CAD': ('USDCAD Curncy', 'CAD', 10000.0),
+    'CHF': ('USDCHF Curncy', 'CHF', 10000.0),
+    'SGD': ('USDSGD Curncy', 'SGD', 10000.0),
+    'HKD': ('USDHKD Curncy', 'HKD', 10000.0),
+    'MYR': ('USDMYR Curncy', 'MYR', 10000.0),
+    'MXN': ('USDMXN Curncy', 'MXN', 10000.0),
+    'ZAR': ('USDZAR Curncy', 'ZAR', 10000.0),
+    'PLN': ('USDPLN Curncy', 'PLN', 10000.0),
+    'SEK': ('USDSEK Curncy', 'SEK', 10000.0),
+    'NOK': ('USDNOK Curncy', 'NOK', 10000.0),
+    'TRY': ('USDTRY Curncy', 'TRY', 10000.0),
+    'SAR': ('USDSAR Curncy', 'SAR', 10000.0),
+    'AED': ('USDAED Curncy', 'AED', 10000.0),
+    'DKK': ('USDDKK Curncy', 'DKK', 10000.0),
+    'JPY': ('USDJPY Curncy', 'JPY', 100.0),
+    'THB': ('USDTHB Curncy', 'THB', 100.0),
+    'INR': ('USDINR Curncy', 'IRN', 100.0),
+    'HUF': ('USDHUF Curncy', 'HUF', 100.0),
+    'TWD': ('USDTWD Curncy', 'NTN', 1.0),
+    'KRW': ('USDKRW Curncy', 'KWN', 1.0),
+    'IDR': ('USDIDR Curncy', 'IHN', 1.0),
+}
+
+_TENOR_DAYS_MAP: Dict[str, int] = {'1W': 7, '1M': 30, '3M': 91, '6M': 182, '12M': 365}
+
 
 class CurrencyBasketEngine:
     """Calculates spot geometric baskets and forward implied term structures."""
@@ -93,15 +125,15 @@ class CurrencyBasketEngine:
 
         now_utc = _dt.datetime.now(timezone.utc)
         start_d = date.today() - timedelta(days=lookback_days + 30)
+        from src.data.access.live_helpers import load_live_history
         end_d = date.today()
         uniq_syms = tuple(sorted(set(symbols)))
-        res = unified_dao.market.history(
+        res = load_live_history(
+            unified_dao,
             symbols=uniq_syms,
             start=start_d,
             end=end_d,
             fields=('close_price',),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=now_utc,
         )
 
         df = getattr(res, 'data', None)
@@ -109,13 +141,12 @@ class CurrencyBasketEngine:
             frames = []
             for sym in uniq_syms:
                 try:
-                    r1 = unified_dao.market.history(
+                    r1 = load_live_history(
+                        unified_dao,
                         symbols=(sym,),
                         start=start_d,
                         end=end_d,
                         fields=('close_price',),
-                        policy=AccessPolicy.BACKTEST,
-                        knowledge_cutoff=now_utc,
                     )
                     d1 = getattr(r1, 'data', None)
                     if isinstance(d1, pd.DataFrame) and not d1.empty:
@@ -214,6 +245,173 @@ class CurrencyBasketEngine:
         basket_index.name = basket_key
         return basket_index
 
+    @staticmethod
+    def _latest_finite_value(df: pd.DataFrame, col: str) -> Tuple[Optional[float], Optional[date]]:
+        """Extract latest finite numeric value and its trade date from a column."""
+        if df is None or df.empty or col not in df.columns:
+            return None, None
+        s = pd.to_numeric(df[col], errors='coerce').dropna()
+        if s.empty:
+            return None, None
+        val = float(s.iloc[-1])
+        if not np.isfinite(val):
+            return None, None
+        return val, pd.Timestamp(s.index[-1]).date()
+
+    @classmethod
+    def _build_live_forward_snapshot(
+        cls,
+        currencies: Any,
+        tenors: Tuple[str, ...],
+        lookback_days: int = 21,
+    ) -> Tuple[Dict[str, float], Dict[str, Dict[str, float]], Optional[str]]:
+        """Fetch live FX spot + forward points via canonical DAO and return USD-per-CCY dicts."""
+        from src.data.access.live_helpers import load_live_history
+
+        ccy_list = sorted({str(c).upper() for c in currencies if str(c).upper() in CCY_LIVE_FWD_SPEC})
+        if not ccy_list:
+            return {'USD': 1.0}, {t: {'USD': 1.0} for t in tenors}, None
+        syms = tuple(dict.fromkeys(
+            s for c in ccy_list
+            for s in (CCY_LIVE_FWD_SPEC[c][0], *(f'{CCY_LIVE_FWD_SPEC[c][1]}{t} Curncy' for t in tenors))
+        ))
+        end_d = date.today()
+        res = load_live_history(
+            unified_dao, symbols=syms, start=end_d - timedelta(days=max(10, int(lookback_days))),
+            end=end_d, fields=('close_price',),
+        )
+        raw = getattr(res, 'data', None)
+        if not isinstance(raw, pd.DataFrame) or raw.empty:
+            return {}, {}, None
+        raw = raw.copy()
+        raw.index = pd.to_datetime(raw.index, errors='coerce')
+        spot_usd: Dict[str, float] = {'USD': 1.0}
+        fwd_usd: Dict[str, Dict[str, float]] = {t: {'USD': 1.0} for t in tenors}
+        seen_dates: List[date] = []
+        for ccy in ccy_list:
+            spot_t, pfx, divisor = CCY_LIVE_FWD_SPEC[ccy]
+            s_val, s_dt = cls._latest_finite_value(raw, spot_t)
+            if s_val is None or s_val <= 0.0:
+                continue
+            spot_usd[ccy] = s_val if ccy in BASE_CCY else (1.0 / s_val)
+            seen_dates.extend([s_dt] if s_dt is not None else [])
+            for t in tenors:
+                p_val, p_dt = cls._latest_finite_value(raw, f'{pfx}{t} Curncy')
+                outright = (s_val + p_val / divisor) if p_val is not None else 0.0
+                if outright > 0.0:
+                    fwd_usd[t][ccy] = outright if ccy in BASE_CCY else (1.0 / outright)
+                    seen_dates.extend([p_dt] if p_dt is not None else [])
+        return spot_usd, fwd_usd, (max(seen_dates).isoformat() if seen_dates else None)
+
+    @staticmethod
+    def _compute_tenor_basket_point(
+        anchor: str,
+        avail_peers: List[str],
+        w_norm: pd.Series,
+        spot_usd: Dict[str, float],
+        fwd_usd_t: Dict[str, float],
+        tenor: str,
+        days: int,
+    ) -> Optional[Dict[str, Any]]:
+        """Compute one basket forward point and exact CIP Long-Basket implied carry (% p.a.)."""
+        if anchor not in spot_usd or anchor not in fwd_usd_t:
+            return None
+        weighted_log_sum = 0.0
+        sum_w = 0.0
+        for ccy in avail_peers:
+            if ccy not in spot_usd or ccy not in fwd_usd_t:
+                continue
+            ratio = (fwd_usd_t[anchor] / fwd_usd_t[ccy]) / (spot_usd[anchor] / spot_usd[ccy])
+            if ratio <= 0.0 or not np.isfinite(ratio):
+                continue
+            w = float(w_norm[ccy])
+            weighted_log_sum += float(np.log(ratio)) * w
+            sum_w += w
+        if sum_w <= 0.0:
+            return None
+        fwd_level = 100.0 * float(np.exp(weighted_log_sum / sum_w))
+        fwd_pts = (fwd_level - 100.0) * 100.0
+        # Long Basket = Long Anchor / Short Peers: F/S = (1+r_peers*T)/(1+r_anc*T)
+        # => r_anc - r_peers = (S/F - 1) * (365/days) * 100%
+        carry_pct_pa = ((100.0 / fwd_level) - 1.0) * (365.0 / float(days)) * 100.0
+        return {
+            'tenor': tenor,
+            'days': days,
+            'forward_level': round(fwd_level, 4),
+            'forward_points_pips': round(fwd_pts, 2),
+            'implied_carry_pa': round(carry_pct_pa, 2),
+            'weight_coverage_pct': round(sum_w * 100.0, 1),
+        }
+
+    @classmethod
+    def _assemble_basket_curve(
+        cls,
+        basket_key: str,
+        weights: Dict[str, float],
+        tenors: Tuple[str, ...],
+        spot_usd: Dict[str, float],
+        fwd_usd: Dict[str, Dict[str, float]],
+        as_of_date: Optional[str],
+    ) -> Dict[str, Any]:
+        """Assemble forward curve payload for a single basket from pre-fetched live quotes."""
+        anchor = BASKET_DEFINITIONS[basket_key]['anchor_ccy']
+        avail_peers = [c for c in weights if c in spot_usd and c != anchor and float(weights[c]) > 0.0]
+        if anchor not in spot_usd or not avail_peers:
+            return {}
+        w_series = pd.Series({c: float(weights[c]) for c in avail_peers})
+        total_w = float(w_series.sum())
+        if total_w <= 0.0:
+            return {}
+        w_norm = w_series / total_w
+        curve_data: List[Dict[str, Any]] = []
+        for t in tenors:
+            fwd_t = fwd_usd.get(t, {})
+            pt = cls._compute_tenor_basket_point(
+                anchor, avail_peers, w_norm, spot_usd, fwd_t, t, _TENOR_DAYS_MAP.get(t, 91),
+            )
+            if pt is not None:
+                curve_data.append(pt)
+        if not curve_data:
+            return {}
+        return {
+            'basket': basket_key,
+            'spot_level': 100.0,
+            'as_of_date': as_of_date,
+            'source': 'DAO_LIVE_FX_FWD',
+            'curve': curve_data,
+        }
+
+    @classmethod
+    def fetch_all_basket_forward_curves(
+        cls,
+        basket_keys: Any,
+        custom_weights_map: Optional[Dict[str, Dict[str, float]]] = None,
+        tenors: Tuple[str, ...] = ('1M', '3M', '6M', '12M'),
+    ) -> Dict[str, Dict[str, Any]]:
+        """Batch-fetch live FX forward curves for multiple baskets in a single DAO call."""
+        valid_keys = [k for k in basket_keys if k in BASKET_DEFINITIONS]
+        if not valid_keys:
+            return {}
+        all_ccys = set()
+        resolved_weights: Dict[str, Dict[str, float]] = {}
+        for bk in valid_keys:
+            w = (custom_weights_map or {}).get(bk) or BASKET_DEFINITIONS[bk]['weights']
+            resolved_weights[bk] = w
+            all_ccys.add(BASKET_DEFINITIONS[bk]['anchor_ccy'])
+            all_ccys.update(w.keys())
+        try:
+            spot_usd, fwd_usd, as_of_date = cls._build_live_forward_snapshot(all_ccys, tenors)
+        except Exception:
+            return {}
+        if not spot_usd or not fwd_usd:
+            return {}
+        out: Dict[str, Dict[str, Any]] = {}
+        for bk in valid_keys:
+            res = cls._assemble_basket_curve(bk, resolved_weights[bk], tenors, spot_usd, fwd_usd, as_of_date)
+            if res:
+                out[bk] = res
+        return out
+
     @classmethod
     def fetch_basket_forward_curve(
         cls,
@@ -221,149 +419,11 @@ class CurrencyBasketEngine:
         custom_weights: Optional[Dict[str, float]] = None,
         tenors: Tuple[str, ...] = ('1M', '3M', '6M', '12M'),
     ) -> Dict[str, Any]:
-        """
-        Builds the basket forward curve from market outrights in fx_forwards.
-        Forward Basket = Spot Basket * exp( sum( w_j * ln( F_{A/j}(T) / S_{A/j} ) ) )
-        Returns spot level, forward levels, forward points, and annualized implied carry.
-        """
+        """Build live basket forward curve from canonical DAO FX forward points (Zero-Mock)."""
         if basket_key not in BASKET_DEFINITIONS:
             raise ValueError(f"Unknown basket: {basket_key}")
-
-        b_info = BASKET_DEFINITIONS[basket_key]
-        anchor = b_info['anchor_ccy']
-        weights = custom_weights if custom_weights is not None else b_info['weights']
-
-        # Load latest forward outrights from MariaDB via DAO connection
-        rows = []
-        try:
-            from sqlalchemy import text
-            with unified_dao.canonical_connection() as conn:
-                rows = conn.execute(text("""
-                    SELECT pair, tenor, outright, fwd_points, quote_date
-                    FROM fx_forwards
-                    WHERE quote_date = (SELECT MAX(quote_date) FROM fx_forwards)
-                """)).fetchall()
-        except Exception:
-            return {}
-
-        if not rows:
-            return {}
-
-        fwd_df = pd.DataFrame(rows, columns=['pair', 'tenor', 'outright', 'fwd_points', 'quote_date'])
-        fwd_df['outright'] = pd.to_numeric(fwd_df['outright'], errors='coerce')
-        fwd_df['fwd_points'] = pd.to_numeric(fwd_df['fwd_points'], errors='coerce')
-
-        tenor_days = {'1W': 7, '1M': 30, '3M': 91, '6M': 182, '12M': 365}
-        curve_data = []
-
-        # Derive time-synchronized spot baseline directly from fx_forwards on that quote_date
-        # (Spot = Outright - Forward Points) to avoid cross-date distortion with daily_prices
-        fwd_df['implied_spot'] = fwd_df['outright'] - fwd_df['fwd_points']
-        pair_spots = fwd_df.groupby('pair')['implied_spot'].mean().to_dict()
-
-        # Map currency to USD per CCY spot rate on the forward quote date
-        quote_spots: dict[str, float] = {'USD': 1.0}
-        for p, s_val in pair_spots.items():
-            if pd.isna(s_val) or s_val <= 0:
-                continue
-            if p.endswith('USD'):
-                base = p[:-3]
-                quote_spots[base] = float(s_val)
-            elif p.startswith('USD'):
-                quote = p[3:]
-                quote_spots[quote] = 1.0 / float(s_val)
-                if quote == 'CNH':
-                    quote_spots['CNY'] = 1.0 / float(s_val)
-
-        # Fallback to fetch_spot_rates only if a currency is missing from fx_forwards
-        avail_peers = [c for c in weights if c in quote_spots and c != anchor]
-        if not avail_peers:
-            spot_rates = cls.fetch_spot_rates(lookback_days=10, extra_currencies=list(weights.keys()))
-            if not spot_rates.empty:
-                for c in weights:
-                    if c not in quote_spots and c in spot_rates.columns:
-                        quote_spots[c] = float(spot_rates[c].dropna().iloc[-1])
-            avail_peers = [c for c in weights if c in quote_spots and c != anchor]
-
-        if anchor not in quote_spots or not avail_peers:
-            return {}
-
-        spot_anchor_usd = quote_spots[anchor]
-        w_series = pd.Series({c: float(weights[c]) for c in avail_peers})
-        total_w = w_series.sum()
-        if total_w <= 0:
-            return {}
-        w_norm = w_series / total_w
-
-        spot_basket_level = 100.0  # Normalized reference spot baseline
-
-        for t in tenors:
-            if t not in fwd_df['tenor'].values:
-                continue
-
-            days = tenor_days.get(t, 90)
-            t_slice = fwd_df[fwd_df['tenor'] == t].set_index('pair')
-
-            log_fwd_ratios = []
-            valid_weights = []
-
-            for ccy in avail_peers:
-                if ccy == 'USD':
-                    fwd_ccy_usd = 1.0
-                    spot_ccy_usd = 1.0
-                else:
-                    ccy_pair = f"{ccy}USD" if ccy in BASE_CCY else f"USD{ccy}"
-                    if ccy in ('CNY', 'CNH'):
-                        ccy_pair = 'USDCNY' if 'USDCNY' in t_slice.index else 'USDCNH'
-
-                    if ccy_pair not in t_slice.index:
-                        continue
-
-                    fwd_ccy_outright = float(t_slice.loc[ccy_pair, 'outright'])
-                    spot_ccy_usd = quote_spots[ccy]
-                    fwd_ccy_usd = fwd_ccy_outright if ccy in BASE_CCY else (1.0 / fwd_ccy_outright)
-
-                # For anchor
-                if anchor == 'USD':
-                    fwd_anchor_usd = 1.0
-                else:
-                    anchor_pair = f"{anchor}USD" if anchor in BASE_CCY else f"USD{anchor}"
-                    if anchor in ('CNY', 'CNH'):
-                        anchor_pair = 'USDCNY' if 'USDCNY' in t_slice.index else 'USDCNH'
-
-                    if anchor_pair in t_slice.index:
-                        fwd_anc_out = float(t_slice.loc[anchor_pair, 'outright'])
-                        fwd_anchor_usd = fwd_anc_out if anchor in BASE_CCY else (1.0 / fwd_anc_out)
-                    else:
-                        fwd_anchor_usd = spot_anchor_usd
-
-                ratio = (fwd_anchor_usd / fwd_ccy_usd) / (spot_anchor_usd / spot_ccy_usd)
-                log_fwd_ratios.append(np.log(ratio) * w_norm[ccy])
-                valid_weights.append(w_norm[ccy])
-
-            if not log_fwd_ratios:
-                continue
-
-            sum_w = sum(valid_weights)
-            weighted_log_drift = sum(log_fwd_ratios) / sum_w if sum_w > 0 else 0.0
-
-            fwd_basket_level = spot_basket_level * np.exp(weighted_log_drift)
-            fwd_pts = (fwd_basket_level - spot_basket_level) * 100.0  # pips / index points
-            carry_pct_pa = ((fwd_basket_level / spot_basket_level) - 1.0) * (360.0 / days) * 100.0
-
-            curve_data.append({
-                'tenor': t,
-                'days': days,
-                'forward_level': round(fwd_basket_level, 4),
-                'forward_points_pips': round(fwd_pts, 2),
-                'implied_carry_pa': round(carry_pct_pa, 2),
-            })
-
-        return {
-            'basket': basket_key,
-            'spot_level': spot_basket_level,
-            'curve': curve_data,
-        }
+        cw_map = {basket_key: custom_weights} if custom_weights is not None else None
+        return cls.fetch_all_basket_forward_curves((basket_key,), custom_weights_map=cw_map, tenors=tenors).get(basket_key, {})
 
     @classmethod
     def compute_forward_basket_timeseries(
@@ -381,23 +441,31 @@ class CurrencyBasketEngine:
         weights = custom_weights or b_info['weights']
         anchor = b_info['anchor_ccy']
 
-        from sqlalchemy import text
-        with unified_dao.canonical_connection() as conn:
-            max_d = conn.execute(text("SELECT MAX(quote_date) FROM fx_forwards")).scalar()
-            if not max_d:
-                return {}
-
-            rows = conn.execute(text("""
-                SELECT quote_date, pair, outright, fwd_points
-                FROM fx_forwards
-                WHERE tenor = :tenor AND quote_date >= DATE_SUB(:max_d, INTERVAL :days DAY)
-                ORDER BY quote_date ASC
-            """), {'tenor': tenor, 'max_d': max_d, 'days': int(lookback_days)}).fetchall()
-
-        if not rows:
+        from datetime import date as _date, timedelta as _td
+        latest_res = unified_dao.datasets.load("fx_forwards.latest_all", max_age_hours=8760.0)
+        latest_df = getattr(latest_res, "data", None)
+        if latest_df is not None and not latest_df.empty and "quote_date" in latest_df.columns:
+            max_ts = pd.to_datetime(latest_df["quote_date"], errors="coerce").dropna().max()
+            start_cutoff = (max_ts.date() - _td(days=int(lookback_days))) if pd.notna(max_ts) else _date(2000, 1, 1)
+        else:
+            start_cutoff = _date(2000, 1, 1)
+        fwd_res = unified_dao.datasets.load(
+            "fx_forwards.history_all",
+            filters={"start_date": start_cutoff},
+            max_age_hours=8760.0,
+        )
+        raw_df = getattr(fwd_res, "data", None)
+        if raw_df is None or raw_df.empty:
             return {}
-
-        df = pd.DataFrame(rows, columns=['quote_date', 'pair', 'outright', 'fwd_points'])
+        df = raw_df[raw_df["tenor"] == tenor].copy()
+        if df.empty:
+            return {}
+        df["quote_date"] = pd.to_datetime(df["quote_date"])
+        max_d = df["quote_date"].max()
+        df = df[df["quote_date"] >= (max_d - pd.Timedelta(days=int(lookback_days)))]
+        df = df[["quote_date", "pair", "outright", "fwd_points"]].sort_values("quote_date")
+        if df.empty:
+            return {}
         df['outright'] = pd.to_numeric(df['outright'], errors='coerce')
         df['fwd_points'] = pd.to_numeric(df['fwd_points'], errors='coerce')
         df['implied_spot'] = df['outright'] - df['fwd_points']

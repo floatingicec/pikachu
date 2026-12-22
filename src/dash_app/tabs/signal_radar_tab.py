@@ -386,13 +386,13 @@ def render_live_signals(n_clicks=0, strat_filter='ALL', status_filter='ALL'):
         high_df = pd.DataFrame()
         low_df = pd.DataFrame()
         try:
-            res = unified_dao.market.history(
+            from src.data.access.live_helpers import load_live_history
+            res = load_live_history(
+                unified_dao,
                 symbols=syms_tuple,
                 start=start_date,
                 end=end_date,
                 fields=('high_price', 'low_price', 'close_price'),
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=datetime.now(timezone.utc),
             )
             raw = getattr(res, 'data', None)
             if isinstance(raw, pd.DataFrame) and not raw.empty:

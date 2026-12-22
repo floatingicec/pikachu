@@ -462,8 +462,18 @@ def update_leaderboard(selected_regions, data):
             text=disp_df["Composite Score"].round(1),
             textposition="auto",
         ))
+    as_of_str = ""
+    if "Date" in disp_df.columns:
+        valid_dates = disp_df["Date"].dropna().astype(str)
+        if not valid_dates.empty:
+            as_of_str = str(valid_dates.max())[:10]
+    chart_title = (
+        f"Composite Macro Score by Country (As-Of {as_of_str})"
+        if as_of_str
+        else "Composite Macro Score by Country"
+    )
     fig.update_layout(
-        title="Composite Macro Score by Country",
+        title=chart_title,
         yaxis_title="Composite Score (0-100)",
         height=450,
         xaxis={"categoryorder": "total descending"},
@@ -471,10 +481,14 @@ def update_leaderboard(selected_regions, data):
         plot_bgcolor="rgba(0,0,0,0)",
         paper_bgcolor="rgba(0,0,0,0)",
     )
-    cols_to_show = [c for c in ("Country", "Composite Score", "Sentiment") if c in disp_df.columns]
+    cols_to_show = [c for c in ("Country", "Date", "Composite Score", "Sentiment") if c in disp_df.columns]
+    table_df = disp_df[cols_to_show].copy()
+    if "Date" in table_df.columns:
+        table_df["Date"] = table_df["Date"].astype(str).str.slice(0, 10)
+        table_df = table_df.rename(columns={"Date": "As-Of"})
     table = PerspectiveDataTable(
-        data=_records_json_safe(disp_df[cols_to_show]),
-        columns=[{"name": i, "id": i} for i in cols_to_show],
+        data=_records_json_safe(table_df),
+        columns=[{"name": i, "id": i} for i in table_df.columns],
         style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold"},
         style_cell={"backgroundColor": "#111111", "color": "white", "textAlign": "left"},
     )

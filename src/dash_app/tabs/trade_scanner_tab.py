@@ -191,11 +191,16 @@ def compute_trade_scanner(
                     "As-Of": str(row.get("As-Of", live_asof)),
                 })
 
-        # 2. Enrich with canonical fx_carry_analysis & fx_signal_log
+        # 2. Enrich with live canonical CIP FX carry & fx_signal_log
         df_carry = None
-        if hasattr(dao, "datasets"):
+        try:
+            from src.analytics.engines.fx_carry_engine import FXCarryEngine
+            df_carry = FXCarryEngine.fetch_latest_fx_carry()
+        except Exception:
+            df_carry = None
+        if (df_carry is None or df_carry.empty) and hasattr(dao, "datasets"):
             try:
-                df_carry = _safe_data(unified_dao.datasets.load("analytics.fx_carry.latest"))
+                df_carry = _safe_data(unified_dao.datasets.load("analytics.fx_carry.latest", max_age_hours=24.0))
             except Exception:
                 df_carry = None
         if df_carry is not None and not df_carry.empty:
@@ -206,7 +211,8 @@ def compute_trade_scanner(
                     excluded_incomplete += 1
                     continue
                 pair = str(_first_present(row, "pair", "Pair", "Asset", default="N/A"))
-                asof = str(_first_present(row, "trade_date", "as_of_date", "date", default=live_asof))[:10]
+                raw_asof = _first_present(row, "analysis_date", "trade_date", "as_of_date", "date", default=None)
+                asof = str(raw_asof)[:10] if raw_asof is not None else "N/A"
                 conv = round(min(99.0, max(10.0, abs(carry_z) * 30.0)), 1)
                 bucket_c = _pair_bucket(pair)
                 ann_vol_c = _lookup_ann_vol_pct(row, scorecard_vol_map, pair)

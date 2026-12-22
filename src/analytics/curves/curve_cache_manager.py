@@ -35,36 +35,26 @@ def load_registry(registry_path: str | Path = REGISTRY_PATH) -> dict[str, Any]:
         return {}
 
 
-def save_registry(registry: dict[str, Any], registry_path: str | Path = REGISTRY_PATH) -> bool:
-    """Write back to curve_registry.json. Returns True on success, False on I/O failure."""
+def save_registry(registry: dict[str, Any], registry_path: str | Path = REGISTRY_PATH) -> None:
+    """Write back to curve_registry.json. Logs warning on failure."""
     try:
         with open(registry_path, "w", encoding="utf-8") as f:
             json.dump(registry, f, indent=4, ensure_ascii=False)
-        return True
     except (PermissionError, OSError) as e:
         logger.warning("Failed to save registry to %s: %s", registry_path, e)
-        return False
 
 
-def get_preloaded_curves(
-    registry: dict[str, Any],
-    *,
-    preloaded_only: bool = True,
-) -> list[tuple[str, dict, int]]:
+def get_preloaded_curves(registry: dict[str, Any]) -> list[tuple[str, dict, int]]:
     """
-    Return list of (curve_key, entry, priority) for curves with bbg_ticker
-    (filtered to preload=true when ``preloaded_only=True``).
+    Return list of (curve_key, entry, priority) for curves with preload=true.
     Sorted by refresh_priority (lower = first).
     """
     curves = registry.get("curves", {})
     result = []
     for key, entry in curves.items():
-        if not isinstance(entry, dict) or not entry.get("bbg_ticker"):
-            continue
-        if preloaded_only and not entry.get("preload"):
-            continue
-        priority = entry.get("refresh_priority") or 999
-        result.append((key, entry, priority))
+        if entry.get("preload") and entry.get("bbg_ticker"):
+            priority = entry.get("refresh_priority") or 999
+            result.append((key, entry, priority))
     result.sort(key=lambda x: x[2])
     return result
 
@@ -132,26 +122,7 @@ def get_curve_history(curve_key: str, start_date: date, end_date: date) -> pd.Da
             "end_date": end_date,
         },
     )
-    frame = getattr(res, "data", None)
-    if frame is None or frame.empty:
-        try:
-            from sqlalchemy import text
-            with unified_dao.canonical_connection() as conn:
-                rows = conn.execute(
-                    text(
-                        "SELECT as_of_date, tenor_rates FROM curve_objects "
-                        "WHERE curve_key = :curve_key AND as_of_date BETWEEN :start_date AND :end_date "
-                        "ORDER BY as_of_date"
-                    ),
-                    {"curve_key": curve_key, "start_date": start_date, "end_date": end_date},
-                ).fetchall()
-            if rows:
-                frame = pd.DataFrame(rows, columns=["as_of_date", "tenor_rates"])
-        except Exception:
-            pass
-    if frame is None or frame.empty:
-        frame = res.require_usable()
-    frame = frame.copy()
+    frame = res.require_usable().copy()
     frame["tenor_rates"] = frame["tenor_rates"].map(
         lambda value: json.loads(value) if isinstance(value, str) else value
     )
@@ -170,17 +141,7 @@ def get_monitor_data(
     registry = load_registry(registry_path)
     curves = registry.get("curves", {})
 
-    try:
-        stats = data_access.datasets.load("curves.stats").require_usable()
-    except Exception:
-        if not hasattr(data_access, "canonical_connection"):
-            raise
-        from sqlalchemy import text
-        with data_access.canonical_connection() as conn:
-            s_rows = conn.execute(
-                text("SELECT curve_key, MAX(as_of_date) AS max_date, COUNT(*) AS days_cached FROM curve_objects GROUP BY curve_key")
-            ).fetchall()
-        stats = pd.DataFrame(s_rows, columns=["curve_key", "max_date", "days_cached"]) if s_rows else pd.DataFrame()
+    stats = data_access.datasets.load("curves.stats").require_usable()
     db_map = (
         {
             row["curve_key"]: {
@@ -339,24 +300,14 @@ def purge_curve_cache() -> dict[str, Any]:
         "message": "Process-local curve cache cleared; persisted DAO snapshots were not deleted.",
     }
 
-def update_registry_entry(
-    curve_key: str,
-    entry: dict[str, Any],
-    registry_path: str | Path = REGISTRY_PATH,
-) -> bool:
-    """Merge ``entry`` fields into existing curve metadata without clobbering sibling keys."""
-    registry = load_registry(registry_path)
+def update_registry_entry(curve_key: str, entry: dict) -> None:
+    registry = load_registry()
     if not registry:
-        registry = {"curves": {}}
-    curves = registry.setdefault("curves", {})
-    existing = curves.get(curve_key)
-    if isinstance(existing, dict):
-        merged = dict(existing)
-        merged.update(entry)
-        curves[curve_key] = merged
-    else:
-        curves[curve_key] = dict(entry)
-    return save_registry(registry, registry_path=registry_path)
+        return
+    if "curves" not in registry:
+        registry["curves"] = {}
+    registry["curves"][curve_key] = entry
+    save_registry(registry)
 
 def fetch_and_store_curve(curve_key: str, bbg_ticker: str,
                           curve_id: int | None = None,

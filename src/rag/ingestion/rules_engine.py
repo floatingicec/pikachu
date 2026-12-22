@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
 from pathlib import Path
+import re
 from typing import Dict, List, Optional, Union, Any
 import yaml
 from dateutil import parser as date_parser
@@ -45,6 +46,16 @@ PORTAL_ALIASES: Dict[str, str] = {
     "ms_matrix": "ms",
     "ms_research": "ms",
     "matrix": "ms",
+    "ubs": "ubs",
+    "ubs_neo": "ubs",
+    "ubsneo": "ubs",
+    "neo": "ubs",
+    "ubs_research": "ubs",
+    "vanda": "vanda",
+    "vanda_research": "vanda",
+    "vandaresearch": "vanda",
+    "vanda_analytics": "vanda",
+    "launchpad": "vanda",
 }
 
 
@@ -90,6 +101,21 @@ class PortalRuleConfig:
             max_lookback_days=int(data.get("max_lookback_days", 7)),
             max_downloads_per_run=int(data.get("max_downloads_per_run", 20)),
         )
+
+
+def _keyword_matches(keyword: str, text_lower: str) -> bool:
+    """
+    Matches a watchlist keyword against lowercased text.
+    Uses word boundaries for short acronyms (<= 4 alphanumeric chars, e.g. 'FX', 'QT', 'AI',
+    'MAS', 'SORA', 'CTA', 'COT', 'BFIX') to prevent false-positive substring hits.
+    """
+    k_norm = (keyword or "").strip().lower()
+    if not k_norm or not text_lower:
+        return False
+    # Short plain alphanumeric tokens require boundary matching
+    if len(k_norm) <= 4 and re.fullmatch(r"[a-z0-9]+", k_norm):
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(k_norm)}(?![a-z0-9])", text_lower))
+    return k_norm in text_lower
 
 
 class HarvesterRulesEngine:
@@ -210,13 +236,34 @@ class HarvesterRulesEngine:
         """Returns a list of all currently enabled canonical portal identifiers."""
         return [p for p, cfg in self._portal_configs.items() if cfg.enabled]
 
+    def is_within_lookback(self, portal: str, pub_date: Optional[str] = None) -> bool:
+        """Returns True if portal is enabled and pub_date (when parseable) is within max_lookback_days."""
+        cfg = self.get_portal_config(portal)
+        if not cfg or not cfg.enabled:
+            return False
+        if not pub_date:
+            return True
+        try:
+            dt = date_parser.parse(pub_date)
+            if dt.tzinfo is not None:
+                now = datetime.now(timezone.utc)
+            else:
+                now = datetime.now(timezone.utc).replace(tzinfo=None)
+            age_days = (now - dt).total_seconds() / 86400.0
+            return age_days <= cfg.max_lookback_days
+        except Exception as e:
+            logger.debug(f"Could not parse pub_date '{pub_date}', bypassing date check: {e}")
+            return True
+
     def should_harvest(
         self,
         portal: str,
         title: str,
         authors: List[str],
         category: str,
-        pub_date: Optional[str] = None
+        pub_date: Optional[str] = None,
+        tags: Optional[List[str]] = None,
+        summary: str = "",
     ) -> bool:
         """
         Determines whether a candidate research document should be harvested.
@@ -225,7 +272,7 @@ class HarvesterRulesEngine:
         2. pub_date is within max_lookback_days (if pub_date is provided).
         3. At least one match condition is met:
            - Any author matches author_watchlist
-           - Any keyword matches title
+           - Any keyword matches title, tags, or summary (boundary-safe for short acronyms)
            - Category matches categories
         """
         cfg = self.get_portal_config(portal)
@@ -233,18 +280,8 @@ class HarvesterRulesEngine:
             return False
 
         # 1. Date Lookback Check
-        if pub_date:
-            try:
-                dt = date_parser.parse(pub_date)
-                if dt.tzinfo is not None:
-                    now = datetime.now(timezone.utc)
-                else:
-                    now = datetime.now(timezone.utc).replace(tzinfo=None)
-                age_days = (now - dt).total_seconds() / 86400.0
-                if age_days > cfg.max_lookback_days:
-                    return False
-            except Exception as e:
-                logger.debug(f"Could not parse pub_date '{pub_date}', bypassing date check: {e}")
+        if not self.is_within_lookback(portal, pub_date):
+            return False
 
         # 2. Author Watchlist Check
         author_matched = False
@@ -266,15 +303,22 @@ class HarvesterRulesEngine:
         if author_matched:
             return True
 
-        # 3. Keyword Watchlist Check (against title)
+        # 3. Keyword Watchlist Check (against title + optional tags & summary)
         keyword_matched = False
-        if title and cfg.keyword_watchlist:
-            t_norm = title.lower()
-            for kw in cfg.keyword_watchlist:
-                k_norm = kw.strip().lower()
-                if k_norm and k_norm in t_norm:
-                    keyword_matched = True
-                    break
+        if cfg.keyword_watchlist:
+            parts: List[str] = []
+            if title:
+                parts.append(title)
+            if tags:
+                parts.extend(str(t) for t in tags if t)
+            if summary:
+                parts.append(summary)
+            if parts:
+                t_norm = " ".join(parts).lower()
+                for kw in cfg.keyword_watchlist:
+                    if _keyword_matches(kw, t_norm):
+                        keyword_matched = True
+                        break
 
         if keyword_matched:
             return True

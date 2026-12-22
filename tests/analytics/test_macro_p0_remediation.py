@@ -406,15 +406,12 @@ class TestTask2MacroScoringTab:
         monkeypatch.setattr(mod, "_get_cached_regional_regimes", lambda: unavail)
         monkeypatch.setattr(mod, "fetch_macro_scores", lambda _n: ("", None))
 
-        # layout() is a fast lazy shell (cold-layout SLA): it must NOT eagerly fetch scores/regimes.
         root = mod.layout()
         root_str = str(root)
         assert "19 global economies (Asia + G7)" in root_str
         assert "20 global economies" not in root_str
-
-        # Regional-regime cards are rendered by the tab-content callback; unavailable regimes use a secondary badge.
-        content_str = str(mod.render_tab_content("tab-regional-regimes", None))
-        assert "color='secondary'" in content_str
+        tab_str = str(mod.render_tab_content("tab-regional-regimes", None))
+        assert "color='secondary'" in tab_str
 
 
 class TestTask2RegionalRegimeDetector:
@@ -748,15 +745,14 @@ class TestTask3FetcherDatasetsAndScripts:
     def test_scripts_fix_m0001228_and_drop_stale_cn_cpi_ex_food(self):
         from pathlib import Path
 
-        repo_root = Path(__file__).resolve().parents[2]
-        pop_src = (repo_root / "scripts" / "populate_ir_fx.py").read_text(encoding="utf-8")
+        pop_src = Path("U:/PythonN/scripts/populate_ir_fx.py").read_text(encoding="utf-8")
         assert "'M0001228': ('CN_PPI_RM_YOY', 'Industrial Purchasing Price (PPIRM YoY%)')" in pop_src
         assert "resolve_publication_lag_days" in pop_src
         assert "observation_date" in pop_src
         assert "release_date" in pop_src
         assert "available_at" in pop_src
 
-        nodeps_src = (repo_root / "scripts" / "print_current_regime_nodeps.py").read_text(encoding="utf-8")
+        nodeps_src = Path("U:/PythonN/scripts/print_current_regime_nodeps.py").read_text(encoding="utf-8")
         assert "CN_CPI_EX_FOOD_YOY" not in nodeps_src
         assert "CN_CORE_CPI_YOY" in nodeps_src
         assert "CN_PPI_RM_YOY" in nodeps_src

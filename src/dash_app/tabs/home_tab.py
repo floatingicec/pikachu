@@ -113,13 +113,13 @@ def _fetch_live_snapshot_rows(force_refresh: bool = False) -> tuple[list[dict], 
 
     df = pd.DataFrame()
     try:
-        res = unified_dao.market.history(
+        from src.data.access.live_helpers import load_live_history
+        res = load_live_history(
+            unified_dao,
             symbols=tuple(symbols),
             start=start_dt,
             end=end_dt,
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=now_utc,
         )
         if hasattr(res, "data") and isinstance(res.data, pd.DataFrame) and not res.data.empty:
             df = res.data
@@ -131,13 +131,13 @@ def _fetch_live_snapshot_rows(force_refresh: bool = False) -> tuple[list[dict], 
         frames = []
         for sym in symbols:
             try:
-                r1 = unified_dao.market.history(
+                from src.data.access.live_helpers import load_live_history
+                r1 = load_live_history(
+                    unified_dao,
                     symbols=(sym,),
                     start=start_dt,
                     end=end_dt,
                     fields=("close_price",),
-                    policy=AccessPolicy.BACKTEST,
-                    knowledge_cutoff=now_utc,
                 )
                 if hasattr(r1, "data") and isinstance(r1.data, pd.DataFrame) and not r1.data.empty:
                     frames.append(r1.data)

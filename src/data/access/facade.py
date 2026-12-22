@@ -87,6 +87,8 @@ class UnifiedDAO:
         self.trading = _TradingNamespace(self)
         self.macro = _MacroNamespace(self)
         self.free = _FreeSourcesNamespace(self)
+        self.positioning = _PositioningNamespace(self)
+        self.research = _ResearchNamespace(self)
         self.units = _UnitsNamespace()
         try:
             from src.core.dao.registry import TickerRegistry
@@ -452,6 +454,97 @@ class _MarketNamespace:
 
         return self._remap_egress_columns(result, raw_symbols, canonical_symbols)
 
+    def intraday_bars(
+        self,
+        symbol: str,
+        start: datetime | str,
+        end: datetime | str,
+        *,
+        bar_size: int = 15,
+        timezone: str = "Asia/Singapore",
+        allow_ingest: bool = True,
+        cache_ttl: int = 300,
+        policy: AccessPolicy | None = None,
+        data_context: object | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        """Fetch governed intraday OHLCV bars via the configured Bloomberg provider."""
+        from .context import get_current_context
+        from .reference import resolve_canonical_symbol
+
+        retrieved_at = datetime.now(timezone_mod := __import__("datetime").timezone.utc)
+        ctx = data_context if data_context is not None else get_current_context()
+        eff_allow = bool(allow_ingest)
+        if policy is AccessPolicy.BACKTEST or (ctx is not None and ctx.policy is AccessPolicy.BACKTEST):
+            eff_allow = False
+
+        raw_sym = str(symbol).strip()
+        canon_sym = resolve_canonical_symbol(raw_sym)
+        query = self._dao._get_components().query
+        providers = getattr(query, "_providers", None)
+        provider = providers.get("bloomberg") if isinstance(providers, Mapping) else None
+        fetch_fn = getattr(provider, "fetch_intraday_bars", None)
+        if not callable(fetch_fn):
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                missing=(raw_sym,),
+                dataset_id="market.intraday_bars",
+                warnings=(
+                    DataWarning(
+                        code="INTRADAY_PROVIDER_UNAVAILABLE",
+                        message="Configured Bloomberg provider does not expose fetch_intraday_bars.",
+                        severity="warning",
+                    ),
+                ),
+            )
+        try:
+            frame, src = fetch_fn(
+                canon_sym,
+                start,
+                end,
+                bar_size=int(bar_size),
+                tz_name=timezone,
+                use_cache=True,
+                cache_ttl=cache_ttl,
+                allow_ingest=eff_allow,
+            )
+        except Exception as exc:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                missing=(raw_sym,),
+                dataset_id="market.intraday_bars",
+                warnings=(
+                    DataWarning(
+                        code="INTRADAY_BARS_FAILED",
+                        message=str(exc),
+                        severity="warning",
+                    ),
+                ),
+            )
+        if frame is None or frame.empty:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source=src,
+                retrieved_at=retrieved_at,
+                missing=(raw_sym,),
+                dataset_id="market.intraday_bars",
+            )
+        return DataResult(
+            data=frame,
+            status=DataStatus.DEGRADED if src == "canonical_cache_stale" else DataStatus.VALID,
+            source=src,
+            as_of=retrieved_at,
+            retrieved_at=retrieved_at,
+            coverage=1.0,
+            dataset_id="market.intraday_bars",
+        )
+
 
 class _AdminNamespace:
     """Admin and Data Hub management methods."""
@@ -564,6 +657,10 @@ class _AdminNamespace:
         """Stop the background proactive watchdog daemon if running."""
         self._get_admin().stop_watchdog()
 
+    def bloomberg_quota_status(self):
+        """Return live Bloomberg daily data-point and monthly unique-security quota utilization."""
+        return self._get_admin().bloomberg_quota_status()
+
 
 class _ReferenceNamespace:
     """Instrument and calendar reference data."""
@@ -601,6 +698,499 @@ class _ReferenceNamespace:
         return self._get_service().calendar(
             exchange,
             datetime.now().year if year is None else year,
+        )
+
+    def _resolve_provider_and_ingest(
+        self,
+        *,
+        allow_ingest: bool,
+        force_refresh: bool,
+        policy: AccessPolicy | None,
+        data_context: object | None,
+    ) -> tuple[object | None, bool, bool]:
+        from .context import get_current_context
+
+        ctx = data_context if data_context is not None else get_current_context()
+        eff_allow = bool(allow_ingest)
+        eff_force = bool(force_refresh)
+        if policy is AccessPolicy.BACKTEST or (ctx is not None and ctx.policy is AccessPolicy.BACKTEST):
+            eff_allow = False
+            eff_force = False
+        query = self._dao._get_components().query
+        providers = getattr(query, "_providers", None)
+        provider = providers.get("bloomberg") if isinstance(providers, Mapping) else None
+        return provider, eff_allow, eff_force
+
+    def snapshot(
+        self,
+        symbols: Sequence[str],
+        fields: Sequence[str],
+        *,
+        allow_ingest: bool = True,
+        force_refresh: bool = False,
+        cache_ttl: int = 3600,
+        policy: AccessPolicy | None = None,
+        data_context: object | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        """Fetch governed reference snapshot fields (BDP) with SQL caching & quota enforcement."""
+        from .reference import resolve_canonical_symbol
+
+        retrieved_at = datetime.now(timezone.utc)
+        raw_symbols = tuple(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+        clean_fields = tuple(dict.fromkeys(str(f).strip() for f in fields if str(f).strip()))
+        if not raw_symbols or not clean_fields:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                dataset_id="reference.snapshot",
+            )
+        canon_map = {raw: resolve_canonical_symbol(raw) for raw in raw_symbols}
+        canon_symbols = tuple(dict.fromkeys(canon_map.values()))
+        provider, eff_allow, eff_force = self._resolve_provider_and_ingest(
+            allow_ingest=allow_ingest,
+            force_refresh=force_refresh,
+            policy=policy,
+            data_context=data_context,
+        )
+        fetch_fn = getattr(provider, "fetch_reference", None)
+        if not callable(fetch_fn):
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                missing=raw_symbols,
+                dataset_id="reference.snapshot",
+                warnings=(
+                    DataWarning(
+                        code="REFERENCE_PROVIDER_UNAVAILABLE",
+                        message="Configured Bloomberg provider does not expose fetch_reference.",
+                        severity="warning",
+                    ),
+                ),
+            )
+        try:
+            frame, src = fetch_fn(
+                canon_symbols,
+                clean_fields,
+                use_cache=True,
+                cache_ttl=cache_ttl,
+                allow_ingest=eff_allow,
+                force_refresh=eff_force,
+            )
+        except Exception as exc:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                missing=raw_symbols,
+                dataset_id="reference.snapshot",
+                warnings=(
+                    DataWarning(
+                        code="REFERENCE_SNAPSHOT_FAILED",
+                        message=str(exc),
+                        severity="warning",
+                    ),
+                ),
+            )
+        if frame is None or frame.empty:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source=src,
+                retrieved_at=retrieved_at,
+                missing=raw_symbols,
+                dataset_id="reference.snapshot",
+            )
+        # Map canonical index back to caller raw symbols
+        canon_to_raw = {canon: raw for raw, canon in reversed(list(canon_map.items()))}
+        out = frame.copy()
+        out.index = out.index.map(lambda s: canon_to_raw.get(str(s), str(s)))
+        present = set(out.index.astype(str))
+        missing = tuple(s for s in raw_symbols if s not in present)
+        is_stale = src == "canonical_cache_stale"
+        status = DataStatus.DEGRADED if (is_stale or missing) else DataStatus.VALID
+        warnings = (
+            (
+                DataWarning(
+                    code="REFERENCE_STALE_CACHE_FALLBACK",
+                    message="Served stale canonical reference cache because live provider was unavailable or quota-limited.",
+                    severity="warning",
+                ),
+            )
+            if is_stale
+            else ()
+        )
+        return DataResult(
+            data=out,
+            status=status,
+            source=src,
+            as_of=retrieved_at,
+            retrieved_at=retrieved_at,
+            coverage=(len(raw_symbols) - len(missing)) / max(1, len(raw_symbols)),
+            missing=missing,
+            warnings=warnings,
+            dataset_id="reference.snapshot",
+        )
+
+    def bulk(
+        self,
+        symbols: Sequence[str],
+        field: str,
+        *,
+        allow_ingest: bool = True,
+        force_refresh: bool = False,
+        cache_ttl: int = 86400,
+        policy: AccessPolicy | None = None,
+        data_context: object | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        """Fetch governed bulk reference tables (BDS, e.g. ``DVD_HIST_ALL``) with SQL caching & quota."""
+        from .reference import resolve_canonical_symbol
+
+        retrieved_at = datetime.now(timezone.utc)
+        raw_symbols = tuple(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+        clean_field = str(field).strip()
+        if not raw_symbols or not clean_field:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                dataset_id="reference.bulk",
+            )
+        canon_map = {raw: resolve_canonical_symbol(raw) for raw in raw_symbols}
+        canon_symbols = tuple(dict.fromkeys(canon_map.values()))
+        provider, eff_allow, eff_force = self._resolve_provider_and_ingest(
+            allow_ingest=allow_ingest,
+            force_refresh=force_refresh,
+            policy=policy,
+            data_context=data_context,
+        )
+        fetch_fn = getattr(provider, "fetch_bulk_reference", None)
+        if not callable(fetch_fn):
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                missing=raw_symbols,
+                dataset_id="reference.bulk",
+                warnings=(
+                    DataWarning(
+                        code="REFERENCE_PROVIDER_UNAVAILABLE",
+                        message="Configured Bloomberg provider does not expose fetch_bulk_reference.",
+                        severity="warning",
+                    ),
+                ),
+            )
+        try:
+            frame, src = fetch_fn(
+                canon_symbols,
+                clean_field,
+                use_cache=True,
+                cache_ttl=cache_ttl,
+                allow_ingest=eff_allow,
+                force_refresh=eff_force,
+            )
+        except Exception as exc:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                missing=raw_symbols,
+                dataset_id="reference.bulk",
+                warnings=(
+                    DataWarning(
+                        code="REFERENCE_BULK_FAILED",
+                        message=str(exc),
+                        severity="warning",
+                    ),
+                ),
+            )
+        if frame is None or frame.empty:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source=src,
+                retrieved_at=retrieved_at,
+                missing=raw_symbols,
+                dataset_id="reference.bulk",
+            )
+        canon_to_raw = {canon: raw for raw, canon in reversed(list(canon_map.items()))}
+        out = frame.copy()
+        if "ticker" in out.columns:
+            out["ticker"] = out["ticker"].astype(str).map(lambda s: canon_to_raw.get(s, s))
+            present = set(out["ticker"].astype(str))
+        else:
+            present = set()
+        missing = tuple(s for s in raw_symbols if s not in present)
+        is_stale = src == "canonical_cache_stale"
+        status = DataStatus.DEGRADED if (is_stale or missing) else DataStatus.VALID
+        warnings = (
+            (
+                DataWarning(
+                    code="REFERENCE_STALE_CACHE_FALLBACK",
+                    message="Served stale canonical bulk reference cache because live provider was unavailable or quota-limited.",
+                    severity="warning",
+                ),
+            )
+            if is_stale
+            else ()
+        )
+        return DataResult(
+            data=out,
+            status=status,
+            source=src,
+            as_of=retrieved_at,
+            retrieved_at=retrieved_at,
+            coverage=(len(raw_symbols) - len(missing)) / max(1, len(raw_symbols)),
+            missing=missing,
+            warnings=warnings,
+            dataset_id="reference.bulk",
+        )
+
+    def field_history(
+        self,
+        symbols: Sequence[str],
+        field: str,
+        *,
+        start: date | str,
+        end: date | str | None = None,
+        allow_ingest: bool = True,
+        force_refresh: bool = False,
+        cache_ttl: int = 43200,
+        policy: AccessPolicy | None = None,
+        data_context: object | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        """Fetch governed historical series for one non-price Bloomberg field (e.g. ``EQY_SH_OUT``)."""
+        from .reference import resolve_canonical_symbol
+
+        retrieved_at = datetime.now(timezone.utc)
+        raw_symbols = tuple(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+        clean_field = str(field).strip()
+        end_dt = end if end is not None else date.today()
+        if not raw_symbols or not clean_field:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                dataset_id="reference.field_history",
+            )
+        canon_map = {raw: resolve_canonical_symbol(raw) for raw in raw_symbols}
+        canon_symbols = tuple(dict.fromkeys(canon_map.values()))
+        provider, eff_allow, eff_force = self._resolve_provider_and_ingest(
+            allow_ingest=allow_ingest,
+            force_refresh=force_refresh,
+            policy=policy,
+            data_context=data_context,
+        )
+        fetch_fn = getattr(provider, "fetch_field_history", None)
+        if not callable(fetch_fn):
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                missing=raw_symbols,
+                dataset_id="reference.field_history",
+                warnings=(
+                    DataWarning(
+                        code="REFERENCE_PROVIDER_UNAVAILABLE",
+                        message="Configured Bloomberg provider does not expose fetch_field_history.",
+                        severity="warning",
+                    ),
+                ),
+            )
+        try:
+            frame, src = fetch_fn(
+                canon_symbols,
+                clean_field,
+                start=start,
+                end=end_dt,
+                use_cache=True,
+                cache_ttl=cache_ttl,
+                allow_ingest=eff_allow,
+                force_refresh=eff_force,
+            )
+        except Exception as exc:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                missing=raw_symbols,
+                dataset_id="reference.field_history",
+                warnings=(
+                    DataWarning(
+                        code="REFERENCE_FIELD_HISTORY_FAILED",
+                        message=str(exc),
+                        severity="warning",
+                    ),
+                ),
+            )
+        if frame is None or frame.empty:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source=src,
+                retrieved_at=retrieved_at,
+                missing=raw_symbols,
+                dataset_id="reference.field_history",
+            )
+        canon_to_raw = {canon: raw for raw, canon in reversed(list(canon_map.items()))}
+        out = frame.rename(columns={c: canon_to_raw.get(str(c), str(c)) for c in frame.columns})
+        present = set(out.columns.astype(str))
+        missing = tuple(s for s in raw_symbols if s not in present)
+        is_stale = src == "canonical_cache_stale"
+        status = DataStatus.DEGRADED if (is_stale or missing) else DataStatus.VALID
+        warnings = (
+            (
+                DataWarning(
+                    code="REFERENCE_STALE_CACHE_FALLBACK",
+                    message="Served stale canonical field-history cache because live provider was unavailable or quota-limited.",
+                    severity="warning",
+                ),
+            )
+            if is_stale
+            else ()
+        )
+        return DataResult(
+            data=out,
+            status=status,
+            source=src,
+            as_of=retrieved_at,
+            retrieved_at=retrieved_at,
+            coverage=(len(raw_symbols) - len(missing)) / max(1, len(raw_symbols)),
+            missing=missing,
+            warnings=warnings,
+            dataset_id="reference.field_history",
+        )
+
+    def fields_history(
+        self,
+        symbols: Sequence[str],
+        fields: Sequence[str],
+        *,
+        start: date | str,
+        end: date | str | None = None,
+        allow_ingest: bool = True,
+        force_refresh: bool = False,
+        cache_ttl: int = 43200,
+        policy: AccessPolicy | None = None,
+        data_context: object | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        """Fetch governed multi-field Bloomberg BDH series in canonical long format (ticker, date, field, value)."""
+        from .reference import resolve_canonical_symbol
+
+        retrieved_at = datetime.now(timezone.utc)
+        raw_symbols = tuple(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+        clean_fields = tuple(dict.fromkeys(str(f).strip() for f in fields if str(f).strip()))
+        end_dt = end if end is not None else date.today()
+        if not raw_symbols or not clean_fields:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                dataset_id="reference.fields_history",
+            )
+        canon_map = {raw: resolve_canonical_symbol(raw) for raw in raw_symbols}
+        canon_symbols = tuple(dict.fromkeys(canon_map.values()))
+        provider, eff_allow, eff_force = self._resolve_provider_and_ingest(
+            allow_ingest=allow_ingest,
+            force_refresh=force_refresh,
+            policy=policy,
+            data_context=data_context,
+        )
+        fetch_fn = getattr(provider, "fetch_multi_field_history", None)
+        if not callable(fetch_fn):
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                missing=raw_symbols,
+                dataset_id="reference.fields_history",
+                warnings=(
+                    DataWarning(
+                        code="REFERENCE_PROVIDER_UNAVAILABLE",
+                        message="Configured Bloomberg provider does not expose fetch_multi_field_history.",
+                        severity="warning",
+                    ),
+                ),
+            )
+        try:
+            frame, src = fetch_fn(
+                canon_symbols,
+                clean_fields,
+                start=start,
+                end=end_dt,
+                use_cache=True,
+                cache_ttl=cache_ttl,
+                allow_ingest=eff_allow,
+                force_refresh=eff_force,
+            )
+        except Exception as exc:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="bloomberg",
+                retrieved_at=retrieved_at,
+                missing=raw_symbols,
+                dataset_id="reference.fields_history",
+                warnings=(
+                    DataWarning(
+                        code="REFERENCE_FIELDS_HISTORY_FAILED",
+                        message=str(exc),
+                        severity="warning",
+                    ),
+                ),
+            )
+        if frame is None or frame.empty:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source=src,
+                retrieved_at=retrieved_at,
+                missing=raw_symbols,
+                dataset_id="reference.fields_history",
+            )
+        canon_to_raw = {canon: raw for raw, canon in reversed(list(canon_map.items()))}
+        out = frame.copy()
+        if "ticker" in out.columns:
+            out["ticker"] = out["ticker"].astype(str).map(lambda s: canon_to_raw.get(s, s))
+            present = set(out["ticker"].astype(str))
+        else:
+            present = set()
+        missing = tuple(s for s in raw_symbols if s not in present)
+        is_stale = src == "canonical_cache_stale"
+        status = DataStatus.DEGRADED if (is_stale or missing) else DataStatus.VALID
+        warnings = (
+            (
+                DataWarning(
+                    code="REFERENCE_STALE_CACHE_FALLBACK",
+                    message="Served stale canonical multi-field history cache because live provider was unavailable or quota-limited.",
+                    severity="warning",
+                ),
+            )
+            if is_stale
+            else ()
+        )
+        return DataResult(
+            data=out,
+            status=status,
+            source=src,
+            as_of=retrieved_at,
+            retrieved_at=retrieved_at,
+            coverage=(len(raw_symbols) - len(missing)) / max(1, len(raw_symbols)),
+            missing=missing,
+            warnings=warnings,
+            dataset_id="reference.fields_history",
         )
 
 
@@ -1335,6 +1925,309 @@ class _FreeSourcesNamespace:
             },
             max_age_hours=max_age_hours,
         )
+
+    def options_chain_backup(
+        self,
+        *,
+        underlying: str | None = None,
+        contract_type: str | None = None,
+        min_dte: int | None = None,
+        max_dte: int | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        latest_only: bool = True,
+        limit: int = 5_000,
+        max_age_hours: float = 48.0,
+    ) -> DataResult[pd.DataFrame]:
+        """Read sandboxed secondary/backup US option chain snapshots from ``lse_options_chain_backup``."""
+        from .free_sources.lse_options import normalize_option_underlying
+
+        norm_u = normalize_option_underlying(underlying) if underlying else None
+        norm_t = str(contract_type).strip().lower() if contract_type else None
+        if latest_only and start_date is None and end_date is None:
+            return self._dao.datasets.load(
+                "free.lse_options_chain.latest",
+                filters={
+                    "underlying": norm_u,
+                    "contract_type": norm_t,
+                    "min_dte": min_dte,
+                    "max_dte": max_dte,
+                    "limit": limit,
+                },
+                max_age_hours=max_age_hours,
+            )
+        return self._dao.datasets.load(
+            "free.lse_options_chain.history",
+            filters={
+                "underlying": norm_u,
+                "contract_type": norm_t,
+                "start_date": start_date,
+                "end_date": end_date,
+                "min_dte": min_dte,
+                "max_dte": max_dte,
+                "limit": limit,
+            },
+            max_age_hours=max_age_hours,
+        )
+
+
+class _PositioningNamespace:
+    """Canonical cross-asset positioning namespace (``unified_dao.positioning.*``).
+
+    Callers request canonical positioning without choosing a vendor; the DAO selects
+    the active source according to ``config/data_contracts/positioning_canonical.v1.json``
+    and returns the winning source name in both ``DataResult.source`` and the ``source`` column.
+    """
+
+    __slots__ = ("_dao",)
+
+    def __init__(self, dao: UnifiedDAO) -> None:
+        self._dao = dao
+
+    def latest(
+        self,
+        *,
+        asset_type: str | None = None,
+        signal: str | None = None,
+        limit: int = 500,
+        max_age_hours: float = 48.0,
+        force_refresh: bool = False,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "positioning.canonical.latest",
+            filters={"asset_type": asset_type, "signal": signal, "limit": limit},
+            max_age_hours=max_age_hours,
+            force_refresh=force_refresh,
+        )
+
+    def charts(
+        self,
+        *,
+        chart_type: str | None = None,
+        limit: int = 50,
+        max_age_hours: float = 48.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "research.chart_catalog",
+            filters={"chart_type": chart_type, "limit": limit},
+            max_age_hours=max_age_hours,
+        )
+
+    def sources(self) -> dict[str, object]:
+        """Inspect DAO contract source priority and live availability for canonical positioning."""
+        from .canonical_sources import inspect_canonical_sources
+
+        engine = None
+        registry = None
+        try:
+            comps = self._dao._get_components()
+            engine = getattr(comps.query._canonical_store, "engine", None)
+            registry = getattr(comps.query, "_registry", None)
+        except Exception:
+            pass
+        return inspect_canonical_sources(
+            "positioning.canonical.latest",
+            engine=engine,
+            registry=registry,
+        )
+
+
+class _ResearchNamespace:
+    """Canonical institutional research & RAG namespace (``unified_dao.research.*``)."""
+
+    __slots__ = ("_dao",)
+
+    def __init__(self, dao: UnifiedDAO) -> None:
+        self._dao = dao
+
+    def documents(
+        self,
+        *,
+        region: str | None = None,
+        topic: str | None = None,
+        source: str | None = None,
+        limit: int = 500,
+        max_age_hours: float = 48.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "research.documents.latest",
+            filters={"region": region, "topic": topic, "source": source, "limit": limit},
+            max_age_hours=max_age_hours,
+        )
+
+    def macro_themes(
+        self,
+        *,
+        window_days: int = 10,
+        min_mentions: int = 0,
+        limit: int = 50,
+        max_age_hours: float = 48.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "research.macro_themes.latest",
+            filters={"window_days": window_days, "min_mentions": min_mentions, "limit": limit},
+            max_age_hours=max_age_hours,
+        )
+
+    def charts(
+        self,
+        *,
+        chart_type: str | None = None,
+        limit: int = 50,
+        max_age_hours: float = 48.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "research.chart_catalog",
+            filters={"chart_type": chart_type, "limit": limit},
+            max_age_hours=max_age_hours,
+        )
+
+    def sidecar(self, doc_id: str) -> DataResult[dict[str, object]]:
+        """Fetch a single precomputed research sidecar via the DAO (storage-agnostic)."""
+        retrieved_at = datetime.now(timezone.utc)
+        try:
+            from src.rag.synthesis.sidecar_store import SidecarStore
+
+            store = SidecarStore()
+            doc_data = store.get_document(doc_id)
+            if not doc_data:
+                return DataResult(
+                    data=None,
+                    status=DataStatus.UNAVAILABLE,
+                    source="research_rag",
+                    retrieved_at=retrieved_at,
+                    sla_status="UNKNOWN",
+                    dataset_id="research.sidecar",
+                    missing=(str(doc_id),),
+                )
+            dealer_src = str((doc_data.get("metadata") or {}).get("source") or "research_rag")
+            return DataResult(
+                data=doc_data,
+                status=DataStatus.VALID,
+                source=dealer_src,
+                as_of=retrieved_at,
+                retrieved_at=retrieved_at,
+                sla_status="ON_TIME",
+                coverage=1.0,
+                dataset_id="research.sidecar",
+            )
+        except Exception as exc:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="research_rag",
+                retrieved_at=retrieved_at,
+                sla_status="UNKNOWN",
+                dataset_id="research.sidecar",
+                warnings=(DataWarning(code="SIDECAR_READ_FAILED", message=str(exc), severity="warning"),),
+            )
+
+    def topical_digest(self, *, timeframe: str = "1w") -> DataResult[list[dict[str, object]]]:
+        """Return emerging topical clusters via the DAO without exposing filesystem paths."""
+        retrieved_at = datetime.now(timezone.utc)
+        try:
+            from src.rag.synthesis.sidecar_store import SidecarStore
+            from src.rag.synthesis.topical_digest import TopicalDigestAggregator
+
+            agg = TopicalDigestAggregator(SidecarStore())
+            clusters = agg.generate_digest(timeframe=timeframe)
+            payload = [
+                {
+                    "topic_label": c.topic_label,
+                    "timeframe": c.timeframe,
+                    "document_count": int(c.document_count),
+                    "primary_dealers": list(c.primary_dealers),
+                    "representative_points": list(c.representative_points),
+                }
+                for c in clusters
+            ]
+            return DataResult(
+                data=payload,
+                status=DataStatus.VALID if payload else DataStatus.UNAVAILABLE,
+                source="research_rag",
+                as_of=retrieved_at,
+                retrieved_at=retrieved_at,
+                sla_status="ON_TIME" if payload else "UNKNOWN",
+                coverage=1.0 if payload else 0.0,
+                dataset_id="research.topical_digest",
+            )
+        except Exception as exc:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="research_rag",
+                retrieved_at=retrieved_at,
+                sla_status="UNKNOWN",
+                dataset_id="research.topical_digest",
+                warnings=(DataWarning(code="TOPICAL_DIGEST_FAILED", message=str(exc), severity="warning"),),
+            )
+
+    def search(
+        self,
+        query: str,
+        *,
+        top_sources: int = 6,
+        region: str | None = None,
+        topic: str | None = None,
+        strategist_id: str | None = None,
+        half_life_days: float = 90.0,
+        synthesize_with_llm: bool = True,
+    ) -> DataResult[object]:
+        """Run canonical 4-stage RAG retrieval through the DAO with explicit source provenance."""
+        retrieved_at = datetime.now(timezone.utc)
+        vector_index = None
+        try:
+            from src.rag.retrieval.query_planner import QueryPlanner
+            from src.rag.retrieval.vector_store import VectorIndex
+
+            vector_index = VectorIndex(read_only=True)
+            llm_synth = None if synthesize_with_llm else (lambda _prompt: "")
+            planner = QueryPlanner(vector_index, llm_synthesizer=llm_synth)
+            try:
+                hl = max(1.0, float(half_life_days))
+                planner.reranker.half_life_days = hl
+                planner.reranker.decay_constant = 0.693147 / hl
+            except (TypeError, ValueError):
+                pass
+            resp = planner.execute_rag(
+                query=query,
+                top_sources=top_sources,
+                region=region,
+                topic=topic,
+                strategist_id=strategist_id,
+            )
+            return DataResult(
+                data=resp,
+                status=DataStatus.VALID if resp.citations else DataStatus.DEGRADED,
+                source="research_rag",
+                as_of=retrieved_at,
+                retrieved_at=retrieved_at,
+                sla_status="ON_TIME",
+                coverage=1.0 if resp.citations else 0.0,
+                dataset_id="research.rag.search",
+            )
+        except Exception as exc:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="research_rag",
+                retrieved_at=retrieved_at,
+                sla_status="UNKNOWN",
+                dataset_id="research.rag.search",
+                warnings=(
+                    DataWarning(
+                        code="RESEARCH_RAG_UNAVAILABLE",
+                        message=f"Canonical research search failed: {exc}",
+                        severity="warning",
+                    ),
+                ),
+            )
+        finally:
+            if vector_index is not None:
+                try:
+                    vector_index.close()
+                except Exception:
+                    pass
 
 
 __all__ = ["DAOComponents", "DataAccessConfigurationError", "UnifiedDAO"]

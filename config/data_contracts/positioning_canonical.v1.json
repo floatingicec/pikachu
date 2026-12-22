@@ -1,0 +1,51 @@
+{
+  "dataset_id": "positioning.canonical",
+  "version": 1,
+  "canonical_fields": [
+    "series_id",
+    "series_label",
+    "name",
+    "asset_type",
+    "as_of_date",
+    "value",
+    "unit",
+    "signal",
+    "direction",
+    "source"
+  ],
+  "required_fields": [
+    "series_id",
+    "name",
+    "asset_type",
+    "as_of_date",
+    "value",
+    "source"
+  ],
+  "natural_key": [
+    "series_id",
+    "as_of_date",
+    "source"
+  ],
+  "frequency": "daily",
+  "freshness_target_seconds": 172800,
+  "maximum_usable_age_seconds": 1209600,
+  "minimum_coverage": 0.0,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "series_id": 0.0,
+    "name": 0.0,
+    "asset_type": 0.0,
+    "as_of_date": 0.0,
+    "value": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "vanda",
+    "cftc"
+  ],
+  "reconciliation_tolerance_bps": 5.0,
+  "timezone": "UTC",
+  "manual_override_allowed": true,
+  "vintage_mode": "market_close",
+  "default_grading": 2
+}

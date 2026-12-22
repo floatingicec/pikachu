@@ -62,9 +62,9 @@ class RAGPipeline:
         active_job = trace or effective_tracer.get_active_job()
         trace_id = active_job.trace_id if active_job is not None else None
 
-        print(f"[RAG Ingestion] 1/5 Parsing PDF: {pdf_path.name}")
+        print(f"[RAG Ingestion] 1/5 Parsing Document: {pdf_path.name}")
         with effective_tracer.span("document_parsing", input_data={"pdf_path": str(pdf_path)}, parent_job=active_job) as span:
-            parsed_doc = self.parser.parse_pdf(
+            parsed_doc = self.parser.parse_document(
                 pdf_path,
                 source_override=source_override,
                 publication_date_override=publication_date_override,
@@ -148,14 +148,31 @@ class RAGPipeline:
             "trace_id": trace_id,
         }
 
+    def ingest_document(
+        self,
+        file_path: Path,
+        tracer: Optional[RAGTracer] = None,
+        trace: Optional[RAGJobTrace] = None,
+        source_override: Optional[str] = None,
+        publication_date_override: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Alias for ingest_pdf supporting both PDFs and direct Markdown/text research files."""
+        return self.ingest_pdf(
+            pdf_path=file_path,
+            tracer=tracer,
+            trace=trace,
+            source_override=source_override,
+            publication_date_override=publication_date_override,
+        )
+
     def batch_ingest_directory(self, dir_path: Path) -> List[Dict[str, Any]]:
-        """Batch ingests all PDFs in a directory."""
+        """Batch ingests all PDF and Markdown research files in a directory."""
         dir_path = Path(dir_path)
         results = []
-        for pdf_file in dir_path.glob("*.pdf"):
+        for doc_file in sorted(list(dir_path.glob("*.pdf")) + list(dir_path.glob("*.md"))):
             try:
-                res = self.ingest_pdf(pdf_file)
+                res = self.ingest_pdf(doc_file)
                 results.append(res)
             except Exception as e:
-                print(f"Error ingesting {pdf_file.name}: {e}")
+                print(f"Error ingesting {doc_file.name}: {e}")
         return results

@@ -601,13 +601,13 @@ class TradeIdeaFunnelEngine:
         start_d = end_d - _dt.timedelta(days=180)
         syms = tuple(s[0] for s in specs)
         try:
-            res = unified_dao.market.history(
+            from src.data.access.live_helpers import load_live_history
+            res = load_live_history(
+                unified_dao,
                 symbols=syms,
                 start=start_d,
                 end=end_d,
                 fields=("close_price",),
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=now_utc,
             )
             df = getattr(res, "data", None)
         except Exception:
@@ -659,8 +659,11 @@ class TradeIdeaFunnelEngine:
         from src.core.trade_ideas_db import save_candidates
 
         def _run_fx_carry():
+            from src.analytics.engines.fx_carry_engine import FXCarryEngine
             from src.data import unified_dao
-            df = unified_dao.datasets.load("analytics.fx_carry.latest").require_usable()
+            df = FXCarryEngine.fetch_latest_fx_carry()
+            if df is None or df.empty:
+                df = unified_dao.datasets.load("analytics.fx_carry.latest", max_age_hours=24.0).require_usable()
             return cls.build_fx_carry_candidates(df)
 
         def _run_rates_rv():

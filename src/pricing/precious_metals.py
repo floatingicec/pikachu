@@ -26,12 +26,12 @@ class PreciousMetalsPricer:
 
         tickers = ("XAU Curncy", "USGG10YR Index", "USGGBE10 Index", "DXY Curncy")
         try:
-            res = self._dao.market.history(
+            from src.data.access.live_helpers import load_live_history
+            res = load_live_history(
+                self._dao,
                 symbols=tickers,
                 start=start_date,
                 end=end_date,
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=now_utc,
             )
             df_raw = res.data if getattr(res, "data", None) is not None else res.require_usable()
         except TypeError:

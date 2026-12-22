@@ -146,14 +146,13 @@ def _fetch_daily_prices_fwd_points(currencies: List[str]) -> Dict[str, Dict[str,
 
     out: Dict[str, Dict[str, float]] = {}
     try:
-        from datetime import datetime, timezone
-        res = unified_dao.market.history(
+        from src.data.access.live_helpers import load_live_history
+        res = load_live_history(
+            unified_dao,
             symbols=tuple(sym_map.keys()),
             start=date.today() - timedelta(days=200),
             end=date.today(),
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=datetime.now(timezone.utc),
         )
         df = getattr(res, "data", None)
         if df is None or df.empty:

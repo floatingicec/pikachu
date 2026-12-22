@@ -1,5 +1,19 @@
 # Project Roadmap & Completed Institutional Upgrades
 
+## Completed Institutional Upgrades: 3-Layer Quant Architecture, IBKR Live Futures GEX & UBS Neo FX Exotics Parity (V2.9.0 — December 2026, branch `dec19threelayers`)
+- [x] **P0: Incremental 3-Layer Quantitative Pricing Architecture (`src/pricing/common/`, `src/pricing/{rates,fx,commodities,vol}/`, `src/pricing/registry.py`)**:
+  - Built Layer 1 Shared Quant Kernel: immutable `MarketEnvironment` (`from_dao()` preferring `USD_SOFR_OIS` + in-memory `.bump()` shocks), typed Instruments & strict-JSON `ValuationResult`, `PricerProtocol`, QuantLib dual-currency `JointCalendar` FX value dates (`fx_value_dates`), static Butterfly & Calendar no-arbitrage validator (`validate_vol_surface_arbitrage`), and exact 2nd-order Taylor Greek P&L Attribution (`compute_greek_pnl_attribution`, `compute_book_scenario_pnl`).
+  - Added Layer 2 PEP 562 lazy domain packages & thin adapters (`RatesPricerAdapter`, `FxPricerAdapter`, `CommoditiesPricerAdapter`) with zero legacy path breakage (`docs/02_architecture/THREE_LAYER_PRICING_ARCHITECTURE.md`).
+  - Wired **🌐 3-Layer Cross-Asset Book Lab** into `/scenario` (`src/dash_app/components/cross_asset_book_lab.py`) and live **Butterfly/Calendar No-Arb & JointCalendar Strip** into `/fxvol`.
+- [x] **P0: IBKR TWS Read-Only Futures OI / FOP Provider & Live Futures Dealer Gamma (GEX) + Positioning Suite (`ES1, NQ1, TY1, FV1, TU1`)**:
+  - Built strictly `readonly=True` `ib_async` provider (`src/data/access/providers/ibkr.py`, CLI `scripts/sync_ibkr_futures_gamma.py`) populating MariaDB `futures_daily_oi` and `futures_options_chain_eod` (governed DAO datasets `market.futures_oi.history`, `market.futures_options_chain.latest`).
+  - Built `src/risk/futures_gamma_positioning_engine.py` & `src/dash_app/components/futures_gamma_positioning_view.py` (mounted inside `/cta`): live Black-76 strike-by-strike GEX, Gamma Flip, Call/Put Walls, Net GEX(S) spot curve (`$M/1%` for ES1/NQ1; `$k DV01/1bp` + Gross Pin-Gamma for TY1/FV1/TU1), and weekly CFTC TFF COT + daily CTA + `ΔPrice × ΔOI` composite positioning.
+  - Verified live TWS sync (`450` daily futures rows + `224` FOP rows; live GEX active for `TY1`, `FV1`, `TU1`; `ES1`/`NQ1` fail closed cleanly until CME L1 OI subscription is enabled).
+- [x] **P0: FX Exotics Structuring Suite & UBS Neo T-Pricer Parity (`src/pricing/fx_sabr_slv_pricer.py`, `fx_exotics_grid_engine.py`, `fx_dual_digital_pricer.py`, `scripts/sync_fx_vol_smile_bbg.py`)**:
+  - Implemented 5-pillar Residual-Spline-on-SABR (`0.0 bps` pillar fit), Breeden-Litzenberger static Digital/ERKO replication, 65/35 Multi-Tenor Dupire-LV/VV TS-SLV continuous barriers & One-Touch/No-Touch/DNT, 2D Craig-Sneyd ADI Heston-SLV PDE (`~28 ms`), CB event-day variance clocks, and 2-pair Gaussian-Copula Dual Digital + Cega (`83.9%` inside UBS Neo Bid/Ask across 31 multi-moneyness sets).
+- [x] **P1: Singapore Rates & SORA Implied SGD Forward Slices (`src/pricing/rates/singapore_rates_engine.py`, `src/dash_app/tabs/singapore_rates_tab.py`)**:
+  - Added exact money-market CIP (`1m1m–6m6m` via `USDSGD` + `SGD1M..12M` + `USOSFR*`) and canonical `SGD-OFFSHORE` (`1y1y–5y5y`) Implied SGD forward yields across table, 3-trace forward curve chart, and KPI strip, aligned to `USD_SOFR_OIS`.
+
 ## Completed Institutional Upgrades: Four-Pillar Quant Research Suite & Platform Hardening (V2.8.0 — December 2026)
 - [x] **P0: Multi-Asset Factor & Carry Basket Lab (`src/data/fx_tot_loader.py`, `src/data/factor_panel_adapters.py`, `src/analytics/engines/factor_basket_lab.py`, `src/dash_app/components/factor_basket_lab_view.py`)**:
   - Ingested 5Y daily history (`1,307` bars) across all 18 live Bloomberg Citi Terms of Trade indices (`CTOTUSD`..`CTOTTWD Index`) + extended G10/EM FX spot/3M swaps, sovereign yields, and bond ETFs.
@@ -184,14 +198,15 @@
 
 ## 🏛️ Institutional Dashboard Enhancements Roadmap (from `V:\nicetohave` Gap Analysis)
 
-### 1. FX Realized vs. Implied Volatility Cones
-### 2. Multi-Horizon Systematic Momentum Scorecard
-### 3. 4-Quadrant Macro Business Cycle Wheel
-### 4. Rolling Macro Factor Beta Engine
-### 5. Intraday Session & Timezone Decomposition
-### 6. PBoC & Central Bank Liquidity Operations Tracker
-### 7. LPPLS Bubble & Crash Turning Point Detector
-### 8. Win-Rate vs. Risk-Reward Odds Scatter
+- [x] **1. FX Realized vs. Implied Volatility Cones** (`/fxvol` Vol Cone & 3D Vol Surface)
+- [x] **2. Multi-Horizon Systematic Momentum Scorecard** (`/cta` UBS Q-Series + Multi-Dealer Consensus & Reversal Radar)
+- [x] **3. 4-Quadrant Macro Business Cycle Wheel** (`/macro-scoring` Orthogonal Academic Cycle Map)
+- [x] **4. Rolling Macro Factor Beta Engine** (`/cross-asset` & `/fx-carry` Multi-Asset Factor & Carry Basket Lab + Unified Lead-Lag Signal Factory)
+- [x] **5. Intraday Session & Timezone Decomposition** (`/fxvol` Microstructure Intraday Volume Proxy, 90d live 15m Bloomberg bars)
+- [ ] **6. PBoC & Central Bank Liquidity Operations Tracker (Excess Reserve Rate)** *(Pending — requires dedicated PBoC excess reserve / OMO balance-sheet series)*
+- [x] **7. LPPLS Bubble & Crash Turning Point Detector** (`/cross-asset` BNP Signals & Gold LPPLS regimes)
+- [x] **8. Win-Rate vs. Risk-Reward Odds Scatter (CICC Framework)** (`src/analytics/engines/win_rate_odds_engine.py`, `src/dash_app/components/win_rate_odds_view.py`, mounted in `/cross-asset` → `🎯 Win-Rate vs. Odds (CICC)`)
+- [x] **9. BNPP Bimodal Event-Risk FX Vol Pricer & Odds-Shift Tracker** (`src/pricing/bimodal_event_vol.py`, `src/dash_app/components/bimodal_event_vol_view.py`, mounted in `/fxvol` → `🎯 Event Risk (Bimodal Vol)`)
 
 ## Maintenance
 - [ ] Address lingering global test failures in broader tests/risk and tests/dashboard suites (approx. 21 broken tests unrelated to FX/Rates quantitative engines).

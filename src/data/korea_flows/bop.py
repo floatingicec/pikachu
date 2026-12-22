@@ -306,12 +306,12 @@ def init_bop_tables() -> None:
                 )
             """)
 
-            # Purge known legacy fabricated rows (preserve any real BOK/KCS releases synced later)
+            # Purge known legacy fabricated rows (preserve any real BOK/KCS/DAO releases synced later)
             con.execute("DELETE FROM bok_bop_current_account WHERE report_date = '2026-10-31' AND ABS(ca_balance_usd_mn - 15420.0) < 0.01")
             con.execute("DELETE FROM nps_overseas_investment WHERE report_date = '2026-10-31' AND ABS(equity_usd_mn - 3150.0) < 0.01")
             con.execute("DELETE FROM household_overseas_investment WHERE report_date = '2026-10-31' AND ABS(equity_usd_mn - 2850.0) < 0.01")
             con.execute("DELETE FROM krx_kospi_foreign_holdings WHERE report_date IN ('2026-09-14', '2026-10-06', '2026-10-31', '2026-11-20', '2026-11-27')")
-            con.execute("DELETE FROM kcs_customs_trade_flash WHERE report_date >= '2026-07-01' AND report_date <= '2026-11-30'")
+            con.execute("DELETE FROM kcs_customs_trade_flash WHERE report_date = '2026-11-27' AND ABS(total_export_usd_mn - 98200.0) < 1.0")
 
             # Seed / refresh Current Account baseline & latest official actuals
             df_ca = pd.DataFrame(SEED_CURRENT_ACCOUNT)
@@ -335,10 +335,10 @@ def init_bop_tables() -> None:
             con.register("df_khold", df_khold)
             con.execute("INSERT OR REPLACE INTO krx_kospi_foreign_holdings SELECT * FROM df_khold")
 
-            # Seed / refresh Customs Trade Flash (official KCS/MOTIR/BOK ECOS 901Y118 releases)
+            # Seed Customs Trade Flash only for missing dates so live DAO/ECOS syncs always win
             df_customs = pd.DataFrame(SEED_CUSTOMS_FLASH)
             con.register("df_customs", df_customs)
-            con.execute("INSERT OR REPLACE INTO kcs_customs_trade_flash SELECT * FROM df_customs")
+            con.execute("INSERT OR IGNORE INTO kcs_customs_trade_flash SELECT * FROM df_customs")
 
             # Purge any future-dated rows beyond today
             for tbl in (
@@ -392,22 +392,204 @@ def sync_bop_current_account(force: bool = False) -> int:
     return upserted
 
 
+# Verified Bloomberg Korea Customs tickers accessed STRICTLY via Unified DAO
+# (canonical MariaDB daily_prices + quota-governed BloombergProvider):
+# - Monthly (Mil. USD): KOEXTOT (Exports), KOIMTOT (Imports), KOTRBAL (Balance), KOTVESEM (Semis)
+# - First 20 Days (Mil. USD): KOTBEXP (Exports), KOTBIMP (Imports), KOTBBAL (Balance)
+# - First 10 Days (Thou. USD -> /1000 Mil. USD): KOEXDTOT (Exports), KOIMDTOT (Imports), KOEXDSEM (Semis)
+KOREA_CUSTOMS_DAO_TICKERS: tuple[str, ...] = (
+    "KOEXTOT Index",
+    "KOIMTOT Index",
+    "KOTRBAL Index",
+    "KOTVESEM Index",
+    "KOTBEXP Index",
+    "KOTBIMP Index",
+    "KOTBBAL Index",
+    "KOEXDTOT Index",
+    "KOIMDTOT Index",
+    "KOEXDSEM Index",
+)
+
+
+def _extract_dao_symbol_series(frame: pd.DataFrame, symbol: str) -> pd.Series:
+    """Extract a numeric time series for ``symbol`` from a Unified DAO market history DataFrame."""
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        return pd.Series(dtype=float)
+    raw = None
+    if isinstance(frame.columns, pd.MultiIndex):
+        for fld in ("close_price", "close", "PX_LAST"):
+            if (symbol, fld) in frame.columns:
+                raw = frame[(symbol, fld)]
+                break
+        if raw is None:
+            for col in frame.columns:
+                if col[0] == symbol:
+                    raw = frame[col]
+                    break
+    elif symbol in frame.columns:
+        raw = frame[symbol]
+    if raw is None:
+        return pd.Series(dtype=float)
+    s = pd.to_numeric(raw, errors="coerce").dropna()
+    if s.empty:
+        return pd.Series(dtype=float)
+    idx = pd.to_datetime(s.index, errors="coerce")
+    s = pd.Series(s.to_numpy(dtype=float), index=idx).dropna()
+    return s.groupby(level=0).last().sort_index()
+
+
+def fetch_customs_trade_via_dao(
+    start_date: str = "2025-01-01",
+    end_date: Optional[str] = None,
+    *,
+    allow_ingest: bool = False,
+    force_refresh: bool = False,
+    data_access: Any = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Fetch Korea Customs 10D, 20D, and Monthly trade series strictly via Unified DAO.
+
+    Bloomberg stamps intra-month 10D and 20D releases on month-end (e.g. ``2026-12-31``
+    for Dec 1–10 and Dec 1–20), so we query through ``month_end(end_dt)`` and remap
+    10D -> day 10 and 20D -> day 20, strictly filtering ``report_date <= end_dt``.
+    """
+    if data_access is None:
+        from src.data import unified_dao as data_access
+
+    end_dt = pd.Timestamp(end_date).date() if end_date else date.today()
+    start_dt = pd.Timestamp(start_date).date()
+    # Include current month-end so Bloomberg's month-end-stamped 10D/20D releases are returned
+    month_end_dt = pd.Period(f"{end_dt.year}-{end_dt.month:02d}", "M").end_time.date()
+
+    res = data_access.market.ensure_history(
+        symbols=KOREA_CUSTOMS_DAO_TICKERS,
+        start=start_dt,
+        end=month_end_dt,
+        fields=("close_price",),
+        allow_ingest=allow_ingest,
+        force_refresh=force_refresh,
+    )
+    df_all = getattr(res, "data", None)
+    if not isinstance(df_all, pd.DataFrame) or df_all.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
+    ser = {sym: _extract_dao_symbol_series(df_all, sym) for sym in KOREA_CUSTOMS_DAO_TICKERS}
+    all_months = sorted({
+        (int(ts.year), int(ts.month))
+        for s in ser.values()
+        if not s.empty
+        for ts in s.index
+    })
+
+    def _month_val(sym: str, yr: int, mo: int) -> Optional[float]:
+        s = ser.get(sym)
+        if s is None or s.empty:
+            return None
+        sub = s[(s.index.year == yr) & (s.index.month == mo)]
+        if sub.empty:
+            return None
+        val = float(sub.iloc[-1])
+        return val if np.isfinite(val) else None
+
+    flash_rows: List[Dict[str, Any]] = []
+    monthly_rows: List[Dict[str, Any]] = []
+
+    for yr, mo in all_months:
+        last_day = pd.Period(f"{yr}-{mo:02d}", "M").days_in_month
+
+        # 1. First 10 Days (10D): Thou. USD -> Mio USD
+        exp10_k = _month_val("KOEXDTOT Index", yr, mo)
+        imp10_k = _month_val("KOIMDTOT Index", yr, mo)
+        sem10_k = _month_val("KOEXDSEM Index", yr, mo)
+        d10 = date(yr, mo, 10)
+        if exp10_k is not None and imp10_k is not None and d10 <= end_dt:
+            e10 = round(exp10_k / 1000.0, 1)
+            i10 = round(imp10_k / 1000.0, 1)
+            s10 = round(sem10_k / 1000.0, 1) if sem10_k is not None else None
+            flash_rows.append({
+                "report_date": d10.strftime("%Y-%m-%d"),
+                "period": f"{mo}/10/{yr}",
+                "period_type": "10D",
+                "total_export_usd_mn": e10,
+                "semiconductor_usd_mn": s10,
+                "total_import_usd_mn": i10,
+                "trade_balance_usd_mn": round(e10 - i10, 1),
+            })
+
+        # 2. First 20 Days (20D): Mio USD
+        exp20 = _month_val("KOTBEXP Index", yr, mo)
+        imp20 = _month_val("KOTBIMP Index", yr, mo)
+        bal20 = _month_val("KOTBBAL Index", yr, mo)
+        d20 = date(yr, mo, 20)
+        if exp20 is not None and imp20 is not None and d20 <= end_dt:
+            e20 = round(exp20, 1)
+            i20 = round(imp20, 1)
+            b20 = round(bal20, 1) if bal20 is not None else round(e20 - i20, 1)
+            flash_rows.append({
+                "report_date": d20.strftime("%Y-%m-%d"),
+                "period": f"{mo}/20/{yr}",
+                "period_type": "20D",
+                "total_export_usd_mn": e20,
+                "semiconductor_usd_mn": None,  # Bloomberg 20D semi ticker is YoY% only; preserve verified value if present
+                "total_import_usd_mn": i20,
+                "trade_balance_usd_mn": b20,
+            })
+
+        # 3. Full Month (M): Mio USD
+        exp_m = _month_val("KOEXTOT Index", yr, mo)
+        imp_m = _month_val("KOIMTOT Index", yr, mo)
+        bal_m = _month_val("KOTRBAL Index", yr, mo)
+        sem_m = _month_val("KOTVESEM Index", yr, mo)
+        dm = date(yr, mo, last_day)
+        if exp_m is not None and imp_m is not None and dm <= end_dt:
+            em = round(exp_m, 1)
+            im = round(imp_m, 1)
+            bm = round(bal_m, 1) if bal_m is not None else round(em - im, 1)
+            sm = round(sem_m, 1) if sem_m is not None else None
+            flash_rows.append({
+                "report_date": dm.strftime("%Y-%m-%d"),
+                "period": f"{mo}/{last_day}/{yr}",
+                "period_type": "M",
+                "total_export_usd_mn": em,
+                "semiconductor_usd_mn": sm,
+                "total_import_usd_mn": im,
+                "trade_balance_usd_mn": bm,
+            })
+            monthly_rows.append({
+                "report_date": dm.strftime("%Y-%m-%d"),
+                "total_export_usd_mn": em,
+                "total_import_usd_mn": im,
+                "trade_balance_usd_mn": bm,
+            })
+
+    flash_df = pd.DataFrame(flash_rows).sort_values("report_date").reset_index(drop=True) if flash_rows else pd.DataFrame()
+    monthly_df = pd.DataFrame(monthly_rows).sort_values("report_date").reset_index(drop=True) if monthly_rows else pd.DataFrame()
+    return flash_df, monthly_df
+
+
 def sync_customs_trade_flash(force: bool = False) -> int:
-    """Synchronize Korea Customs monthly trade data from live BOK ECOS 901Y118 (T002/T004) + official KCS flashes."""
+    """Synchronize Korea Customs 10D, 20D & Monthly trade via BOK ECOS 901Y118 + Unified DAO (Bloomberg)."""
     init_bop_tables()
     upserted = 0
     con = get_duckdb_connection()
+    ecos_max_rd: Optional[str] = None
     try:
+        # 1. Official BOK ECOS 901Y118 monthly customs history (primary for settled months)
         try:
             from src.data.korea_flows.bok_fetcher import fetch_customs_trade_monthly_ecos
             ecos_m = fetch_customs_trade_monthly_ecos("2026-07-01", date.today().strftime("%Y-%m-%d"))
             if isinstance(ecos_m, pd.DataFrame) and not ecos_m.empty:
+                ecos_max_rd = str(ecos_m["report_date"].max())
                 for _, er in ecos_m.iterrows():
                     rd = str(er["report_date"])
                     con.execute("""
+                        INSERT OR REPLACE INTO bok_customs_monthly_hist
+                        (report_date, total_export_usd_mn, total_import_usd_mn, trade_balance_usd_mn)
+                        VALUES (?, ?, ?, ?)
+                    """, [rd, float(er["total_export_usd_mn"]), float(er["total_import_usd_mn"]), float(er["trade_balance_usd_mn"])])
+                    con.execute("""
                         INSERT OR REPLACE INTO kcs_customs_trade_flash
                         (report_date, period, period_type, total_export_usd_mn, semiconductor_usd_mn, total_import_usd_mn, trade_balance_usd_mn)
-                        VALUES (?, ?, 'M', ?, COALESCE((SELECT semiconductor_usd_mn FROM kcs_customs_trade_flash WHERE report_date = ?), 0.0), ?, ?)
+                        VALUES (?, ?, 'M', ?, (SELECT semiconductor_usd_mn FROM kcs_customs_trade_flash WHERE report_date = ?), ?, ?)
                     """, [
                         rd, str(er["period"]),
                         float(er["total_export_usd_mn"]), rd,
@@ -416,6 +598,64 @@ def sync_customs_trade_flash(force: bool = False) -> int:
                     upserted += 1
         except Exception as exc:
             logger.warning("Live BOK ECOS 901Y118 monthly customs sync skipped: %s", exc)
+
+        # 2. Unified DAO (canonical MariaDB + quota-governed BloombergProvider) for 10D, 20D & latest Monthly
+        try:
+            dao_flash, dao_monthly = fetch_customs_trade_via_dao(
+                start_date="2025-01-01",
+                allow_ingest=bool(force),
+                force_refresh=False,
+            )
+            if not dao_flash.empty:
+                for _, dr in dao_flash.iterrows():
+                    rd = str(dr["report_date"])
+                    ptype = str(dr["period_type"])
+                    sem_val = dr.get("semiconductor_usd_mn")
+                    sem_clean = float(sem_val) if (sem_val is not None and pd.notna(sem_val)) else None
+                    # For settled M months already covered by ECOS 901Y118, only enrich semiconductor_usd_mn
+                    if ptype == "M" and ecos_max_rd is not None and rd <= ecos_max_rd:
+                        if sem_clean is not None:
+                            con.execute(
+                                "UPDATE kcs_customs_trade_flash SET semiconductor_usd_mn = ? WHERE report_date = ?",
+                                [sem_clean, rd],
+                            )
+                        continue
+                    con.execute("""
+                        INSERT OR REPLACE INTO kcs_customs_trade_flash
+                        (report_date, period, period_type, total_export_usd_mn, semiconductor_usd_mn, total_import_usd_mn, trade_balance_usd_mn)
+                        VALUES (
+                            ?, ?, ?, ?,
+                            COALESCE(?, (SELECT semiconductor_usd_mn FROM kcs_customs_trade_flash WHERE report_date = ?)),
+                            ?, ?
+                        )
+                    """, [
+                        rd, str(dr["period"]), ptype,
+                        float(dr["total_export_usd_mn"]),
+                        sem_clean, rd,
+                        float(dr["total_import_usd_mn"]),
+                        float(dr["trade_balance_usd_mn"]),
+                    ])
+                    upserted += 1
+
+            # Bridge bok_customs_monthly_hist beyond ECOS 901Y118 lag (e.g., revised Nov monthly)
+            if not dao_monthly.empty:
+                eff_cutoff = ecos_max_rd or ""
+                for _, mr in dao_monthly.iterrows():
+                    rd = str(mr["report_date"])
+                    if not eff_cutoff or rd > eff_cutoff:
+                        con.execute("""
+                            INSERT OR REPLACE INTO bok_customs_monthly_hist
+                            (report_date, total_export_usd_mn, total_import_usd_mn, trade_balance_usd_mn)
+                            VALUES (?, ?, ?, ?)
+                        """, [
+                            rd,
+                            float(mr["total_export_usd_mn"]),
+                            float(mr["total_import_usd_mn"]),
+                            float(mr["trade_balance_usd_mn"]),
+                        ])
+                        upserted += 1
+        except Exception as exc:
+            logger.warning("DAO Korea customs trade sync skipped: %s", exc)
     finally:
         con.close()
     return upserted

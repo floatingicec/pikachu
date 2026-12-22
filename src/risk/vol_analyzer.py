@@ -356,13 +356,13 @@ class VolAnalyzer:
         if self._avail_symbols_cache is not None and (now - self._avail_symbols_cache[0]) < 300.0:
             return self._avail_symbols_cache[1]
         try:
-            from sqlalchemy import text
-            with self._dao.canonical_connection() as conn:
-                rows = conn.execute(text("SELECT DISTINCT symbol FROM daily_prices")).fetchall()
-            syms = frozenset(str(r[0]) for r in rows if r and r[0])
-            if syms:
-                self._avail_symbols_cache = (now, syms)
-                return syms
+            res = self._dao.datasets.load("market.available_symbols", max_age_hours=24.0)
+            df = getattr(res, "data", None)
+            if df is not None and not df.empty and "symbol" in df.columns:
+                syms = frozenset(str(s) for s in df["symbol"].dropna().tolist() if str(s).strip())
+                if syms:
+                    self._avail_symbols_cache = (now, syms)
+                    return syms
         except Exception:
             pass
         return frozenset()
@@ -394,15 +394,15 @@ class VolAnalyzer:
             if not filtered:
                 return pd.DataFrame()
             clean_syms = filtered
-        now_utc = _dt.datetime.now(_dt.timezone.utc)
+        from src.data.access.live_helpers import load_live_history
         try:
-            res = self._dao.market.history(
+            res = load_live_history(
+                self._dao,
                 symbols=clean_syms,
                 start=start_date,
                 end=end_date,
                 fields=("close_price",),
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=now_utc,
+                allow_ingest=False,
             )
             if res.data is not None and not res.data.empty:
                 return res.data
@@ -413,13 +413,13 @@ class VolAnalyzer:
         frames = []
         for sym in clean_syms:
             try:
-                r_one = self._dao.market.history(
+                r_one = load_live_history(
+                    self._dao,
                     symbols=(sym,),
                     start=start_date,
                     end=end_date,
                     fields=("close_price",),
-                    policy=AccessPolicy.BACKTEST,
-                    knowledge_cutoff=now_utc,
+                    allow_ingest=False,
                 )
                 if r_one.data is not None and not r_one.data.empty:
                     frames.append(r_one.data)
@@ -555,15 +555,15 @@ class VolAnalyzer:
                 req_tickers.append(f"{p_clean[3:]} Curncy")
             elif p_clean.endswith("USD") and len(p_clean) == 6:
                 req_tickers.append(f"{p_clean[:3]} Curncy")
+        from src.data.access.live_helpers import load_live_history
         tickers = tuple(dict.fromkeys(req_tickers))
         try:
-            res = self._dao.market.history(
+            res = load_live_history(
+                self._dao,
                 symbols=tickers,
                 start=start_date,
                 end=end_date,
                 fields=("close_price",),
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=now_utc,
             )
             frame = res.require_usable() if hasattr(res, "require_usable") else getattr(res, "data", res)
         except Exception:
@@ -678,12 +678,12 @@ class VolAnalyzer:
                 series = pd.Series(dtype=float)
 
                 # 1. Try Primary Points Ticker (e.g. KWN1M Curncy, IRN1M Curncy, CNH1M Curncy)
-                now_utc = _dt.datetime.now(_dt.timezone.utc)
+                from src.data.access.live_helpers import load_live_history
                 prefix = cfg.get("point_prefix")
                 if prefix:
                     pt_ticker = f"{prefix}{tenor_str} Curncy"
                     try:
-                        res = self._dao.market.history(symbols=(pt_ticker,), start=start_date, end=end_date, fields=("close_price",), policy=AccessPolicy.BACKTEST, knowledge_cutoff=now_utc)
+                        res = load_live_history(self._dao, symbols=(pt_ticker,), start=start_date, end=end_date, fields=("close_price",))
                         if res.data is not None and pt_ticker in res.data.columns:
                             s = pd.to_numeric(res.data[pt_ticker], errors="coerce").dropna()
                             if not s.empty and not (s == 0).all():
@@ -695,7 +695,7 @@ class VolAnalyzer:
                 if series.empty and cfg.get("alt_point_prefix"):
                     alt_ticker = f"{cfg['alt_point_prefix']}{tenor_str} Curncy"
                     try:
-                        res = self._dao.market.history(symbols=(alt_ticker,), start=start_date, end=end_date, fields=("close_price",), policy=AccessPolicy.BACKTEST, knowledge_cutoff=now_utc)
+                        res = load_live_history(self._dao, symbols=(alt_ticker,), start=start_date, end=end_date, fields=("close_price",))
                         if res.data is not None and alt_ticker in res.data.columns:
                             s = pd.to_numeric(res.data[alt_ticker], errors="coerce").dropna()
                             if not s.empty and not (s == 0).all():
@@ -708,7 +708,7 @@ class VolAnalyzer:
                     out_ticker = f"{cfg['outright_prefix']}{tenor_str} Curncy"
                     spot_ticker = _pair_to_spot_ticker(p_norm)
                     try:
-                        res = self._dao.market.history(symbols=(out_ticker, spot_ticker), start=start_date, end=end_date, fields=("close_price",), policy=AccessPolicy.BACKTEST, knowledge_cutoff=now_utc)
+                        res = load_live_history(self._dao, symbols=(out_ticker, spot_ticker), start=start_date, end=end_date, fields=("close_price",))
                         if res.data is not None and out_ticker in res.data.columns and spot_ticker in res.data.columns:
                             f = pd.to_numeric(res.data[out_ticker], errors="coerce")
                             s = pd.to_numeric(res.data[spot_ticker], errors="coerce")
@@ -722,7 +722,7 @@ class VolAnalyzer:
                 if series.empty and cfg.get("rate_diff") is not None:
                     try:
                         spot_ticker = _pair_to_spot_ticker(p_norm)
-                        res = self._dao.market.history(symbols=(spot_ticker,), start=start_date, end=end_date, fields=("close_price",), policy=AccessPolicy.BACKTEST, knowledge_cutoff=now_utc)
+                        res = load_live_history(self._dao, symbols=(spot_ticker,), start=start_date, end=end_date, fields=("close_price",))
                         if res.data is not None and spot_ticker in res.data.columns:
                             s = pd.to_numeric(res.data[spot_ticker], errors="coerce").dropna()
                             if not s.empty:

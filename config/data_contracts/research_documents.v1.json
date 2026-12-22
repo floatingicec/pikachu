@@ -1,0 +1,41 @@
+{
+  "dataset_id": "research.documents",
+  "version": 1,
+  "canonical_fields": [
+    "doc_id",
+    "doc_name",
+    "source",
+    "publication_date",
+    "region",
+    "topic",
+    "chunks_count",
+    "charts_count",
+    "sidecar_path"
+  ],
+  "required_fields": [
+    "doc_id",
+    "source",
+    "publication_date"
+  ],
+  "natural_key": [
+    "doc_id"
+  ],
+  "frequency": "daily",
+  "freshness_target_seconds": 172800,
+  "maximum_usable_age_seconds": 2592000,
+  "minimum_coverage": 0.0,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "doc_id": 0.0,
+    "source": 0.0,
+    "publication_date": 0.0
+  },
+  "provider_priority": [
+    "research_rag"
+  ],
+  "reconciliation_tolerance_bps": 0.0,
+  "timezone": "UTC",
+  "manual_override_allowed": true,
+  "vintage_mode": "market_close",
+  "default_grading": 2
+}

@@ -492,3 +492,84 @@ def test_import_session_cookies_formats_and_secret_redaction(tmp_path):
     assert mgr.check_session_status("gs")["status"] == "ACTIVE"
 
 
+def test_citi_root_not_authenticated_and_login_waits_for_real_auth_transition(tmp_path):
+    """Regression: bare citivelocity.com/ and initial gs/s/home must not close Chrome prematurely."""
+    audit_logger = ExternalSourceAuditLogger(
+        jsonl_path=tmp_path / "audit.jsonl",
+        db_path=tmp_path / "audit.duckdb",
+    )
+    mgr = PortalAuthManager(browser_state_dir=tmp_path, audit_logger=audit_logger)
+
+    assert not mgr.is_authenticated_url("citi", "https://www.citivelocity.com/")
+    assert not mgr.is_authenticated_url("citi", "https://www.citivelocity.com")
+    assert not mgr.is_authenticated_url("citi", "https://www.citivelocity.com/eppublic/welcome")
+    assert mgr.is_authenticated_url("citi", "https://www.citivelocity.com/cv2/go/Content")
+
+    # Seed an EXPIRED gs_auth.json and verify launch_interactive_login does NOT preload it or instant-close
+    expired_file = mgr.get_storage_state_path("gs")
+    expired_file.write_text(
+        json.dumps({"cookies": [{"name": "MarqueeLogin", "value": "old", "domain": ".marquee.gs.com", "expires": time.time() - 3600}], "origins": []}),
+        encoding="utf-8",
+    )
+    assert mgr.check_session_status("gs")["status"] == "EXPIRED"
+
+    class _FakePage:
+        url = "https://marquee.gs.com/s/home"
+
+        def bring_to_front(self):
+            return None
+
+        def goto(self, _u, **_kw):
+            return None
+
+        def is_closed(self):
+            return False
+
+        def evaluate(self, _js):
+            return False
+
+    class _FakeCtx:
+        def __init__(self):
+            self._page = _FakePage()
+            self.pages = [self._page]
+
+        def new_page(self):
+            return self._page
+
+        def cookies(self):
+            # Only pre-login tracking cookies, no new auth cookies
+            return [{"name": "ak_bmsc", "value": "bot", "domain": ".gs.com"}]
+
+        def storage_state(self, path=None):
+            data = {"cookies": self.cookies(), "origins": []}
+            if path:
+                Path(path).write_text(json.dumps(data), encoding="utf-8")
+            return data
+
+    new_ctx_kwargs = []
+
+    class _FakeBrowser:
+        def new_context(self, **kwargs):
+            new_ctx_kwargs.append(kwargs)
+            return _FakeCtx()
+
+        def close(self):
+            return None
+
+    class _FakePW:
+        class _Chromium:
+            def launch(self, **_kw):
+                return _FakeBrowser()
+
+        chromium = _Chromium()
+
+    with patch("src.rag.ingestion.portal_auth.sync_playwright") as mock_sync:
+        mock_sync.return_value.__enter__.return_value = _FakePW()
+        # With no auth transition and no new auth cookies, it must NOT instant-close as SUCCESS
+        ok = mgr.launch_interactive_login("gs", timeout_seconds=0.8)
+
+    assert ok is False
+    assert new_ctx_kwargs and "storage_state" not in new_ctx_kwargs[0]
+
+
+

@@ -318,6 +318,69 @@ class CitiVelocityHarvester(BasePortalHarvester):
         feed_items = getattr(page, "_citi_feed_items", None) or getattr(self, "_last_feed_items", None) or []
         return self._parse_citi_payload(feed_items, limit, seen_ids, source="feed")
 
+    def discover_subscription_reports(
+        self,
+        page: Any,
+        limit: int = 20,
+    ) -> List[DiscoveredReport]:
+        """Reads Citi Velocity custom tabs & followed signals (`/content/loadTabs`) and fetches matching reports."""
+        if _is_mock_page(page) or not hasattr(page, "evaluate") or limit <= 0:
+            return []
+        try:
+            signals = page.evaluate(
+                """async () => {
+                    try {
+                        const r = await fetch('/marketbuzz-content-service/content/loadTabs', {credentials: 'include'});
+                        if (!r.ok) return [];
+                        const d = await r.json();
+                        const tabs = (d && d.data && Array.isArray(d.data.customTab)) ? d.data.customTab : [];
+                        const customSignals = [];
+                        const suggestedSignals = [];
+                        for (const tab of tabs) {
+                            if (!tab || !tab.signal) continue;
+                            let arr = tab.signal;
+                            if (typeof arr === 'string') {
+                                try { arr = JSON.parse(arr); } catch (e) { continue; }
+                            }
+                            if (!Array.isArray(arr)) continue;
+                            const isSuggested = String(tab.tabId || '').toLowerCase() === 'suggested';
+                            for (const item of arr) {
+                                const sigObj = item && item.signal;
+                                if (!sigObj || typeof sigObj !== 'object') continue;
+                                for (const key of Object.keys(sigObj)) {
+                                    const k = String(key || '').trim();
+                                    if (!k) continue;
+                                    if (isSuggested) suggestedSignals.push(k);
+                                    else customSignals.push(k);
+                                }
+                            }
+                        }
+                        return [...customSignals, ...suggestedSignals];
+                    } catch (e) {
+                        return [];
+                    }
+                }"""
+            )
+        except Exception as exc:
+            logger.debug("[%s] Citi loadTabs subscription fetch failed: %s", self.portal_id, exc)
+            return []
+
+        if not isinstance(signals, list) or not signals:
+            return []
+
+        unique_sigs: List[str] = []
+        seen_s: set[str] = set()
+        for sig in signals:
+            k = str(sig).strip().lower()
+            if k and k not in seen_s:
+                seen_s.add(k)
+                unique_sigs.append(str(sig).strip())
+
+        found = self.search_reports(page, queries=unique_sigs[:6], limit=limit)
+        for rep in found:
+            rep.from_subscription = True
+        return found
+
     def search_reports(
         self,
         page: Any,

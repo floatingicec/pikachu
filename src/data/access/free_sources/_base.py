@@ -16,9 +16,22 @@ import requests
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from ..storage.mariadb import _sqlite_bind_params, notify_publish_listeners
+from ..storage.mariadb import notify_publish_listeners
 from ..storage.raw_parquet import frame_content_hash
 from ..types import DataStatus
+
+
+def _sqlite_bind_params(row: Mapping[str, object]) -> dict[str, object]:
+    """Normalize date/datetime values to ISO strings for SQLite parameter binding."""
+    out: dict[str, object] = {}
+    for k, v in row.items():
+        if isinstance(v, datetime):
+            out[k] = v.strftime("%Y-%m-%d %H:%M:%S.%f")
+        elif isinstance(v, date):
+            out[k] = v.isoformat()
+        else:
+            out[k] = v
+    return out
 
 logger = logging.getLogger(__name__)
 

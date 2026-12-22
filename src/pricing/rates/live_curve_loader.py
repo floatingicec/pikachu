@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from src.data import dao
-from src.data.access.types import DataStatus
+from src.data.access.types import AccessPolicy, DataStatus
 
 logger = logging.getLogger(__name__)
 
@@ -207,7 +207,14 @@ RATE_TICKER_MAP: Dict[str, Dict[str, List[str]]] = {
     "TWD": {
         "3M": ["TAIBOR3M Index"],
     },
-    "INR": {},
+    "INR": {
+        "ON": ["IN00O/N Index"],
+        "1M": ["IN001M Index"],
+        "3M": ["IN003M Index"],
+        "1Y": ["IRSWNI1 Curncy"],
+        "2Y": ["IRSWNI2 Curncy"],
+        "5Y": ["IRSWNI5 Curncy"],
+    },
     "IDR": {},
     "MYR": {},
     "PHP": {},
@@ -235,6 +242,7 @@ DEFAULT_MARKET_CURVES: Dict[str, Dict[str, float]] = {
 }
 
 _CACHED_CURVES: Dict[str, Dict[str, float]] = {}
+_CACHED_ATTEMPTED_CCYS: set[str] = set()
 _LAST_CACHE_TIME: float = 0.0
 _PILLAR_CACHE: Dict[Tuple[str, bool], Tuple[float, Dict[str, float], str]] = {}
 _CACHE_TTL_SECONDS: float = 300.0
@@ -264,8 +272,9 @@ def get_primary_ticker(ccy: str, tenor: str = "3M") -> Optional[str]:
 
 def clear_rate_curve_cache() -> None:
     """Clear in-memory rate curve and pillar caches."""
-    global _CACHED_CURVES, _LAST_CACHE_TIME, _PILLAR_CACHE
+    global _CACHED_CURVES, _CACHED_ATTEMPTED_CCYS, _LAST_CACHE_TIME, _PILLAR_CACHE
     _CACHED_CURVES = {}
+    _CACHED_ATTEMPTED_CCYS = set()
     _LAST_CACHE_TIME = 0.0
     _PILLAR_CACHE = {}
 
@@ -331,6 +340,37 @@ def _fetch_quotes_via_dao(
         return {}, "none"
     _dao = data_access or dao
     market = getattr(_dao, "market", None)
+    if not include_live_bbg and data_access is None and market is not None and callable(getattr(market, "history", None)):
+        try:
+            end_dt = dt.date.today()
+            start_dt = end_dt - dt.timedelta(days=lookback_days)
+            uniq_tickers = tuple(dict.fromkeys(tickers))
+            res = market.history(
+                symbols=uniq_tickers,
+                start=start_dt,
+                end=end_dt,
+                fields=("close_price",),
+                policy=AccessPolicy.BACKTEST,
+                knowledge_cutoff=dt.datetime.now(dt.timezone.utc),
+            )
+            df = getattr(res, "data", None)
+            quotes: Dict[str, float] = {}
+            if isinstance(df, pd.DataFrame) and not df.empty:
+                if {"trade_date", "symbol", "close_price"}.issubset(df.columns):
+                    work = df.copy()
+                    work["close_price"] = pd.to_numeric(work["close_price"], errors="coerce")
+                    df = work.pivot_table(
+                        index="trade_date", columns="symbol", values="close_price", aggfunc="last"
+                    ).sort_index()
+                for sym in uniq_tickers:
+                    if sym in df.columns:
+                        s = pd.to_numeric(df[sym], errors="coerce").dropna()
+                        if not s.empty and _is_valid_rate_quote(float(s.iloc[-1])):
+                            quotes[sym] = float(s.iloc[-1])
+            return quotes, ("canonical_db" if quotes else "none")
+        except Exception as exc:
+            logger.warning("DAO canonical DB rate fetch failed: %s", exc)
+            return {}, "none"
     if market is not None and callable(getattr(market, "latest_quotes", None)):
         try:
             allow_ingest = bool(include_live_bbg and data_access is None)
@@ -494,16 +534,16 @@ def fetch_live_rates_curves(
     `daily_prices` (or injected `data_access`), preserving live `< 1Y` and `>= 1Y`
     anchors without overwriting them with `DEFAULT_MARKET_CURVES`.
     """
-    global _CACHED_CURVES, _LAST_CACHE_TIME
+    global _CACHED_CURVES, _CACHED_ATTEMPTED_CCYS, _LAST_CACHE_TIME
 
     ccy_list = currencies or ["USD", "EUR", "SGD", "KRW", "INR", "JPY", "GBP", "CNH", "HKD", "THB"]
     now = time.time()
     if (
         not force_refresh
         and data_access is None
-        and _CACHED_CURVES
+        and (_CACHED_CURVES or _CACHED_ATTEMPTED_CCYS)
         and (now - _LAST_CACHE_TIME < _CACHE_TTL_SECONDS)
-        and all(c in _CACHED_CURVES for c in ccy_list)
+        and all((c in _CACHED_CURVES or c in _CACHED_ATTEMPTED_CCYS) for c in ccy_list)
     ):
         return {c: _CACHED_CURVES[c] for c in ccy_list if c in _CACHED_CURVES}
 
@@ -539,5 +579,6 @@ def fetch_live_rates_curves(
 
     if data_access is None:
         _CACHED_CURVES.update(result_curves)
+        _CACHED_ATTEMPTED_CCYS.update(ccy_list)
         _LAST_CACHE_TIME = now
     return result_curves

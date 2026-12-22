@@ -23,6 +23,7 @@ from src.dash_app.components.ag_grid import create_ag_grid
 from src.dash_app.components.korea_flows_pit import build_pit_trend_panel
 
 from src.data.korea_flows.bok_fetcher import BPM6_ITEM_SPEC
+from src.data.korea_flows.etf_dividend_outflow import summarize_korea_etf_dividends
 from src.data.korea_flows.fwd_hedge_model import (
     aggregate_bpm6_frame,
     calculate_fwd_hedge_demand_matrix,
@@ -514,6 +515,265 @@ def _build_overview_pit_card(
     ])
 
 
+def _build_etf_dividend_alert_banner(
+    etf_div_df: Optional[pd.DataFrame],
+    ref_date: Optional[Any] = None,
+) -> Optional[html.Div]:
+    """High-visibility desk callout when an active or upcoming offshore Korea ETF dividend wave is settling."""
+    if etf_div_df is None or etf_div_df.empty:
+        return None
+    s = summarize_korea_etf_dividends(etf_div_df, ref_date=ref_date)
+    if not s.get("available"):
+        return None
+    active_mn = float(s.get("active_outflow_usd_mn", 0.0))
+    upcoming_mn = float(s.get("upcoming_30d_outflow_usd_mn", 0.0))
+    if active_mn <= 0.0 and upcoming_mn <= 0.0:
+        return None
+
+    is_active = active_mn > 0.0
+    amt_mn = active_mn if is_active else upcoming_mn
+    tag_txt = "ACTIVE ETF DIV OUTFLOW" if is_active else "UPCOMING ETF DIV OUTFLOW"
+    tag_clr = "warn" if is_active else "flash"
+    border_clr = "rgba(250,82,82,0.48)" if is_active else "rgba(255,212,59,0.42)"
+    bg_clr = "rgba(250,82,82,0.09)" if is_active else "rgba(255,212,59,0.08)"
+
+    direct_b = float(s.get("active_direct_usd_mn", 0.0)) / 1000.0
+    em_b = float(s.get("active_em_slice_usd_mn", 0.0)) / 1000.0
+    inc_b = float(s.get("active_income_usd_mn", 0.0)) / 1000.0
+    cg_b = float(s.get("active_capgain_usd_mn", 0.0)) / 1000.0
+    dec_curr = float(s.get("dec_current_yr_usd_mn", 0.0))
+    dec_prev = float(s.get("dec_prev_yr_usd_mn", 0.0))
+    yoy_txt = f" ({dec_curr / dec_prev:.1f}× prior Dec)" if (dec_curr > 0 and dec_prev > 0) else ""
+    win_lbl = s.get("active_window_label", "")
+    top_fund = s.get("top_active_fund", "EWY")
+    top_b = float(s.get("top_active_fund_usd_mn", 0.0)) / 1000.0
+
+    detail = (
+        f"−${amt_mn / 1000.0:,.2f}B settling {win_lbl}  |  "
+        f"Top: {top_fund} (−${top_b:,.2f}B)  |  "
+        f"Direct Korea −${direct_b:,.2f}B + EM/Asia Slice −${em_b:,.2f}B  |  "
+        f"Income −${inc_b:,.2f}B + Cap Gain −${cg_b:,.2f}B{yoy_txt}"
+    ) if is_active else (
+        f"−${amt_mn / 1000.0:,.2f}B declared upcoming ({win_lbl})  |  Top: {top_fund} (−${top_b:,.2f}B)"
+    )
+
+    return html.Div(
+        [
+            _badge(tag_txt, tag_clr),
+            html.Span(
+                detail,
+                style={"fontSize": "12px", "color": _C_TEXT, "fontFamily": "JetBrains Mono, Consolas, monospace"},
+            ),
+        ],
+        id="kr-etf-dividend-alert-banner",
+        className="p-2 px-3 mb-3",
+        style={"backgroundColor": bg_clr, "border": f"1px solid {border_clr}", "borderRadius": "6px"},
+    )
+
+
+def build_etf_dividend_outflow_panel(
+    etf_div_df: Optional[pd.DataFrame],
+    horizon: str = "3Y",
+    ref_date: Optional[Any] = None,
+) -> dbc.Card:
+    """Institutional Offshore Korea ETF Dividend & Cap-Gain Distribution Outflow Tracker panel."""
+    if etf_div_df is None or etf_div_df.empty:
+        return _card_panel([
+            _section_header(
+                "Offshore Korea ETF Dividend & Distribution Outflow Tracker",
+                "Tracks EWY, FLKR, KORU, IKOR + Korea-weighted IEMG/EEM/EMXC/AAXJ/EEMA cash dividends & RIC capital-gain distributions.",
+                [("Bloomberg DVD_HIST_ALL", "secondary")],
+            ),
+            dbc.Alert(
+                "Offshore ETF dividend distribution cache is not yet populated. Click 'Sync Live Data' while Bloomberg Terminal is online to ingest live Ex-Date / Payable-Date schedules (Zero-Mock).",
+                color="warning",
+                className="py-2 mb-0 small",
+            ),
+        ])
+
+    s = summarize_korea_etf_dividends(etf_div_df, ref_date=ref_date)
+    if not s.get("available"):
+        return _card_panel([
+            _section_header("Offshore Korea ETF Dividend & Distribution Outflow Tracker", "", [("Unavailable", "secondary")]),
+            dbc.Alert("No offshore ETF distributions available as of the selected cutoff.", color="info", className="py-2 mb-0 small"),
+        ])
+
+    active_mn = float(s["active_outflow_usd_mn"])
+    upcoming_mn = float(s["upcoming_30d_outflow_usd_mn"])
+    recent_mn = float(s["recent_30d_outflow_usd_mn"])
+    ytd_mn = float(s["ytd_outflow_usd_mn"])
+    dec_curr = float(s["dec_current_yr_usd_mn"])
+    dec_prev = float(s["dec_prev_yr_usd_mn"])
+    yoy_mult = (dec_curr / dec_prev) if dec_prev > 0 else float("nan")
+
+    focus_mn = active_mn if active_mn > 0 else (upcoming_mn if upcoming_mn > 0 else recent_mn)
+    focus_lbl = (
+        "Active Settlement Outflow"
+        if active_mn > 0
+        else ("Upcoming ≤30D Outflow" if upcoming_mn > 0 else "Recent ≤30D Settled Outflow")
+    )
+    focus_badge = ("ACTIVE" if active_mn > 0 else ("UPCOMING" if upcoming_mn > 0 else "SETTLED"), "warn" if active_mn > 0 else ("flash" if upcoming_mn > 0 else "secondary"))
+
+    def _kcard(lbl: str, val: str, sub: str, clr: str, b_txt: str, b_clr: str) -> dbc.Col:
+        return dbc.Col(
+            dbc.Card(
+                dbc.CardBody([
+                    html.Div([
+                        html.Small(lbl, style={"fontSize": "10px", "color": _C_MUTED, "fontWeight": "700", "textTransform": "uppercase"}),
+                        _badge(b_txt, b_clr),
+                    ], className="d-flex justify-content-between align-items-center mb-1"),
+                    html.Div(val, style={"fontSize": "18px", "fontWeight": "800", "color": clr, "fontFamily": "JetBrains Mono, Consolas, monospace"}),
+                    html.Small(sub, style={"fontSize": "10.5px", "color": "#b8c0d0"}),
+                ], className="py-2 px-3"),
+                style={"backgroundColor": "#151a25", "border": f"1px solid {_C_BORDER}", "borderRadius": "7px"},
+            ),
+            xs=12, sm=6, lg=3,
+        )
+
+    kpi_row = dbc.Row([
+        _kcard(
+            focus_lbl,
+            f"-${focus_mn / 1000.0:,.2f}B" if focus_mn > 0 else "$0.00B",
+            f"{s['active_window_label']} · {s['n_active_events']} active / {s['n_upcoming_events']} upcoming",
+            _C_RED if focus_mn > 0 else _C_MUTED,
+            focus_badge[0],
+            focus_badge[1],
+        ),
+        _kcard(
+            "Direct Korea vs EM Slice",
+            f"-${float(s['active_direct_usd_mn'])/1000.0:,.2f}B / -${float(s['active_em_slice_usd_mn'])/1000.0:,.2f}B",
+            f"Top fund: {s['top_active_fund']} (-${float(s['top_active_fund_usd_mn'])/1000.0:,.2f}B)",
+            _C_ORANGE,
+            "9 ETFs",
+            "live",
+        ),
+        _kcard(
+            "Income vs Cap Gain Split",
+            f"-${float(s['active_income_usd_mn'])/1000.0:,.2f}B / -${float(s['active_capgain_usd_mn'])/1000.0:,.2f}B",
+            "RIC short/long-term capital gains drive 2026 surge",
+            _C_GOLD,
+            "DIST MIX",
+            "flash",
+        ),
+        _kcard(
+            "YTD / Dec Wave YoY",
+            f"-${ytd_mn / 1000.0:,.2f}B YTD",
+            (f"Dec: -${dec_curr/1000.0:,.2f}B vs -${dec_prev/1000.0:,.2f}B ({yoy_mult:.1f}× YoY)" if np.isfinite(yoy_mult) else f"Dec: -${dec_curr/1000.0:,.2f}B"),
+            _C_PINK,
+            "DEC WAVE",
+            "model",
+        ),
+    ], className="g-2 mb-3")
+
+    # Chart 1: Monthly Stacked Offshore ETF Dividend & Cap-Gain Outflows (FX Sign: negative = USD outflow)
+    fig_m = go.Figure()
+    m_df = s["monthly_df"]
+    if isinstance(m_df, pd.DataFrame) and not m_df.empty:
+        m_vis = _filter_horizon(m_df, horizon if horizon != "YTD" else "3Y", "report_date")
+        fig_m.add_trace(go.Bar(
+            x=m_vis["report_date"], y=-m_vis["direct_income_mn"],
+            name="Direct Korea ETFs — Income", marker_color=_C_ORANGE,
+        ))
+        fig_m.add_trace(go.Bar(
+            x=m_vis["report_date"], y=-m_vis["direct_capgain_mn"],
+            name="Direct Korea ETFs — Cap Gain", marker_color=_C_RED,
+        ))
+        fig_m.add_trace(go.Bar(
+            x=m_vis["report_date"], y=-m_vis["em_slice_mn"],
+            name="EM/Asia ETFs — Korea Slice", marker_color=_C_PURPLE,
+        ))
+    fig_m.update_layout(barmode="relative")
+    _dark_layout(
+        fig_m,
+        "Monthly Offshore Korea ETF Distribution FX Outflows (Mio USD · − = KRW Outflow)",
+        yaxis_title="FX Outflow (Mio USD)",
+        height=340,
+        legend_h=True,
+    )
+
+    # Chart 2: Annual FY2021-FY2026 Comparison (Income vs Cap Gain)
+    fig_y = go.Figure()
+    a_df = s["annual_df"]
+    if isinstance(a_df, pd.DataFrame) and not a_df.empty:
+        yrs = [f"FY{int(y)}" for y in a_df["year"]]
+        fig_y.add_trace(go.Bar(
+            x=yrs, y=-a_df["income_mn"] / 1000.0,
+            name="Regular Income Dividends", marker_color=_C_ORANGE,
+            text=[f"-${v/1000.0:.2f}B" if v > 50 else "" for v in a_df["income_mn"]],
+            textposition="inside",
+        ))
+        fig_y.add_trace(go.Bar(
+            x=yrs, y=-a_df["capgain_mn"] / 1000.0,
+            name="RIC Capital-Gain Distributions", marker_color=_C_RED,
+            text=[f"-${v/1000.0:.2f}B" if v > 50 else "" for v in a_df["capgain_mn"]],
+            textposition="inside",
+        ))
+    fig_y.update_layout(barmode="relative")
+    _dark_layout(
+        fig_y,
+        "Annual Offshore Korea ETF Distribution Outflow Wave (Bn USD)",
+        yaxis_title="Bn USD (− = Outflow)",
+        height=340,
+        legend_h=True,
+    )
+
+    # Settlement Calendar & Fund Ledger Table (Active Settlement -> Upcoming -> Settled <=30d -> Historical)
+    led = s["ledger_df"]
+    tbl_rows: List[Dict[str, Any]] = []
+    if isinstance(led, pd.DataFrame) and not led.empty:
+        for _, r in led.head(24).iterrows():
+            ex_s = pd.Timestamp(r["ex_date"]).strftime("%Y-%m-%d") if pd.notna(r["ex_date"]) else "--"
+            pay_s = pd.Timestamp(r["pay_date"]).strftime("%Y-%m-%d") if pd.notna(r["pay_date"]) else "--"
+            tbl_rows.append({
+                "Status": str(r["window_status"]),
+                "ETF": str(r["short_ticker"]),
+                "Bucket": str(r["bucket"]),
+                "KR Wt": f"{float(r['korea_weight']) * 100.0:.1f}%",
+                "Ex-Date": ex_s,
+                "Pay-Date": pay_s,
+                "Dist Type": str(r["dist_type"]),
+                "Div/Sh ($)": f"${float(r['dividend_per_share_usd']):.4f}",
+                "Shares (M)": f"{float(r['shares_out_mn']):,.1f}",
+                "Gross Fund ($M)": f"${float(r['gross_fund_outflow_usd_mn']):,.1f}M",
+                "Korea FX Outflow ($M)": f"-${float(r['korea_outflow_usd_mn']):,.1f}M",
+            })
+
+    led_tbl = _styled_table(
+        tbl_rows,
+        [{"name": k, "id": k} for k in tbl_rows[0].keys()] if tbl_rows else [],
+        left_cols=["Status", "ETF", "Bucket", "Ex-Date", "Pay-Date", "Dist Type"],
+        cond_styles=[
+            {"if": {"filter_query": '{Status} = "Active Settlement"', "column_id": "Status"}, "color": _C_RED, "fontWeight": "800"},
+            {"if": {"filter_query": '{Status} = "Upcoming (Declared)"', "column_id": "Status"}, "color": _C_GOLD, "fontWeight": "800"},
+            {"if": {"column_id": "Korea FX Outflow ($M)"}, "color": _C_RED, "fontWeight": "700"},
+        ],
+        max_height="360px",
+    ) if tbl_rows else html.Div()
+
+    return _card_panel([
+        html.Div(
+            id="kr-etf-dividend-outflow-panel",
+            children=[
+                _section_header(
+                    "Offshore Korea ETF Dividend & Capital-Gain Distribution Outflow Tracker",
+                    "Captures concentrated mid-Dec & Jun KRW→USD repatriation waves from offshore Korea ETFs (EWY, FLKR, KORU, IKOR) and MSCI Korea slices of IEMG/EEM/EMXC/AAXJ/EEMA.",
+                    [("Bloomberg DVD_HIST_ALL", "live"), ("EQY_SH_OUT PIT", "final"), (f"Ref: {s['ref_date']}", "model")],
+                ),
+                kpi_row,
+                dbc.Row([
+                    dbc.Col(dcc.Graph(figure=fig_m, config={"displayModeBar": False}), lg=7),
+                    dbc.Col(dcc.Graph(figure=fig_y, config={"displayModeBar": False}), lg=5),
+                ], className="g-3 mb-2"),
+                html.Small(
+                    "ETF Distribution Settlement Schedule (Active & Upcoming First · Historical Shares at Ex-Date)",
+                    className="text-muted fw-bold d-block mb-1",
+                ),
+                led_tbl,
+            ],
+        )
+    ])
+
+
 def build_overview_tab(
     bpm6_piv: pd.DataFrame,
     usdkrw_m: pd.DataFrame,
@@ -527,11 +787,14 @@ def build_overview_tab(
     pit_datasets: Optional[Dict[str, Optional[pd.DataFrame]]] = None,
     as_of: Optional[Any] = None,
     usdkrw_spot: Optional[float] = None,
+    etf_div_df: Optional[pd.DataFrame] = None,
 ) -> html.Div:
     pit_card = _build_overview_pit_card(pit_datasets, as_of, usdkrw_spot, horizon)
+    etf_banner = _build_etf_dividend_alert_banner(etf_div_df, ref_date=as_of)
     if bpm6_piv.empty:
         alert = dbc.Alert("Full BPM6 301Y013 dataset not available for the selected cutoff.", color="warning")
-        return html.Div([pit_card, alert]) if pit_card is not None else alert
+        parts = [p for p in (etf_banner, pit_card, alert) if p is not None]
+        return html.Div(parts) if len(parts) > 1 else alert
 
     enr = enrich_bpm6_aggregates(bpm6_piv)
     cm = calculate_fx_clearing_model(
@@ -779,7 +1042,7 @@ def build_overview_tab(
         else "IMF BPM6 Raw Sign (FA Asset purchase = +; Net FA = Assets − Liabilities)"
     )
 
-    sections: List[Any] = [pit_card] if pit_card is not None else []
+    sections: List[Any] = [p for p in (etf_banner, pit_card) if p is not None]
     sections.extend([
         dbc.Row([
             dbc.Col(
@@ -839,6 +1102,8 @@ def build_current_account_tab(
     tot_df: pd.DataFrame,
     horizon: str,
     agg_mode: str,
+    etf_div_df: Optional[pd.DataFrame] = None,
+    as_of: Optional[Any] = None,
 ) -> html.Div:
     # 1. CA Sub-Components Stacked Chart (highlighting April dividend seasonality!)
     fig_sub = go.Figure()
@@ -859,7 +1124,7 @@ def build_current_account_tab(
                 go.Scatter(x=sub_vis.index, y=sub_vis["ca"], name="Headline CA", mode="lines+markers",
                            marker=dict(size=4), line=dict(color=_C_GOLD, width=2.2))
             )
-        # Highlight April dividend seasonality if Monthly
+        # Highlight April corporate dividend & December offshore ETF distribution windows if Monthly
         if agg_mode == "M":
             for dt_i in sub_vis.index:
                 if dt_i.month == 4:
@@ -871,6 +1136,16 @@ def build_current_account_tab(
                         annotation_text="Apr Div",
                         annotation_position="top left",
                         annotation_font=dict(size=9, color=_C_GOLD),
+                    )
+                elif dt_i.month == 12:
+                    fig_sub.add_vrect(
+                        x0=dt_i - pd.Timedelta(days=14),
+                        x1=dt_i + pd.Timedelta(days=14),
+                        fillcolor="rgba(255,146,43,0.08)",
+                        line_width=0,
+                        annotation_text="Dec ETF",
+                        annotation_position="top left",
+                        annotation_font=dict(size=9, color=_C_ORANGE),
                     )
     fig_sub.update_layout(barmode="relative")
     _dark_layout(
@@ -887,6 +1162,7 @@ def build_current_account_tab(
     known_m26 = set(int(p.split("/")[0]) for p in df_26["period"]) if not df_26.empty else set()
 
     flash_by_m26: Dict[int, Dict[str, Any]] = {}
+    _ptype_rank = {"10D": 1, "20D": 2, "M": 3}
     if isinstance(customs_flash_df, pd.DataFrame) and not customs_flash_df.empty:
         cf = customs_flash_df.copy()
         cf["rd"] = pd.to_datetime(cf["report_date"], errors="coerce")
@@ -894,14 +1170,30 @@ def build_current_account_tab(
         for _, cr in cf.iterrows():
             mo = int(cr["rd"].month)
             if mo not in known_m26:
-                ptype = str(cr.get("period_type", "Flash"))
+                ptype = str(cr.get("period_type", "Flash")).strip().upper()
                 prev = flash_by_m26.get(mo)
-                if prev is None or ptype == "M" or prev["ptype"] != "M":
+                if prev is None or _ptype_rank.get(ptype, 0) >= _ptype_rank.get(prev["ptype"], 0):
                     flash_by_m26[mo] = {
                         "period": f"{cr.get('period', '')} (KCS {ptype})",
                         "ptype": ptype,
                         "trade_balance_usd_mn": float(cr.get("trade_balance_usd_mn", 0.0)),
                     }
+
+    flash_summary_parts = [
+        f"{pd.Timestamp(year=2026, month=m, day=1).strftime('%b')} {flash_by_m26[m]['ptype']}"
+        for m in sorted(flash_by_m26.keys())
+    ]
+    flash_trace_name = f"FY2026 KCS Flash ({', '.join(flash_summary_parts)})" if flash_summary_parts else "FY2026 KCS Flash"
+    flash_badge_txt = (
+        "KCS " + "/".join(f"M{m}({flash_by_m26[m]['ptype']})" for m in sorted(flash_by_m26.keys()))
+        if flash_by_m26
+        else "KCS Flash"
+    )
+    flash_footnote = (
+        "*" + ", ".join(f"M{m} ({flash_by_m26[m]['period']})" for m in sorted(flash_by_m26.keys())) + " reflect customs trade flash."
+        if flash_by_m26
+        else ""
+    )
 
     fig_yoy = go.Figure()
     if not df_25.empty:
@@ -914,7 +1206,7 @@ def build_current_account_tab(
             go.Bar(
                 x=[f"{m}M" for m in ms],
                 y=[flash_by_m26[m]["trade_balance_usd_mn"] for m in ms],
-                name="FY2026 KCS Flash (Oct/Nov)",
+                name=flash_trace_name,
                 marker_color=_C_GOLD,
                 marker_pattern_shape="/",
                 customdata=[flash_by_m26[m]["period"] for m in ms],
@@ -944,18 +1236,26 @@ def build_current_account_tab(
         p26 = str(df_26["period"].iloc[i]) if i < len(df_26) else ""
         status = "ACTUAL" if v26 is not None else "--"
         is_fl = False
+        fl_ptype = ""
         if v26 is None and m_num in flash_by_m26:
             v26 = flash_by_m26[m_num]["trade_balance_usd_mn"]
             p26 = flash_by_m26[m_num]["period"]
-            status = "FLASH*"
+            fl_ptype = flash_by_m26[m_num]["ptype"]
+            status = f"{fl_ptype} FLASH*" if fl_ptype in ("10D", "20D") else "FLASH*"
             is_fl = True
+        if is_fl and fl_ptype in ("10D", "20D"):
+            yoy_txt = f"-- ({fl_ptype})"
+        elif v25 and v26:
+            yoy_txt = f"{((v26 / v25) - 1.0) * 100:+.1f}%"
+        else:
+            yoy_txt = "--"
         mat_rows.append({
             "Month": f"M{m_num}",
             "FY25 Date": p25,
             "FY2025 (Mio USD)": f"{v25:,.1f}" if v25 is not None else "--",
             "FY26 Date": p26,
             "FY2026 (Mio USD)": (f"{v26:,.1f}*" if is_fl else f"{v26:,.1f}") if v26 is not None else "--",
-            "YoY Growth": f"{((v26 / v25) - 1.0) * 100:+.1f}%" if (v25 and v26) else "--",
+            "YoY Growth": yoy_txt,
             "Status": status,
         })
     mat_rows.append({
@@ -973,20 +1273,20 @@ def build_current_account_tab(
         left_cols=["Month", "FY25 Date", "FY26 Date"],
         cond_styles=[
             {"if": {"filter_query": '{Month} = "TOTAL"'}, "fontWeight": "800", "backgroundColor": "#1d2536", "color": _C_GREEN},
-            {"if": {"filter_query": '{Status} = "FLASH*"', "column_id": "FY2026 (Mio USD)"}, "color": _C_GOLD, "fontWeight": "700"},
-            {"if": {"filter_query": '{Status} = "FLASH*"', "column_id": "Status"}, "color": _C_GOLD, "fontWeight": "700", "textAlign": "center"},
+            {"if": {"filter_query": '{Status} contains "FLASH*"', "column_id": "FY2026 (Mio USD)"}, "color": _C_GOLD, "fontWeight": "700"},
+            {"if": {"filter_query": '{Status} contains "FLASH*"', "column_id": "Status"}, "color": _C_GOLD, "fontWeight": "700", "textAlign": "center"},
             {"if": {"filter_query": '{Status} = "ACTUAL"', "column_id": "Status"}, "color": _C_GREEN, "textAlign": "center"},
         ],
     )
 
-    # 4. Customs-to-BoP Goods Basis Tracker (CIF/FOB + Merchanting gap)
+    # 4. Customs-to-BoP Goods Basis Tracker (CIF/FOB + Merchanting gap; outer join keeps latest DAO monthly customs!)
     fig_basis = go.Figure()
     if not bpm6_piv.empty and "goods" in bpm6_piv.columns and not customs_hist_df.empty:
         b_df = pd.merge(
             bpm6_piv[["goods"]].reset_index(),
             customs_hist_df[["report_date", "trade_balance_usd_mn"]],
             on="report_date",
-            how="inner",
+            how="outer",
         ).sort_values("report_date")
         b_df["basis_gap"] = b_df["goods"] - b_df["trade_balance_usd_mn"]
         b_vis = _filter_horizon(b_df, horizon, "report_date")
@@ -997,8 +1297,10 @@ def build_current_account_tab(
 
     # 5. Terms of Trade Indices (403Y005, 2020=100)
     fig_tot = go.Figure()
+    tot_thru_lbl = "N/A"
     if tot_df is not None and not tot_df.empty:
         t_vis = _filter_horizon(tot_df, horizon, "report_date")
+        tot_thru_lbl = pd.to_datetime(tot_df["report_date"]).max().strftime("%Y-%m")
         fig_tot.add_trace(go.Scatter(x=t_vis["report_date"], y=t_vis["net_barter_tot"], name="Net Barter TOT", mode="lines+markers", marker=dict(size=4), line=dict(color=_C_CYAN, width=2.3)))
         fig_tot.add_trace(go.Scatter(x=t_vis["report_date"], y=t_vis["income_tot"], name="Income TOT (Price×Vol)", mode="lines+markers", marker=dict(size=4), line=dict(color=_C_GREEN, width=2.3)))
         fig_tot.add_hline(y=100.0, line_dash="dot", line_color="rgba(255,255,255,0.28)")
@@ -1036,30 +1338,78 @@ def build_current_account_tab(
         cond_styles=[{"if": {"column_id": "Code"}, "color": _C_MUTED, "textAlign": "center", "fontSize": "10px"}],
     ) if detail_rows else html.Div()
 
+    # 7. Corporate (Apr BPM6 3B2X00) vs. Offshore ETF (Jun/Dec) Dividend Outflow Seasonality Comparison
+    etf_div_comp_card: Any = html.Div()
+    etf_sum = summarize_korea_etf_dividends(etf_div_df, ref_date=as_of) if (etf_div_df is not None and not etf_div_df.empty) else {"available": False}
+    if etf_sum.get("available"):
+        m_etf = etf_sum["monthly_df"]
+        fig_div_cmp = go.Figure()
+        if not bpm6_piv.empty and "inc_eq_dr" in bpm6_piv.columns:
+            corp_vis = _filter_horizon(bpm6_piv[["inc_eq_dr"]], horizon if horizon != "YTD" else "3Y")
+            fig_div_cmp.add_trace(go.Bar(
+                x=corp_vis.index,
+                y=-corp_vis["inc_eq_dr"].abs(),
+                name="Corporate Equity Dividends Debit (BOK 3B2X00 · Apr Peak)",
+                marker_color=_C_GOLD,
+                opacity=0.72,
+            ))
+        if isinstance(m_etf, pd.DataFrame) and not m_etf.empty:
+            etf_vis = _filter_horizon(m_etf, horizon if horizon != "YTD" else "3Y", "report_date")
+            fig_div_cmp.add_trace(go.Bar(
+                x=etf_vis["report_date"],
+                y=-etf_vis["total_korea_outflow_mn"],
+                name="Offshore ETF Div & Cap-Gain Outflows (Bloomberg · Jun/Dec Peak)",
+                marker_color=_C_RED,
+                opacity=0.88,
+            ))
+        fig_div_cmp.update_layout(barmode="group")
+        _dark_layout(
+            fig_div_cmp,
+            "Two-Wave Dividend FX Outflow Seasonality: Onshore Corporate (Apr) vs. Offshore ETFs (Jun/Dec)",
+            yaxis_title="FX Outflow (Mio USD)",
+            height=340,
+            legend_h=True,
+        )
+        etf_div_comp_card = _card_panel([
+            html.Div(
+                id="kr-corp-vs-etf-dividend-card",
+                children=[
+                    _section_header(
+                        "Corporate vs. Offshore ETF Dividend Outflow Seasonality (Mio USD)",
+                        "Shows how mid-December offshore ETF distributions (EWY + EM/Asia slices) create a second major KRW outflow wave outside the traditional April corporate dividend window.",
+                        [("301Y013/3B2X00", "final"), ("Bloomberg ETFs", "live")],
+                    ),
+                    dcc.Graph(figure=fig_div_cmp, config={"displayModeBar": False}),
+                ],
+            )
+        ])
+
     return html.Div([
         dbc.Row([
             dbc.Col(_card_panel([
-                _section_header("BPM6 Current Account Decomposition", "Shaded April bands mark seasonal corporate dividend outflow windows.", [("301Y013", "final")]),
+                _section_header("BPM6 Current Account Decomposition", "Shaded April bands mark onshore corporate dividends; shaded December bands mark offshore ETF distribution waves.", [("301Y013", "final")]),
                 dcc.Graph(figure=fig_sub, config={"displayModeBar": False}),
             ]), lg=6),
             dbc.Col(_card_panel([
-                _section_header("FY2025 vs. FY2026 Current Account + Flash", "Hatched gold bars show official MOTIR/KCS customs trade flash prior to BOK BoP release.", [("301Y013", "final"), ("KCS M10/M11", "flash")]),
+                _section_header("FY2025 vs. FY2026 Current Account + Flash", "Hatched gold bars show DAO/MOTIR/KCS customs trade flash prior to BOK BoP release.", [("301Y013", "final"), (flash_badge_txt, "flash")]),
                 dcc.Graph(figure=fig_yoy, config={"displayModeBar": False}),
             ]), lg=6),
         ], className="g-3"),
 
+        etf_div_comp_card,
+
         _card_panel([
-            _section_header("Current Account Monthly Comparison Matrix (Mio USD)", f"Annualized Run-Rate: USD {ann_rr:,.1f}M (from {n_m26}M FY2026 official BOK actuals). *M10/M11 reflect customs trade flash.", [("301Y013/000000", "final")]),
+            _section_header("Current Account Monthly Comparison Matrix (Mio USD)", f"Annualized Run-Rate: USD {ann_rr:,.1f}M (from {n_m26}M FY2026 official BOK actuals). {flash_footnote}".strip(), [("301Y013/000000", "final")]),
             mat_tbl,
         ]),
 
         dbc.Row([
             dbc.Col(_card_panel([
-                _section_header("Customs-to-BoP Goods Basis Tracker", "Positive gap reflects CIF freight/insurance deduction + overseas merchanting/processing goods.", [("301Y013 vs 901Y118", "final")]),
+                _section_header("Customs-to-BoP Goods Basis Tracker", "Positive gap reflects CIF freight/insurance deduction + overseas merchanting/processing goods.", [("301Y013 vs DAO/901Y118", "final")]),
                 dcc.Graph(figure=fig_basis, config={"displayModeBar": False}),
             ]), lg=6),
             dbc.Col(_card_panel([
-                _section_header("Terms of Trade Indices", "Through 2026-10. Captures semiconductor export price tailwind relative to energy/import costs.", [("403Y005", "final")]),
+                _section_header("Terms of Trade Indices", f"Through {tot_thru_lbl}. Captures semiconductor export price tailwind relative to energy/import costs.", [("403Y005", "final")]),
                 dcc.Graph(figure=fig_tot, config={"displayModeBar": False}),
             ]), lg=6),
         ], className="g-3"),
@@ -1265,27 +1615,60 @@ def _extract_post_bop_flash_cards(
     customs_flash_df: pd.DataFrame,
     cutoff_post_bop: pd.Timestamp,
 ) -> List[tuple[str, str, str, str, str, str]]:
-    """Build 2 post-BoP monthly customs flash card tuples with zero hardcoded fallback numbers."""
-    rows: List[tuple[pd.Timestamp, float, Optional[float]]] = []
-    if customs_flash_df is not None and not customs_flash_df.empty:
+    """Build 2 post-BoP customs flash card tuples preferring Full-Month (M), else latest 20D / 10D."""
+    _rank = {"10D": 1, "20D": 2, "M": 3}
+    by_month: Dict[pd.Period, Dict[str, Any]] = {}
+    if customs_flash_df is not None and not customs_flash_df.empty and "report_date" in customs_flash_df.columns:
         cf = customs_flash_df.copy()
-        if "period_type" in cf.columns:
-            cf = cf[cf["period_type"].astype(str).str.upper() == "M"]
-        if not cf.empty and "report_date" in cf.columns:
-            cf["rd"] = pd.to_datetime(cf["report_date"], errors="coerce").dt.normalize()
-            cf = cf[cf["rd"].notna() & (cf["rd"] >= cutoff_post_bop)].sort_values("rd")
-            for _, r in cf.tail(2).iterrows():
-                bal = pd.to_numeric(r.get("trade_balance_usd_mn"), errors="coerce")
-                semi = pd.to_numeric(r.get("semiconductor_usd_mn"), errors="coerce")
-                if pd.notna(bal):
-                    rows.append((pd.Timestamp(r["rd"]), float(bal), float(semi) if pd.notna(semi) else None))
+        cf["rd"] = pd.to_datetime(cf["report_date"], errors="coerce").dt.normalize()
+        cf = cf[cf["rd"].notna() & (cf["rd"] >= cutoff_post_bop)].sort_values("rd")
+        for _, r in cf.iterrows():
+            bal = pd.to_numeric(r.get("trade_balance_usd_mn"), errors="coerce")
+            if pd.isna(bal):
+                continue
+            rd = pd.Timestamp(r["rd"])
+            per = rd.to_period("M")
+            ptype = str(r.get("period_type", "M")).strip().upper() or "M"
+            exp = pd.to_numeric(r.get("total_export_usd_mn"), errors="coerce")
+            imp = pd.to_numeric(r.get("total_import_usd_mn"), errors="coerce")
+            semi = pd.to_numeric(r.get("semiconductor_usd_mn"), errors="coerce")
+            prev = by_month.get(per)
+            if prev is None or _rank.get(ptype, 0) >= _rank.get(prev["ptype"], 0):
+                by_month[per] = {
+                    "rd": rd,
+                    "ptype": ptype,
+                    "bal": float(bal),
+                    "exp": float(exp) if pd.notna(exp) else None,
+                    "imp": float(imp) if pd.notna(imp) else None,
+                    "semi": float(semi) if (pd.notna(semi) and float(semi) > 0) else None,
+                }
 
+    picked = [by_month[p] for p in sorted(by_month.keys())[-2:]]
     cards: List[tuple[str, str, str, str, str, str]] = []
     for idx in range(2):
-        if idx < len(rows):
-            rd, bal, semi = rows[idx]
-            sub = f"MOTIR/KCS Full-Month · Semis ${semi/1000.0:.2f}B" if semi is not None else "Official BOK ECOS 901Y118 (Monthly)"
-            cards.append((f"{rd.strftime('%b %Y')} Customs Bal", f"{bal/1000.0:+.2f}B".replace("+", "+$").replace("-", "-$"), sub, _C_GOLD, "FLASH", "flash"))
+        if idx < len(picked):
+            rec = picked[idx]
+            rd, ptype, bal = rec["rd"], rec["ptype"], rec["bal"]
+            val_txt = f"{bal/1000.0:+.2f}B".replace("+", "+$").replace("-", "-$")
+            if ptype == "M":
+                title = f"{rd.strftime('%b %Y')} Customs Bal"
+                sub = (
+                    f"DAO/KCS Full-Month · Semis ${rec['semi']/1000.0:.2f}B"
+                    if rec["semi"] is not None
+                    else "DAO/BOK 901Y118 (Monthly)"
+                )
+                badge_txt = "FLASH"
+            else:
+                title = f"{rd.strftime('%b %Y')} ({ptype}) Customs"
+                exp_imp = (
+                    f"Exp ${rec['exp']/1000.0:.2f}B / Imp ${rec['imp']/1000.0:.2f}B"
+                    if (rec["exp"] is not None and rec["imp"] is not None)
+                    else "Intra-month KCS flash"
+                )
+                semi_bit = f" · Semis ${rec['semi']/1000.0:.2f}B" if rec["semi"] is not None else ""
+                sub = f"KCS {rd.strftime('%m/%d')} ({ptype}) · {exp_imp}{semi_bit}"
+                badge_txt = f"{ptype} FLASH"
+            cards.append((title, val_txt, sub, _C_GOLD, badge_txt, "flash"))
         else:
             ref_m = (cutoff_post_bop + pd.DateOffset(months=idx)).strftime("%b %Y") if cutoff_post_bop.year > 1900 else f"M+{idx + 1}"
             cards.append((f"{ref_m} Customs Bal", "N/A", "Not yet released as of cutoff", _C_MUTED, "PENDING", "secondary"))
@@ -1315,6 +1698,7 @@ def build_live_nowcast_tab(
     horizon: str,
     bop_cutoff_date: Optional[Any] = None,
     as_of: Optional[Any] = None,
+    etf_div_df: Optional[pd.DataFrame] = None,
 ) -> html.Div:
     fx_ref = _resolve_nowcast_fx_ref(usdkrw_spot, usdkrw_m)
     cutoff_post_bop, bop_last_lbl = _resolve_post_bop_window(bop_cutoff_date, hh_bop_df)
@@ -1386,22 +1770,27 @@ def build_live_nowcast_tab(
         _pcard(f"{post_tag} SEIBRO Net", sei_val_txt, sei_sub_txt, sei_clr, "LIVE T+1" if has_post_sei else "PENDING", "live" if has_post_sei else "secondary"),
     ], className="g-2 mb-3")
 
-    # 1. KCS High-Frequency Trade Flash Table (9 rows with Semi Share % + Ex-Semi)
+    # 1. KCS High-Frequency Trade Flash Table (latest 12 rows with Semi Share % + Ex-Semi)
     kcs_rows = []
     if not customs_flash_df.empty:
-        for _, cr in customs_flash_df.tail(9).iloc[::-1].iterrows():
-            exp = float(cr.get("total_export_usd_mn", 0.0))
-            semi = float(cr.get("semiconductor_usd_mn", 0.0))
-            imp = float(cr.get("total_import_usd_mn", 0.0))
-            bal = float(cr.get("trade_balance_usd_mn", 0.0))
+        for _, cr in customs_flash_df.tail(12).iloc[::-1].iterrows():
+            exp = pd.to_numeric(cr.get("total_export_usd_mn"), errors="coerce")
+            semi = pd.to_numeric(cr.get("semiconductor_usd_mn"), errors="coerce")
+            imp = pd.to_numeric(cr.get("total_import_usd_mn"), errors="coerce")
+            bal = pd.to_numeric(cr.get("trade_balance_usd_mn"), errors="coerce")
+            has_semi = pd.notna(semi) and float(semi) > 0
+            exp_f = float(exp) if pd.notna(exp) else 0.0
+            semi_f = float(semi) if has_semi else None
+            imp_f = float(imp) if pd.notna(imp) else 0.0
+            bal_f = float(bal) if pd.notna(bal) else 0.0
             kcs_rows.append({
                 "Release": f"{cr.get('period', '')} ({cr.get('period_type', '')})",
-                "Total Exports (Mio)": f"{exp:,.1f}",
-                "Semiconductors (Mio)": f"{semi:,.1f}",
-                "Semi Share": f"{(semi/exp)*100:.1f}%" if exp > 0 else "--",
-                "Ex-Semi Exports (Mio)": f"{max(exp-semi, 0.0):,.1f}",
-                "Total Imports (Mio)": f"{imp:,.1f}",
-                "Trade Balance (Mio)": f"{bal:+,.1f}",
+                "Total Exports (Mio)": f"{exp_f:,.1f}",
+                "Semiconductors (Mio)": f"{semi_f:,.1f}" if semi_f is not None else "--",
+                "Semi Share": f"{(semi_f/exp_f)*100:.1f}%" if (semi_f is not None and exp_f > 0) else "--",
+                "Ex-Semi Exports (Mio)": f"{max(exp_f-semi_f, 0.0):,.1f}" if semi_f is not None else "--",
+                "Total Imports (Mio)": f"{imp_f:,.1f}",
+                "Trade Balance (Mio)": f"{bal_f:+,.1f}",
             })
     kcs_tbl = _styled_table(
         kcs_rows,
@@ -1506,14 +1895,21 @@ def build_live_nowcast_tab(
     fig_dep.update_yaxes(title_text="MoM Δ (USD Bn)", showgrid=False, secondary_y=True)
 
     as_of_note = f" | As-Of: {pd.Timestamp(as_of).strftime('%Y-%m-%d')}" if as_of is not None else ""
-    return html.Div([
+    etf_alert = _build_etf_dividend_alert_banner(etf_div_df, ref_date=as_of)
+    etf_panel = build_etf_dividend_outflow_panel(etf_div_df, horizon=horizon, ref_date=as_of)
+    top_blocks: List[Any] = [
         dbc.Alert(
             f"Official BOK BoP (301Y013) carries a ~5–6 week publication lag (latest closed: {bop_last_lbl}{as_of_note}). This tab isolates high-frequency T+1 to T+10 feeds strictly post-BoP without mixing proxies into settled accounting statements.",
             color="info", className="py-2 mb-3 small",
         ),
+    ]
+    if etf_alert is not None:
+        top_blocks.append(etf_alert)
+    top_blocks.extend([
         proxy_row,
+        etf_panel,
         _card_panel([
-            _section_header("Korea Customs Service (KCS) High-Frequency Trade Flash", "10D, 20D & Full-Month releases separating semiconductor cycle from ex-semi export demand.", [("901Y118 / MOTIR", "flash")]),
+            _section_header("Korea Customs Service (KCS) High-Frequency Trade Flash", "10D, 20D & Full-Month releases sourced via Unified DAO (Bloomberg KCS/MOTIR) + BOK ECOS 901Y118.", [("DAO / 901Y118", "flash")]),
             kcs_tbl,
         ]),
         _card_panel([
@@ -1535,6 +1931,7 @@ def build_live_nowcast_tab(
             dcc.Graph(figure=fig_dep, config={"displayModeBar": False}),
         ]),
     ])
+    return html.Div(top_blocks)
 
 
 # ---------------------------------------------------------------------------

@@ -27,6 +27,14 @@ from .finra import FINRA_DEFAULT_SYMBOLS, ensure_finra_tables, refresh_finra
 from .fred import FRED_DEFAULT_CATALOG, ensure_fred_tables, refresh_fred
 from .kaggle_source import ensure_kaggle_tables, load_kaggle_table, refresh_kaggle, resolve_kaggle_credentials
 from .ken_french import KEN_FRENCH_CATALOG, ensure_ken_french_tables, refresh_ken_french
+from .lse_options import (
+    LSE_OPTIONS_DEFAULT_UNDERLYINGS,
+    build_iv_surface_from_lse_chain,
+    ensure_lse_options_tables,
+    normalize_option_underlying,
+    refresh_lse_options_chain,
+    resolve_lse_api_key,
+)
 from .sec_edgar import SEC_DEFAULT_TICKERS, ensure_sec_edgar_tables, refresh_sec_edgar
 from .shiller import ensure_shiller_tables, refresh_shiller
 from .us_treasury import ensure_us_treasury_tables, refresh_us_treasury
@@ -41,11 +49,12 @@ FREE_DATASET_IDS: tuple[str, ...] = (
     "free.crypto",
     "free.finra",
     "free.cftc_cot",
+    "free.lse_options_chain",
 )
 
 
 def ensure_all_free_tables(engine: Engine) -> None:
-    """Idempotently create all 11 governed free-source tables on MariaDB or SQLite."""
+    """Idempotently create all governed free-source tables on MariaDB or SQLite."""
     ensure_fred_tables(engine)
     ensure_ken_french_tables(engine)
     ensure_sec_edgar_tables(engine)
@@ -55,6 +64,7 @@ def ensure_all_free_tables(engine: Engine) -> None:
     ensure_crypto_tables(engine)
     ensure_finra_tables(engine)
     ensure_cftc_cot_tables(engine)
+    ensure_lse_options_tables(engine)
 
 
 def dispatch_free_source_refresh(
@@ -90,6 +100,8 @@ def dispatch_free_source_refresh(
         return refresh_finra(engine, start=start, end=end, symbols=symbols, raw_root=raw_root)
     if ds == "free.cftc_cot":
         return refresh_cftc_cot(engine, start=start, symbols=symbols, raw_root=raw_root)
+    if ds == "free.lse_options_chain":
+        return refresh_lse_options_chain(engine, symbols=symbols, raw_root=raw_root)
     raise ValueError(f"Unsupported free data source dataset_id: {dataset_id!r}")
 
 
@@ -100,7 +112,9 @@ __all__ = [
     "FRED_DEFAULT_CATALOG",
     "FREE_DATASET_IDS",
     "KEN_FRENCH_CATALOG",
+    "LSE_OPTIONS_DEFAULT_UNDERLYINGS",
     "SEC_DEFAULT_TICKERS",
+    "build_iv_surface_from_lse_chain",
     "dispatch_free_source_refresh",
     "ensure_all_free_tables",
     "ensure_cftc_cot_tables",
@@ -109,15 +123,19 @@ __all__ = [
     "ensure_fred_tables",
     "ensure_kaggle_tables",
     "ensure_ken_french_tables",
+    "ensure_lse_options_tables",
     "ensure_sec_edgar_tables",
     "ensure_shiller_tables",
     "ensure_us_treasury_tables",
     "load_kaggle_table",
+    "normalize_option_underlying",
     "refresh_cftc_cot",
     "refresh_crypto",
     "refresh_finra",
     "refresh_fred",
     "refresh_kaggle",
+    "refresh_lse_options_chain",
+    "resolve_lse_api_key",
     "refresh_ken_french",
     "refresh_sec_edgar",
     "refresh_shiller",

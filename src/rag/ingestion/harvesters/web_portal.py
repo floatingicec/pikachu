@@ -15,17 +15,21 @@ from typing import Any, List, Optional, Pattern, Sequence, Tuple
 from urllib.parse import quote_plus, urljoin, urlparse
 
 from src.rag.ingestion.harvesters.base import BasePortalHarvester, DiscoveredReport
+from src.rag.ingestion.harvesters.recipe_engine import PortalRecipe, RecipeExecutor, RecipeStore
 from src.rag.ingestion.portal_auth import AUTH_HOST_PREFIXES
 
 logger = logging.getLogger(__name__)
 
 _ISO_DATE_IN_URL_RE = re.compile(r"/(20\d{2})[-/](\d{2})[-/](\d{2})(?:/|[-_.]|$)")
-_FX_RE = re.compile(r"\b(?:fx|currenc(?:y|ies)|foreign exchange|g10 fx|usd|eur|jpy)\b", re.IGNORECASE)
-_RATES_RE = re.compile(r"\b(?:rates?|treasur(?:y|ies)|yield curve|fixed income|bond|fomc|ecb|gilt|sofr)\b", re.IGNORECASE)
-_CREDIT_RE = re.compile(r"\b(?:credit|high yield|investment grade|spreads?|cdx|ig|hy)\b", re.IGNORECASE)
-_EM_RE = re.compile(r"\b(?:emerging|em\b|asia|china|latam|ceemea|india|korea)\b", re.IGNORECASE)
-_EQUITY_RE = re.compile(r"\b(?:equit(?:y|ies)|s&p|stoxx|stocks?|earnings|eps|valuation)\b", re.IGNORECASE)
-_QUANT_RE = re.compile(r"\b(?:quant|factor|systematic|marfa|steer|momentum|mean.?reversion|volatility)\b", re.IGNORECASE)
+_FX_RE = re.compile(r"\b(?:fx|currenc(?:y|ies)|foreign exchange|g10 fx|usd|eur|jpy|ndf|bfix|cfets|s\$neer|sneer|carry trade)\b", re.IGNORECASE)
+_RATES_RE = re.compile(r"\b(?:rates?|treasur(?:y|ies)|yield curve|fixed income|bond|fomc|ecb|boe|boj|gilt|sofr|estr|sonia|sora|ktb|igb|cgb|xccy|swap spread|asset swap)\b", re.IGNORECASE)
+_CREDIT_RE = re.compile(r"\b(?:credit|high yield|investment grade|spreads?|cdx|ig|hy|private credit|cre)\b", re.IGNORECASE)
+_CMDTY_RE = re.compile(r"\b(?:commodit(?:y|ies)|crude|oil|wti|brent|opec|natural gas|lng|gold|silver|copper|iron ore|metals?|agri(?:culture)?|corn|soybeans?|wheat|coffee|cocoa|sugar)\b", re.IGNORECASE)
+_VOL_RE = re.compile(r"\b(?:volatility|implied vol|risk reversal|gamma|vanna|volga|skew|vix|options?|derivatives?)\b", re.IGNORECASE)
+_FLOW_RE = re.compile(r"\b(?:positioning|crowding|cta|cftc|cot|flows?|retail flows?|deleveraging|stock connect|korea flows?|bop|balance of payments)\b", re.IGNORECASE)
+_EM_RE = re.compile(r"\b(?:emerging|em\b|asia|china|pboc|latam|ceemea|india|rbi|korea|bok|singapore|mas|asean|taiwan)\b", re.IGNORECASE)
+_EQUITY_RE = re.compile(r"\b(?:equit(?:y|ies)|s&p|stoxx|kospi|csi\s*300|stocks?|earnings|eps|valuation|semiconductors?|ai capex|buybacks?)\b", re.IGNORECASE)
+_QUANT_RE = re.compile(r"\b(?:quant|factor|systematic|marfa|steer|momentum|mean.?reversion|seasonality|nowcast)\b", re.IGNORECASE)
 
 _SKIP_TITLES = frozenset(
     {
@@ -96,7 +100,20 @@ class ConfigurableWebHarvester(BasePortalHarvester):
     live_link_substrings: Tuple[str, ...] = (".pdf", "/pdf", "/research/", "/publication", "/report", "/document")
     report_url_regex: Optional[Pattern[str]] = None
 
+    def __init__(self, *args: Any, recipe_store: Optional[RecipeStore] = None, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self.recipe_store = recipe_store or RecipeStore()
+
+    def _get_recipe(self) -> Optional[PortalRecipe]:
+        try:
+            return self.recipe_store.load_recipe(self.portal_id)
+        except Exception:
+            return None
+
     def _effective_research_url(self) -> str:
+        recipe = self._get_recipe()
+        if recipe and recipe.research_url:
+            return recipe.research_url
         try:
             cfg = self.rules_engine.get_portal_config(self.portal_id)
             if cfg and cfg.research_url:
@@ -110,6 +127,12 @@ class ConfigurableWebHarvester(BasePortalHarvester):
         return f"{base}/publications/{report_id}.pdf"
 
     def _infer_category(self, title: str) -> str:
+        if _VOL_RE.search(title):
+            return "Volatility & Derivatives"
+        if _FLOW_RE.search(title):
+            return "Positioning & Flows"
+        if _CMDTY_RE.search(title):
+            return "Commodities Strategy"
         if _FX_RE.search(title):
             return "G10 FX Strategy"
         if _RATES_RE.search(title):
@@ -334,11 +357,32 @@ class ConfigurableWebHarvester(BasePortalHarvester):
         return reports
 
     def discover_reports(self, page: Any, limit: int = 20) -> List[DiscoveredReport]:
-        """Discover research reports via embedded state, DOM cards, then live links."""
-        reports = self._discover_embedded_state(page, limit)
+        """Discover research reports via saved recipe (if present), embedded state, DOM cards, then live links."""
+        reports: List[DiscoveredReport] = []
+        seen: set[str] = set()
+
+        recipe = self._get_recipe()
+        if recipe is not None and not is_mock_page(page):
+            recipe_reps = RecipeExecutor.discover(
+                page,
+                recipe,
+                portal_id=self.portal_id,
+                limit=limit,
+                infer_category_fn=self._infer_category,
+            )
+            for rep in recipe_reps:
+                if rep.report_id not in seen:
+                    seen.add(rep.report_id)
+                    reports.append(rep)
+            if len(reports) >= limit:
+                return reports[:limit]
+
+        for rep in self._discover_embedded_state(page, limit - len(reports)):
+            if rep.report_id not in seen:
+                seen.add(rep.report_id)
+                reports.append(rep)
         if len(reports) >= limit:
             return reports[:limit]
-        seen = {r.report_id for r in reports}
         reports.extend(self._discover_dom_cards(page, limit - len(reports), seen))
         if len(reports) >= limit:
             return reports[:limit]
@@ -484,6 +528,12 @@ class ConfigurableWebHarvester(BasePortalHarvester):
             return target_path
         self.output_dir.mkdir(parents=True, exist_ok=True)
         target = report.download_url_or_selector
+
+        recipe = self._get_recipe()
+        if recipe is not None and not is_mock_page(page):
+            resolved_pdf = RecipeExecutor.resolve_pdf_url(page, recipe, report)
+            if resolved_pdf and self._fetch_pdf_in_browser(page, resolved_pdf, target_path):
+                return target_path
 
         if not is_mock_page(page) and target.startswith(("http://", "https://")):
             if hasattr(page, "context") and hasattr(page.context, "request"):

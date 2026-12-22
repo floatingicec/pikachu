@@ -152,10 +152,19 @@ def calibrate_surface(n_clicks, asset, model):
         forward = current_price
         strikes = pd.Series([forward * m for m in [0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15]])
         # Query real option chain or vol surface from DAO
+        from datetime import date as _date, timedelta as _timedelta
         from src.data import dao
+        from src.data.access.live_helpers import load_live_history
         vol_surface_data = None
         try:
-            vol_surface_data = dao.market.history(symbols=[f"{asset}_VOL"], lookback_days=30)
+            _end_d = _date.today()
+            vol_surface_data = load_live_history(
+                dao,
+                symbols=(f"{asset}_VOL",),
+                start=_end_d - _timedelta(days=30),
+                end=_end_d,
+                fields=("close_price",),
+            )
         except Exception:
             vol_surface_data = None
             
@@ -299,11 +308,26 @@ def render_cross_asset_vol_regime(n_clicks):
     if not n_clicks:
         return dash.no_update
     try:
+        from datetime import date as _date, timedelta as _timedelta
         from src.data import dao
-        assets = ['SPX', 'EURUSD', 'US10Y', 'Brent', 'Gold']
+        from src.data.access.live_helpers import load_live_history
+        asset_map = {
+            'SPX': 'SPX Index',
+            'EURUSD': 'EURUSD Curncy',
+            'US10Y': 'USGG10YR Index',
+            'Brent': 'CO1 Comdty',
+            'Gold': 'XAU Curncy',
+        }
         hist_raw = None
         try:
-            hist_raw = dao.market.history(symbols=assets, lookback_days=60)
+            _end_d = _date.today()
+            hist_raw = load_live_history(
+                dao,
+                symbols=tuple(asset_map.values()),
+                start=_end_d - _timedelta(days=120),
+                end=_end_d,
+                fields=("close_price",),
+            )
         except Exception:
             hist_raw = None
         hist = _safe_data(hist_raw)
@@ -314,21 +338,60 @@ def render_cross_asset_vol_regime(n_clicks):
                 color="warning",
                 className="my-3"
             )
-        # Compute dynamic vol correlation
-        piv = hist.pivot(index='trade_date', columns='symbol', values='close_price').pct_change().dropna()
-        vol_df = piv.rolling(window=10).std() * np.sqrt(252)
-        corr = vol_df.dropna().corr()
+        # Normalize wide, MultiIndex, or long frames to a wide close-price matrix
+        if isinstance(hist.columns, pd.MultiIndex):
+            if "close_price" in hist.columns.get_level_values(-1):
+                wide = hist.xs("close_price", axis=1, level=-1).copy()
+            elif "close_price" in hist.columns.get_level_values(0):
+                wide = hist["close_price"].copy()
+            else:
+                wide = hist.copy()
+        elif {'trade_date', 'symbol', 'close_price'}.issubset(hist.columns):
+            wide = hist.pivot_table(index='trade_date', columns='symbol', values='close_price', aggfunc='last')
+        else:
+            wide = hist.copy()
+        wide = wide.apply(pd.to_numeric, errors='coerce')
+        inv_map = {v: k for k, v in asset_map.items()}
+        wide = wide.rename(columns=inv_map)
+        wide = wide[[c for c in wide.columns if wide[c].dropna().shape[0] >= 20]]
+        if wide.shape[1] < 2:
+            return dbc.Alert(
+                "DataStatus.UNAVAILABLE: Fewer than 2 cross-asset series have sufficient history (>= 20 obs) in Unified DAO.",
+                color="warning",
+                className="my-3"
+            )
+        # Compute dynamic vol correlation (use diff for US10Y yield, pct_change for prices)
+        ret_df = pd.DataFrame(index=wide.index)
+        for col in wide.columns:
+            s = wide[col].ffill(limit=3)
+            if col == 'US10Y':
+                ret_df[col] = s.diff()
+            else:
+                ret_df[col] = s.pct_change(fill_method=None)
+        ret_df = ret_df.dropna(how='all')
+        vol_df = ret_df.rolling(window=10, min_periods=8).std() * np.sqrt(252)
+        corr = vol_df.dropna(thresh=2).corr(min_periods=10)
+        if corr.empty or corr.shape[0] < 2:
+            return dbc.Alert(
+                "DataStatus.UNAVAILABLE: Insufficient overlapping observations to compute cross-asset vol correlation.",
+                color="warning",
+                className="my-3"
+            )
+        z_vals = [[None if pd.isna(v) or not np.isfinite(v) else round(float(v), 4) for v in row] for row in corr.values]
+        text_vals = [["" if v is None else f"{v:.2f}" for v in row] for row in z_vals]
         fig = go.Figure(data=go.Heatmap(
-            z=corr.values,
+            z=z_vals,
             x=corr.columns.tolist(),
             y=corr.index.tolist(),
             colorscale='Viridis',
-            text=[[f"{v:.2f}" for v in row] for row in corr.values],
+            zmin=-1.0,
+            zmax=1.0,
+            text=text_vals,
             texttemplate="%{text}",
             colorbar=dict(title="Vol Correlation")
         ))
         fig.update_layout(
-            title="Cross-Asset Volatility Correlation Matrix (30-Day Rolling)",
+            title="Cross-Asset Volatility Correlation Matrix (10D Realized Vol, 120D Window)",
             template="plotly_dark",
             height=380,
             margin=dict(l=40, r=40, t=40, b=40)

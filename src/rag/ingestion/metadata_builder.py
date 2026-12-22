@@ -69,6 +69,16 @@ PORTAL_TO_DEALER = {
     "ms_matrix": "Morgan Stanley",
     "ms_research": "Morgan Stanley",
     "matrix": "Morgan Stanley",
+    "ubs": "UBS",
+    "ubs_neo": "UBS",
+    "ubsneo": "UBS",
+    "neo": "UBS",
+    "ubs_research": "UBS",
+    "vanda": "Vanda Research",
+    "vanda_research": "Vanda Research",
+    "vandaresearch": "Vanda Research",
+    "vanda_analytics": "Vanda Research",
+    "launchpad": "Vanda Research",
 }
 
 _PUB_DATE_FORMATS = (
@@ -95,6 +105,161 @@ def _has_leading_boundary_token(text: str, token: str) -> bool:
     ``ms_`` inside ``Terms_of_Trade``.
     """
     return bool(re.search(rf"(?<![a-z0-9]){re.escape(token)}", text))
+
+
+_REGION_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("China", (
+        "china", "pboc", "cny", "cnh", "rmb", "cfets", "shanghai", "beijing",
+        "cgb", "dr007", "shibor", "lpr", "mlf", "rrr", "lgfv", "csi 300", "csi300",
+        "hsi", "hang seng", "stock connect", "southbound", "northbound", "usdcnh", "usdcny",
+    )),
+    ("Asia", (
+        "singapore", "mas", "s$neer", "sneer", "sgd", "sora", "sgs", "usdsgd",
+        "korea", "korean", "krw", "usdkrw", "bok", "ktb", "msb", "nps", "kospi", "kosdaq",
+        "india", "indian", "inr", "usdinr", "rbi", "igb", "mibor", "treps", "laf", "sdf", "far",
+        "taiwan", "twd", "cbc", "thailand", "thb", "bot", "indonesia", "idr", "bi",
+        "malaysia", "myr", "bnm", "philippines", "php", "bsp", "vietnam", "vnd", "asean", "asia", "axj",
+    )),
+    ("Japan", (
+        "bank of japan", "boj", "jgb", "jpy", "usdjpy", "tona", "ueda", "nikkei", "topix", "japan", "ycc",
+    )),
+    ("Euro", (
+        "ecb", "eurozone", "euro area", "eurusd", "eur", "bund", "oat", "btp", "estr", "€str", "lagarde", "hicp", "stoxx",
+    )),
+    ("UK", (
+        "bank of england", "boe", "mpc", "gilt", "sonia", "gbp", "gbpusd", "ftse", "uk economy", "uk cpi", "uk",
+    )),
+    ("Australia/NZ", (
+        "rba", "rbnz", "aud", "nzd", "audusd", "nzdusd", "acgb", "australia", "new zealand",
+    )),
+    ("LatAm", (
+        "latam", "brazil", "brl", "usdbrl", "bcb", "selic", "mexico", "mxn", "usdmxn", "banxico",
+        "chile", "clp", "usdclp", "colombia", "cop", "peru", "pen",
+    )),
+    ("CEEMEA", (
+        "ceemea", "south africa", "zar", "usdzar", "sarb", "turkey", "try", "usdtry", "cbrt",
+        "poland", "pln", "usdpln", "nbp", "hungary", "huf", "czech", "czk", "israel", "ils",
+    )),
+    ("Scandi", (
+        "scandi", "riksbank", "sek", "norges", "nok", "danske", "dkk", "sweden", "norway",
+    )),
+    ("EM", (
+        "emerging market", "emerging markets", "em fx", "em rates", "embi", "em",
+    )),
+    ("US", (
+        "federal reserve", "fed", "fomc", "treasury", "ust", "usd", "sofr", "core pce", "pce",
+        "us economy", "us cpi", "nonfarm payrolls", "nfp", "jolts", "s&p 500", "nasdaq", "qra",
+        "refunding", "rrp", "tga", "usa", "united states", "us",
+    )),
+)
+
+_TOPIC_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Volatility", (
+        "volatility", "fx vol", "implied vol", "realized vol", "risk reversal", "butterfly vol",
+        "gamma", "vanna", "volga", "vega", "skew", "vix", "move index", "straddle", "options surface",
+    )),
+    ("Positioning & Flows", (
+        "positioning", "crowding", "crowded", "cta", "trend following", "cftc", "cot",
+        "managed money", "retail flow", "retail flows", "vandatrack", "flowpro", "etf flows",
+        "flow & liquidity", "deleveraging", "prime brokerage", "systematic flows", "buyback",
+        "southbound", "northbound", "stock connect", "nps", "korea flows", "foreign inflows",
+    )),
+    ("Relative Value", (
+        "relative value", "xccy", "cross-currency basis", "swap spread", "asset swap", "asw",
+        "futures basis", "ctd", "box trade", "invoice spread", "bond basis", "crack spread",
+        "crush spread", "spark spread", "dislocation", "butterfly", "fly", "convexity",
+    )),
+    ("Balance of Payments", (
+        "balance of payments", "bop", "bpm6", "current account", "capital account",
+        "financial account", "terms of trade", "fx reserves", "fdi", "trade balance",
+        "portfolio flow", "portfolio flows", "external balance", "capital flows",
+    )),
+    ("Geopolitics", (
+        "geopolitics", "geopolitical", "tariff", "tariffs", "trade war", "sanctions",
+        "election", "elections", "export control", "supply chain fragmentation", "us-china",
+    )),
+    ("Crypto & Digital Assets", (
+        "crypto", "bitcoin", "btc", "ethereum", "eth", "digital asset", "digital assets", "stablecoin",
+    )),
+    ("Commodities", (
+        "commodity", "commodities", "crude oil", "wti", "brent", "opec", "natural gas", "lng",
+        "gold", "silver", "copper", "base metals", "iron ore", "aluminium", "aluminum",
+        "corn", "soybeans", "wheat", "coffee", "cocoa", "sugar", "agriculture", "agriquant",
+        "contango", "backwardation", "inventory", "inventories", "el nino", "la nina",
+    )),
+    ("Inflation", (
+        "cpi", "core cpi", "pce", "core pce", "hicp", "ppi", "inflation", "disinflation",
+        "tips", "breakeven", "shelter", "oer", "supercore", "services inflation", "goods deflation",
+    )),
+    ("Money Markets", (
+        "repo", "reverse repo", "rrp", "t-bill", "t-bills", "money market", "money markets",
+        "liquidity", "bank reserves", "tga", "qt", "quantitative tightening", "fed balance sheet",
+        "sofr", "estr", "€str", "sonia", "sora", "mibor", "treps", "laf", "sdf", "dr007", "shibor",
+        "interbank", "excess reserves",
+    )),
+    ("Fiscal Policy", (
+        "deficit", "fiscal deficit", "debt ceiling", "issuance", "bond supply", "treasury supply",
+        "refunding", "qra", "auction", "auctions", "fiscal", "fiscal stimulus", "lgfv",
+        "sovereign supply", "budget",
+    )),
+    ("Credit", (
+        "credit", "high yield", "investment grade", "cdx", "itrx", "oas", "credit spread",
+        "credit spreads", "private credit", "cre", "commercial real estate", "refinancing", "default",
+    )),
+    ("Equities", (
+        "equity", "equities", "s&p 500", "spx", "nasdaq", "kospi", "kosdaq", "csi 300",
+        "nikkei", "stoxx", "earnings", "eps", "guidance", "valuation", "sector rotation",
+        "style factor", "factor rotation", "ai capex", "semiconductors", "stocks", "equity strategy",
+    )),
+    ("Monetary Policy", (
+        "fomc", "ecb", "boe", "boj", "pboc", "rbi", "mas", "bok", "rba", "rbnz", "snb", "boc",
+        "hike", "hikes", "rate cut", "rate cuts", "rrr cut", "central bank", "monetary policy",
+        "hawk", "hawkish", "dove", "dovish", "rate decision", "neutral rate", "dot plot",
+        "rrr", "lpr", "mlf", "re-centering", "band slope",
+    )),
+    ("FX", (
+        "fx", "foreign exchange", "currency", "currencies", "fx carry", "carry trade",
+        "ndf", "bfix", "fixing", "cfets", "s$neer", "sneer", "dollar", "dxy",
+        "eurusd", "usdjpy", "gbpusd", "audusd", "nzdusd", "usdsgd", "usdkrw", "usdinr",
+        "usdcnh", "usdcny", "usdmxn", "usdbrl", "fx intervention",
+    )),
+    ("Rates", (
+        "yield curve", "yield", "yields", "swap", "swaps", "rates", "duration",
+        "steepener", "flattener", "2s10s", "5s30s", "ois", "treasury", "ust", "bund",
+        "gilt", "jgb", "ktb", "igb", "cgb", "sgs", "term premium", "fixed income", "bond",
+    )),
+    ("Economics", (
+        "gdp", "pmi", "ism", "nonfarm payrolls", "nfp", "payrolls", "jolts", "eci",
+        "unemployment", "labor market", "wage growth", "retail sales", "industrial production",
+        "nowcast", "economic surprise", "macro scoring", "growth outlook", "recession",
+    )),
+    ("Cross-Asset", (
+        "cross-asset", "cross asset", "multi-asset", "asset allocation", "correlation",
+        "macro regime", "risk-on", "risk-off", "xva", "sa-ccr", "basel iii", "margin", "portfolio",
+    )),
+)
+
+
+def _score_patterns(text: str, patterns: tuple[tuple[str, tuple[str, ...]], ...]) -> tuple[Optional[str], int]:
+    """Score label matches using boundary-safe regex for short acronyms and substring match for phrases."""
+    low = (text or "").lower()
+    if not low:
+        return None, 0
+    best_label: Optional[str] = None
+    best_score = 0
+    for label, terms in patterns:
+        score = 0
+        for term in terms:
+            if len(term) <= 4 and re.fullmatch(r"[a-z0-9]+", term):
+                if re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", low):
+                    score += 1
+            elif term in low:
+                # Multi-word phrases carry higher specificity than single acronyms
+                score += 2 if " " in term else 1
+        if score > best_score:
+            best_score = score
+            best_label = label
+    return best_label, best_score
 
 
 class MetadataBuilder:
@@ -159,7 +324,7 @@ class MetadataBuilder:
                 (("bnp_", "bnp-", "bnp "), "BNP Paribas"),
                 (("ms_", "ms-"), "Morgan Stanley"),
                 (("db_", "db-"), "Deutsche Bank"),
-                (("ubs_", "ubs-", "ubs "), "UBS"),
+                (("ubs_", "ubs-", "ubs "), "UBS"), (("vanda_", "vanda-", "vanda "), "Vanda Research"),
                 (("sg_", "sg-"), "Societe Generale"),
             )
             for prefixes, dealer_name in prefix_rules:
@@ -180,7 +345,7 @@ class MetadataBuilder:
             (("barclays",), "Barclays"),
             (("deutsche", "db_"), "Deutsche Bank"),
             (("bofa", "bank of america", "merrill"), "Bank of America"),
-            (("ubs_", "ubs-", "ubs "), "UBS"),
+            (("ubs_", "ubs-", "ubs "), "UBS"), (("vanda_", "vanda-", "vanda "), "Vanda Research"),
             (("nomura",), "Nomura"),
             (("socgen", "societe generale", "sg_"), "Societe Generale"),
             (("hsbc",), "HSBC"),
@@ -203,6 +368,7 @@ class MetadataBuilder:
             (("@db.com",), "Deutsche Bank"),
             (("@bofa.com", "@baml.com"), "Bank of America"),
             (("@ubs.com",), "UBS"),
+            (("@vandaresearch.com", "@vanda-analytics.com"), "Vanda Research"),
             (("@nomura.com",), "Nomura"),
             (("@socgen.com", "@sgcib.com"), "Societe Generale"),
         )
@@ -252,44 +418,20 @@ class MetadataBuilder:
         return "Research Team"
 
     @staticmethod
-    def detect_region(text: str) -> RegionLiteral:
-        """Infers macro region from text cues."""
-        low = text.lower()
-        if any(w in low for w in ["federal reserve", "fomc", "treasury", "ust", "usd", "sofr", "cpi", "us economy", "core pce"]):
-            return "US"
-        if any(w in low for w in ["bank of england", "boe", "mpc", "gilt", "sonia", "uk"]):
-            return "UK"
-        if any(w in low for w in ["ecb", "bund", "oat", "btp", "eur", "eurozone", "lagarde"]):
-            return "Euro"
-        if any(w in low for w in ["bank of japan", "boj", "jgb", "jpy", "tona", "ueda"]):
-            return "Japan"
-        if any(w in low for w in ["pboc", "cny", "cnh", "china", "shanghai"]):
-            return "China"
-        if any(w in low for w in ["rba", "rbnz", "aud", "nzd"]):
-            return "Australia/NZ"
-        if any(w in low for w in ["em", "brazil", "mexico", "south africa", "india"]):
-            return "EM"
-        return "Global"
+    def detect_region(text: str, *, require_match: bool = False) -> Optional[RegionLiteral]:
+        """Infers macro region from text cues via specificity-weighted scoring."""
+        label, score = _score_patterns(text, _REGION_PATTERNS)
+        if label and score > 0:
+            return label  # type: ignore[return-value]
+        return None if require_match else "Global"
 
     @staticmethod
-    def detect_topic(text: str) -> MacroTopic:
-        """Infers macro topic category."""
-        low = text.lower()
-        if any(w in low for w in ["cpi", "pce", "inflation", "tips", "breakeven", "disinflation"]):
-            return "Inflation"
-        if any(w in low for w in ["yield curve", "swap", "rates", "duration", "steepener", "flattener", "fly"]):
-            return "Rates"
-        if any(w in low for w in ["fx", "currency", "volatility", "risk reversal", "eurusd", "usdjpy"]):
-            return "FX"
-        if any(w in low for w in ["fomc", "ecb", "hike", "cut", "central bank", "hawk", "dove", "rate decision"]):
-            return "Monetary Policy"
-        if any(w in low for w in ["deficit", "debt ceiling", "issuance", "supply", "refunding", "fiscal"]):
-            return "Fiscal Policy"
-        if any(w in low for w in ["repo", "reverse repo", "rrp", "t-bill", "money market", "liquidity"]):
-            return "Money Markets"
-        if any(w in low for w in ["credit", "high yield", "investment grade", "cdx", "itrx"]):
-            return "Credit"
-        return "Macro"
+    def detect_topic(text: str, *, require_match: bool = False) -> Optional[MacroTopic]:
+        """Infers macro/investment topic category via specificity-weighted scoring."""
+        label, score = _score_patterns(text, _TOPIC_PATTERNS)
+        if label and score > 0:
+            return label  # type: ignore[return-value]
+        return None if require_match else "Macro"
 
     @classmethod
     def build_metadata(

@@ -13,6 +13,7 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
+from scipy.special import stdtr
 
 from src.data import dao, unified_dao
 
@@ -171,46 +172,46 @@ def _compute_calendar_forward_returns(
     return pd.Series(out, index=df.index, dtype=float)
 
 
-def _compute_window_metrics(fwd_rets: pd.Series) -> dict:
+def _compute_window_metrics(fwd_rets: pd.Series | np.ndarray) -> dict:
     """Compute Sharpe, Sortino (target=0 semi-deviation), Calmar, hit_rate, and p_value from forward returns.
 
     fwd_rets: one value per historical year for a given DOY window.
     """
-    if fwd_rets.empty:
+    arr = fwd_rets if isinstance(fwd_rets, np.ndarray) else fwd_rets.to_numpy(dtype=float)
+    n = len(arr)
+    if n == 0:
         return {"sharpe": 0.0, "sortino": 0.0, "calmar": 0.0,
                 "hit_rate": 0.0, "mean_ret": 0.0, "worst_year_ret": 0.0, "p_value": 1.0}
 
-    arr = fwd_rets.to_numpy(dtype=float)
-    n = len(arr)
-    mean = float(np.mean(arr))
-    std = float(np.std(arr, ddof=1)) if n > 1 else 0.0
+    mean = float(arr.mean())
+    std = float(arr.std(ddof=1)) if n > 1 else 0.0
     # Standard target-0 downside semi-deviation: sqrt(mean(min(r, 0)^2))
-    semi_dev = float(np.sqrt(np.mean(np.minimum(arr, 0.0) ** 2)))
-    worst = float(np.min(arr))
-    max_dd = abs(worst) if worst < 0 else 0.0
+    neg = np.minimum(arr, 0.0)
+    semi_dev = float(np.sqrt(np.mean(neg * neg)))
+    worst = float(arr.min())
+    max_dd = -worst if worst < 0.0 else 0.0
 
     sharpe = mean / std if std > 1e-12 else 0.0
     if n >= 2 and std > 1e-12:
-        from scipy.stats import t as student_t
         t_stat = mean / (std / np.sqrt(float(n)))
-        p_value = float(2.0 * (1.0 - student_t.cdf(abs(t_stat), df=n - 1)))
+        p_value = float(2.0 * stdtr(n - 1, -abs(t_stat)))
     elif n >= 2 and abs(mean) > 1e-12:
         p_value = 0.0
     else:
         p_value = 1.0
     if semi_dev > 1e-12:
         sortino = mean / semi_dev
-    elif mean > 0:
-        sortino = min(10.0, abs(sharpe) * 1.5 if sharpe != 0 else 3.0)
+    elif mean > 0.0:
+        sortino = min(10.0, abs(sharpe) * 1.5 if sharpe != 0.0 else 3.0)
     else:
         sortino = 0.0
     if max_dd > 1e-12:
         calmar = mean / max_dd
-    elif mean > 0:
-        calmar = min(10.0, abs(sharpe) * 1.2 if sharpe != 0 else 2.0)
+    elif mean > 0.0:
+        calmar = min(10.0, abs(sharpe) * 1.2 if sharpe != 0.0 else 2.0)
     else:
         calmar = 0.0
-    hit_rate = float((arr > 0).sum()) / n
+    hit_rate = float(np.count_nonzero(arr > 0.0)) / float(n)
 
     return {
         "sharpe": round(sharpe, 4),
@@ -223,19 +224,184 @@ def _compute_window_metrics(fwd_rets: pd.Series) -> dict:
     }
 
 
-def _determine_status(start_doy: int, end_doy: int, window_days: int) -> str:
-    """Return Active / Upcoming / Past relative to today's day-of-year."""
-    current_doy = datetime.now().timetuple().tm_yday
+ASSET_CLASSES: tuple[str, ...] = ("FX", "Rates", "Equities", "Commodities", "Credit")
+
+_COMMODITY_TOKENS: tuple[str, ...] = (
+    "XAU", "XAG", "XPT", "XPD", "COMDTY", "BRENT", "WTI", "GOLD", "SILVER", "PLATINUM", "PALLADIUM", "COPPER",
+)
+_CREDIT_TOKENS: tuple[str, ...] = (
+    "LF98OAS", "HYG ", "LQD ", "SHYG ", "JNK ", "EMB ", "CDX", "HY-IG", "OAS",
+)
+_RATES_TOKENS: tuple[str, ...] = (
+    "USGG", "USSW", "HDSW", "CCSWNI", "KWSW", "JYSOA", "BPSWS", "EESWE", "ADSW", "SDSOA",
+    "MOVE ", "CNRR", "HKDI", "HIHD", "HDDR", "SCSBA",
+    "2S10S", "2S5S", "5S30S", "10S30S", "5S10S", "BUTTERFLY", "RATES", "YIELD",
+)
+_YIELD_PCT_TO_BPS_TOKENS: tuple[str, ...] = (
+    "USGG", "USSW", "HDSW", "CCSWNI", "KWSW", "JYSOA", "BPSWS", "EESWE", "ADSW", "SDSOA",
+    "CNRR", "HKDI", "HIHD", "HDDR", "LF98OAS", "OAS",
+    "2S10S", "2S5S", "5S30S", "10S30S", "5S10S", "BUTTERFLY", "YIELD",
+)
+_DIRECT_BPS_TOKENS: tuple[str, ...] = ("MOVE ",)
+_DIRECT_PTS_TOKENS: tuple[str, ...] = ("SCSBA", "BRENT/WTI")
+_EQUITY_TOKENS: tuple[str, ...] = (
+    "SPX", "NDX", "RTY", "HSI", "HSCEI", "SHCOMP", "CSI300", "KOSPI", "TWSE", "NKY",
+    "AS51", "SENSEX", "SX5E", "DAX", "UKX", "HI1 ", "VIX", "SPY ", "QQQ ", "IWM ", "EEM ",
+    "US EQUITY", "HK EQUITY", "JP EQUITY", "KS EQUITY", "CH EQUITY",
+)
+_FX_CCY_CODES: frozenset[str] = frozenset({
+    "USD", "EUR", "JPY", "GBP", "AUD", "NZD", "CAD", "CHF", "SEK", "NOK",
+    "CNH", "CNY", "HKD", "SGD", "KRW", "TWD", "INR", "IDR", "MYR", "PHP", "THB",
+    "PLN", "CZK", "HUF", "RON", "ZAR", "MXN", "BRL", "TRY", "ILS", "CLP", "COP",
+})
+_NDF_PREFIXES: tuple[str, ...] = ("KWN+", "IRN+", "IHN+", "PPN+", "MRN+", "NTN+")
+
+
+def classify_asset_class(ticker: str, universe_hint: str | None = None) -> str:
+    """Classify a ticker into a canonical asset class (FX, Rates, Equities, Commodities, Credit)."""
+    raw = str(ticker or "").strip()
+    upper = raw.upper()
+    padded = f"{upper} "
+
+    if any(tok in padded for tok in _COMMODITY_TOKENS):
+        return "Commodities"
+    if any(tok in padded for tok in _CREDIT_TOKENS):
+        return "Credit"
+    if any(tok in padded for tok in _RATES_TOKENS):
+        return "Rates"
+    if any(upper.startswith(pref) for pref in _NDF_PREFIXES) or "FMD " in padded or "+12M" in upper:
+        return "FX"
+    if any(tok in padded for tok in _EQUITY_TOKENS):
+        return "Equities"
+
+    # Standard 6-letter FX pairs or 3-letter currency spot (e.g. "EURUSD Curncy", "CNH Curncy", "DXY Index")
+    head = upper.split()[0] if upper else ""
+    alpha = "".join(ch for ch in head if ch.isalpha())
+    if alpha == "DXY":
+        return "FX"
+    if len(alpha) == 6 and alpha[:3] in _FX_CCY_CODES and alpha[3:6] in _FX_CCY_CODES:
+        return "FX"
+    if len(alpha) == 3 and alpha in _FX_CCY_CODES and "CURNCY" in upper:
+        return "FX"
+
+    # Universe hint fallback for custom / unfamiliar tickers
+    hint = str(universe_hint or "").strip().lower()
+    if "commod" in hint:
+        return "Commodities"
+    if "credit" in hint:
+        return "Credit"
+    if "equit" in hint:
+        return "Equities"
+    if "fx" in hint or "ndf" in hint:
+        return "FX"
+    if "rate" in hint:
+        return "Rates"
+    return "FX" if "CURNCY" in upper else ("Equities" if "EQUITY" in upper else "Rates")
+
+
+def get_ticker_change_spec(
+    ticker: str,
+    series_min: float | None = None,
+) -> tuple[bool, float, str]:
+    """Return ``(is_additive_diff, display_scale, unit_label)`` for a ticker.
+
+    - Yields / swaps / breakevens / repo / HIBOR / credit OAS (quoted in ``%``):
+      additive difference scaled by ``100.0`` -> ``"bps"`` (e.g. ``+0.06%`` -> ``+6.0 bps``).
+    - ``MOVE Index`` (already quoted in normal-vol bps):
+      additive difference scaled by ``1.0`` -> ``"bps"``.
+    - Non-rate spreads or sign-crossing indices (e.g. ``Brent/WTI Spread``, ``.SCSBA Index``):
+      additive difference scaled by ``1.0`` -> ``"pts"``.
+    - Price assets (Equities, FX, Commodities, Credit ETFs like HYG/LQD/SHYG):
+      percentage return ``(P_t / P_0 - 1)`` scaled by ``100.0`` -> ``"%"``.
+    """
+    raw = str(ticker or "").strip()
+    upper = raw.upper()
+    padded = f"{upper} "
+
+    if any(tok in padded for tok in _DIRECT_BPS_TOKENS):
+        return True, 1.0, "bps"
+    if any(tok in padded for tok in _DIRECT_PTS_TOKENS):
+        return True, 1.0, "pts"
+    if any(tok in padded for tok in _YIELD_PCT_TO_BPS_TOKENS):
+        return True, 100.0, "bps"
+    if raw in _COMPOSITE_ASSETS and _COMPOSITE_ASSETS[raw][2]:
+        return True, (100.0 if classify_asset_class(raw) == "Rates" else 1.0), ("bps" if classify_asset_class(raw) == "Rates" else "pts")
+    if "SPREAD" in upper or "SLOPE" in upper:
+        return True, 1.0, "pts"
+    if series_min is not None and np.isfinite(series_min) and float(series_min) <= 0.0:
+        return True, 1.0, "pts"
+    return False, 100.0, "%"
+
+
+def is_rate_bps_ticker(ticker: str, series_min: float | None = None) -> bool:
+    """Return True if ticker changes should be expressed in basis points (bps)."""
+    is_add, _, unit = get_ticker_change_spec(ticker, series_min=series_min)
+    return bool(is_add and unit == "bps")
+
+
+def _format_doy_window(start_doy: int, end_doy: int, window_days: int) -> str:
+    """Format DOY start/end as readable calendar dates, e.g. 'Dec 16 – Jan 15 (30d)'."""
+    base = date(2025, 1, 1)
+    s_idx = max(1, min(365, int(start_doy))) - 1
+    e_idx = max(1, min(365, int(end_doy))) - 1
+    s_dt = base + timedelta(days=s_idx)
+    e_dt = base + timedelta(days=e_idx)
+    return f"{s_dt.strftime('%b %d')} – {e_dt.strftime('%b %d')} ({int(window_days)}d)"
+
+
+def _compute_status_and_timing(
+    start_doy: int,
+    end_doy: int,
+    window_days: int,
+    *,
+    current_doy: int | None = None,
+) -> tuple[str, int, str]:
+    """Return ``(status, days_until, timing_label)`` relative to today's day-of-year."""
+    cur = int(current_doy) if current_doy is not None else datetime.now().timetuple().tm_yday
+    cur = max(1, min(365, cur))
     in_window = (
-        (start_doy <= current_doy <= start_doy + window_days)
-        or (end_doy < start_doy and (current_doy >= start_doy or current_doy <= end_doy))
+        (start_doy <= cur <= start_doy + window_days)
+        or (end_doy < start_doy and (cur >= start_doy or cur <= end_doy))
     )
     if in_window:
-        return "Active"
-    days_until = (start_doy - current_doy) % 365
+        return "Active", 0, "Active now"
+    days_until = (int(start_doy) - cur) % 365
+    if days_until == 0:
+        days_until = 365
     if 0 < days_until <= 30:
-        return "Upcoming"
-    return "Past"
+        return "Upcoming", int(days_until), f"In {int(days_until)}d"
+    return "Past", int(days_until), f"In {int(days_until)}d"
+
+
+def _determine_status(start_doy: int, end_doy: int, window_days: int) -> str:
+    """Return Active / Upcoming / Past relative to today's day-of-year."""
+    status, _, _ = _compute_status_and_timing(start_doy, end_doy, window_days)
+    return status
+
+
+def sort_seasonality_results(
+    df: pd.DataFrame,
+    rank_col: str = "Sharpe",
+) -> pd.DataFrame:
+    """Sort seasonality rows strictly with Active first, then Upcoming (soonest / strongest), then Past."""
+    if df is None or df.empty:
+        return pd.DataFrame() if df is None else df.copy()
+    out = df.copy()
+    status_order = {"Active": 0, "Upcoming": 1, "Past": 2}
+    out["_status_rank"] = out["Status"].map(status_order).fillna(3).astype(int) if "Status" in out.columns else 3
+    sort_cols = ["_status_rank"]
+    ascending = [True]
+    if rank_col in out.columns:
+        out["_metric_rank"] = pd.to_numeric(out[rank_col], errors="coerce").fillna(-1e9)
+        sort_cols.append("_metric_rank")
+        ascending.append(False)
+    if "days_until" in out.columns:
+        out["_days_rank"] = pd.to_numeric(out["days_until"], errors="coerce").fillna(999)
+        sort_cols.append("_days_rank")
+        ascending.append(True)
+    out = out.sort_values(sort_cols, ascending=ascending, kind="mergesort")
+    drop_cols = [c for c in ("_status_rank", "_metric_rank", "_days_rank") if c in out.columns]
+    return out.drop(columns=drop_cols).reset_index(drop=True)
 
 
 class SeasonalityScanner:
@@ -272,10 +438,10 @@ class SeasonalityScanner:
             cache_key = (t, date.today(), self.lookback_years)
             col = next((c for c in cands if c in df_bulk.columns), None)
             if col is None:
+                _historical_data_cache[cache_key] = pd.DataFrame()
                 continue
             ser = pd.to_numeric(df_bulk[col], errors="coerce").dropna()
-            if not ser.empty:
-                _historical_data_cache[cache_key] = ser.to_frame(name="close_price")
+            _historical_data_cache[cache_key] = ser.to_frame(name="close_price") if not ser.empty else pd.DataFrame()
 
     def _safe_fetch_history(self, symbols: tuple[str, ...], cutoff: date) -> pd.DataFrame:
         """Fetch history via Unified DAO with preference for instant Canonical Store read for historical analysis."""
@@ -381,21 +547,35 @@ class SeasonalityScanner:
                 return pd.DataFrame()
 
             df = df.copy()
-            is_spread = (
-                (ticker in _COMPOSITE_ASSETS and _COMPOSITE_ASSETS[ticker][2])
-                or ("2s" in ticker or "Spread" in ticker or "Slope" in ticker)
-                or (df["close_price"].min() <= 0)
-            )
+            s_min = float(df["close_price"].min()) if not df.empty else None
+            is_spread, display_scale, unit_lbl = get_ticker_change_spec(ticker, series_min=s_min)
 
-            df = df.sort_index()
-            df["fwd_ret"] = _compute_calendar_forward_returns(df, window_days, is_spread)
-            df["doy"] = df.index.dayofyear
+            df_sorted = df.sort_index()
+            fwd_ser = _compute_calendar_forward_returns(df_sorted, window_days, is_spread)
+            fwd_arr = fwd_ser.to_numpy(dtype=float)
+            doy_arr = df_sorted.index.dayofyear.to_numpy(dtype=np.int32)
+            valid = np.isfinite(fwd_arr)
+            if not np.any(valid):
+                return pd.DataFrame()
+            doy_v = doy_arr[valid]
+            ret_v = fwd_arr[valid]
+            order = np.argsort(doy_v, kind="mergesort")
+            doy_s = doy_v[order]
+            ret_s = ret_v[order]
+            uniq_doys, split_idx = np.unique(doy_s, return_index=True)
+            grouped_arrays = list(zip(uniq_doys.tolist(), np.split(ret_s, split_idx[1:])))
 
             results = []
             for direction in ("Long", "Short"):
-                groups = df.groupby("doy")["fwd_ret"]
                 rows_found = self._extract_top_windows(
-                    groups, ticker, window_days, min_hit_rate, min_years, direction
+                    grouped_arrays,
+                    ticker,
+                    window_days,
+                    min_hit_rate,
+                    min_years,
+                    direction,
+                    display_scale=display_scale,
+                    unit_label=unit_lbl,
                 )
                 if rows_found:
                     results.extend(rows_found)
@@ -413,17 +593,23 @@ class SeasonalityScanner:
         min_hit_rate: float,
         min_years: int,
         direction: str,
+        *,
+        display_scale: float | None = None,
+        unit_label: str | None = None,
     ) -> list:
         """Return up to 2 non-overlapping DOY windows for given direction with BH FDR q-values."""
         evaluated: list[tuple[int, dict]] = []
         for doy, rets in groups:
-            rets = rets.dropna()
-            if len(rets) < min_years:
+            if isinstance(rets, np.ndarray):
+                arr = rets[np.isfinite(rets)] if not np.isfinite(rets).all() else rets
+            else:
+                arr = rets.dropna().to_numpy(dtype=float)
+            if len(arr) < min_years:
                 continue
             if direction == "Short":
-                rets = -rets
-            m = _compute_window_metrics(rets)
-            evaluated.append((doy, m))
+                arr = -arr
+            m = _compute_window_metrics(arr)
+            evaluated.append((int(doy), m))
 
         if not evaluated:
             return []
@@ -440,31 +626,71 @@ class SeasonalityScanner:
 
         records.sort(key=lambda x: x[1]["sharpe"], reverse=True)
         used_doys: list[int] = []
+        picked: list[tuple[int, dict, str, int, str]] = []
+
+        def _make_entry(doy_val: int, metrics: dict) -> tuple[int, dict, str, int, str]:
+            end_d = (doy_val + window_days) % 365 or 365
+            st, d_until, timing = _compute_status_and_timing(doy_val, end_d, window_days)
+            return doy_val, metrics, st, d_until, timing
+
+        enriched = [_make_entry(doy, m) for doy, m in records]
+
+        def _non_overlapping(doy_val: int) -> bool:
+            return not any(min(abs(doy_val - u), 365 - abs(doy_val - u)) < 10 for u in used_doys)
+
+        # 1. Guarantee the strongest qualifying Active window and Upcoming window are surfaced first
+        for target_status in ("Active", "Upcoming"):
+            for entry in enriched:
+                doy_val, _, st, _, _ = entry
+                if st == target_status and _non_overlapping(doy_val):
+                    used_doys.append(doy_val)
+                    picked.append(entry)
+                    break
+
+        # 2. Fill remaining slots (up to 3 total, preserving top annual seasonal windows)
+        for entry in enriched:
+            if len(picked) >= 3:
+                break
+            doy_val = entry[0]
+            if _non_overlapping(doy_val):
+                used_doys.append(doy_val)
+                picked.append(entry)
+
+        asset_cls = classify_asset_class(ticker)
+        if display_scale is None or unit_label is None:
+            _, def_scale, def_unit = get_ticker_change_spec(ticker)
+            scale = float(def_scale if display_scale is None else display_scale)
+            unit_lbl = str(def_unit if unit_label is None else unit_label)
+        else:
+            scale = float(display_scale)
+            unit_lbl = str(unit_label)
+        dec_places = 1 if unit_lbl == "bps" else 2
         output = []
-        for doy, m in records:
-            if any(abs(doy - u) < 10 for u in used_doys):
-                continue
-            used_doys.append(doy)
+        for doy, m, st, d_until, timing in picked:
             end_doy = (doy + window_days) % 365 or 365
+            mean_disp = round(m["mean_ret"] * scale, dec_places)
+            worst_disp = round(m["worst_year_ret"] * scale, dec_places)
             output.append({
                 "Ticker": ticker,
+                "Asset Class": asset_cls,
                 "Dir": direction,
                 "window_days": window_days,
                 "start_doy": doy,
                 "end_doy": end_doy,
-                "Window": f"DOY {doy}–{end_doy} ({window_days}d)",
+                "days_until": d_until,
+                "Timing": timing,
+                "Window": _format_doy_window(doy, end_doy, window_days),
                 "Hit%": f"{int(m['hit_rate'] * 100)}%",
                 "Sharpe": round(m["sharpe"], 2),
                 "Sortino": round(m["sortino"], 2),
                 "Calmar": round(m["calmar"], 2),
-                "mean_ret": round(m["mean_ret"] * 100, 2),
-                "worst_year_ret": round(m["worst_year_ret"] * 100, 2),
+                "Unit": unit_lbl,
+                "mean_ret": mean_disp,
+                "worst_year_ret": worst_disp,
                 "p_value": m["p_value"],
                 "q_value": m["q_value"],
-                "Status": _determine_status(doy, end_doy, window_days),
+                "Status": st,
             })
-            if len(output) >= 2:
-                break
         return output
 
     def scan_market(
@@ -488,13 +714,21 @@ class SeasonalityScanner:
         if not all_results:
             return pd.DataFrame()
         final = pd.concat(all_results, ignore_index=True)
-        status_order = {"Active": 0, "Upcoming": 1, "Past": 2}
-        final["_sort"] = final["Status"].map(status_order)
-        final = final.sort_values(["_sort", "Sharpe"], ascending=[True, False])
-        return final.drop(columns=["_sort"]).reset_index(drop=True)
+        return sort_seasonality_results(final, rank_col="Sharpe")
 
-    def get_monthly_heatmap_data(self, tickers: list[str]) -> pd.DataFrame:
-        """Return (Ticker x Jan..Dec) average monthly return (%) across up to lookback_years."""
+    def get_monthly_heatmap_data(
+        self,
+        tickers: list[str],
+        *,
+        unit_filter: str | None = None,
+    ) -> pd.DataFrame:
+        """Return (Ticker x Jan..Dec) average monthly change across up to lookback_years.
+
+        - Price assets (Equities, FX, Commodities, Credit ETFs): percentage return (``%``).
+        - Rates / Yields / Swaps / Credit OAS / MOVE: basis-point change (``bps``).
+        - Pass ``unit_filter="%"`` or ``unit_filter="bps"`` to isolate homogeneous units
+          so rates (bps) and stocks/FX (%) are never mixed on the same heatmap colorscale.
+        """
         self._prefetch_market_histories(tickers)
         months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         rows = []
@@ -502,23 +736,29 @@ class SeasonalityScanner:
             df = self.get_historical_data(t)
             if df.empty or len(df) < 60:
                 continue
-            is_spread = (t in _COMPOSITE_ASSETS and _COMPOSITE_ASSETS[t][2]) or (df["close_price"].min() <= 0)
+            s_min = float(df["close_price"].min())
+            is_add, scale, unit_lbl = get_ticker_change_spec(t, series_min=s_min)
+            if unit_filter is not None and unit_lbl != unit_filter:
+                continue
             m_close = df["close_price"].resample("ME").last().dropna()
             if len(m_close) < 12:
                 continue
-            m_ret = m_close.diff() if is_spread else m_close.pct_change() * 100.0
+            m_ret = (m_close.diff() * scale) if is_add else (m_close.pct_change() * 100.0)
             m_ret = m_ret.dropna()
+            dec = 1 if unit_lbl == "bps" else 2
             row = {"Ticker": t}
             for m_num, m_lbl in enumerate(months, start=1):
                 vals = m_ret[m_ret.index.month == m_num]
-                row[m_lbl] = round(float(vals.mean()), 2) if not vals.empty else np.nan
+                row[m_lbl] = round(float(vals.mean()), dec) if not vals.empty else np.nan
             rows.append(row)
         if not rows:
             return pd.DataFrame()
-        return pd.DataFrame(rows).set_index("Ticker")
+        out = pd.DataFrame(rows).set_index("Ticker")
+        out.attrs["unit"] = unit_filter or "mixed"
+        return out
 
     def get_chart_data(self, ticker: str) -> pd.DataFrame:
-        """Cumulative return per calendar year, indexed by day-of-year 1–365.
+        """Cumulative return (%) or yield change (bps) per calendar year, indexed by day-of-year 1–365.
 
         Each column is a year string (e.g. '2022'). Final column 'Seasonal Avg'
         is the mean of all historical years (excluding current year).
@@ -531,23 +771,20 @@ class SeasonalityScanner:
         df["year"] = df.index.year
         df["doy"] = df.index.dayofyear
         chart = pd.DataFrame(index=range(1, 366))
-        is_spread = (
-            (ticker in _COMPOSITE_ASSETS and _COMPOSITE_ASSETS[ticker][2])
-            or ("2s" in ticker or "Spread" in ticker or "Slope" in ticker)
-            or (df["close_price"].min() <= 0)
-        )
+        s_min = float(df["close_price"].min())
+        is_add, scale, unit_lbl = get_ticker_change_spec(ticker, series_min=s_min)
 
         for year, year_df in df.groupby("year"):
             year_df = year_df.drop_duplicates(subset=["doy"])
             if year_df.empty:
                 continue
             base = year_df["close_price"].iloc[0]
-            if is_spread:
-                cum_ret = year_df["close_price"] - base
+            if is_add:
+                cum_ret = (year_df["close_price"] - base) * scale
             else:
                 if base == 0:
                     continue
-                cum_ret = (year_df["close_price"] / base - 1) * 100
+                cum_ret = (year_df["close_price"] / base - 1.0) * 100.0
             chart[str(year)] = cum_ret.set_axis(year_df["doy"])
 
         chart = chart.ffill()
@@ -555,6 +792,7 @@ class SeasonalityScanner:
         hist_cols = [c for c in chart.columns if c != current_year]
         if hist_cols:
             chart["Seasonal Avg"] = chart[hist_cols].mean(axis=1)
+        chart.attrs["unit"] = unit_lbl
         return chart
 
 

@@ -234,9 +234,19 @@ def compute_dynamic_freshness_badges(
     bop_dt = _dt("bpm6")
     badges.append((f"BoP: {bop_dt.strftime('%Y-%m')}", "final") if bop_dt is not None else ("BoP: N/A", "secondary"))
 
-    flash_dt, hist_dt = _dt("customs_flash"), _dt("customs_hist")
+    flash_sliced = slice_as_of(datasets.get("customs_flash"), cutoff)
+    flash_dt, hist_dt = _max_date(flash_sliced), _dt("customs_hist")
     if flash_dt is not None and (hist_dt is None or flash_dt > hist_dt):
-        badges.append((f"Customs: {flash_dt.strftime('%Y-%m')} Flash", "flash"))
+        ptype_tag = "Flash"
+        if not flash_sliced.empty and "period_type" in flash_sliced.columns:
+            f_dts = _extract_dates(flash_sliced)
+            if f_dts is not None:
+                latest_rows = flash_sliced.loc[f_dts == flash_dt]
+                if not latest_rows.empty:
+                    pt = str(latest_rows["period_type"].iloc[-1]).strip().upper()
+                    if pt in ("10D", "20D"):
+                        ptype_tag = pt
+        badges.append((f"Customs: {flash_dt.strftime('%Y-%m')} {ptype_tag}", "flash"))
     elif hist_dt is not None:
         badges.append((f"Customs: {hist_dt.strftime('%Y-%m')}", "final"))
     else:
@@ -585,24 +595,71 @@ def _stock_mom_row(
     return _monthly_row(pillar, diff, "Official Final", ref_dt, unit=unit, latest_override=override, trend_sign=trend_sign)
 
 
+def _latest_intramonth_flash(
+    flash_df: pd.DataFrame | None,
+    after_month_end: pd.Timestamp | None,
+) -> dict[str, Any] | None:
+    """Return latest 20D/10D customs flash strictly in a newer calendar month than ``after_month_end``."""
+    if flash_df is None or flash_df.empty or "period_type" not in flash_df.columns:
+        return None
+    f = flash_df.copy(deep=False)
+    pt = f["period_type"].astype(str).str.strip().str.upper()
+    f = f[pt.isin(("10D", "20D"))]
+    if f.empty:
+        return None
+    dates = _extract_dates(f)
+    if dates is None:
+        return None
+    f = f.copy()
+    f["_dt"] = dates
+    f = f.dropna(subset=["_dt"]).sort_values("_dt")
+    if after_month_end is not None:
+        after_per = pd.Timestamp(after_month_end).to_period("M")
+        f = f[f["_dt"].dt.to_period("M") > after_per]
+    if f.empty:
+        return None
+    r = f.iloc[-1]
+    bal = pd.to_numeric(r.get("trade_balance_usd_mn"), errors="coerce")
+    exp = pd.to_numeric(r.get("total_export_usd_mn"), errors="coerce")
+    semi = pd.to_numeric(r.get("semiconductor_usd_mn"), errors="coerce")
+    if not _is_finite(bal):
+        return None
+    return {
+        "dt": pd.Timestamp(r["_dt"]).normalize(),
+        "ptype": str(r.get("period_type", "20D")).strip().upper(),
+        "bal_bn": float(bal) / 1000.0,
+        "exp_bn": (float(exp) / 1000.0) if _is_finite(exp) else None,
+        "semi_bn": (float(semi) / 1000.0) if (_is_finite(semi) and float(semi) > 0) else None,
+    }
+
+
 def _customs_and_semi_rows(
     hist_df: pd.DataFrame,
     flash_df: pd.DataFrame,
     ref_dt: pd.Timestamp | None,
 ) -> list[dict[str, Any]]:
     merged = _merge_monthly_customs(hist_df, flash_df)
+    latest_m_dt: pd.Timestamp | None = None
     if merged.empty or "trade_balance_usd_mn" not in merged.columns:
         trade_row = _unavailable_row("Customs Trade Balance", "Monthly", "Official Final")
     else:
         tb = pd.to_numeric(merged["trade_balance_usd_mn"], errors="coerce").dropna() / 1000.0
+        latest_m_dt = pd.Timestamp(tb.index[-1]).normalize() if not tb.empty else None
         vintage = "Flash" if (not tb.empty and bool(merged.loc[tb.index[-1], "is_flash"])) else "Official Final"
         trade_row = _monthly_row("Customs Trade Balance", tb, vintage, ref_dt)
+        intra = _latest_intramonth_flash(flash_df, latest_m_dt)
+        if intra is not None and latest_m_dt is not None:
+            trade_row["vintage"] = f"Flash (+{intra['ptype']})"
+            trade_row["data_thru"] = f"{latest_m_dt.strftime('%Y-%m')} (+{intra['dt'].strftime('%m/%d')} {intra['ptype']})"
+            trade_row["lag_days"] = int((ref_dt - intra["dt"]).days) if ref_dt is not None else trade_row["lag_days"]
+            trade_row["latest_display"] = f"{trade_row['latest_display']} ({intra['ptype']}: {_fmt_val(intra['bal_bn'], 'usd_b')})"
 
     flash_m = _extract_monthly_flash(flash_df)
     if flash_m.empty or "semiconductor_usd_mn" not in flash_m.columns:
         semi_row = _unavailable_row("Semiconductor Exports", "Monthly", "Flash")
     else:
         semi = pd.to_numeric(flash_m["semiconductor_usd_mn"], errors="coerce").dropna() / 1000.0
+        semi = semi[semi > 0]
         override = None
         if not semi.empty and "total_export_usd_mn" in flash_m.columns:
             tot_exp = pd.to_numeric(flash_m.loc[semi.index[-1], "total_export_usd_mn"], errors="coerce")
@@ -610,6 +667,23 @@ def _customs_and_semi_rows(
                 share = (float(semi.iloc[-1]) * 1000.0 / float(tot_exp)) * 100.0
                 override = f"{_fmt_val(float(semi.iloc[-1]), 'usd_b')} ({share:.1f}%)"
         semi_row = _monthly_row("Semiconductor Exports", semi, "Flash", ref_dt, latest_override=override)
+        # Annotate if a strictly newer intra-month release (e.g. 10D) has published semiconductor USD value
+        if not semi.empty and flash_df is not None and not flash_df.empty and "period_type" in flash_df.columns:
+            semi_m_per = pd.Timestamp(semi.index[-1]).to_period("M")
+            f_sub = flash_df[flash_df["period_type"].astype(str).str.upper().isin(("10D", "20D"))].copy()
+            f_dts = _extract_dates(f_sub) if not f_sub.empty else None
+            if f_dts is not None:
+                f_sub["_dt"] = f_dts
+                f_sub["_semi"] = pd.to_numeric(f_sub.get("semiconductor_usd_mn"), errors="coerce")
+                f_sub = f_sub[(f_sub["_dt"].notna()) & (f_sub["_dt"].dt.to_period("M") > semi_m_per) & (f_sub["_semi"] > 0)].sort_values("_dt")
+                if not f_sub.empty:
+                    sr = f_sub.iloc[-1]
+                    spt = str(sr["period_type"]).strip().upper()
+                    sdt = pd.Timestamp(sr["_dt"]).normalize()
+                    sbn = float(sr["_semi"]) / 1000.0
+                    semi_row["data_thru"] = f"{pd.Timestamp(semi.index[-1]).strftime('%Y-%m')} (+{sdt.strftime('%m/%d')} {spt})"
+                    semi_row["lag_days"] = int((ref_dt - sdt).days) if ref_dt is not None else semi_row["lag_days"]
+                    semi_row["latest_display"] = f"{semi_row['latest_display']} ({spt}: {_fmt_val(sbn, 'usd_b')})"
     return [trade_row, semi_row]
 
 
@@ -730,14 +804,36 @@ def _add_bridge_post_traces(
     """Add hatched post-BoP monthly proxy bars and return plotted timestamps."""
     plotted: list[pd.Timestamp] = []
     flash_m = _extract_monthly_flash(flash_s)
+    latest_flash_m_dt: pd.Timestamp | None = None
     if not flash_m.empty and "trade_balance_usd_mn" in flash_m.columns:
         fb = pd.to_numeric(flash_m["trade_balance_usd_mn"], errors="coerce").dropna() / 1000.0
+        latest_flash_m_dt = pd.Timestamp(fb.index.max()).normalize() if not fb.empty else None
         if bop_max_per is not None:
             fb = fb[fb.index.to_period("M") > bop_max_per]
         fb = fb[fb.index >= h_cut]
         if not fb.empty:
             fig.add_trace(go.Bar(x=fb.index, y=fb.values, name="Customs Flash Trade (USD Bn)", marker=dict(color=_C_GOLD, pattern=dict(shape="/", solidity=0.45))), secondary_y=False)
             plotted.append(pd.Timestamp(fb.index.max()))
+
+    # Also bridge the latest intra-month 20D/10D customs flash when no full-month M exists yet
+    after_dt = max([d for d in (latest_flash_m_dt, bop_max_per.to_timestamp(how="end").normalize() if bop_max_per is not None else None) if d is not None], default=None)
+    intra = _latest_intramonth_flash(flash_s, after_dt)
+    if intra is not None:
+        m_end_ts = pd.Timestamp(intra["dt"].to_period("M").to_timestamp(how="end").normalize())
+        if m_end_ts >= h_cut:
+            lbl = f"{intra['dt'].strftime('%m/%d')} ({intra['ptype']})"
+            fig.add_trace(
+                go.Bar(
+                    x=[m_end_ts],
+                    y=[intra["bal_bn"]],
+                    name=f"Customs {intra['ptype']} Flash (USD Bn)",
+                    marker=dict(color="#ffa94d", pattern=dict(shape=".", solidity=0.45)),
+                    customdata=[lbl],
+                    hovertemplate="<b>KCS %{customdata}</b><br>Trade Balance: $%{y:,.2f}B<extra></extra>",
+                ),
+                secondary_y=False,
+            )
+            plotted.append(m_end_ts)
 
     if fx_rate is not None and not krx_bn.empty:
         km = _monthly_post_bop_series(krx_bn / fx_rate, bop_max_per)

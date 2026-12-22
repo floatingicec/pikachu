@@ -8,20 +8,25 @@ and its variants.
 
 from __future__ import annotations
 
-import logging
 import datetime
-import functools
-from typing import Dict, Any, List, Optional
-import pandas as pd
+import inspect
+import logging
+from typing import Any, Dict, List, Optional
 import numpy as np
+import pandas as pd
 from src.data import dao
+from src.data.access.live_helpers import load_live_history
+from src.data.access.types import DataStatus
+from src.data.ingestion.taylor_inputs_sync import get_live_policy_rate_overrides
 
 logger = logging.getLogger(__name__)
+
+_EM_COUNTRY_CODES = frozenset({"CN", "IN", "ID", "MY", "PH", "TH", "VN", "KR", "TW"})
 
 TAYLOR_COUNTRY_CONFIG = {
     'US': {
         'name': 'United States', 'cb_name': 'Federal Reserve', 'currency': 'USD',
-        'inflation_target': 2.0, 'neutral_real_rate': 0.5, 'region': 'G7',
+        'inflation_target': 2.0, 'neutral_real_rate': 1.25, 'nairu': 4.20, 'okun_factor': 2.0, 'region': 'G7',
         'fred_cpi_series': 'CPIAUCSL', 'fred_gdp_series': 'GDPC1', 'fred_policy_rate_series': 'DFF',
     },
     'CN': {
@@ -31,7 +36,7 @@ TAYLOR_COUNTRY_CONFIG = {
     },
     'JP': {
         'name': 'Japan', 'cb_name': 'Bank of Japan', 'currency': 'JPY',
-        'inflation_target': 2.0, 'neutral_real_rate': 0.50, 'region': 'G7',
+        'inflation_target': 2.0, 'neutral_real_rate': 0.50, 'nairu': 2.60, 'okun_factor': 2.0, 'region': 'G7',
         'fred_cpi_series': 'JPNCPIALLMINMEI', 'fred_gdp_series': 'JPNGDPDEFQISMEI', 'fred_policy_rate_series': 'INTDSRJPM193N',
     },
     'KR': {
@@ -51,12 +56,12 @@ TAYLOR_COUNTRY_CONFIG = {
     },
     'AU': {
         'name': 'Australia', 'cb_name': 'RBA', 'currency': 'AUD',
-        'inflation_target': 2.5, 'neutral_real_rate': 1.25, 'region': 'Asia',
+        'inflation_target': 2.5, 'neutral_real_rate': 1.25, 'nairu': 4.50, 'okun_factor': 2.0, 'region': 'Asia',
         'fred_cpi_series': 'AUSCPIALLMINMEI', 'fred_gdp_series': 'AUSGDPDEFQISMEI', 'fred_policy_rate_series': 'IR3TIB01AUM156N',
     },
     'NZ': {
         'name': 'New Zealand', 'cb_name': 'RBNZ', 'currency': 'NZD',
-        'inflation_target': 2.0, 'neutral_real_rate': 1.25, 'region': 'Asia',
+        'inflation_target': 2.0, 'neutral_real_rate': 1.25, 'nairu': 4.50, 'okun_factor': 2.0, 'region': 'Asia',
         'fred_cpi_series': 'NZLCPIALLQINMEI', 'fred_gdp_series': 'NZLGDPDEFQISMEI', 'fred_policy_rate_series': 'IR3TIB01NZM156N',
     },
     'IN': {
@@ -91,27 +96,32 @@ TAYLOR_COUNTRY_CONFIG = {
     },
     'GB': {
         'name': 'United Kingdom', 'cb_name': 'Bank of England', 'currency': 'GBP',
-        'inflation_target': 2.0, 'neutral_real_rate': 1.25, 'region': 'G7',
+        'inflation_target': 2.0, 'neutral_real_rate': 1.25, 'nairu': 4.50, 'okun_factor': 1.5, 'region': 'G7',
         'fred_cpi_series': 'GBRCPIALLMINMEI', 'fred_gdp_series': 'UKNGDPDEFQISMEI', 'fred_policy_rate_series': 'IR3TIB01GBM156N',
+    },
+    'EZ': {
+        'name': 'Eurozone', 'cb_name': 'ECB', 'currency': 'EUR',
+        'inflation_target': 2.0, 'neutral_real_rate': 0.75, 'nairu': 6.50, 'okun_factor': 1.5, 'region': 'G7',
+        'fred_cpi_series': None, 'fred_gdp_series': None, 'fred_policy_rate_series': None,
     },
     'DE': {
         'name': 'Germany', 'cb_name': 'Bundesbank / ECB', 'currency': 'EUR',
-        'inflation_target': 2.0, 'neutral_real_rate': 1.00, 'region': 'G7',
+        'inflation_target': 2.0, 'neutral_real_rate': 1.00, 'nairu': 5.80, 'okun_factor': 1.5, 'region': 'G7',
         'fred_cpi_series': 'DEUCPIALLMINMEI', 'fred_gdp_series': 'DEUGDPDEFQISMEI', 'fred_policy_rate_series': 'IR3TIB01DEM156N',
     },
     'FR': {
         'name': 'France', 'cb_name': 'Banque de France / ECB', 'currency': 'EUR',
-        'inflation_target': 2.0, 'neutral_real_rate': 1.00, 'region': 'G7',
+        'inflation_target': 2.0, 'neutral_real_rate': 1.00, 'nairu': 7.50, 'okun_factor': 1.5, 'region': 'G7',
         'fred_cpi_series': 'FRACPIALLMINMEI', 'fred_gdp_series': 'FRAGDPDEFQISMEI', 'fred_policy_rate_series': 'IR3TIB01FRM156N',
     },
     'IT': {
         'name': 'Italy', 'cb_name': 'Banca d\'Italia / ECB', 'currency': 'EUR',
-        'inflation_target': 2.0, 'neutral_real_rate': 1.00, 'region': 'G7',
+        'inflation_target': 2.0, 'neutral_real_rate': 1.00, 'nairu': 7.50, 'okun_factor': 1.5, 'region': 'G7',
         'fred_cpi_series': 'ITACPIALLMINMEI', 'fred_gdp_series': 'ITAGDPDEFQISMEI', 'fred_policy_rate_series': 'IR3TIB01ITM156N',
     },
     'CA': {
         'name': 'Canada', 'cb_name': 'Bank of Canada', 'currency': 'CAD',
-        'inflation_target': 2.0, 'neutral_real_rate': 1.25, 'region': 'G7',
+        'inflation_target': 2.0, 'neutral_real_rate': 1.25, 'nairu': 5.80, 'okun_factor': 2.0, 'region': 'G7',
         'fred_cpi_series': 'CANCPIALLMINMEI', 'fred_gdp_series': 'CANGDPDEFQISMEI', 'fred_policy_rate_series': 'IR3TIB01CAM156N',
     },
 }
@@ -127,9 +137,11 @@ class TaylorRuleEngine:
     """
 
     VARIANTS = {
-        'classic': {'alpha': 0.5, 'beta': 0.5},
-        'modified': {'alpha': 0.5, 'beta': 1.0},
-        'balanced': {'alpha': 1.0, 'beta': 1.0},
+        'classic': {'alpha': 0.5, 'beta': 0.5, 'rho': 0.0},
+        'modified': {'alpha': 0.5, 'beta': 1.0, 'rho': 0.0},
+        'balanced': {'alpha': 1.0, 'beta': 1.0, 'rho': 0.0},
+        'inertial': {'alpha': 0.5, 'beta': 0.5, 'rho': 0.7},
+        'hawkish': {'alpha': 1.0, 'beta': 0.5, 'rho': 0.0},
     }
 
     STANCE_LABELS = [
@@ -159,43 +171,89 @@ class TaylorRuleEngine:
 
     # ── Data fetching ───────────────────────────────────────────────
 
-    DEFAULT_TAYLOR_INPUTS = {
-        'US': {'inflation': 3.0, 'output_gap': -0.3, 'policy_rate': 3.63, 'region': 'G7'},
-        'AU': {'inflation': 3.4, 'output_gap': 0.25, 'policy_rate': 4.36, 'region': 'Asia'},
-        'NZ': {'inflation': 3.3, 'output_gap': -0.2, 'policy_rate': 5.25, 'region': 'Asia'},
-        'CN': {'inflation': 1.1, 'output_gap': 0.25, 'policy_rate': 1.41, 'region': 'Asia'},
-        'JP': {'inflation': 2.8, 'output_gap': -0.2, 'policy_rate': 0.50, 'region': 'G7'},
-        'KR': {'inflation': 2.7, 'output_gap': -0.1, 'policy_rate': 3.50, 'region': 'Asia'},
-        'SG': {'inflation': 2.4, 'output_gap': 0.1, 'policy_rate': 3.25, 'region': 'Asia'},
-        'TH': {'inflation': 0.8, 'output_gap': -0.5, 'policy_rate': 2.50, 'region': 'Asia'},
-        'IN': {'inflation': 5.1, 'output_gap': 0.5, 'policy_rate': 6.50, 'region': 'Asia'},
-        'ID': {'inflation': 2.8, 'output_gap': 0.2, 'policy_rate': 6.25, 'region': 'Asia'},
-        'MY': {'inflation': 1.8, 'output_gap': 0.0, 'policy_rate': 3.00, 'region': 'Asia'},
-        'PH': {'inflation': 3.8, 'output_gap': 0.1, 'policy_rate': 6.50, 'region': 'Asia'},
-        'TW': {'inflation': 2.1, 'output_gap': 0.3, 'policy_rate': 2.00, 'region': 'Asia'},
-        'VN': {'inflation': 4.3, 'output_gap': 0.4, 'policy_rate': 4.50, 'region': 'Asia'},
-        'HK': {'inflation': 1.9, 'output_gap': -0.2, 'policy_rate': 4.75, 'region': 'Asia'},
-        'PK': {'inflation': 11.8, 'output_gap': -1.0, 'policy_rate': 17.50, 'region': 'Asia'},
-        'GB': {'inflation': 2.3, 'output_gap': -0.4, 'policy_rate': 5.00, 'region': 'G7'},
-        'DE': {'inflation': 2.3, 'output_gap': -0.8, 'policy_rate': 3.65, 'region': 'G7'},
-        'FR': {'inflation': 2.1, 'output_gap': -0.4, 'policy_rate': 3.65, 'region': 'G7'},
-        'IT': {'inflation': 1.3, 'output_gap': -0.5, 'policy_rate': 3.65, 'region': 'G7'},
-        'CA': {'inflation': 2.7, 'output_gap': -0.6, 'policy_rate': 4.50, 'region': 'G7'},
-    }
+    def refresh_live_inputs(self) -> pd.DataFrame:
+        """Clear in-memory cache and force a governed DAO refresh of Taylor inputs."""
+        self._latest_input_cache.clear()
+        return self._load_latest_inputs(region=None, force_refresh=True)
 
-    def _load_latest_inputs(self, region: str | None = None) -> pd.DataFrame:
+    def _call_datasets_load(
+        self,
+        dataset_id: str,
+        *,
+        filters: Dict[str, Any] | None = None,
+        max_age_hours: float = 24.0,
+        force_refresh: bool = False,
+    ) -> Any:
+        """Invoke ``datasets.load`` with freshness kwargs while supporting minimal test stubs."""
+        load_fn = self._data_access.datasets.load
+        kwargs: Dict[str, Any] = {"filters": filters}
+        try:
+            sig = inspect.signature(load_fn)
+            params = sig.parameters
+            has_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+            if has_var or "max_age_hours" in params:
+                kwargs["max_age_hours"] = max_age_hours
+            if has_var or "force_refresh" in params:
+                kwargs["force_refresh"] = force_refresh
+        except (TypeError, ValueError):
+            pass
+        return load_fn(dataset_id, **kwargs)
+
+    def _apply_live_policy_overlays(self, clean: pd.DataFrame) -> pd.DataFrame:
+        """Overlay live canonical daily policy rates on top of DB macro snapshots."""
+        clean = clean.copy()
+        clean["rate_as_of"] = clean["report_date"]
+        overrides = get_live_policy_rate_overrides(self._data_access)
+        if not overrides:
+            return clean
+        for code, (live_rate, rate_dt) in overrides.items():
+            mask = clean["country_code"] == code
+            if not mask.any():
+                continue
+            rate_ts = pd.Timestamp(rate_dt)
+            idx = clean.loc[mask].sort_values("report_date").index[-1]
+            prev_ts = pd.Timestamp(clean.at[idx, "report_date"])
+            if rate_ts >= prev_ts:
+                clean.at[idx, "policy_rate"] = float(live_rate)
+                clean.at[idx, "rate_as_of"] = rate_ts
+                if rate_ts > prev_ts:
+                    clean.at[idx, "report_date"] = rate_ts
+                    src = str(clean.at[idx, "source"] or "")
+                    if "DAO" not in src.upper():
+                        clean.at[idx, "source"] = f"{src}+DAO_LIVE" if src else "DAO_LIVE"
+        return clean
+
+    def _load_latest_inputs(
+        self,
+        region: str | None = None,
+        *,
+        force_refresh: bool = False,
+    ) -> pd.DataFrame:
         cache_key = region or "__all__"
-        if cache_key in self._latest_input_cache:
+        if not force_refresh and cache_key in self._latest_input_cache:
             return self._latest_input_cache[cache_key]
 
         frame = None
         if self._data_access is not None and hasattr(self._data_access, "datasets"):
             try:
-                res = self._data_access.datasets.load(
+                res = self._call_datasets_load(
                     "macro.taylor.inputs.latest_all",
                     filters={"region": region},
+                    max_age_hours=24.0,
+                    force_refresh=force_refresh,
                 )
-                frame = res.require_usable() if hasattr(res, "require_usable") else getattr(res, "data", res)
+                status = getattr(res, "status", None)
+                data_obj = getattr(res, "data", res)
+                if (
+                    status in (None, DataStatus.VALID, DataStatus.DEGRADED, "VALID", "DEGRADED")
+                    and isinstance(data_obj, pd.DataFrame)
+                    and not data_obj.empty
+                ):
+                    frame = data_obj
+                elif hasattr(res, "require_usable"):
+                    frame = res.require_usable()
+                else:
+                    frame = data_obj
             except Exception as exc:
                 logger.warning("DataStatus.UNAVAILABLE: Failed to load macro.taylor.inputs.latest_all: %s", exc)
                 frame = None
@@ -206,33 +264,16 @@ class TaylorRuleEngine:
                 "are unavailable in Unified DAO."
             )
 
-
-        required = {
-            "country_code",
-            "report_date",
-            "inflation",
-            "output_gap",
-            "policy_rate",
-            "source",
-        }
+        required = {"country_code", "report_date", "inflation", "output_gap", "policy_rate", "source"}
         missing = sorted(required.difference(frame.columns))
         if missing:
-            raise RuntimeError(
-                "Canonical Taylor inputs are missing: " + ", ".join(missing)
-            )
+            raise RuntimeError("Canonical Taylor inputs are missing: " + ", ".join(missing))
         clean = frame.loc[:, list(required)].copy()
         for column in ("inflation", "output_gap", "policy_rate"):
             clean[column] = pd.to_numeric(clean[column], errors="coerce")
         clean["report_date"] = pd.to_datetime(clean["report_date"])
-        clean = clean.dropna(
-            subset=[
-                "country_code",
-                "report_date",
-                "inflation",
-                "output_gap",
-                "policy_rate",
-            ]
-        )
+        clean = clean.dropna(subset=["country_code", "report_date", "inflation", "output_gap", "policy_rate"])
+        clean = self._apply_live_policy_overlays(clean)
         self._latest_input_cache[cache_key] = clean
         return clean
 
@@ -241,10 +282,7 @@ class TaylorRuleEngine:
         country_code: str,
         inputs: pd.DataFrame | None = None,
     ) -> Dict[str, Any]:
-        """Fetch macroeconomic data for a country.
-
-        Requires complete point-in-time inputs from the unified DAO.
-        """
+        """Fetch macroeconomic data for a country from canonical Unified DAO."""
         config = TAYLOR_COUNTRY_CONFIG.get(country_code)
         if not config:
             raise ValueError(f"Unknown country code: {country_code}")
@@ -252,15 +290,21 @@ class TaylorRuleEngine:
         inputs = self._load_latest_inputs() if inputs is None else inputs
         rows = inputs.loc[inputs["country_code"] == country_code]
         if rows.empty:
-            raise RuntimeError(
-                f"Canonical Taylor inputs are unavailable for {country_code}"
-            )
+            raise RuntimeError(f"Canonical Taylor inputs are unavailable for {country_code}")
         row = rows.sort_values("report_date").iloc[-1]
+        rep_dt = pd.Timestamp(row["report_date"]).date()
+        rate_ts = row.get("rate_as_of", row["report_date"])
+        rate_dt = pd.Timestamp(rate_ts).date() if pd.notna(rate_ts) else rep_dt
+        age_days = (datetime.date.today() - rep_dt).days
+        status = "VALID" if age_days <= 30 else "DEGRADED"
         return {
             'inflation': float(row["inflation"]),
             'output_gap': float(row["output_gap"]),
             'actual_rate': float(row["policy_rate"]),
             'data_source': str(row["source"]),
+            'as_of_date': rep_dt.isoformat(),
+            'rate_as_of': rate_dt.isoformat(),
+            'data_status': status,
         }
 
     # ── Core computation ────────────────────────────────────────────
@@ -300,20 +344,23 @@ class TaylorRuleEngine:
         data = self._fetch_country_data(country_code, _inputs)
         alpha = self.VARIANTS[variant]['alpha']
         beta = self.VARIANTS[variant]['beta']
+        rho = float(self.VARIANTS[variant].get('rho', 0.0))
 
         pi = data['inflation']
         pi_star = config['inflation_target']
         r_star = config['neutral_real_rate']
         y = data['output_gap']
+        actual_rate = data['actual_rate']
 
         # Taylor rule formula: i = r* + pi + alpha * (pi - pi_star) + beta * y
-        implied_rate = r_star + pi + alpha * (pi - pi_star) + beta * y
+        raw_implied = r_star + pi + alpha * (pi - pi_star) + beta * y
+        implied_rate = (rho * actual_rate + (1.0 - rho) * raw_implied) if rho > 0.0 else raw_implied
 
         if not self.allow_negative:
             implied_rate = max(0.0, implied_rate)
 
-        actual_rate = data['actual_rate']
         gap = round(implied_rate - actual_rate, 2)
+        gap_bps = round(gap * 100.0, 1)
         stance, stance_color = self.classify_stance(gap)
 
         return {
@@ -324,6 +371,7 @@ class TaylorRuleEngine:
             'taylor_rate': round(implied_rate, 2),
             'actual_rate': round(actual_rate, 2),
             'gap': gap,
+            'gap_bps': gap_bps,
             'inflation': round(pi, 2),
             'inflation_target': pi_star,
             'output_gap': y,
@@ -332,21 +380,45 @@ class TaylorRuleEngine:
             'stance': stance,
             'stance_color': stance_color,
             'data_source': data['data_source'],
+            'source': data['data_source'],
+            'as_of_date': data['as_of_date'],
+            'rate_as_of': data['rate_as_of'],
+            'data_status': data['data_status'],
         }
+
+    @staticmethod
+    def _normalize_region(region: Optional[str]) -> Optional[str]:
+        if region is None:
+            return None
+        r = str(region).strip().upper()
+        if not r or r == "ALL":
+            return None
+        if r in ("G7", "G10", "DM"):
+            return "G7"
+        if r == "ASIA":
+            return "Asia"
+        if r == "EM":
+            return "EM"
+        return str(region).strip()
 
     def compute_all_countries(self, variant: str = 'classic', region: Optional[str] = None) -> pd.DataFrame:
         """
         Compute Taylor Rule for all countries. Returns DataFrame.
-        If region='Asia' or 'G7', filter accordingly.
+        Supports region filters: None/'ALL', 'G7'/'G10', 'Asia'/'ASIA', 'EM'.
         """
+        norm_region = self._normalize_region(region)
+        dao_region = None if norm_region in (None, "EM") else norm_region
         try:
-            inputs = self._load_latest_inputs(region)
+            inputs = self._load_latest_inputs(dao_region)
         except Exception as exc:
             logger.warning("Taylor inputs are unavailable: %s", exc)
             return pd.DataFrame()
         results = []
         for code, config in TAYLOR_COUNTRY_CONFIG.items():
-            if region and config['region'] != region:
+            if norm_region == "EM":
+                if code not in _EM_COUNTRY_CODES:
+                    continue
+            elif norm_region and config['region'] != norm_region:
                 continue
             try:
                 res = self.compute_taylor_rate(code, variant, _inputs=inputs)
@@ -360,12 +432,14 @@ class TaylorRuleEngine:
         """Compare all Taylor Rule variants for a single country.
 
         Returns DataFrame with columns: variant, label, taylor_rate,
-        actual_rate, gap, stance.
+        actual_rate, gap, gap_bps, stance.
         """
         variant_labels = {
-            'classic': 'Classic (1993)',
-            'modified': 'Modified (dovish)',
-            'balanced': 'Balanced Approach',
+            'classic': 'Classic (1993) [0.5π, 0.5y]',
+            'modified': 'Modified (1999) [0.5π, 1.0y]',
+            'balanced': 'Balanced Approach [1.0π, 1.0y]',
+            'inertial': 'Inertial / Smoothed [0.7 lag]',
+            'hawkish': 'Inflation-Focused [1.0π, 0.5y]',
         }
         rows = []
         for v_key, v_label in variant_labels.items():
@@ -376,67 +450,168 @@ class TaylorRuleEngine:
                 'taylor_rate': res['taylor_rate'],
                 'actual_rate': res['actual_rate'],
                 'gap': res['gap'],
+                'gap_bps': res['gap_bps'],
                 'stance': res['stance'],
             })
         return pd.DataFrame(rows)
 
+    def _read_dao_fred_series(self, series_id: str, start_date: datetime.date) -> pd.Series:
+        """Read a FRED macro series from governed ``unified_dao.free.fred_history``."""
+        free_ns = getattr(self._data_access, "free", None)
+        if free_ns is None or not hasattr(free_ns, "fred_history"):
+            return pd.Series(dtype=float)
+        try:
+            res = free_ns.fred_history(series_id=series_id, start_date=start_date, limit=25_000)
+            frame = getattr(res, "data", res)
+            if frame is None or not isinstance(frame, pd.DataFrame) or frame.empty:
+                return pd.Series(dtype=float)
+            dt_col = "report_date" if "report_date" in frame.columns else ("date" if "date" in frame.columns else None)
+            val_col = "value" if "value" in frame.columns else frame.columns[-1]
+            if dt_col is not None:
+                s = pd.Series(
+                    pd.to_numeric(frame[val_col], errors="coerce").values,
+                    index=pd.to_datetime(frame[dt_col], errors="coerce"),
+                )
+            else:
+                s = pd.to_numeric(frame[val_col], errors="coerce")
+                s.index = pd.to_datetime(s.index, errors="coerce")
+            return s.dropna().sort_index()
+        except Exception as exc:
+            logger.debug("DAO free.fred_history(%s) unavailable: %s", series_id, exc)
+            return pd.Series(dtype=float)
+
+    def _extend_us_series_with_market_dao(
+        self,
+        effr_m: pd.Series,
+        infl_yoy: pd.Series,
+        start_date: datetime.date,
+    ) -> tuple[pd.Series, pd.Series]:
+        """Extend monthly US EFFR & Core CPI YoY tail with canonical market DAO tickers."""
+        if not hasattr(self._data_access, "market"):
+            return effr_m, infl_yoy
+        try:
+            res = load_live_history(
+                self._data_access,
+                ("FDTRMID Index", "FEDL01 Index", "CPI XYOY Index"),
+                start=start_date,
+                end=datetime.date.today(),
+            )
+            df = getattr(res, "data", None)
+            if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+                return effr_m, infl_yoy
+            df = df.copy()
+            df.index = pd.to_datetime(df.index, errors="coerce")
+            for sym in ("FDTRMID Index", "FEDL01 Index"):
+                if sym in df.columns:
+                    s = pd.to_numeric(df[sym], errors="coerce").dropna().resample("ME").last()
+                    if not s.empty:
+                        effr_m = s.combine_first(effr_m).sort_index()
+                        break
+            if "CPI XYOY Index" in df.columns:
+                c = pd.to_numeric(df["CPI XYOY Index"], errors="coerce").dropna().resample("ME").last()
+                if not c.empty:
+                    infl_yoy = c.combine_first(infl_yoy).sort_index()
+        except Exception as exc:
+            logger.debug("US market DAO extension skipped: %s", exc)
+        return effr_m, infl_yoy
+
+    def _load_us_fred_history(self, years: int = 5) -> pd.DataFrame:
+        """Build canonical monthly US inflation, output-gap, and policy-rate history via Unified DAO."""
+        start_fetch = datetime.date.today() - datetime.timedelta(days=365 * (years + 6))
+        cpi_s = self._read_dao_fred_series("CPILFESL", start_fetch)
+        if cpi_s.empty:
+            cpi_s = self._read_dao_fred_series("CPIAUCSL", start_fetch)
+        effr_s = self._read_dao_fred_series("DFF", start_fetch)
+        if effr_s.empty:
+            effr_s = self._read_dao_fred_series("EFFR", start_fetch)
+        ip_s = self._read_dao_fred_series("INDPRO", start_fetch)
+
+        infl_yoy = pd.Series(dtype=float)
+        if not cpi_s.empty:
+            cpi_m = cpi_s.resample("ME").last().ffill()
+            infl_yoy = (cpi_m / cpi_m.shift(12) - 1.0) * 100.0
+        effr_m = effr_s.resample("ME").last().ffill() if not effr_s.empty else pd.Series(dtype=float)
+        effr_m, infl_yoy = self._extend_us_series_with_market_dao(effr_m, infl_yoy, start_fetch)
+        if infl_yoy.empty or effr_m.empty:
+            return pd.DataFrame()
+
+        if not ip_s.empty:
+            ip_m = ip_s.resample("ME").last().ffill()
+            log_ip = np.log(ip_m.clip(lower=1e-6))
+            trend = log_ip.rolling(window=60, min_periods=24).mean()
+            out_gap = ((log_ip - trend) * 100.0).clip(lower=-10.0, upper=10.0)
+        else:
+            out_gap = pd.Series(0.0, index=infl_yoy.index)
+
+        combined = pd.DataFrame({
+            "inflation": infl_yoy,
+            "actual_rate": effr_m,
+            "output_gap": out_gap,
+        }).ffill().dropna()
+        cutoff = pd.Timestamp(datetime.date.today() - datetime.timedelta(days=365 * years))
+        combined = combined.loc[combined.index >= cutoff]
+        combined.index.name = "date"
+        return combined
+
     def get_historical_taylor(self, country_code: str, years: int = 5, variant: str = 'classic') -> pd.DataFrame:
         """
         Return monthly time series of Taylor rate vs actual rate.
-        Only works for countries with FRED data.
-        Returns DataFrame with columns: date, taylor_rate, actual_rate, gap
+        Returns DataFrame with columns: date, taylor_rate, actual_rate, gap, inflation, output_gap
         """
+        if variant not in self.VARIANTS:
+            raise ValueError(f"Unknown variant: {variant}")
         config = TAYLOR_COUNTRY_CONFIG.get(country_code)
         if not config:
             raise ValueError(f"Unknown country code: {country_code}")
 
         start_date = datetime.date.today() - datetime.timedelta(days=365 * years)
+        df = pd.DataFrame()
         try:
-            df = self._data_access.datasets.load(
+            raw = self._data_access.datasets.load(
                 "macro.taylor.inputs.history",
                 filters={
                     "country_code": country_code,
                     "start_date": start_date,
                 },
             ).require_usable()
+            required = {"report_date", "inflation", "output_gap", "policy_rate"}
+            if raw is not None and not raw.empty and not required.difference(raw.columns):
+                work = raw.rename(columns={"report_date": "date", "policy_rate": "actual_rate"}).copy()
+                work["date"] = pd.to_datetime(work["date"])
+                for column in ("inflation", "output_gap", "actual_rate"):
+                    work[column] = pd.to_numeric(work[column], errors="coerce")
+                df = work.dropna(subset=["date", "inflation", "output_gap", "actual_rate"]).set_index("date").sort_index()
         except Exception as exc:
-            logger.warning(
-                "Historical Taylor inputs are unavailable for %s: %s",
+            logger.debug(
+                "DAO macro.taylor.inputs.history unavailable for %s: %s",
                 country_code,
                 exc,
             )
+
+        if (df.empty or len(df) < 6) and country_code == "US":
+            fred_df = self._load_us_fred_history(years=years)
+            if not fred_df.empty:
+                df = fred_df
+
+        if df.empty:
             return pd.DataFrame()
-        required = {
-            "report_date",
-            "inflation",
-            "output_gap",
-            "policy_rate",
-        }
-        if required.difference(df.columns):
-            return pd.DataFrame()
-        df = df.rename(
-            columns={
-                "report_date": "date",
-                "policy_rate": "actual_rate",
-            }
-        ).copy()
-        df["date"] = pd.to_datetime(df["date"])
-        for column in ("inflation", "output_gap", "actual_rate"):
-            df[column] = pd.to_numeric(df[column], errors="coerce")
-        df = df.dropna(
-            subset=["date", "inflation", "output_gap", "actual_rate"]
-        ).set_index("date").sort_index()
-        
+
         alpha = self.VARIANTS[variant]['alpha']
         beta = self.VARIANTS[variant]['beta']
+        rho = float(self.VARIANTS[variant].get('rho', 0.0))
         pi_star = config['inflation_target']
         r_star = config['neutral_real_rate']
-        
-        df['taylor_rate'] = r_star + df['inflation'] + alpha * (df['inflation'] - pi_star) + beta * df['output_gap']
+
+        raw_taylor = r_star + df['inflation'] + alpha * (df['inflation'] - pi_star) + beta * df['output_gap']
+        if rho > 0.0:
+            lagged = df['actual_rate'].shift(1).fillna(df['actual_rate'])
+            df['taylor_rate'] = rho * lagged + (1.0 - rho) * raw_taylor
+        else:
+            df['taylor_rate'] = raw_taylor
         if not self.allow_negative:
             df['taylor_rate'] = df['taylor_rate'].clip(lower=0.0)
         df['gap'] = df['taylor_rate'] - df['actual_rate']
-        
+
         return df[
             ["taylor_rate", "actual_rate", "gap", "inflation", "output_gap"]
         ].reset_index()
@@ -453,6 +628,7 @@ class TaylorRuleEngine:
         
         alpha = self.VARIANTS[variant]['alpha']
         beta = self.VARIANTS[variant]['beta']
+        rho = float(self.VARIANTS[variant].get('rho', 0.0))
         pi = data['inflation']
         y = data['output_gap']
         actual_rate = data['actual_rate']
@@ -474,7 +650,8 @@ class TaylorRuleEngine:
             elif param == 'inflation_target':
                 pi_star += change
                 
-            implied_rate = r_star + pi + alpha * (pi - pi_star) + beta * y
+            raw_implied = r_star + pi + alpha * (pi - pi_star) + beta * y
+            implied_rate = (rho * actual_rate + (1.0 - rho) * raw_implied) if rho > 0.0 else raw_implied
             implied_rate = max(0.0, implied_rate)
             
             results.append({

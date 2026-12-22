@@ -82,27 +82,26 @@ def _load_portfolio_history(tickers, start, end, data_access=None):
     data_access = data_access or dao
     now_utc = _dt.datetime.now(_dt.timezone.utc)
     s_d = start.date() if hasattr(start, 'date') else start
+    from src.data.access.live_helpers import load_live_history
     e_d = end.date() if hasattr(end, 'date') else end
-    result = data_access.market.history(
+    result = load_live_history(
+        data_access,
         symbols=tuple(tickers),
         start=s_d,
         end=e_d,
         fields=('close_price',),
-        policy=AccessPolicy.BACKTEST,
-        knowledge_cutoff=now_utc,
     )
     frame = getattr(result, 'data', None)
     if (frame is None or (isinstance(frame, pd.DataFrame) and frame.empty)) and len(tickers) > 1:
         frames = []
         for sym in tickers:
             try:
-                r1 = data_access.market.history(
+                r1 = load_live_history(
+                    data_access,
                     symbols=(sym,),
                     start=s_d,
                     end=e_d,
                     fields=('close_price',),
-                    policy=AccessPolicy.BACKTEST,
-                    knowledge_cutoff=now_utc,
                 )
                 d1 = getattr(r1, 'data', None)
                 if isinstance(d1, pd.DataFrame) and not d1.empty:

@@ -71,40 +71,110 @@
         showBannerToast('Exported ' + title + ' (.md)');
     }
 
+    function isVisibleEnabledButton(el) {
+        if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') {
+            return false;
+        }
+        var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+        if (style && (style.display === 'none' || style.visibility === 'hidden')) {
+            return false;
+        }
+        return el.offsetParent !== null || el.getClientRects().length > 0;
+    }
+
+    function bumpBannerFreshness(btn) {
+        var wrapper = btn ? btn.closest('.stitch-page-header-wrapper') : null;
+        var badges = wrapper
+            ? wrapper.querySelectorAll('[data-banner-mounted-at]')
+            : document.querySelectorAll('[data-banner-mounted-at]');
+        var nowSec = Math.floor(Date.now() / 1000);
+        for (var i = 0; i < badges.length; i++) {
+            badges[i].setAttribute('data-banner-mounted-at', String(nowSec));
+        }
+        refreshBannerAges();
+    }
+
+    function pulseRefreshButton(btn) {
+        if (!btn) return;
+        btn.style.opacity = '0.6';
+        setTimeout(function () {
+            btn.style.opacity = '';
+        }, 350);
+    }
+
     function runBannerSync(btn) {
         var title = btn.getAttribute('data-page-title') || 'Active View';
         var pageRoot = document.getElementById('page-content');
-        var clickedRefresh = false;
+        var targetBtn = null;
+        pulseRefreshButton(btn);
+
         if (pageRoot) {
-            var buttons = pageRoot.querySelectorAll('button');
-            for (var i = 0; i < buttons.length; i++) {
-                var candidate = buttons[i];
-                if (candidate.closest('.stitch-page-header-wrapper')) continue;
-                var txt = (candidate.innerText || '').trim().toLowerCase();
-                var cid = (candidate.id || '').toLowerCase();
-                // Never click destructive or state-mutating buttons (e.g. "+ Add / Update" on /database)
-                if (
-                    /\b(delete|remove|drop|reset|export|restart|clear|save|confirm|add|create|edit|submit|apply|update|switch|connect|stage|execute|send|approve)\b/.test(txt) ||
-                    /(delete|remove|reset|export|restart|clear|save|confirm|add|create|edit|submit|apply|update|switch|connect)/.test(cid)
-                ) {
-                    continue;
-                }
-                if (
-                    candidate.getAttribute('data-sync-target') === 'true' ||
-                    /\b(refresh|reload)\b/.test(txt) ||
-                    /^(sync|run nowcast|run 4-stage)/.test(txt) ||
-                    /(refresh|reload)/.test(cid)
-                ) {
-                    candidate.click();
-                    clickedRefresh = true;
+            // Pass 1: prefer explicit visible data-sync-target="true" controls
+            var explicitTargets = pageRoot.querySelectorAll('button[data-sync-target="true"]');
+            for (var e = 0; e < explicitTargets.length; e++) {
+                var exp = explicitTargets[e];
+                if (exp.closest('.stitch-page-header-wrapper')) continue;
+                if (isVisibleEnabledButton(exp)) {
+                    targetBtn = exp;
                     break;
                 }
             }
+
+            // Pass 2: safe heuristic for visible non-mutating refresh/reload buttons
+            if (!targetBtn) {
+                var buttons = pageRoot.querySelectorAll('button');
+                for (var i = 0; i < buttons.length; i++) {
+                    var candidate = buttons[i];
+                    if (candidate.closest('.stitch-page-header-wrapper')) continue;
+                    if (!isVisibleEnabledButton(candidate)) continue;
+                    var txt = (candidate.innerText || '').trim().toLowerCase();
+                    var cid = (candidate.id || '').toLowerCase();
+                    // Never click destructive or state-mutating buttons (e.g. "+ Add / Update" on /database)
+                    if (
+                        /\b(delete|remove|drop|reset|export|restart|clear|save|confirm|add|create|edit|submit|apply|update|switch|connect|stage|execute|send|approve)\b/.test(txt) ||
+                        /(delete|remove|reset|export|restart|clear|save|confirm|add|create|edit|submit|apply|update|switch|connect)/.test(cid)
+                    ) {
+                        continue;
+                    }
+                    if (
+                        /\b(refresh|reload)\b/.test(txt) ||
+                        /^(sync\b|run nowcast\b)/.test(txt) ||
+                        /(refresh|reload)/.test(cid)
+                    ) {
+                        targetBtn = candidate;
+                        break;
+                    }
+                }
+            }
         }
-        if (!clickedRefresh) {
-            window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+
+        if (targetBtn) {
+            targetBtn.click();
+            bumpBannerFreshness(btn);
+            var label = (targetBtn.innerText || '').trim();
+            showBannerToast(label ? ('Refreshed ' + title + ' (' + label + ')') : ('Refreshed ' + title));
+            return;
         }
-        showBannerToast('Synced active view: ' + title);
+
+        // Fallback: trigger a genuine Dash route re-render via page-refresh-store when available
+        var refreshHost = document.getElementById('page-refresh-host');
+        if (
+            refreshHost &&
+            window.dash_clientside &&
+            typeof window.dash_clientside.set_props === 'function'
+        ) {
+            try {
+                window.dash_clientside.set_props('page-refresh-store', { data: Date.now() });
+                bumpBannerFreshness(btn);
+                showBannerToast('Refreshed active view: ' + title);
+                return;
+            } catch (err) {
+                console.warn('page-refresh-store update failed, reloading page:', err);
+            }
+        }
+
+        showBannerToast('Reloading ' + title + '...');
+        window.location.reload();
     }
 
     function runBannerF9() {

@@ -579,6 +579,99 @@ def _tool_run_event_study(kwargs: Dict[str, Any]) -> str:
         return f"DataStatus.UNAVAILABLE: Event study could not execute for {ticker} ({exc}). Open /event-study to run interactively."
 
 
+def _tool_search_research_rag(args: Dict) -> str:
+    """Search the institutional Research RAG vault (PDFs, dealer notes, commentary) and return grounded citations."""
+    query = str(args.get("query", "")).strip()
+    if not query:
+        return "Error: `query` is required for search_research_rag."
+
+    try:
+        top_sources = max(1, min(int(args.get("top_sources", 5)), 12))
+    except (TypeError, ValueError):
+        top_sources = 5
+
+    raw_region = str(args.get("region") or "").strip()
+    region = None if not raw_region or raw_region.lower() in {"all", "none"} else raw_region
+    raw_topic = str(args.get("topic") or "").strip()
+    topic = None if not raw_topic or raw_topic.lower() in {"all", "none"} else raw_topic
+    raw_strat = str(args.get("strategist_id") or "").strip()
+    strategist_id = None if not raw_strat or raw_strat.lower() in {"all", "none"} else raw_strat
+
+    try:
+        half_life_days = max(1.0, float(args.get("half_life_days", 90.0)))
+    except (TypeError, ValueError):
+        half_life_days = 90.0
+
+    try:
+        res = unified_dao.research.search(
+            query,
+            top_sources=top_sources,
+            region=region,
+            topic=topic,
+            strategist_id=strategist_id,
+            half_life_days=half_life_days,
+            synthesize_with_llm=False,
+        )
+    except TypeError:
+        # Backward compatibility if a test stub lacks synthesize_with_llm
+        res = unified_dao.research.search(
+            query,
+            top_sources=top_sources,
+            region=region,
+            topic=topic,
+            strategist_id=strategist_id,
+            half_life_days=half_life_days,
+        )
+    except Exception as exc:
+        return f"DataStatus.UNAVAILABLE: Research RAG search failed: {exc}"
+
+    status_name = str(getattr(getattr(res, "status", None), "value", getattr(res, "status", ""))).upper()
+    resp = getattr(res, "data", None)
+    if status_name == "UNAVAILABLE" or resp is None:
+        warn_msgs = [getattr(w, "message", str(w)) for w in (getattr(res, "warnings", ()) or ())]
+        detail = "; ".join(warn_msgs) if warn_msgs else "RAG store unavailable."
+        return f"DataStatus.UNAVAILABLE: {detail}"
+
+    citations = list(getattr(resp, "citations", None) or [])
+    if not citations:
+        return (
+            f"No matching institutional research excerpts found in Research RAG for query: '{query}'. "
+            "Try broader keywords or remove region/topic filters."
+        )
+
+    plan = getattr(resp, "execution_plan", None) or {}
+    latency = float(getattr(resp, "retrieval_latency_ms", 0.0) or 0.0)
+    lines = [
+        f"### Research RAG Retrieval ({len(citations)} citations | {latency:.1f} ms)",
+        f"- **Query:** {query}",
+        (
+            f"- **Scope:** Region={plan.get('region') or 'Global'} | "
+            f"Topic={plan.get('topic') or 'Macro'} | "
+            f"Strategist={plan.get('strategist') or 'All Dealers (Consensus)'} | "
+            f"Candidates={plan.get('candidate_pool_size', 0)}"
+        ),
+        "",
+        "**Grounded Excerpts (cite inline as [1], [2], etc.):**",
+    ]
+    for cit in citations:
+        cid = cit.get("citation_id", "?")
+        src = cit.get("source") or "Unknown Source"
+        pub_dt = cit.get("publication_date") or "N/A"
+        reg_val = cit.get("region") or "Global"
+        top_val = cit.get("topic") or "Macro"
+        doc_id = cit.get("doc_id") or ""
+        score = cit.get("final_score")
+        score_s = f"{float(score):.4f}" if isinstance(score, (int, float)) else "N/A"
+        excerpt = " ".join(str(cit.get("content") or "").split())
+        if len(excerpt) > 700:
+            excerpt = excerpt[:700].rstrip() + "..."
+        lines.append(
+            f"[{cid}] **{src}** ({pub_dt} | {reg_val} / {top_val} | doc=`{doc_id}` | score={score_s})\n"
+            f"> {excerpt}"
+        )
+    return "\n\n".join(lines)
+
+
 def _tool_initiate_paper_trade(kwargs: Dict[str, Any]) -> str:
     pair = str(kwargs.get("pair", "")).strip()
     if not pair:
@@ -832,6 +925,29 @@ def _build_registry() -> ToolRegistry:
         },
         handler=_tool_run_event_study,
         category="analysis",
+    ))
+
+    reg.register(ToolDefinition(
+        name="search_research_rag",
+        description=(
+            "Search the institutional Research RAG vault (dealer PDFs, Bloomberg commentary, "
+            "Google Trends narratives, and strategist notes) using 4-stage hybrid BM25 + vector "
+            "retrieval with recency decay. Returns numbered citations [1]..[N] for grounded answers."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Natural-language question or search keywords"},
+                "top_sources": {"type": "integer", "description": "Number of citations to return (1-12)", "default": 5},
+                "region": {"type": "string", "description": "Optional region filter (US, Euro, UK, Japan, China, Asia, Australia/NZ, LatAm, CEEMEA, EM, Global)"},
+                "topic": {"type": "string", "description": "Optional topic filter (Inflation, Economics, Monetary Policy, Fiscal Policy, Rates, Relative Value, Money Markets, FX, Volatility, Positioning & Flows, Commodities, Credit, Equities, Cross-Asset, Geopolitics)"},
+                "strategist_id": {"type": "string", "description": "Optional strategist lens (citi_kit, jpm_barry, ubs_detmeister, nomura_lu, bofa_qiao, or 'all')"},
+                "half_life_days": {"type": "number", "description": "Recency decay half-life in days", "default": 90.0},
+            },
+            "required": ["query"],
+        },
+        handler=_tool_search_research_rag,
+        category="research",
     ))
 
     reg.register(ToolDefinition(

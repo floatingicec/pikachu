@@ -25,21 +25,6 @@ def _curve_unavailable_alert(exc):
 
 engine = CurveBrowserEngine()
 
-def _benchmark_snapshot(curve_key="USD-SOFR", date_str: str | None = None):
-    date_str = date_str or date.today().isoformat()
-    tenors = {
-        "1M": 0.0533, "3M": 0.0534, "6M": 0.0525, "1Y": 0.0505,
-        "2Y": 0.0465, "3Y": 0.0440, "5Y": 0.0425, "7Y": 0.0423,
-        "10Y": 0.0428, "20Y": 0.0455, "30Y": 0.0445
-    }
-    return {
-        "source": "SOFR Benchmark Reference (Gov Capital Markets)",
-        "currency": "USD",
-        "curve_type": "OIS / SOFR",
-        "bbg_ticker": "USOSFR Curncy",
-        "tenor_rates": tenors
-    }
-
 def _default_curve_and_date() -> tuple[str, str]:
     """Resolve best available curve key and its most recent snapshot date cleanly."""
     try:

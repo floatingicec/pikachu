@@ -964,16 +964,16 @@ def _execute_cmd_center_action(
     elif triggered_id == "ai-generate-briefing-btn":
         try:
             from src.data import unified_dao
-            from src.data.access.types import AccessPolicy
+            from src.data.access.live_helpers import load_live_history
             today_d = _dt.date.today()
             today_str = today_d.strftime("%Y-%m-%d")
             brief_syms = ("SPX Index", "USGG10YR Index", "USGG2YR Index", "EURUSD Curncy", "USDJPY Curncy", "XAU Curncy")
-            hist_res = unified_dao.market.history(
+            hist_res = load_live_history(
+                unified_dao,
                 symbols=brief_syms,
                 start=today_d - _dt.timedelta(days=14),
                 end=today_d,
                 fields=("close_price",),
-                policy=AccessPolicy.ANALYSIS,
             )
             hist_df = getattr(hist_res, "data", None)
             if hist_df is None or hist_df.empty:

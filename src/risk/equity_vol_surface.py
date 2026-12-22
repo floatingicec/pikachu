@@ -116,11 +116,13 @@ def _save_lkg_surface(ticker: str, df: pd.DataFrame, as_of_iso: str, source: str
         )
 
 
-def _fetch_live_bbg_surface(ticker: str) -> pd.DataFrame:
-    from src.core.api_bloomberg import bdp
+def _fetch_live_bbg_surface(ticker: str, *, data_access=None) -> pd.DataFrame:
+    if data_access is None:
+        from src.data import unified_dao as data_access
 
     fields = [f"{t_bbg}_IMPVOL_{m_bbg}MNY_DF" for t_bbg, _ in _EQUITY_TENORS for m_bbg, _ in _EQUITY_MONEYNESS]
-    raw = bdp([ticker], fields)
+    res = data_access.reference.snapshot([ticker], fields, allow_ingest=True, cache_ttl=3600)
+    raw = res.data if res is not None else None
     if raw is None or raw.empty or ticker not in raw.index:
         return pd.DataFrame()
 
@@ -198,10 +200,35 @@ class EquityVolSurface:
             cached_df.attrs["data_status"] = "DEGRADED"
             return cached_df
 
+        # Strictly secondary backup: derive IV surface from sandboxed LSE Data 3.0 option chain
+        # only when both live Bloomberg and LKG Parquet cache are unavailable.
+        try:
+            from src.data.access.free_sources.lse_options import (
+                build_iv_surface_from_lse_chain,
+                normalize_option_underlying,
+            )
+
+            if hasattr(dao, "free") and callable(getattr(dao.free, "options_chain_backup", None)):
+                root = normalize_option_underlying(clean_ticker)
+                if root:
+                    chain_res = dao.free.options_chain_backup(underlying=root, latest_only=True, limit=5_000)
+                    chain_df = getattr(chain_res, "data", None)
+                    if isinstance(chain_df, pd.DataFrame) and not chain_df.empty:
+                        backup_surf = build_iv_surface_from_lse_chain(chain_df, ticker=clean_ticker)
+                        if not backup_surf.empty:
+                            logger.info(
+                                "Serving secondary LSE Data 3.0 backup option-chain IV surface for %s (%s)",
+                                clean_ticker,
+                                backup_surf.attrs.get("as_of"),
+                            )
+                            return backup_surf
+        except Exception as exc:
+            logger.debug("LSE backup option-chain surface fallback skipped for %s: %s", clean_ticker, exc)
+
         empty = pd.DataFrame()
         empty.attrs["ticker"] = clean_ticker
         empty.attrs["data_status"] = "UNAVAILABLE"
-        empty.attrs["source"] = "Unavailable (No live Bloomberg or LKG equity IV surface)"
+        empty.attrs["source"] = "Unavailable (No live Bloomberg, LKG cache, or LSE backup option chain)"
         return empty
 
     def get_skew_term_structure(self, ticker: str = "SPX Index") -> pd.DataFrame:

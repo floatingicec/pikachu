@@ -603,3 +603,16 @@ def test_track_turn_evolution_gates_and_flags_minor_turns():
     gotobi_u = ungated["checkpoints_df"][ungated["checkpoints_df"]["signature"].str.startswith("JP-Gotobi")]
     assert gotobi_u["1W Out (-5bd)"].notna().any()
     assert bool(gotobi_u["slope_contaminated"].all()) is True
+
+
+def test_usdsgd_calibrated_mas_sneer_priors():
+    from src.pricing.turn_predictor import _default_prior_bps
+
+    assert _default_prior_bps("USDSGD", "Year-End", "Year-End") == pytest.approx(-7.0)
+    assert _default_prior_bps("USDSGD", "Quarter-End-Q1", "Quarter-End") == pytest.approx(0.0)
+    assert _default_prior_bps("USDSGD", "Quarter-End", "Quarter-End") == pytest.approx(0.0)
+    assert _default_prior_bps("USDSGD", "Month-End", "Month-End") == pytest.approx(1.5)
+    assert _default_prior_bps("USDSGD", "IMM", "IMM") == pytest.approx(-1.5)
+    assert _default_prior_bps("USDSGD", "Lunar-New-Year", "Holiday") == pytest.approx(0.0)
+    assert _default_prior_bps("USDSGD", "SG-Hari-Raya", "Holiday") == pytest.approx(0.0)
+    assert _default_prior_bps("USDSGD", "SG-Deepavali", "Holiday") == pytest.approx(0.0)

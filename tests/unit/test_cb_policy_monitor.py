@@ -12,7 +12,10 @@ from plotly.utils import PlotlyJSONEncoder
 
 from src.core.economic_calendar import get_next_cb_meeting
 from src.dash_app.tabs import cb_policy_tab
-from src.risk.cb_policy_monitor import compute_fomc_implied_probabilities
+from src.risk.cb_policy_monitor import (
+    build_fomc_path_comparison,
+    compute_fomc_implied_probabilities,
+)
 
 
 def test_fomc_calendar_next_meeting_never_returns_expired_dec_09():
@@ -178,6 +181,20 @@ for stale in ("4.83%", "Last updated: 2026-09-28", "Next FOMC (2026-12-09)", "In
 assert "2027-01-27" in mkt_json
 assert "Last updated: " + str(snap["last_updated"]) in mkt_json
 assert "cb-fomc-path-graph" in mkt_json
+assert "cb-curve-compare" in mkt_json
+
+p_fig, f_fig, badges = cb_policy_tab.update_cb_curve_comparison(["1W", "1M", "3M"])
+p_names = [t.name for t in p_fig.data]
+f_names = [t.name for t in f_fig.data]
+assert any("1W Ago" in n for n in p_names) and any("1M Ago" in n for n in p_names) and any("3M Ago" in n for n in p_names), p_names
+assert any("1W Ago" in n for n in f_names) and any("1M Ago" in n for n in f_names) and any("3M Ago" in n for n in f_names), f_names
+assert len(badges) == 3
+json.dumps(p_fig.to_plotly_json(), allow_nan=False)
+json.dumps(f_fig.to_plotly_json(), allow_nan=False)
+
+p_none, f_none, badges_none = cb_policy_tab.update_cb_curve_comparison([])
+assert len(badges_none) == 0
+assert not any("Ago" in t.name for t in p_none.data)
 
 refreshed = cb_policy_tab.fetch_cb_policy(1)
 ref_json = json.dumps(refreshed, cls=PlotlyJSONEncoder, allow_nan=False)
@@ -201,3 +218,55 @@ print("LIVE_CB_OK=" + json.dumps({
     )
     assert proc.returncode == 0, f"Live CB tab smoke failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     assert "LIVE_CB_OK=" in proc.stdout
+
+
+def test_fomc_path_comparison_calendar_aligned_across_1w_1m_3m():
+    """Comparing Now vs 1W/1M/3M ago must align exact calendar FOMC meetings (rolling FF contracts automatically)."""
+    import pandas as pd
+
+    snaps = {
+        "NOW": {
+            "as_of_date": "2026-12-16",
+            "effr": 4.14,
+            "target_lower": 4.00,
+            "target_upper": 4.25,
+            # On Dec 16: FF1=Dec26, FF2=Jan27, FF3=Feb27 (post-Jan27 FOMC -> 4.35%), FF4=Mar27, FF5=Apr27
+            "ff_curve": {"FF1 Comdty": 95.90, "FF2 Comdty": 95.80, "FF3 Comdty": 95.65, "FF4 Comdty": 95.55, "FF5 Comdty": 95.45},
+        },
+        "1M": {
+            "as_of_date": "2026-11-16",
+            "effr": 4.14,
+            "target_lower": 4.00,
+            "target_upper": 4.25,
+            # On Nov 16: FF1=Nov26, FF2=Dec26, FF3=Jan27, FF4=Feb27 (post-Jan27 FOMC -> 4.05%!)
+            "ff_curve": {"FF1 Comdty": 96.10, "FF2 Comdty": 96.05, "FF3 Comdty": 96.00, "FF4 Comdty": 95.95, "FF5 Comdty": 95.90},
+        },
+        "3M": {
+            "as_of_date": "2026-09-16",
+            "effr": 4.14,
+            "target_lower": 4.00,
+            "target_upper": 4.25,
+            # On Sep 16: FF1=Sep26..FF6=Feb27 (post-Jan27 FOMC -> 3.80%!)
+            "ff_curve": {
+                "FF1 Comdty": 96.25, "FF2 Comdty": 96.25, "FF3 Comdty": 96.22,
+                "FF4 Comdty": 96.20, "FF5 Comdty": 96.20, "FF6 Comdty": 96.20,
+            },
+        },
+    }
+    comp = build_fomc_path_comparison(meeting_dates=["2027-01-27"], offsets=("1W", "1M", "3M"), snapshots=snaps)
+    assert comp["available"] is True
+    assert comp["curves"]["NOW"]["meeting_rates"]["2027-01-27"] == pytest.approx(4.35)
+    assert comp["curves"]["1M"]["meeting_rates"]["2027-01-27"] == pytest.approx(4.05)
+    assert comp["curves"]["3M"]["meeting_rates"]["2027-01-27"] == pytest.approx(3.80)
+
+    path_df = pd.DataFrame([{"meeting_date": "2027-01-27", "implied_post_rate": 4.35, "cumulative_bps": 21.0}])
+    p_fig, f_fig, badges = cb_policy_tab._build_fomc_and_ff_figures(
+        path_df, snaps["NOW"]["ff_curve"], 4.14, compare_offsets=["1M", "3M"], comparison=comp
+    )
+    assert len(badges) == 2
+    assert any("1M Ago (2026-11-16)" == t.name for t in p_fig.data)
+    assert any("3M Ago (2026-09-16)" == t.name for t in p_fig.data)
+    assert any("1M Ago (2026-11-16)" == t.name for t in f_fig.data)
+    assert any("3M Ago (2026-09-16)" == t.name for t in f_fig.data)
+    json.dumps(p_fig.to_plotly_json(), allow_nan=False)
+    json.dumps(f_fig.to_plotly_json(), allow_nan=False)

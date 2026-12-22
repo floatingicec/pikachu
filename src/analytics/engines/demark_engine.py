@@ -60,15 +60,14 @@ class DeMarkEngine:
         symbol = cls._resolve_symbol(pair)
         tf = str(timeframe or 'Daily').strip().lower()
         lookback_days = 1500 if tf.startswith('w') else 500
-        now_utc = datetime.now(timezone.utc)
+        from src.data.access.live_helpers import load_live_history
         try:
-            res = unified_dao.market.history(
+            res = load_live_history(
+                unified_dao,
                 symbols=(symbol,),
                 start=date.today() - timedelta(days=lookback_days),
                 end=date.today(),
                 fields=('close_price', 'high_price', 'low_price'),
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=now_utc,
             )
             df = _safe_data(res)
         except Exception:
@@ -76,13 +75,12 @@ class DeMarkEngine:
 
         if (df is None or df.empty) and str(pair).upper() == 'XAUUSD':
             try:
-                res = unified_dao.market.history(
+                res = load_live_history(
+                    unified_dao,
                     symbols=('XAUUSD Curncy',),
                     start=date.today() - timedelta(days=lookback_days),
                     end=date.today(),
                     fields=('close_price', 'high_price', 'low_price'),
-                    policy=AccessPolicy.BACKTEST,
-                    knowledge_cutoff=now_utc,
                 )
                 df = _safe_data(res)
             except Exception:

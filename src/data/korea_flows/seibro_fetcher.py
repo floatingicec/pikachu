@@ -305,6 +305,10 @@ def _build_servlet_payload(s_dt: str, e_dt: str, page_no: int) -> str:
 def _parse_servlet_xml(xml_text: str) -> List[dict]:
     """Parse XML string returned by SEIBRO servlet into list of dict records."""
     import xml.etree.ElementTree as ET
+    stripped = (xml_text or "").lstrip()
+    if not stripped or stripped.lower().startswith("<!doctype") or stripped.lower().startswith("<html"):
+        logger.warning("SEIBRO servlet returned HTML/non-XML response (possible maintenance or bot gate).")
+        return []
     root = ET.fromstring(xml_text)
     records = []
     for data in root.findall("data"):

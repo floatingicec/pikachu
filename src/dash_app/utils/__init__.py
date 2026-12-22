@@ -82,8 +82,203 @@ def get_engine(db_name: str, conn_type: str = "maria"):
     return get_pooled_engine(db_name, conn_type)
 
 
-def apply_plotly_theme(fig):
-    """Apply a premium dark terminal theme to Plotly figures."""
+def _parse_date_series(xs: Any) -> Optional[pd.DatetimeIndex]:
+    """Return a clean sorted DatetimeIndex if *xs* represents real calendar timestamps, else None."""
+    if xs is None:
+        return None
+    try:
+        arr = list(xs)
+    except TypeError:
+        return None
+    if len(arr) < 4:
+        return None
+    sample = [v for v in arr[: min(len(arr), 20)] if v is not None]
+    if not sample:
+        return None
+    # Reject numeric, categorical tenor/label strings, or HH:MM time-of-day strings
+    first = sample[0]
+    if isinstance(first, (int, float, np.number, bool)):
+        return None
+    if isinstance(first, str):
+        s = first.strip()
+        if not re.match(r"^\d{4}-\d{2}-\d{2}", s):
+            return None
+    try:
+        parsed = pd.to_datetime(arr, errors="coerce")
+    except Exception:
+        return None
+    valid = parsed[~parsed.isna()]
+    if len(valid) < max(4, int(0.8 * len(arr))):
+        return None
+    idx = pd.DatetimeIndex(valid)
+    if idx.tz is not None:
+        idx = idx.tz_localize(None)
+    return idx.unique().sort_values()
+
+
+def apply_weekend_continuity(
+    fig,
+    *,
+    add_separators: bool = True,
+    max_separators: int = 35,
+    separator_color: str = "rgba(148, 163, 184, 0.28)",
+):
+    """Collapse non-trading weekend gaps on Plotly time-series charts and draw subtle weekend separators.
+
+    Automatically detects daily vs. 24/5 intraday (e.g. FX SGT) series:
+    - Intraday (median spacing < 12h): computes exact closed-weekend `[start, end]`
+      bounds from actual bar timestamps so Friday NY afternoon (Sat 00:00–05:45 SGT)
+      stays visible while the closed ~47h weekend flat bridge is removed.
+    - Daily (12h <= median spacing < 20d): applies `rangebreaks=[dict(bounds=['sat', 'mon'])]`.
+    - Skips non-date axes, heatmaps/surfaces/pies, monthly/quarterly series (>= 20d step),
+      24/7 weekend-trading series (e.g. crypto), or figures that already configure rangebreaks.
+    """
+    if fig is None or not hasattr(fig, "data") or not fig.data:
+        return fig
+
+    try:
+        meta = dict(fig.layout.meta) if isinstance(getattr(fig.layout, "meta", None), dict) else {}
+        if meta.get("weekend_continuity"):
+            return fig
+
+        # Group timestamps per x-axis (e.g. 'x', 'x2')
+        axis_timestamps: Dict[str, List[pd.DatetimeIndex]] = {}
+        cartesian_types = {"scatter", "scattergl", "candlestick", "ohlc", "bar"}
+        for tr in fig.data:
+            tr_type = str(getattr(tr, "type", "") or "").lower()
+            if tr_type not in cartesian_types:
+                continue
+            x_vals = getattr(tr, "x", None)
+            ts_idx = _parse_date_series(x_vals)
+            if ts_idx is None or len(ts_idx) < 4:
+                continue
+            xaxis_ref = str(getattr(tr, "xaxis", None) or "x")
+            axis_timestamps.setdefault(xaxis_ref, []).append(ts_idx)
+
+        if not axis_timestamps:
+            return fig
+
+        applied_any = False
+        new_shapes = list(getattr(fig.layout, "shapes", ()) or ())
+        existing_sep_xs = {
+            str(getattr(sh, "x0", ""))
+            for sh in new_shapes
+            if getattr(sh, "name", None) == "__weekend_sep__"
+        }
+
+        for xaxis_ref, idx_list in axis_timestamps.items():
+            layout_axis_name = "xaxis" if xaxis_ref == "x" else f"xaxis{xaxis_ref[1:]}"
+            ax_obj = getattr(fig.layout, layout_axis_name, None)
+            if ax_obj is not None:
+                if getattr(ax_obj, "rangebreaks", None):
+                    continue
+                ax_type = str(getattr(ax_obj, "type", "") or "").lower()
+                if ax_type in {"category", "linear", "log", "multicategory"}:
+                    continue
+
+            combined = idx_list[0]
+            for extra in idx_list[1:]:
+                combined = combined.union(extra)
+            combined = combined.unique().sort_values()
+            if len(combined) < 4:
+                continue
+
+            diffs_h = combined.to_series().diff().dt.total_seconds().dropna() / 3600.0
+            pos_diffs = diffs_h[diffs_h > 0]
+            if pos_diffs.empty:
+                continue
+            median_h = float(pos_diffs.median())
+
+            # Skip monthly/quarterly/annual macro series
+            if median_h >= 20.0 * 24.0:
+                continue
+
+            # Skip 24/7 assets (e.g. crypto) that actively trade on Sunday / Sat midday
+            sunday_share = float((combined.dayofweek == 6).mean())
+            sat_midday_share = float(((combined.dayofweek == 5) & (combined.hour >= 9)).mean())
+            if sunday_share > 0.08 or sat_midday_share > 0.08:
+                continue
+
+            rangebreaks: List[Dict[str, Any]] = []
+            separator_xs: List[pd.Timestamp] = []
+
+            if median_h < 12.0:
+                # Intraday 24/5 series: derive exact closed-weekend gaps directly from data
+                step_td = pd.Timedelta(hours=median_h)
+                ts_vals = combined.to_list()
+                for i in range(1, len(ts_vals)):
+                    t_prev = pd.Timestamp(ts_vals[i - 1])
+                    t_curr = pd.Timestamp(ts_vals[i])
+                    gap_h = (t_curr - t_prev).total_seconds() / 3600.0
+                    # Weekend closure is >= 18h and crosses Saturday or Sunday
+                    if gap_h >= 18.0:
+                        days_spanned = {
+                            (t_prev + pd.Timedelta(hours=h)).dayofweek
+                            for h in range(0, int(gap_h) + 1, 6)
+                        }
+                        if 5 in days_spanned or 6 in days_spanned:
+                            b_start = t_prev + step_td
+                            b_end = t_curr - pd.Timedelta(seconds=1)
+                            if b_start < b_end:
+                                rangebreaks.append(dict(bounds=[b_start.isoformat(), b_end.isoformat()]))
+                                separator_xs.append(t_curr)
+                if not rangebreaks and (combined[-1] - combined[0]).total_seconds() > 3 * 86400:
+                    # Fallback if no gaps detected inside a multi-day slice without Sat morning bars
+                    if not bool((combined.dayofweek == 5).any()):
+                        rangebreaks.append(dict(bounds=["sat", "mon"]))
+            else:
+                # Daily weekday market series
+                rangebreaks.append(dict(bounds=["sat", "mon"]))
+                ts_vals = combined.to_list()
+                for i in range(1, len(ts_vals)):
+                    t_prev = pd.Timestamp(ts_vals[i - 1])
+                    t_curr = pd.Timestamp(ts_vals[i])
+                    gap_d = (t_curr - t_prev).days
+                    if gap_d >= 2 and (t_curr.dayofweek == 0 or t_prev.dayofweek == 4):
+                        separator_xs.append(t_curr)
+
+            if not rangebreaks:
+                continue
+
+            fig.update_layout({layout_axis_name: dict(rangebreaks=rangebreaks)})
+            applied_any = True
+
+            # Add subtle dotted vertical weekend separators when week count is clean/readable
+            if add_separators and 0 < len(separator_xs) <= int(max_separators):
+                y_domain_ref = "y domain" if xaxis_ref == "x" else f"y{xaxis_ref[1:]} domain"
+                # Verify subplot y-axis exists, else fall back to 'paper'
+                y_layout_name = "yaxis" if xaxis_ref == "x" else f"yaxis{xaxis_ref[1:]}"
+                yref = y_domain_ref if getattr(fig.layout, y_layout_name, None) is not None else "paper"
+                for sep_ts in separator_xs:
+                    x_iso = sep_ts.isoformat()
+                    if x_iso in existing_sep_xs:
+                        continue
+                    existing_sep_xs.add(x_iso)
+                    new_shapes.append(
+                        dict(
+                            type="line",
+                            name="__weekend_sep__",
+                            xref=xaxis_ref,
+                            yref=yref,
+                            x0=x_iso,
+                            x1=x_iso,
+                            y0=0,
+                            y1=1,
+                            layer="below",
+                            line=dict(color=separator_color, width=1, dash="dot"),
+                        )
+                    )
+
+        if applied_any:
+            meta["weekend_continuity"] = True
+            fig.update_layout(meta=meta, shapes=new_shapes)
+    except Exception:
+        pass
+    return fig
+
+
+def apply_plotly_theme(fig, *, collapse_weekends: bool = True):
+    """Apply a premium dark terminal theme (and weekend-gap continuity) to Plotly figures."""
     fig.update_layout(
         template="plotly_dark",
         paper_bgcolor="rgba(0,0,0,0)",
@@ -94,6 +289,8 @@ def apply_plotly_theme(fig):
         yaxis=dict(gridcolor="#1c2333", zerolinecolor="#1c2333"),
         colorway=["#4361ee", "#00d4ff", "#00f5d4", "#ff6b6b", "#ffbe0b"],
     )
+    if collapse_weekends:
+        apply_weekend_continuity(fig)
     return fig
 
 

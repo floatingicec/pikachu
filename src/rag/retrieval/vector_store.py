@@ -228,17 +228,55 @@ class VectorIndex:
             except Exception:
                 pass
 
+        # Ensure chunk_id retains its PRIMARY KEY constraint (tables recreated via CTAS lose PK)
+        try:
+            tinfo = self.conn.execute("PRAGMA table_info('chunks')").fetchall()
+            has_pk = any(str(row[1]).lower() == "chunk_id" and bool(row[5]) for row in tinfo)
+            if tinfo and not has_pk:
+                for idx_name in ("idx_chunks_doc", "idx_chunks_source", "idx_chunks_topic", "idx_chunks_region"):
+                    self.conn.execute(f"DROP INDEX IF EXISTS {idx_name};")
+                self.conn.execute("""
+                    CREATE TABLE chunks_pk_tmp (
+                        chunk_id VARCHAR PRIMARY KEY,
+                        doc_id VARCHAR,
+                        source VARCHAR,
+                        publication_date VARCHAR,
+                        region VARCHAR,
+                        topic VARCHAR,
+                        content TEXT,
+                        author VARCHAR DEFAULT 'Research Team',
+                        metadata_json TEXT,
+                        embedding DOUBLE[]
+                    );
+                """)
+                self.conn.execute("""
+                    INSERT INTO chunks_pk_tmp (
+                        chunk_id, doc_id, source, publication_date, region, topic,
+                        content, author, metadata_json, embedding
+                    )
+                    SELECT chunk_id, doc_id, source, publication_date, region, topic,
+                           content, COALESCE(author, 'Research Team'), COALESCE(metadata_json, '{}'), embedding
+                    FROM (
+                        SELECT *, ROW_NUMBER() OVER (PARTITION BY chunk_id ORDER BY publication_date DESC) AS _rn
+                        FROM chunks
+                        WHERE chunk_id IS NOT NULL
+                    ) WHERE _rn = 1;
+                """)
+                self.conn.execute("DROP TABLE chunks;")
+                self.conn.execute("ALTER TABLE chunks_pk_tmp RENAME TO chunks;")
+                self.conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id);")
+                self.conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_source ON chunks(source);")
+                self.conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_topic ON chunks(topic);")
+                self.conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_region ON chunks(region);")
+        except Exception:
+            pass
+
     def insert_chunks(self, chunks: List[IndexedChunk]):
         """Batch inserts document chunks (including optional dense embeddings) into the store."""
         with self._lock:
             for c in chunks:
                 emb = _sanitize_embedding(c.embedding)
-                self.conn.execute("""
-                    INSERT OR REPLACE INTO chunks (
-                        chunk_id, doc_id, source, publication_date, region, topic,
-                        content, author, metadata_json, embedding
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
+                params = (
                     c.chunk_id,
                     c.doc_id,
                     c.source,
@@ -249,7 +287,22 @@ class VectorIndex:
                     c.author or "Research Team",
                     c.metadata_json or "{}",
                     emb,
-                ))
+                )
+                try:
+                    self.conn.execute("""
+                        INSERT OR REPLACE INTO chunks (
+                            chunk_id, doc_id, source, publication_date, region, topic,
+                            content, author, metadata_json, embedding
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, params)
+                except duckdb.BinderException:
+                    self.conn.execute("DELETE FROM chunks WHERE chunk_id = ?", (c.chunk_id,))
+                    self.conn.execute("""
+                        INSERT INTO chunks (
+                            chunk_id, doc_id, source, publication_date, region, topic,
+                            content, author, metadata_json, embedding
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, params)
 
             if chunks:
                 self._version += 1

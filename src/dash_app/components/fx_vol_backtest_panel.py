@@ -404,9 +404,14 @@ def _empty_figure(title: str, subtitle: str = "No live calculation yet — click
 
 def _status_alert(status: str, message: str, warnings: Sequence[str] = ()) -> dbc.Alert:
     st = str(status or "UNAVAILABLE").upper()
-    color = "success" if st == "VALID" else "warning" if st == "DEGRADED" else "danger"
+    if st in ("IDLE", "READY", "INFO"):
+        color = "info"
+        badge_text = "Ready"
+    else:
+        color = "success" if st == "VALID" else "warning" if st == "DEGRADED" else "danger"
+        badge_text = f"DataStatus.{st}"
     items: list[Any] = [
-        dbc.Badge(f"DataStatus.{st}", color=color, className="me-2"),
+        dbc.Badge(badge_text, color=color, className="me-2"),
         html.Span(message, className="small"),
     ]
     warn_list = [str(w) for w in (warnings or ()) if w]
@@ -932,7 +937,7 @@ def build_comparison_overlay(pinned_runs: Sequence[Mapping[str, Any]] | None, pr
     pins = [dict(x) for x in (pinned_runs or []) if isinstance(x, Mapping)]
     if not pins:
         return html.Div([
-            _status_alert("UNAVAILABLE", "No pinned runs yet. Run a strategy/portfolio and click 'Pin Current Run' (up to 4 runs)."),
+            _status_alert("READY", "No pinned runs yet. Run a strategy/portfolio and click 'Pin Current Run' (up to 4 runs)."),
             dcc.Graph(figure=_empty_figure("Multi-Run Normalized Return & Drawdown Overlay", height=380)),
         ])
 
@@ -1200,7 +1205,7 @@ def _build_trade_replay_figure(path_rows: Sequence[Mapping[str, Any]], trade_met
 def _build_trade_replay_view(bt_payload: Mapping[str, Any] | None, selected_cid: Any) -> html.Div:
     if not isinstance(bt_payload, Mapping) or not (bt_payload.get("trade_paths") or {}):
         return html.Div([
-            _status_alert("UNAVAILABLE", "Run a backtest with trades to inspect bar-by-bar spot, barrier survival, and Greeks attribution."),
+            _status_alert("READY", "Run a backtest with trades to inspect bar-by-bar spot, barrier survival, and Greeks attribution."),
             dcc.Graph(figure=_empty_figure("Single-Trade Lifecycle Replay", "No trade paths available.", 460)),
         ])
     paths = bt_payload.get("trade_paths") or {}
@@ -1293,7 +1298,7 @@ def _build_screener_scatter(df: pd.DataFrame) -> go.Figure:
 def _build_screener_view(payload: dict[str, Any] | None, prefix: str) -> html.Div:
     if not payload:
         return html.Div([
-            _status_alert("UNAVAILABLE", "Click 'Run Screener' to rank FX pairs & XAUUSD by VRP, IV Z-score, skew, breakevens, and next macro catalyst."),
+            _status_alert("READY", "Click 'Run Screener' to rank FX pairs & XAUUSD by VRP, IV Z-score, skew, breakevens, and next macro catalyst."),
             dcc.Graph(figure=_empty_figure("FX Vol Mispricing Map: VRP (IV − HV21) vs IV 1Y Z-Score")),
         ])
     status = payload.get("data_status", "UNAVAILABLE")
@@ -1314,7 +1319,7 @@ def _build_screener_view(payload: dict[str, Any] | None, prefix: str) -> html.Di
 
 def _build_rv_screeners_view(rv_payload: Mapping[str, Any] | None, prefix: str) -> html.Div:
     if not rv_payload:
-        return html.Div([_status_alert("UNAVAILABLE", "Click 'Run Pair RV' or 'Run Triangle Corr' to screen cross-pair RV & FX correlation dispersion.")])
+        return html.Div([_status_alert("READY", "Click 'Run Pair RV' or 'Run Triangle Corr' to screen cross-pair RV & FX correlation dispersion.")])
     pair_rows = rv_payload.get("pair_rv_rows") or []
     tri_rows = rv_payload.get("tri_rv_rows") or []
     blocks: list[Any] = [
@@ -1483,7 +1488,7 @@ def _build_backtest_view(payload: dict[str, Any] | None, prefix: str, ev_types: 
 
     if not payload:
         return html.Div([
-            _status_alert("UNAVAILABLE", "Configure pair / portfolio mode, structure, tenor, hedging & V2 model options above, then click 'Run Backtest'."),
+            _status_alert("READY", "Configure pair / portfolio mode, structure, tenor, hedging & V2 model options above, then click 'Run Backtest'."),
             dcc.Graph(figure=_empty_figure("Cumulative Strategy Equity (IS vs OOS)")),
             empty_blotter,
             empty_replay,
@@ -1549,7 +1554,7 @@ def _build_backtest_view(payload: dict[str, Any] | None, prefix: str, ev_types: 
 def _build_greeks_view(payload: dict[str, Any] | None) -> html.Div:
     if not payload or not payload.get("daily"):
         return html.Div([
-            _status_alert("UNAVAILABLE", "Run a backtest first to view 2nd-order Garman-Kohlhagen Greeks PnL attribution."),
+            _status_alert("READY", "Run a backtest first to view 2nd-order Garman-Kohlhagen Greeks PnL attribution."),
             dcc.Graph(figure=_empty_figure("Cumulative Greeks PnL Attribution")),
         ])
     ddf = pd.DataFrame(payload["daily"])
@@ -1596,7 +1601,7 @@ def _build_greeks_view(payload: dict[str, Any] | None) -> html.Div:
 
 def _build_event_regime_view(payload: dict[str, Any] | None, prefix: str) -> html.Div:
     if not payload:
-        return html.Div([_status_alert("UNAVAILABLE", "Run a backtest first to view Event vs Ex-Event IV crush and HMM vol-regime attribution.")])
+        return html.Div([_status_alert("READY", "Run a backtest first to view Event vs Ex-Event IV crush and HMM vol-regime attribution.")])
     edf = pd.DataFrame(payload.get("event_breakdown") or [])
     rdf = pd.DataFrame(payload.get("regime_breakdown") or [])
 
