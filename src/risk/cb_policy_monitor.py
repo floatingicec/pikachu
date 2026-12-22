@@ -26,7 +26,7 @@ from sqlalchemy import text
 
 from src.core.economic_calendar import _HARDCODED as _ECON_CALENDAR, get_next_cb_meeting
 from src.data import dao
-from src.data.access import AccessPolicy
+from src.data.access.live_helpers import load_live_history
 
 logger = logging.getLogger(__name__)
 
@@ -236,15 +236,22 @@ def compute_fomc_implied_probabilities(
     }
 
 
-def _read_daily_prices_latest(symbols: Sequence[str], lookback_days: int = 60) -> pd.DataFrame:
-    """Query daily_prices via DAO market history returning tidy wide DataFrame."""
+def _read_daily_prices_latest(
+    symbols: Sequence[str],
+    lookback_days: int = 60,
+    *,
+    allow_ingest: bool = True,
+) -> pd.DataFrame:
+    """Query daily_prices via delta-first DAO ensure_history returning tidy wide DataFrame."""
     end_dt = date.today()
     start_dt = end_dt - timedelta(days=lookback_days)
-    res = dao.market.history(
+    res = load_live_history(
+        dao,
         symbols=tuple(symbols),
         start=start_dt,
         end=end_dt,
         fields=("close_price",),
+        allow_ingest=allow_ingest,
     )
     frame = res.data if getattr(res, "data", None) is not None else pd.DataFrame()
     if frame is None or frame.empty:
@@ -270,6 +277,27 @@ def _latest_scalar(df: pd.DataFrame, symbol: str) -> tuple[float | None, date | 
 
 
 def _load_macro_parquet(series_id: str) -> pd.Series:
+    """Load FRED macro series via governed ``dao.free.fred_history`` first, then LKG parquet."""
+    free_ns = getattr(dao, "free", None)
+    if free_ns is not None and hasattr(free_ns, "fred_history"):
+        try:
+            res = free_ns.fred_history(series_id=series_id, limit=25_000)
+            frame = getattr(res, "data", res)
+            if isinstance(frame, pd.DataFrame) and not frame.empty:
+                dt_col = "report_date" if "report_date" in frame.columns else ("date" if "date" in frame.columns else None)
+                val_col = "value" if "value" in frame.columns else frame.columns[-1]
+                if dt_col is not None:
+                    s = pd.Series(
+                        pd.to_numeric(frame[val_col], errors="coerce").values,
+                        index=pd.to_datetime(frame[dt_col], errors="coerce"),
+                    ).dropna()
+                else:
+                    s = pd.to_numeric(frame[val_col], errors="coerce").dropna()
+                    s.index = pd.to_datetime(s.index, errors="coerce")
+                if not s.empty:
+                    return s.sort_index()
+        except Exception as exc:
+            logger.debug("dao.free.fred_history(%s) unavailable: %s", series_id, exc)
     path = os.path.join(_MACRO_CACHE_DIR, f"fred_{series_id}.parquet")
     if not os.path.exists(path):
         return pd.Series(dtype=float)
@@ -280,6 +308,185 @@ def _load_macro_parquet(series_id: str) -> pd.Series:
     s = pd.to_numeric(df[col], errors="coerce").dropna()
     s.index = pd.to_datetime(s.index)
     return s.sort_index()
+
+
+CURVE_COMPARE_OFFSETS: dict[str, int] = {
+    "1W": 7,
+    "1M": 30,
+    "3M": 90,
+}
+
+
+def _extract_snapshot_at_or_before(
+    wide: pd.DataFrame,
+    syms: Sequence[str],
+    target_dt: date,
+    *,
+    max_staleness_days: int = 12,
+) -> tuple[dict[str, float], date | None]:
+    """Return latest finite close values on or before ``target_dt`` within ``max_staleness_days``."""
+    if wide is None or wide.empty:
+        return {}, None
+    idx = pd.to_datetime(wide.index)
+    target_ts = pd.Timestamp(target_dt)
+    min_ts = target_ts - pd.Timedelta(days=int(max_staleness_days))
+    sub = wide.loc[(idx <= target_ts) & (idx >= min_ts)]
+    if sub.empty:
+        return {}, None
+
+    curve: dict[str, float] = {}
+    dates: list[date] = []
+    for sym in syms:
+        val, dt_val = _latest_scalar(sub, sym)
+        if val is not None and dt_val is not None:
+            curve[sym] = val
+            dates.append(dt_val)
+    return curve, (max(dates) if dates else None)
+
+
+def fetch_ff_curve_snapshots(
+    offsets: Sequence[str] = ("1W", "1M", "3M"),
+    lookback_days: int = 135,
+) -> dict[str, dict[str, Any]]:
+    """Fetch FF1..FF12 + policy-rate snapshots for ``NOW`` and historical offsets (``1W``, ``1M``, ``3M``).
+
+    Strictly Zero-Mock: omits any offset lacking a genuine canonical bar within tolerance.
+    """
+    ff_syms = tuple(f"FF{i} Comdty" for i in range(1, 13))
+    rate_syms = ("FDTR Index", "FDTRMID Index", "FEDL01 Index")
+    wide = _read_daily_prices_latest(ff_syms + rate_syms, lookback_days=lookback_days)
+    if wide.empty:
+        return {}
+    wide = wide.copy()
+    wide.index = pd.to_datetime(wide.index)
+
+    ff_only = wide[[c for c in ff_syms if c in wide.columns]].dropna(how="all")
+    if ff_only.empty:
+        return {}
+    latest_dt = pd.Timestamp(ff_only.index[-1]).date()
+
+    def _pack_snapshot(target_dt: date, staleness: int) -> dict[str, Any] | None:
+        ff_curve, ff_dt = _extract_snapshot_at_or_before(wide, ff_syms, target_dt, max_staleness_days=staleness)
+        if not ff_curve or ff_dt is None:
+            return None
+        rate_vals, _ = _extract_snapshot_at_or_before(wide, rate_syms, ff_dt, max_staleness_days=30)
+        fdtr_up = rate_vals.get("FDTR Index")
+        fdtr_mid = rate_vals.get("FDTRMID Index")
+        effr = rate_vals.get("FEDL01 Index")
+        target_upper = float(fdtr_up) if fdtr_up is not None else 4.25
+        target_mid = float(fdtr_mid) if fdtr_mid is not None else (float(effr) if effr is not None else 4.125)
+        target_lower = (
+            round(2.0 * target_mid - target_upper, 4)
+            if fdtr_mid is not None and fdtr_up is not None
+            else round(target_upper - 0.25, 4)
+        )
+        start_effr = float(effr) if effr is not None else target_mid
+        return {
+            "as_of_date": ff_dt.isoformat(),
+            "ff_curve": ff_curve,
+            "effr": round(start_effr, 4),
+            "target_lower": target_lower,
+            "target_upper": target_upper,
+        }
+
+    out: dict[str, dict[str, Any]] = {}
+    now_snap = _pack_snapshot(latest_dt, staleness=15)
+    if now_snap is None:
+        return {}
+    out["NOW"] = now_snap
+
+    for key in offsets:
+        k_up = str(key).strip().upper()
+        days_back = CURVE_COMPARE_OFFSETS.get(k_up)
+        if days_back is None:
+            continue
+        hist_target = latest_dt - timedelta(days=days_back)
+        snap = _pack_snapshot(hist_target, staleness=14)
+        if snap is not None and snap["as_of_date"] < now_snap["as_of_date"]:
+            out[k_up] = snap
+    return out
+
+
+def build_fomc_path_comparison(
+    meeting_dates: Sequence[str] | None = None,
+    offsets: Sequence[str] = ("1W", "1M", "3M"),
+    snapshots: Mapping[str, Mapping[str, Any]] | None = None,
+    num_meetings: int = 6,
+) -> dict[str, Any]:
+    """Compare Now vs historical (1W / 1M / 3M ago) FOMC meeting-aligned rate paths & FF1..FF12 curves.
+
+    Evaluates the SAME calendar FOMC meeting dates across historical snapshots using
+    ``compute_fomc_implied_probabilities(..., as_of=hist_date)`` so FF generic contract
+    rolls stay calendar-aligned (zero generic-roll distortion).
+    """
+    snaps = dict(snapshots) if snapshots is not None else fetch_ff_curve_snapshots(offsets=offsets)
+    now_snap = snaps.get("NOW")
+    if not now_snap or not now_snap.get("ff_curve"):
+        return {"available": False, "snapshots": {}, "meeting_dates": [], "ff_contracts": []}
+
+    now_dt = date.fromisoformat(str(now_snap["as_of_date"]))
+    if meeting_dates:
+        target_meetings = [str(m)[:10] for m in meeting_dates]
+    else:
+        target_meetings = sorted(
+            d_str for d_str in _ECON_CALENDAR.get("FOMC", ())
+            if date.fromisoformat(d_str) >= now_dt
+        )[:num_meetings]
+
+    def _eval_snap(snap: Mapping[str, Any]) -> dict[str, Any]:
+        s_dt = date.fromisoformat(str(snap["as_of_date"]))
+        ff_raw = snap.get("ff_curve") or {}
+        running = float(snap.get("effr", 4.125))
+        t_lo = float(snap.get("target_lower", running - 0.125))
+        t_hi = float(snap.get("target_upper", running + 0.125))
+
+        meeting_rates: dict[str, float] = {}
+        for m_str in target_meetings:
+            try:
+                step = compute_fomc_implied_probabilities(
+                    ff_raw,
+                    current_effr=running,
+                    target_lower=t_lo,
+                    target_upper=t_hi,
+                    meeting_date=m_str,
+                    as_of=s_dt,
+                )
+                r_post = round(float(step["implied_post_rate"]), 4)
+                meeting_rates[m_str] = r_post
+                running = r_post
+            except KeyError:
+                continue
+
+        ff_rates: dict[str, float] = {}
+        for k, v in ff_raw.items():
+            if v is None or pd.isna(v):
+                continue
+            lbl = str(k).replace(" Comdty", "").strip().upper()
+            ff_rates[lbl] = round(_normalize_ff_price_to_rate(float(v)), 4)
+
+        return {
+            "as_of_date": snap["as_of_date"],
+            "effr": round(float(snap.get("effr", 0.0)), 4),
+            "meeting_rates": meeting_rates,
+            "ff_rates": ff_rates,
+        }
+
+    evaluated: dict[str, dict[str, Any]] = {"NOW": _eval_snap(now_snap)}
+    for key in offsets:
+        k_up = str(key).strip().upper()
+        if k_up in snaps and k_up != "NOW":
+            evaluated[k_up] = _eval_snap(snaps[k_up])
+
+    ff_order = sorted(
+        evaluated["NOW"]["ff_rates"].keys(),
+        key=lambda x: int("".join(ch for ch in x if ch.isdigit()) or 999),
+    )
+    return {
+        "available": True,
+        "meeting_dates": target_meetings,
+        "ff_contracts": ff_order,
+        "curves": evaluated,
+    }
 
 
 def fetch_ff_curve(lookback_days: int = 30) -> tuple[dict[str, float], date | None]:
@@ -388,7 +595,9 @@ def _compute_live_taylor_rule(
     if len(cpi_s) >= 13:
         core_pi = float((cpi_s.iloc[-1] / cpi_s.iloc[-13] - 1.0) * 100.0)
     else:
-        cpi_dp = _read_daily_prices_latest(("CPI XYOY Index", "CPI YOY Index"), lookback_days=400)
+        cpi_dp = _read_daily_prices_latest(
+            ("CPI XYOY Index", "CPI YOY Index"), lookback_days=400, allow_ingest=False
+        )
         for col in ("CPI XYOY Index", "CPI YOY Index"):
             val, _ = _latest_scalar(cpi_dp, col)
             if val is not None:
@@ -396,7 +605,7 @@ def _compute_live_taylor_rule(
                 break
 
     unemp: float | None = None
-    unemp_dp = _read_daily_prices_latest(("USURTOT Index",), lookback_days=400)
+    unemp_dp = _read_daily_prices_latest(("USURTOT Index",), lookback_days=400, allow_ingest=False)
     u_val, _ = _latest_scalar(unemp_dp, "USURTOT Index")
     if u_val is not None and 0.5 <= u_val <= 25.0:
         unemp = u_val
@@ -416,18 +625,23 @@ def _compute_live_taylor_rule(
     }
 
 
-def get_fed_rate_snapshot(as_of: date | None = None) -> Dict[str, object]:
+def get_fed_rate_snapshot(
+    as_of: date | None = None,
+    *,
+    skip_db_fallback: bool = False,
+) -> Dict[str, object]:
     """Compute the live Fed policy snapshot from EFFR/FDTR, FF futures, and FRED/DB macro data."""
     ref_date = as_of or date.today()
     rate_wide = _read_daily_prices_latest(
-        ("FDTR Index", "FDTRMID Index", "FEDL01 Index", "SOFRRATE Index", "GDP CQOQ Index"),
+        ("FDTR Index", "FDTRMID Index", "FEDL01 Index", "SOFRRATE Index"),
         lookback_days=120,
     )
+    gdp_wide = _read_daily_prices_latest(("GDP CQOQ Index",), lookback_days=400, allow_ingest=False)
     fdtr_up, fdtr_dt = _latest_scalar(rate_wide, "FDTR Index")
     fdtr_mid, mid_dt = _latest_scalar(rate_wide, "FDTRMID Index")
     effr, effr_dt = _latest_scalar(rate_wide, "FEDL01 Index")
     sofr, _ = _latest_scalar(rate_wide, "SOFRRATE Index")
-    gdp_val, _ = _latest_scalar(rate_wide, "GDP CQOQ Index")
+    gdp_val, _ = _latest_scalar(gdp_wide, "GDP CQOQ Index")
 
     if effr is None:
         effr_s = _load_macro_parquet("EFFR")
@@ -438,17 +652,24 @@ def get_fed_rate_snapshot(as_of: date | None = None) -> Dict[str, object]:
     ff_curve, ff_dt = fetch_ff_curve()
     next_meeting = get_next_cb_meeting("FOMC", as_of=ref_date)
 
-    # Read optional macro snapshot metadata (gdp_nowcast / fallback unemployment only if needed)
+    # Read optional LKG macro snapshot metadata without re-entering IngestionDispatcher
     snap_fallback: dict[str, Any] = {}
-    try:
-        frame = dao.datasets.load(
-            "macro.central_bank_policy.latest",
-            filters={"central_bank": "FED"},
-        )
-        if getattr(frame, "data", None) is not None and not frame.data.empty:
-            snap_fallback = frame.data.iloc[0].dropna().to_dict()
-    except Exception:
-        snap_fallback = {}
+    if not skip_db_fallback:
+        try:
+            from src.data.access.requests import DatasetRequest
+            from src.data.access.types import AccessPolicy
+
+            frame = dao.datasets.load(
+                DatasetRequest(
+                    dataset_id="macro.central_bank_policy.latest",
+                    filters={"central_bank": "FED"},
+                    policy=AccessPolicy.BACKTEST,
+                )
+            )
+            if getattr(frame, "data", None) is not None and not frame.data.empty:
+                snap_fallback = frame.data.iloc[0].dropna().to_dict()
+        except Exception:
+            snap_fallback = {}
 
     if fdtr_up is None and fdtr_mid is None and effr is None and not ff_curve:
         raise RuntimeError("Live Fed policy rates and FF futures are unavailable.")
@@ -537,15 +758,14 @@ def fetch_ois_curve(days: int = 365) -> pd.DataFrame:
     except Exception as exc:
         logger.debug("rates.ois.history unavailable, falling back to daily_prices USD OIS: %s", exc)
 
-    # Canonical DAO daily_prices USD OIS fallback (USSO* / USOSFR*) — read-only canonical snapshot
+    # Canonical DAO daily_prices USD OIS fallback (USSO* / USOSFR*) — delta-first live refresh
     try:
-        res_px = dao.market.history(
+        res_px = load_live_history(
+            dao,
             symbols=tuple(_USD_OIS_SYMBOL_TENOR_MAP.keys()),
             start=min_date,
             end=date.today(),
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=datetime.now(timezone.utc),
         )
         raw = getattr(res_px, "data", None)
         wide = pd.DataFrame()
@@ -582,37 +802,35 @@ def _fetch_curve_objects_sovereign(days: int = 365) -> pd.DataFrame:
     key_to_ccy: dict[str, str] = {}
     for ccy, keys in _SOVEREIGN_CURVE_KEYS.items():
         key_to_ccy[keys[0]] = ccy
-    keys_sql = ", ".join(f":k_{i}" for i in range(len(key_to_ccy)))
-    params: dict[str, object] = {"min_date": min_date}
-    for i, k in enumerate(key_to_ccy):
-        params[f"k_{i}"] = k
-
-    sql = text(
-        f"SELECT curve_key, currency, as_of_date, tenor_rates "
-        f"FROM curve_objects "
-        f"WHERE curve_key IN ({keys_sql}) AND as_of_date >= :min_date "
-        f"ORDER BY as_of_date ASC"
-    )
-    with dao.canonical_connection() as conn:
-        rows = conn.execute(sql, params).fetchall()
-
     records: dict[pd.Timestamp, dict[str, float]] = {}
-    for curve_key, _ccy, as_of_dt, tenor_json in rows:
-        ccy = key_to_ccy.get(str(curve_key))
-        if not ccy:
-            continue
+    end_dt = date.today()
+    for curve_key, ccy in key_to_ccy.items():
         try:
-            tenors = json.loads(str(tenor_json or "{}"))
+            c_res = dao.datasets.load(
+                "curves.history",
+                filters={"curve_key": curve_key, "start_date": min_date, "end_date": end_dt},
+                max_age_hours=8760.0,
+            )
+            c_df = getattr(c_res, "data", None)
         except Exception:
             continue
-        dt_key = pd.Timestamp(as_of_dt)
-        bucket = records.setdefault(dt_key, {})
-        for t_label in ("2Y", "5Y", "10Y"):
-            if t_label in tenors and tenors[t_label] is not None:
-                try:
-                    bucket[f"{ccy}_{t_label}"] = float(tenors[t_label])
-                except (TypeError, ValueError):
-                    pass
+        if c_df is None or c_df.empty:
+            continue
+        for as_of_dt, tenor_json in c_df[["as_of_date", "tenor_rates"]].itertuples(index=False, name=None):
+            try:
+                tenors = json.loads(str(tenor_json or "{}")) if isinstance(tenor_json, str) else tenor_json
+                if not isinstance(tenors, dict):
+                    continue
+            except Exception:
+                continue
+            dt_key = pd.Timestamp(as_of_dt)
+            bucket = records.setdefault(dt_key, {})
+            for t_label in ("2Y", "5Y", "10Y"):
+                if t_label in tenors and tenors[t_label] is not None:
+                    try:
+                        bucket[f"{ccy}_{t_label}"] = float(tenors[t_label])
+                    except (TypeError, ValueError):
+                        pass
     if not records:
         return pd.DataFrame()
     df = pd.DataFrame.from_dict(records, orient="index").sort_index()
@@ -683,7 +901,8 @@ def fetch_breakeven_rates(days: int = 365) -> pd.DataFrame:
         "USGGBE10 Index",
         "USGGBE30 Index",
     )
-    df = dao.market.history(
+    df = load_live_history(
+        dao,
         symbols=symbols,
         start=date.today() - timedelta(days=days),
         end=date.today(),
@@ -835,6 +1054,7 @@ class CBPolicyMonitor:
             ("fed_snapshot", get_fed_rate_snapshot),
             ("fomc_path", get_fomc_meeting_path),
             ("ff_curve", lambda: fetch_ff_curve()[0]),
+            ("ff_curve_snapshots", fetch_ff_curve_snapshots),
             ("ois_curve", fetch_ois_curve),
             ("govt_yields", fetch_government_yields),
             ("breakeven", fetch_breakeven_rates),
@@ -845,7 +1065,7 @@ class CBPolicyMonitor:
                 self._cache[key] = loader()
             except Exception as exc:
                 logger.warning("CBPolicyMonitor.%s refresh failed: %s", key, exc)
-                self._cache[key] = {} if key in {"fed_snapshot", "ff_curve"} else pd.DataFrame()
+                self._cache[key] = {} if key in {"fed_snapshot", "ff_curve", "ff_curve_snapshots"} else pd.DataFrame()
 
         try:
             yields_df = self._cache.get("govt_yields")
@@ -870,6 +1090,11 @@ class CBPolicyMonitor:
         if "ff_curve" not in self._cache:
             self.refresh()
         return self._cache.get("ff_curve", {})  # type: ignore[return-value]
+
+    def get_curve_comparison_snapshots(self) -> Dict[str, Dict[str, Any]]:
+        if "ff_curve_snapshots" not in self._cache:
+            self.refresh()
+        return self._cache.get("ff_curve_snapshots", {})  # type: ignore[return-value]
 
     def get_ois_curve(self) -> pd.DataFrame:
         if "ois_curve" not in self._cache:
@@ -905,17 +1130,72 @@ class CBPolicyMonitor:
             self.refresh()
         return self._cache.get("yield_comparison", pd.DataFrame())  # type: ignore[return-value]
 
+    @staticmethod
+    def _build_cb_snapshot_params(snap: Mapping[str, Any], as_of_dt: date) -> Dict[str, Any]:
+        raw_next = snap.get("next_meeting")
+        next_dt = date.fromisoformat(str(raw_next)[:10]) if raw_next else None
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+        f_opt = lambda k: float(snap[k]) if snap.get(k) is not None else None
+        return {
+            "central_bank": "FED",
+            "as_of_date": as_of_dt,
+            "current_rate": float(snap["current_rate"]),
+            "current_range": str(snap.get("current_range") or "")[:32] or None,
+            "next_meeting": next_dt,
+            "hold_prob": f_opt("hold_prob"),
+            "cut_25bp_prob": f_opt("cut_25bp_prob"),
+            "cut_50bp_prob": f_opt("cut_50bp_prob"),
+            "hike_25bp_prob": f_opt("hike_25bp_prob"),
+            "taylor_rule_estimate": f_opt("taylor_rule_estimate"),
+            "output_gap": f_opt("output_gap"),
+            "unemployment": f_opt("unemployment"),
+            "gdp_nowcast": f_opt("gdp_nowcast"),
+            "source": str(snap.get("source") or "DAO_LIVE_CME_FEDWATCH")[:128],
+            "provider_timestamp": now_utc,
+        }
+
+    def refresh_snapshot(self, force: bool = False) -> Dict[str, Any]:
+        """Compute live Fed policy snapshot and idempotently persist into central_bank_policy_snapshots."""
+        from sqlalchemy import text as _sql_text
+
+        snap = get_fed_rate_snapshot(skip_db_fallback=True)
+        if not snap or snap.get("current_rate") is None:
+            return {"status": "FAILED", "records_updated": 0, "as_of": None, "message": "Live Fed snapshot unavailable."}
+        raw_as_of = snap.get("as_of_date")
+        as_of_dt = date.fromisoformat(str(raw_as_of)[:10]) if raw_as_of else date.today()
+        params = self._build_cb_snapshot_params(snap, as_of_dt)
+        del_sql = _sql_text(
+            "DELETE FROM central_bank_policy_snapshots WHERE central_bank = :central_bank AND as_of_date = :as_of_date"
+        )
+        ins_sql = _sql_text(
+            "INSERT INTO central_bank_policy_snapshots "
+            "(central_bank, as_of_date, current_rate, current_range, next_meeting, hold_prob, "
+            "cut_25bp_prob, cut_50bp_prob, hike_25bp_prob, taylor_rule_estimate, output_gap, "
+            "unemployment, gdp_nowcast, source, provider_timestamp) "
+            "VALUES (:central_bank, :as_of_date, :current_rate, :current_range, :next_meeting, :hold_prob, "
+            ":cut_25bp_prob, :cut_50bp_prob, :hike_25bp_prob, :taylor_rule_estimate, :output_gap, "
+            ":unemployment, :gdp_nowcast, :source, :provider_timestamp)"
+        )
+        with dao.canonical_transaction() as conn:
+            conn.execute(del_sql, {"central_bank": "FED", "as_of_date": as_of_dt})
+            conn.execute(ins_sql, params)
+        self._cache["fed_snapshot"] = snap
+        return {"status": "SUCCESS", "records_updated": 1, "as_of": as_of_dt.isoformat()}
+
 
 __all__ = [
     "CB_METADATA",
     "CBPolicyMonitor",
+    "CURVE_COMPARE_OFFSETS",
     "SWAP_TENOR_LABELS",
     "SWAP_TENOR_ORDER",
+    "build_fomc_path_comparison",
     "compute_fomc_implied_probabilities",
     "compute_policy_divergence_index",
     "compute_real_yields",
     "fetch_breakeven_rates",
     "fetch_ff_curve",
+    "fetch_ff_curve_snapshots",
     "fetch_government_yields",
     "fetch_ois_curve",
     "fetch_real_yields",

@@ -194,6 +194,21 @@ class QueryCoordinator:
         )
         fallback_report = current_report if fallback is not None else None
 
+        # Quota-preserving delta-first path: when canonical storage already holds valid rows
+        # and supports per-symbol coverage inspection, fetch ONLY missing/stale symbol deltas
+        # (and skip Bloomberg entirely on weekends/holidays when DB already reaches last_business_day).
+        if (
+            fallback is not None
+            and getattr(fallback, "frame", None) is not None
+            and not fallback.frame.empty
+            and callable(getattr(self._canonical_store, "symbol_coverage", None))
+        ):
+            delta_res = self._delta_refresh_history(
+                request, contract, fallback, fallback_report, now, tuple(prior_warnings), correlation_id
+            )
+            if delta_res is not None:
+                return _project_result(delta_res, request)
+
         key = self._request_key(contract, request)
         with self._lock:
             flight = self._flights.get(key)
@@ -254,8 +269,15 @@ class QueryCoordinator:
     ) -> dict[str, dict[str, Any]]:
         """Inspect canonical store coverage & recency per symbol before provider calls."""
         clean_syms = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
-        target_end = _last_business_day(as_of or end or self._now().date())
-        req_end = end or target_end
+        utc_today = self._now().date()
+        # Clamp requested end date to UTC today so local-timezone overnight callers
+        # (e.g. 00:40 HKT on Tue when US/EU Mon is still open) never request tomorrow's
+        # unopened bar or falsely flag completed prior-session closes as stale.
+        raw_ref = as_of or end or utc_today
+        effective_ref = min(raw_ref, utc_today)
+        target_end = _last_business_day(effective_ref)
+        raw_req_end = end or target_end
+        req_end = min(raw_req_end, utc_today) if raw_req_end > utc_today else raw_req_end
         cov_fn = getattr(self._canonical_store, "symbol_coverage", None)
         cov = (
             cov_fn(clean_syms, start=None, end=end, dataset_id=dataset_id)
@@ -416,6 +438,150 @@ class QueryCoordinator:
             d_end = max(avail[s]["delta_end"] for s in syms)
             grouped.append((tuple(syms), d_start, d_end))
         return grouped
+
+    def _delta_refresh_history(
+        self,
+        request: HistoryRequest,
+        contract: DatasetContract,
+        fallback: CanonicalVersion,
+        fallback_report: ValidationReport | None,
+        now: datetime,
+        prior_warnings: tuple[DataWarning, ...],
+        correlation_id: str,
+    ) -> DataResult[pd.DataFrame] | None:
+        """Fetch only missing/stale symbol date deltas instead of re-querying full history."""
+        try:
+            avail = self.symbol_availability(
+                request.symbols,
+                start=request.start,
+                end=request.end,
+                as_of=min(request.end, now.date()),
+                dataset_id=contract.dataset_id,
+            )
+        except Exception:
+            return None
+
+        missing_syms = [s for s in request.symbols if avail.get(s, {}).get("status") == "missing"]
+        stale_syms = [s for s in request.symbols if avail.get(s, {}).get("status") == "stale"]
+
+        # If every requested symbol already covers [start..last_business_day] in MariaDB
+        # (e.g., weekend/holiday reads where wall-clock age > freshness_target_seconds),
+        # serve directly from canonical DB with zero vendor hits.
+        if not missing_syms and not stale_syms:
+            cov_ok = (
+                fallback_report is not None
+                and fallback_report.coverage >= contract.minimum_coverage
+            )
+            if cov_ok:
+                result = self._version_result(fallback, request, now, fallback_report)
+                if prior_warnings:
+                    return _replace_result(
+                        result,
+                        DataStatus.DEGRADED,
+                        prior_warnings + result.warnings,
+                        correlation_id,
+                    )
+                return result
+            # Interior coverage gap: narrow fetch to only the affected missing dates if known
+            missing_date_strs: list[str] = []
+            if fallback_report is not None:
+                for iss in fallback_report.issues:
+                    for d_str in getattr(iss, "affected_dates", ()) or ():
+                        if isinstance(d_str, str) and len(d_str) >= 10:
+                            missing_date_strs.append(d_str[:10])
+            if not missing_date_strs:
+                return None
+            try:
+                gap_start = max(request.start, min(date.fromisoformat(d) for d in missing_date_strs))
+                gap_end = min(request.end, max(date.fromisoformat(d) for d in missing_date_strs))
+            except ValueError:
+                return None
+            if gap_start > gap_end:
+                return None
+            gap_syms = tuple(
+                dict.fromkeys(
+                    s
+                    for iss in (fallback_report.issues if fallback_report else ())
+                    for s in (getattr(iss, "symbols", ()) or ())
+                    if s in request.symbols
+                )
+            ) or tuple(request.symbols)
+            ingested_frames: list[pd.DataFrame] = []
+            providers_used: list[str] = []
+            warnings: list[DataWarning] = list(prior_warnings)
+            frame, prov, w_list = self._ingest_delta_batch(
+                gap_syms,
+                gap_start,
+                gap_end,
+                request,
+                contract,
+                correlation_id,
+                prior_frame=fallback.frame,
+            )
+            warnings.extend(w_list)
+            if frame is not None and not frame.empty:
+                ingested_frames.append(frame)
+                if prov:
+                    providers_used.append(prov)
+            merged = self._merge_canonical_and_ingested(fallback, ingested_frames)
+            return self._build_ensure_result(
+                merged, request, avail, providers_used, warnings, fallback, now, correlation_id
+            )
+
+        # Coalesce concurrent delta refreshes by exact request key
+        key = (
+            "delta_history",
+            contract.dataset_id,
+            tuple(request.symbols),
+            request.start,
+            request.end,
+            tuple(request.fields),
+        )
+        with self._lock:
+            existing_flight = self._ensure_flights.get(key)
+            if existing_flight is None:
+                flight = _EnsureFlight()
+                self._ensure_flights[key] = flight
+                is_leader = True
+            else:
+                flight = existing_flight
+                is_leader = False
+
+        if not is_leader:
+            flight.done.wait(timeout=self._wait_timeout)
+            if flight.result is not None:
+                return flight.result
+            return None
+
+        try:
+            ingested_frames = []
+            providers_used = []
+            warnings = list(prior_warnings)
+            self._ingest_missing_and_stale(
+                missing_syms,
+                stale_syms,
+                avail,
+                request,
+                contract,
+                correlation_id,
+                ingested_frames,
+                providers_used,
+                warnings,
+                prior_frame=fallback.frame,
+            )
+            merged = self._merge_canonical_and_ingested(fallback, ingested_frames)
+            res = self._build_ensure_result(
+                merged, request, avail, providers_used, warnings, fallback, now, correlation_id
+            )
+            flight.result = res
+            return res
+        except Exception:
+            return None
+        finally:
+            flight.done.set()
+            with self._lock:
+                if self._ensure_flights.get(key) is flight:
+                    self._ensure_flights.pop(key, None)
 
     def _safe_read_canonical(self, request: HistoryRequest) -> CanonicalVersion | None:
         try:
@@ -665,7 +831,7 @@ class QueryCoordinator:
             'macro.china.property', 'macro.china.fiscal', 'macro.china.provincial_fiscal',
             'free.fred', 'free.ken_french', 'free.sec_edgar', 'free.shiller',
             'free.us_treasury', 'free.kaggle', 'free.crypto', 'free.finra',
-            'free.cftc_cot',
+            'free.cftc_cot', 'free.lse_options_chain',
             'pikachu_v2.ir_curves', 'pikachu_v2.fx_forwards', 'pikachu_v2.daily_prices',
             'pikachu_v2.fx_carry_analysis', 'macro_data.macro_scores',
         }

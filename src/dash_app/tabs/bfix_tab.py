@@ -225,11 +225,13 @@ def _render_dao_provenance(defaults: dict) -> dbc.Alert:
     move_bps = defaults.get("basket_move_bps")
     move_str = f"{float(move_bps):+.1f} bps" if move_bps is not None else "N/A"
     sources = defaults.get("sources") or {}
+    survey_mid = defaults.get("survey_mid")
     src_parts = [
         f"Close: {sources['prev_close']}" if sources.get("prev_close") else None,
         f"Mid: {sources['prev_mid']}" if sources.get("prev_mid") else None,
         f"CFETS: {sources['cfets_stable']}" if sources.get("cfets_stable") else None,
         f"Actual: {sources['target_parity']}" if sources.get("target_parity") else None,
+        f"Survey: {float(survey_mid):.4f} ({sources['survey_mid']})" if (survey_mid is not None and sources.get("survey_mid")) else None,
     ]
     src_text = " | ".join(p for p in src_parts if p)
 
@@ -261,7 +263,15 @@ def _render_dao_provenance(defaults: dict) -> dbc.Alert:
 )
 def populate_parity_dao_defaults(defaults_clicks, db_clicks, date_str):
     """Load canonical DAO default inputs for the 3-Component PBOC Parity Predictor."""
+    triggered_id = None
     try:
+        triggered_id = getattr(dash.callback_context, "triggered_id", None)
+    except Exception:
+        triggered_id = None
+    force_refresh = triggered_id == "bfix-load-defaults-btn" and bool(defaults_clicks)
+    try:
+        defaults = load_pboc_parity_defaults(target_date=date_str or None, force_refresh=force_refresh)
+    except TypeError:
         defaults = load_pboc_parity_defaults(target_date=date_str or None)
     except Exception as exc:
         defaults = {

@@ -43,6 +43,7 @@ class LLMState:
 llm_state = LLMState()
 providers = ['openai', 'anthropic', 'deepseek', 'gemini', 'groq', 'ollama', 'litellm', 'minimax', 'custom']
 _STARTER_PROMPTS = [
+    "Search our Research RAG for dealer views on USD/JPY and compare with live spot.",
     "Summarize US Treasury 2s10s curve positioning ahead of payrolls.",
     "Compare Fed vs ECB policy trajectory from recent communications.",
     "Explain key drivers of G10 FX carry and USD/JPY risk reversals.",
@@ -65,7 +66,7 @@ def _render_profiles_blotter(profiles):
             "Role": "Default / Primary" if p.get("is_default") else ("Backup / Standby" if p.get("is_backup") else "Standard"),
             "Status": "ONLINE_ACTIVE" if is_profile_operational(p) else "CONFIGURED",
             "Max Tokens": f"{int(p.get('max_tokens', 2048)):,}",
-            "Tools Enabled": "Quant Pricing, Macro NLP, Database Query",
+            "Tools Enabled": "Research RAG, Quant Pricing, Macro NLP, Database Query",
         }
         for p in profiles
     ]

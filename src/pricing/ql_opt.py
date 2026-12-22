@@ -252,36 +252,42 @@ class ql_opt:
             bf10_ticker = get_fx_vol_ticker(pair, tenor, 'BF', '10')
             tickers.extend([rr10_ticker, bf10_ticker])
             
-        logger.info(f"Fetching market vol for {pair} {tenor}...")
-        df = None
+        logger.info(f"Fetching market vol for {pair} {tenor} via Unified DAO...")
+        wide = None
         try:
-            from src.core import api_bloomberg as bw
-            df = bw.bdp(tickers, "px_last")
-        except Exception:
-            df = None
-        
+            from datetime import date, timedelta
+            from src.data import unified_dao
+            from src.data.access.live_helpers import load_live_history
+            end_d = date.today()
+            res = load_live_history(
+                unified_dao,
+                symbols=tuple(tickers),
+                start=end_d - timedelta(days=14),
+                end=end_d,
+                fields=("close_price",),
+            )
+            raw = getattr(res, "data", None)
+            if isinstance(raw, pd.DataFrame) and not raw.empty:
+                if isinstance(raw.columns, pd.MultiIndex):
+                    lvl = raw.columns.get_level_values(-1)
+                    wide = raw.xs("close_price", axis=1, level=-1) if "close_price" in lvl else raw
+                elif {"trade_date", "symbol", "close_price"}.issubset(raw.columns):
+                    wide = raw.pivot_table(index="trade_date", columns="symbol", values="close_price", aggfunc="last")
+                else:
+                    wide = raw
+        except Exception as dao_e:
+            logger.debug(f"Unified DAO vol batch fetch failed for {pair} {tenor}: {dao_e}")
+            wide = None
+
         def get_val(t):
             try:
-                if df is not None and not df.empty and t in df.index and 'value' in df.columns:
-                    val = df.loc[t, 'value']
-                    if not pd.isna(val):
-                        return float(val) / 100.0
+                if wide is not None and not wide.empty and t in wide.columns:
+                    ser = pd.to_numeric(wide[t], errors="coerce").dropna()
+                    if not ser.empty:
+                        return float(ser.iloc[-1]) / 100.0
             except Exception:
                 pass
-            
-            # Database Fallback via unified DAO
-            try:
-                from src.data import dao
-                res = dao.market.history(symbols=(t,), lookback_days=10, fields=('close_price',))
-                if hasattr(res, 'require_usable'):
-                    h_df = res.require_usable()
-                    if not h_df.empty and 'close_price' in h_df.columns:
-                        last_px = h_df['close_price'].dropna().iloc[-1]
-                        return float(last_px) / 100.0
-            except Exception as db_e:
-                logger.debug(f"DB fallback failed for {t}: {db_e}")
-                
-            logger.warning(f"Warning: Could not fetch {t}")
+            logger.warning(f"Warning: Could not fetch {t} from Unified DAO")
             return 0.0
 
         v_atm = get_val(atm_ticker)

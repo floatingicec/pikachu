@@ -420,6 +420,31 @@ def _handle_korea_bop(force: bool = False, **kwargs: Any) -> Dict[str, Any]:
     }
 
 
+def _handle_taylor_inputs(force: bool = False, **kwargs: Any) -> Dict[str, Any]:
+    from src.data.ingestion.taylor_inputs_sync import sync_taylor_inputs
+
+    return sync_taylor_inputs(force=force)
+
+
+def _handle_fx_carry(force: bool = False, **kwargs: Any) -> Dict[str, Any]:
+    from src.analytics.engines.fx_carry_engine import FXCarryEngine
+
+    return FXCarryEngine.sync_live_fx_carry_table(force=force)
+
+
+def _handle_cb_policy(force: bool = False, **kwargs: Any) -> Dict[str, Any]:
+    from src.risk.cb_policy_monitor import CBPolicyMonitor
+
+    return CBPolicyMonitor().refresh_snapshot(force=force)
+
+
+def _handle_vanda_structured(force: bool = False, **kwargs: Any) -> Dict[str, Any]:
+    from src.data.access.providers.vanda import VandaStructuredAdapter
+
+    adapter = VandaStructuredAdapter()
+    return adapter.sync_all(headless=True)
+
+
 def _wire_default_handlers(dispatcher: Optional[IngestionDispatcher] = None) -> None:
     """Wire default upstream fetcher handlers to the dispatcher."""
     target = dispatcher if dispatcher is not None else ingestion_dispatcher
@@ -438,6 +463,27 @@ def _wire_default_handlers(dispatcher: Optional[IngestionDispatcher] = None) -> 
         "trade.korea.customs_flash",
     ):
         target.register(ds_id, _handle_korea_bop)
+
+    for ds_id in (
+        "macro.taylor.inputs.latest_all",
+        "macro.taylor.inputs.history",
+    ):
+        target.register(ds_id, _handle_taylor_inputs)
+
+    for ds_id in (
+        "analytics.fx_carry.latest",
+        "analytics.fx_carry.history",
+    ):
+        target.register(ds_id, _handle_fx_carry)
+
+    target.register("macro.central_bank_policy.latest", _handle_cb_policy)
+
+    for ds_id in (
+        "positioning.canonical.latest",
+        "positioning.vanda.latest",
+        "research.chart_catalog",
+    ):
+        target.register(ds_id, _handle_vanda_structured)
 
 
 def get_dispatcher() -> IngestionDispatcher:

@@ -106,13 +106,13 @@ class RegionalRegimeDetector:
         all_syms.extend(['SPX Index', 'NDX Index', 'RTY Index', 'XLK US Equity', 'XLF US Equity', 'TLT US Equity', 'HYG US Equity'])
         unique_syms = tuple(dict.fromkeys(all_syms))
         try:
-            res = self._dao.market.history(
+            from src.data.access.live_helpers import load_live_history
+            res = load_live_history(
+                self._dao,
                 symbols=unique_syms,
                 start=(datetime.today() - timedelta(days=lookback_days)).date(),
                 end=datetime.today().date(),
                 fields=("close_price",),
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=datetime.now(timezone.utc),
             )
             df = res.data if (res is not None and isinstance(res.data, pd.DataFrame)) else pd.DataFrame()
             if not df.empty:

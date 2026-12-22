@@ -36,21 +36,8 @@ class CurveBrowserEngine:
         now = time.monotonic()
         if self._keys_cache is not None and (now - self._keys_cache[0]) < self._ttl:
             return list(self._keys_cache[1])
-        try:
-            frame = _safe_data(unified_dao.datasets.load('curves.keys'))
-            rows = list(frame.itertuples(index=False, name=None))
-        except Exception:
-            from sqlalchemy import text
-            with unified_dao.canonical_connection() as conn:
-                rows = [
-                    tuple(r)
-                    for r in conn.execute(
-                        text(
-                            "SELECT curve_key, MAX(currency), MAX(curve_type), MAX(bbg_ticker), COUNT(*) "
-                            "FROM curve_objects GROUP BY curve_key ORDER BY curve_key"
-                        )
-                    ).fetchall()
-                ]
+        frame = _safe_data(unified_dao.datasets.load('curves.keys'))
+        rows = list(frame.itertuples(index=False, name=None))
         self._keys_cache = (now, rows)
         return list(rows)
 
@@ -60,22 +47,8 @@ class CurveBrowserEngine:
         cached = self._dates_cache.get(curve_key)
         if cached is not None and (now - cached[0]) < self._ttl:
             return list(cached[1])
-        try:
-            frame = _safe_data(unified_dao.datasets.load('curves.dates', filters={'curve_key': curve_key}))
-            dates = frame['as_of_date'].tolist()
-        except Exception:
-            from sqlalchemy import text
-            with unified_dao.canonical_connection() as conn:
-                dates = [
-                    r[0]
-                    for r in conn.execute(
-                        text(
-                            "SELECT DISTINCT as_of_date FROM curve_objects "
-                            "WHERE curve_key = :curve_key ORDER BY as_of_date DESC"
-                        ),
-                        {"curve_key": curve_key},
-                    ).fetchall()
-                ]
+        frame = _safe_data(unified_dao.datasets.load('curves.dates', filters={'curve_key': curve_key}))
+        dates = frame['as_of_date'].tolist()
         self._dates_cache[curve_key] = (now, dates)
         return list(dates)
 
@@ -86,23 +59,8 @@ class CurveBrowserEngine:
         cached = self._snap_cache.get(s_key)
         if cached is not None and (now - cached[0]) < self._ttl:
             return dict(cached[1])
-        try:
-            frame = _safe_data(unified_dao.datasets.load('curves.snapshot', filters={'curve_key': curve_key, 'as_of_date': as_of_date}))
-            row = frame.iloc[0].to_dict()
-        except Exception:
-            from sqlalchemy import text
-            with unified_dao.canonical_connection() as conn:
-                res = conn.execute(
-                    text(
-                        "SELECT curve_id, curve_key, currency, curve_type, as_of_date, source, bbg_ticker, tenor_rates "
-                        "FROM curve_objects WHERE curve_key = :curve_key AND as_of_date = :as_of_date LIMIT 1"
-                    ),
-                    {"curve_key": curve_key, "as_of_date": as_of_date},
-                )
-                r = res.fetchone()
-                if r is None:
-                    raise
-                row = dict(zip(res.keys(), r))
+        frame = _safe_data(unified_dao.datasets.load('curves.snapshot', filters={'curve_key': curve_key, 'as_of_date': as_of_date}))
+        row = frame.iloc[0].to_dict()
         tenor_rates = row['tenor_rates']
         row['tenor_rates'] = json.loads(tenor_rates) if isinstance(tenor_rates, str) else tenor_rates
         self._snap_cache[s_key] = (now, dict(row))

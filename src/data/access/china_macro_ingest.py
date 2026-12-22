@@ -655,81 +655,41 @@ def fetch_bloomberg_history_batch(
     host: str | None = None,
     port: int | None = None,
     event_timeout_ms: int = 10_000,
+    data_access: Any = None,
 ) -> dict[str, list[tuple[date, float]]]:
-    """Fetch PX_LAST historical series from local Bloomberg Desktop API (blpapi)."""
+    """Fetch PX_LAST historical series strictly through Unified DAO (reference.field_history)."""
     clean_tickers = list(dict.fromkeys(str(t).strip() for t in tickers if str(t).strip()))
     if not clean_tickers:
         return {}
-    import blpapi
+    if data_access is None:
+        from src.data import unified_dao as data_access
 
-    bbg_host = host or os.getenv("BLOOMBERG_HOST", "127.0.0.1")
-    bbg_port = int(port or os.getenv("BLOOMBERG_PORT", "8194"))
-    opts = blpapi.SessionOptions()
-    opts.setServerHost(bbg_host)
-    opts.setServerPort(bbg_port)
-    session = blpapi.Session(opts)
-    if not session.start():
-        raise ConnectionError(f"Unable to connect to Bloomberg at {bbg_host}:{bbg_port}")
-    try:
-        if not session.openService("//blp/refdata"):
-            raise ConnectionError("Unable to open Bloomberg //blp/refdata service")
-        svc = session.getService("//blp/refdata")
-        start_str = start.strftime("%Y%m%d")
-        end_str = end.strftime("%Y%m%d")
-        out: dict[str, list[tuple[date, float]]] = {}
-
-        for i in range(0, len(clean_tickers), 25):
-            chunk = clean_tickers[i:i + 25]
-            req = svc.createRequest("HistoricalDataRequest")
-            for tkr in chunk:
-                req.append("securities", tkr)
-            req.append("fields", "PX_LAST")
-            req.set("startDate", start_str)
-            req.set("endDate", end_str)
-            req.set("nonTradingDayFillOption", "ACTIVE_DAYS_ONLY")
-            session.sendRequest(req)
-
-            while True:
-                ev = session.nextEvent(event_timeout_ms)
-                for msg in ev:
-                    if not msg.hasElement("securityData"):
-                        continue
-                    sd = msg.getElement("securityData")
-                    tkr_name = sd.getElementAsString("security")
-                    if sd.hasElement("securityError"):
-                        logger.warning("Bloomberg securityError for %s", tkr_name)
-                        continue
-                    if not sd.hasElement("fieldData"):
-                        continue
-                    fd_arr = sd.getElement("fieldData")
-                    pairs = out.setdefault(tkr_name, [])
-                    for k in range(fd_arr.numValues()):
-                        el = fd_arr.getValueAsElement(k)
-                        if not el.hasElement("date") or not el.hasElement("PX_LAST"):
-                            continue
-                        raw_dt = el.getElementValue("date")
-                        raw_val = el.getElementValue("PX_LAST")
-                        try:
-                            fv = float(raw_val)
-                            if not math.isfinite(fv):
-                                continue
-                            if isinstance(raw_dt, datetime):
-                                d_val = raw_dt.date()
-                            elif isinstance(raw_dt, date):
-                                d_val = raw_dt
-                            else:
-                                d_val = date.fromisoformat(str(raw_dt)[:10])
-                            pairs.append((d_val, fv))
-                        except (TypeError, ValueError):
-                            continue
-                if ev.eventType() in (blpapi.Event.RESPONSE, blpapi.Event.TIMEOUT):
-                    break
-        return {k: v for k, v in out.items() if v}
-    finally:
-        try:
-            session.stop()
-        except Exception:
-            pass
+    out: dict[str, list[tuple[date, float]]] = {}
+    for i in range(0, len(clean_tickers), 25):
+        chunk = clean_tickers[i:i + 25]
+        res = data_access.reference.field_history(
+            chunk,
+            "PX_LAST",
+            start=start,
+            end=end,
+            allow_ingest=True,
+            force_refresh=True,
+        )
+        wide = res.data if res is not None else None
+        if not isinstance(wide, pd.DataFrame) or wide.empty:
+            continue
+        for tkr in wide.columns:
+            ser = pd.to_numeric(wide[tkr], errors="coerce").dropna()
+            pairs: list[tuple[date, float]] = []
+            for dt_idx, val in ser.items():
+                fv = float(val)
+                if not math.isfinite(fv):
+                    continue
+                d_val = pd.Timestamp(dt_idx).date()
+                pairs.append((d_val, fv))
+            if pairs:
+                out[str(tkr)] = pairs
+    return out
 
 
 # ---------------------------------------------------------------------------

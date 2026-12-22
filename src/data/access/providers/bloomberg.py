@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import logging
 import os
@@ -24,6 +24,7 @@ from .base import (
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
+from .bbg_quota import BloombergQuotaGovernor, get_bloomberg_quota_governor, make_bbg_cache_key
 
 
 class BloombergSessionUnavailable(RuntimeError):
@@ -459,6 +460,386 @@ finally:
             raise ProviderResponseError("Bloomberg returned no curve snapshot rows")
         return pd.DataFrame(raw_rows)
 
+    def bdh_long(
+        self,
+        tickers: Sequence[str],
+        fields: Sequence[str],
+        start: str,
+        end: str,
+    ) -> pd.DataFrame:
+        """Fetch multi-field historical series in canonical long format (ticker, date, field, value)."""
+        clean_tickers = list(dict.fromkeys(str(t).strip() for t in tickers if str(t).strip()))
+        clean_fields = list(dict.fromkeys(str(f).strip() for f in fields if str(f).strip()))
+        if not clean_tickers or not clean_fields:
+            return pd.DataFrame()
+        if not _is_bloomberg_listening():
+            raise ProviderUnavailableError("Bloomberg Desktop API is not listening on 127.0.0.1:8194")
+
+        # 1. In-process xbbg (natively returns ticker/date/field/value)
+        try:
+            from xbbg import blp
+
+            raw = blp.bdh(tickers=clean_tickers, flds=clean_fields, start_date=start, end_date=end)
+            if raw is not None:
+                df = raw.to_pandas() if hasattr(raw, "to_pandas") else pd.DataFrame(raw)
+                norm = _normalize_long_bdh_frame(df, clean_tickers)
+                if not norm.empty:
+                    return norm
+                if isinstance(df, pd.DataFrame) and df.empty:
+                    return pd.DataFrame()
+        except Exception as exc:
+            logger.warning("xbbg in-process bdh_long failed (%s); falling back to subprocess", exc)
+
+        # 2. Subprocess xbbg in antig runtime
+        antig_py = r"C:\Users\carso\anaconda3\envs\antig\python.exe"
+        if os.path.isfile(antig_py):
+            script = (
+                "import json\nfrom xbbg import blp\n"
+                f"raw = blp.bdh(tickers={clean_tickers!r}, flds={clean_fields!r}, start_date={start!r}, end_date={end!r})\n"
+                "df = raw.to_pandas() if hasattr(raw, 'to_pandas') else raw\n"
+                "if df is not None and not df.empty:\n"
+                "    df = df.copy()\n"
+                "    if 'date' in df.columns: df['date'] = df['date'].astype(str)\n"
+                "    print(json.dumps(df.to_dict('records'), default=str))\n"
+            )
+            bridge_env = os.environ.copy()
+            bridge_env.pop("PYTHONPATH", None)
+            bridge_env.pop("PYTHONHOME", None)
+            try:
+                proc = subprocess.run(
+                    [antig_py, "-c", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=35,
+                    env=bridge_env,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+                )
+                if proc.returncode == 0:
+                    payload = proc.stdout.strip()
+                    if not payload:
+                        return pd.DataFrame()
+                    return _normalize_long_bdh_frame(pd.DataFrame(json.loads(payload)), clean_tickers)
+            except Exception as exc:
+                logger.warning("xbbg subprocess bdh_long failed (%s)", exc)
+
+        # 3. Legacy pdblp subprocess (longdata=True)
+        runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
+        if not runtime:
+            candidate = Path.home() / "anaconda3_old" / "python.exe"
+            runtime = str(candidate) if candidate.is_file() else ""
+        if not runtime:
+            raise ProviderUnavailableError(
+                "No Bloomberg-capable Python runtime is configured for multi-field BDH."
+            )
+        payload = {"tickers": clean_tickers, "fields": clean_fields, "start": start, "end": end}
+        script = (
+            "import json, sys, pandas as pd, pdblp\n"
+            "p = json.load(sys.stdin)\n"
+            "c = pdblp.BCon(host='127.0.0.1', port=8194, timeout=10000)\n"
+            "try:\n"
+            "    c.start()\n"
+            "    f = c.bdh(p['tickers'], p['fields'], p['start'], p['end'], longdata=True)\n"
+            "    if f is None or f.empty:\n"
+            "        json.dump([], sys.stdout)\n"
+            "    else:\n"
+            "        f = f.copy()\n"
+            "        if 'date' in f.columns: f['date'] = f['date'].astype(str)\n"
+            "        json.dump(f.to_dict('records'), sys.stdout, default=str)\n"
+            "finally:\n"
+            "    c.stop()\n"
+        )
+        bridge_env = os.environ.copy()
+        for var in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
+            bridge_env.pop(var, None)
+        try:
+            done = subprocess.run(
+                [runtime, "-c", script],
+                input=json.dumps(payload),
+                text=True,
+                capture_output=True,
+                timeout=45,
+                check=False,
+                env=bridge_env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ProviderUnavailableError(f"Bloomberg bdh_long runtime failed: {exc}") from exc
+        if done.returncode != 0:
+            raise ProviderUnavailableError(
+                f"Bloomberg bdh_long request failed: {done.stderr.strip() or done.stdout.strip()}"
+            )
+        try:
+            rows = json.loads(done.stdout or "[]")
+        except json.JSONDecodeError as exc:
+            raise ProviderResponseError("Bloomberg bdh_long runtime returned malformed JSON") from exc
+        return _normalize_long_bdh_frame(pd.DataFrame(rows), clean_tickers)
+
+    def intraday_bars(
+        self,
+        ticker: str,
+        start: str,
+        end: str,
+        *,
+        bar_size: int = 15,
+        event_type: str = "TRADE",
+    ) -> pd.DataFrame:
+        """Fetch intraday OHLCV bars (UTC timestamps) via in-process pdblp or legacy subprocess."""
+        if not _is_bloomberg_listening():
+            raise ProviderUnavailableError("Bloomberg Desktop API is not listening on 127.0.0.1:8194")
+        # 1. In-process pdblp if available
+        try:
+            import pdblp
+
+            con = pdblp.BCon(host="127.0.0.1", port=8194, timeout=10000)
+            con.start()
+            try:
+                quotes = con.bdib(
+                    ticker=ticker,
+                    start_datetime=start,
+                    end_datetime=end,
+                    event_type=event_type,
+                    interval=int(bar_size),
+                )
+            finally:
+                con.stop()
+            return quotes if isinstance(quotes, pd.DataFrame) else pd.DataFrame()
+        except ImportError:
+            pass
+        except Exception as exc:
+            logger.warning("In-process pdblp bdib failed for %s (%s); falling back to subprocess", ticker, exc)
+
+        # 2. Legacy pdblp subprocess
+        runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
+        if not runtime:
+            candidate = Path.home() / "anaconda3_old" / "python.exe"
+            runtime = str(candidate) if candidate.is_file() else ""
+        if not runtime:
+            raise ProviderUnavailableError(
+                "No Bloomberg-capable Python runtime is configured for intraday bars (bdib)."
+            )
+        payload = {
+            "ticker": ticker,
+            "start": start,
+            "end": end,
+            "bar_size": int(bar_size),
+            "event_type": event_type,
+        }
+        script = (
+            "import json, sys, pdblp\n"
+            "p = json.load(sys.stdin)\n"
+            "c = pdblp.BCon(host='127.0.0.1', port=8194, timeout=10000)\n"
+            "try:\n"
+            "    c.start()\n"
+            "    q = c.bdib(ticker=p['ticker'], start_datetime=p['start'], end_datetime=p['end'], "
+            "event_type=p['event_type'], interval=p['bar_size'])\n"
+            "    if q is None or q.empty:\n"
+            "        json.dump([], sys.stdout)\n"
+            "    else:\n"
+            "        q = q.copy().reset_index()\n"
+            "        idx_col = q.columns[0]\n"
+            "        q[idx_col] = q[idx_col].astype(str)\n"
+            "        json.dump({'index_col': idx_col, 'rows': q.to_dict('records')}, sys.stdout, default=str)\n"
+            "finally:\n"
+            "    c.stop()\n"
+        )
+        bridge_env = os.environ.copy()
+        for var in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
+            bridge_env.pop(var, None)
+        try:
+            done = subprocess.run(
+                [runtime, "-c", script],
+                input=json.dumps(payload),
+                text=True,
+                capture_output=True,
+                timeout=30,
+                check=False,
+                env=bridge_env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ProviderUnavailableError(f"Bloomberg bdib runtime failed: {exc}") from exc
+        if done.returncode != 0:
+            raise ProviderUnavailableError(
+                f"Bloomberg bdib request failed: {done.stderr.strip() or done.stdout.strip()}"
+            )
+        raw_obj = json.loads(done.stdout or "[]")
+        if isinstance(raw_obj, dict) and raw_obj.get("rows"):
+            df = pd.DataFrame(raw_obj["rows"])
+            idx_col = raw_obj.get("index_col")
+            if idx_col in df.columns:
+                df[idx_col] = pd.to_datetime(df[idx_col])
+                df = df.set_index(idx_col)
+            return df
+        return pd.DataFrame()
+
+    def bdp(self, tickers: Sequence[str], fields: Sequence[str]) -> pd.DataFrame:
+        """Fetch Bloomberg reference snapshot fields via in-process xbbg, antig subprocess, or pdblp."""
+        clean_tickers = list(dict.fromkeys(str(t).strip() for t in tickers if str(t).strip()))
+        clean_fields = list(dict.fromkeys(str(f).strip() for f in fields if str(f).strip()))
+        if not clean_tickers or not clean_fields:
+            return pd.DataFrame()
+        if not _is_bloomberg_listening():
+            raise ProviderUnavailableError("Bloomberg Desktop API is not listening on 127.0.0.1:8194")
+
+        # 1. In-process xbbg
+        try:
+            from xbbg import blp
+
+            raw = blp.bdp(tickers=clean_tickers, flds=clean_fields)
+            if raw is not None:
+                df = raw.to_pandas() if hasattr(raw, "to_pandas") else pd.DataFrame(raw)
+                norm = _normalize_bdp_frame(df, clean_tickers, clean_fields)
+                if not norm.empty:
+                    return norm
+        except Exception as exc:
+            logger.warning("xbbg in-process bdp failed (%s); falling back to subprocess", exc)
+
+        # 2. Subprocess xbbg in antig runtime
+        antig_py = r"C:\Users\carso\anaconda3\envs\antig\python.exe"
+        if os.path.isfile(antig_py):
+            script = (
+                "import json\nfrom xbbg import blp\n"
+                f"raw = blp.bdp(tickers={clean_tickers!r}, flds={clean_fields!r})\n"
+                "df = raw.to_pandas() if hasattr(raw, 'to_pandas') else raw\n"
+                "if df is not None and not df.empty:\n"
+                "    print(json.dumps(df.to_dict('records'), default=str))\n"
+            )
+            bridge_env = os.environ.copy()
+            bridge_env.pop("PYTHONPATH", None)
+            bridge_env.pop("PYTHONHOME", None)
+            try:
+                proc = subprocess.run(
+                    [antig_py, "-c", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=25,
+                    env=bridge_env,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    norm = _normalize_bdp_frame(
+                        pd.DataFrame(json.loads(proc.stdout.strip())),
+                        clean_tickers,
+                        clean_fields,
+                    )
+                    if not norm.empty:
+                        return norm
+            except Exception as exc:
+                logger.warning("xbbg subprocess bdp failed (%s)", exc)
+
+        # 3. Legacy pdblp subprocess
+        runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
+        if not runtime:
+            candidate = Path.home() / "anaconda3_old" / "python.exe"
+            runtime = str(candidate) if candidate.is_file() else ""
+        if not runtime:
+            raise ProviderUnavailableError(
+                "No Bloomberg-capable Python runtime is configured for BDP."
+            )
+        payload = {"tickers": clean_tickers, "fields": clean_fields}
+        script = (
+            "import json, sys, pdblp\n"
+            "p = json.load(sys.stdin)\n"
+            "c = pdblp.BCon(host='127.0.0.1', port=8194, timeout=10000)\n"
+            "try:\n"
+            "    c.start()\n"
+            "    f = c.ref(p['tickers'], p['fields'])\n"
+            "    json.dump(f.to_dict('records') if f is not None and not f.empty else [], sys.stdout, default=str)\n"
+            "finally:\n"
+            "    c.stop()\n"
+        )
+        bridge_env = os.environ.copy()
+        for var in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
+            bridge_env.pop(var, None)
+        try:
+            done = subprocess.run(
+                [runtime, "-c", script],
+                input=json.dumps(payload),
+                text=True,
+                capture_output=True,
+                timeout=30,
+                check=False,
+                env=bridge_env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ProviderUnavailableError(f"Bloomberg BDP runtime failed: {exc}") from exc
+        if done.returncode != 0:
+            raise ProviderUnavailableError(
+                f"Bloomberg BDP request failed: {done.stderr.strip() or done.stdout.strip()}"
+            )
+        try:
+            rows = json.loads(done.stdout or "[]")
+        except json.JSONDecodeError as exc:
+            raise ProviderResponseError("Bloomberg BDP runtime returned malformed JSON") from exc
+        return _normalize_bdp_frame(pd.DataFrame(rows), clean_tickers, clean_fields)
+
+    def bulkref_batch(self, tickers: Sequence[str], field: str) -> pd.DataFrame:
+        """Fetch one Bloomberg bulk reference field for multiple tickers via xbbg or per-ticker fallback."""
+        clean_tickers = list(dict.fromkeys(str(t).strip() for t in tickers if str(t).strip()))
+        clean_field = str(field).strip()
+        if not clean_tickers or not clean_field:
+            return pd.DataFrame()
+        if not _is_bloomberg_listening():
+            raise ProviderUnavailableError("Bloomberg Desktop API is not listening on 127.0.0.1:8194")
+
+        # 1. Batch in-process xbbg
+        try:
+            from xbbg import blp
+
+            raw = blp.bds(tickers=clean_tickers, flds=clean_field)
+            if raw is not None:
+                df_xbbg = raw.to_pandas() if hasattr(raw, "to_pandas") else pd.DataFrame(raw)
+                norm = _normalize_bulk_frame(df_xbbg, clean_tickers)
+                if not norm.empty:
+                    return norm
+        except Exception as exc:
+            logger.warning("xbbg batch bds(%s) failed (%s); falling back", clean_field, exc)
+
+        # 2. Subprocess xbbg in antig runtime
+        antig_py = r"C:\Users\carso\anaconda3\envs\antig\python.exe"
+        if os.path.isfile(antig_py):
+            script = (
+                "import json\nfrom xbbg import blp\n"
+                f"raw = blp.bds(tickers={clean_tickers!r}, flds={clean_field!r})\n"
+                "df = raw.to_pandas() if hasattr(raw, 'to_pandas') else raw\n"
+                "if df is not None and not df.empty:\n"
+                "    print(json.dumps(df.to_dict('records'), default=str))\n"
+            )
+            bridge_env = os.environ.copy()
+            bridge_env.pop("PYTHONPATH", None)
+            bridge_env.pop("PYTHONHOME", None)
+            try:
+                proc = subprocess.run(
+                    [antig_py, "-c", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env=bridge_env,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    norm = _normalize_bulk_frame(
+                        pd.DataFrame(json.loads(proc.stdout.strip())),
+                        clean_tickers,
+                    )
+                    if not norm.empty:
+                        return norm
+            except Exception as exc:
+                logger.warning("xbbg subprocess bds(%s) failed (%s)", clean_field, exc)
+
+        # 3. Per-ticker fallback via bulkref()
+        frames: list[pd.DataFrame] = []
+        for tkr in clean_tickers:
+            try:
+                sub = self.bulkref(tkr, clean_field)
+                norm_sub = _normalize_bulk_frame(sub, [tkr])
+                if not norm_sub.empty:
+                    frames.append(norm_sub)
+            except Exception as exc:
+                logger.debug("Per-ticker bulkref(%s, %s) failed: %s", tkr, clean_field, exc)
+        return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
     def health(self) -> object:
         if not _is_bloomberg_listening():
             return {"available": False, "reason": "Bloomberg port 8194 is not listening"}
@@ -477,8 +858,17 @@ class BloombergProvider:
 
     name = "bloomberg"
 
-    def __init__(self, client: BloombergHistoryClient | None = None) -> None:
+    def __init__(
+        self,
+        client: BloombergHistoryClient | None = None,
+        quota_governor: BloombergQuotaGovernor | None = None,
+    ) -> None:
         self._client = client if client is not None else _LazyLegacyBloombergClient()
+        self._quota = (
+            quota_governor
+            if quota_governor is not None
+            else (get_bloomberg_quota_governor() if client is None else None)
+        )
 
     def fetch_history(self, request: HistoryRequest) -> ProviderBatch:
         if not isinstance(request, HistoryRequest):
@@ -486,6 +876,21 @@ class BloombergProvider:
         valid_symbols = [s for s in request.symbols if not _is_non_bloomberg_cftc_symbol(s)]
         if not valid_symbols:
             raise ProviderUnavailableError("CFTC-only symbols routed to public_market provider")
+
+        # Estimate data points before hitting Bloomberg (symbols * fields * approx business days)
+        if self._quota is not None:
+            try:
+                span_days = max(1, (request.end - request.start).days + 1)
+                est_bdays = max(1, int(span_days * 5 / 7) + 1)
+            except Exception:
+                est_bdays = 5
+            est_points = max(1, len(valid_symbols) * max(1, len(request.fields)) * est_bdays)
+            allowed, reason = self._quota.check_budget(
+                valid_symbols, estimated_points=est_points, call_type="BDH"
+            )
+            if not allowed:
+                raise ProviderUnavailableError(reason)
+
         try:
             start_fmt = request.start.strftime("%Y%m%d") if hasattr(request.start, "strftime") else str(request.start).replace("-", "")
             end_fmt = request.end.strftime("%Y%m%d") if hasattr(request.end, "strftime") else str(request.end).replace("-", "")
@@ -516,7 +921,13 @@ class BloombergProvider:
             raise ProviderResponseError(f"bloomberg history request failed: {exc}") from exc
 
         if not isinstance(response, pd.DataFrame) or response.empty:
+            if self._quota is not None:
+                self._quota.record_usage(valid_symbols, len(valid_symbols), call_type="BDH")
             raise ProviderResponseError("bloomberg returned an empty or malformed response")
+
+        if self._quota is not None:
+            actual_pts = max(len(valid_symbols), len(response) * max(1, len(request.fields)))
+            self._quota.record_usage(valid_symbols, actual_pts, call_type="BDH")
 
         return ProviderBatch(
             request_id=uuid.uuid4().hex,
@@ -543,6 +954,10 @@ class BloombergProvider:
             raise ProviderUnavailableError(
                 "Bloomberg client does not support governed curve snapshots"
             )
+        if self._quota is not None:
+            allowed, reason = self._quota.check_budget([ticker.strip()], estimated_points=25, call_type="BDS")
+            if not allowed:
+                raise ProviderUnavailableError(reason)
         try:
             response = bulkref(ticker.strip(), field)
         except ProviderError:
@@ -556,6 +971,8 @@ class BloombergProvider:
                 f"bloomberg curve request failed: {exc}"
             ) from exc
         rates = parse_curve_snapshot_response(response)
+        if self._quota is not None:
+            self._quota.record_usage([ticker.strip()], max(1, len(rates)), call_type="BDS")
         if not rates:
             raise ProviderResponseError(
                 f"bloomberg returned no tenor rates for {ticker.strip()}"
@@ -573,6 +990,10 @@ class BloombergProvider:
         clean = list(dict.fromkeys(str(t).strip() for t in tickers if str(t).strip()))
         if not clean or not _is_bloomberg_listening():
             return {}
+        if self._quota is not None:
+            allowed, _reason = self._quota.check_budget(clean, estimated_points=len(clean) * 20, call_type="BDS")
+            if not allowed:
+                return {}
         try:
             from xbbg import blp
         except Exception:
@@ -590,10 +1011,14 @@ class BloombergProvider:
                 continue
             if not isinstance(df, pd.DataFrame) or df.empty or "ticker" not in df.columns:
                 continue
+            chunk_pts = 0
             for tkr, grp in df.groupby("ticker"):
                 rates = parse_curve_snapshot_response(grp)
                 if rates:
                     results[str(tkr).strip()] = rates
+                    chunk_pts += len(rates)
+            if self._quota is not None:
+                self._quota.record_usage(chunk, max(len(chunk), chunk_pts), call_type="BDS")
         return results
 
     def fetch_tenors_snapshot(
@@ -610,11 +1035,17 @@ class BloombergProvider:
         rates: dict[str, float] = {}
 
         # 1. Direct xbbg in environment
+        if self._quota is not None:
+            allowed, reason = self._quota.check_budget(tickers, estimated_points=len(tickers), call_type="BDP")
+            if not allowed:
+                raise ProviderUnavailableError(reason)
         try:
             from xbbg import blp
             raw = blp.bdp(tickers=tickers, flds=[field])
             df = raw.to_pandas() if hasattr(raw, "to_pandas") else pd.DataFrame(raw)
             if not df.empty:
+                if self._quota is not None:
+                    self._quota.record_usage(tickers, max(len(tickers), len(df)), call_type="BDP")
                 ticker_to_val: dict[str, float] = {}
                 for r in df.to_dict("records"):
                     t = str(r.get("ticker", "")).strip()
@@ -660,6 +1091,436 @@ class BloombergProvider:
                 f"bloomberg returned no tenor rates for constituent tickers {tickers[:3]}"
             )
         return rates
+
+    def fetch_reference(
+        self,
+        symbols: Sequence[str],
+        fields: Sequence[str],
+        *,
+        use_cache: bool = True,
+        cache_ttl: int = 3600,
+        allow_ingest: bool = True,
+        force_refresh: bool = False,
+    ) -> tuple[pd.DataFrame, str]:
+        """Fetch governed Bloomberg BDP reference snapshot with SQL cache + quota enforcement.
+
+        Returns ``(frame, source)`` where ``frame`` is indexed by symbol with requested field columns,
+        and ``source`` is ``"canonical_cache"``, ``"canonical_cache_stale"``, or ``"bloomberg"``.
+        """
+        clean_syms = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+        clean_fields = list(dict.fromkeys(str(f).strip() for f in fields if str(f).strip()))
+        if not clean_syms or not clean_fields:
+            return pd.DataFrame(), "canonical_cache"
+
+        cache_key = make_bbg_cache_key("DAO_BDP", sorted(clean_syms), clean_fields)
+        if self._quota is not None and use_cache and not force_refresh:
+            cached, is_fresh = self._quota.cache_get(
+                cache_key, max_age_seconds=cache_ttl, allow_stale=not allow_ingest
+            )
+            if isinstance(cached, pd.DataFrame) and not cached.empty:
+                return _normalize_bdp_frame(cached, clean_syms, clean_fields), (
+                    "canonical_cache" if is_fresh else "canonical_cache_stale"
+                )
+
+        if not allow_ingest:
+            return pd.DataFrame(), "canonical_cache"
+
+        if self._quota is not None:
+            est_pts = max(1, len(clean_syms) * len(clean_fields))
+            allowed, reason = self._quota.check_budget(
+                clean_syms, estimated_points=est_pts, call_type="BDP"
+            )
+            if not allowed:
+                if use_cache:
+                    stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                    if isinstance(stale, pd.DataFrame) and not stale.empty:
+                        return _normalize_bdp_frame(stale, clean_syms, clean_fields), "canonical_cache_stale"
+                raise ProviderUnavailableError(reason)
+
+        bdp_fn = getattr(self._client, "bdp", None)
+        if not callable(bdp_fn):
+            raise ProviderUnavailableError("Bloomberg client does not support governed BDP reference snapshots")
+
+        try:
+            raw = bdp_fn(clean_syms, clean_fields)
+            frame = _normalize_bdp_frame(raw, clean_syms, clean_fields)
+        except ProviderError:
+            if self._quota is not None and use_cache and not force_refresh:
+                stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                if isinstance(stale, pd.DataFrame) and not stale.empty:
+                    return _normalize_bdp_frame(stale, clean_syms, clean_fields), "canonical_cache_stale"
+            raise
+        except (TimeoutError, ConnectionError, OSError) as exc:
+            if self._quota is not None and use_cache and not force_refresh:
+                stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                if isinstance(stale, pd.DataFrame) and not stale.empty:
+                    return _normalize_bdp_frame(stale, clean_syms, clean_fields), "canonical_cache_stale"
+            raise ProviderUnavailableError(f"bloomberg reference service is unavailable: {exc}") from exc
+        except Exception as exc:
+            raise ProviderResponseError(f"bloomberg reference request failed: {exc}") from exc
+
+        if frame.empty:
+            if self._quota is not None:
+                self._quota.record_usage(clean_syms, len(clean_syms), call_type="BDP")
+            raise ProviderResponseError("bloomberg returned an empty reference snapshot")
+
+        if self._quota is not None:
+            pts = max(len(clean_syms), len(frame) * max(1, len(frame.columns)))
+            self._quota.record_usage(clean_syms, pts, call_type="BDP")
+            if use_cache:
+                self._quota.cache_set(cache_key, "BDP", clean_syms, frame, ttl_seconds=cache_ttl)
+        return frame, "bloomberg"
+
+    def fetch_bulk_reference(
+        self,
+        symbols: Sequence[str],
+        field: str,
+        *,
+        use_cache: bool = True,
+        cache_ttl: int = 86400,
+        allow_ingest: bool = True,
+        force_refresh: bool = False,
+    ) -> tuple[pd.DataFrame, str]:
+        """Fetch governed Bloomberg BDS bulk reference table (e.g. ``DVD_HIST_ALL``) with SQL cache + quota."""
+        clean_syms = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+        clean_field = str(field).strip()
+        if not clean_syms or not clean_field:
+            return pd.DataFrame(), "canonical_cache"
+
+        cache_key = make_bbg_cache_key("DAO_BDS", sorted(clean_syms), clean_field)
+        if self._quota is not None and use_cache and not force_refresh:
+            cached, is_fresh = self._quota.cache_get(
+                cache_key, max_age_seconds=cache_ttl, allow_stale=not allow_ingest
+            )
+            if isinstance(cached, pd.DataFrame) and not cached.empty:
+                return _normalize_bulk_frame(cached, clean_syms), (
+                    "canonical_cache" if is_fresh else "canonical_cache_stale"
+                )
+
+        if not allow_ingest:
+            return pd.DataFrame(), "canonical_cache"
+
+        if self._quota is not None:
+            est_pts = max(1, len(clean_syms) * 20)
+            allowed, reason = self._quota.check_budget(
+                clean_syms, estimated_points=est_pts, call_type="BDS"
+            )
+            if not allowed:
+                if use_cache:
+                    stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                    if isinstance(stale, pd.DataFrame) and not stale.empty:
+                        return _normalize_bulk_frame(stale, clean_syms), "canonical_cache_stale"
+                raise ProviderUnavailableError(reason)
+
+        batch_fn = getattr(self._client, "bulkref_batch", None)
+        single_fn = getattr(self._client, "bulkref", None)
+        if not callable(batch_fn) and not callable(single_fn):
+            raise ProviderUnavailableError("Bloomberg client does not support governed BDS bulk reference queries")
+
+        try:
+            if callable(batch_fn):
+                raw = batch_fn(clean_syms, clean_field)
+                frame = _normalize_bulk_frame(raw, clean_syms)
+            else:
+                parts: list[pd.DataFrame] = []
+                for sym in clean_syms:
+                    sub = single_fn(sym, clean_field)
+                    norm_sub = _normalize_bulk_frame(sub, [sym])
+                    if not norm_sub.empty:
+                        parts.append(norm_sub)
+                frame = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+        except ProviderError:
+            if self._quota is not None and use_cache and not force_refresh:
+                stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                if isinstance(stale, pd.DataFrame) and not stale.empty:
+                    return _normalize_bulk_frame(stale, clean_syms), "canonical_cache_stale"
+            raise
+        except (TimeoutError, ConnectionError, OSError) as exc:
+            if self._quota is not None and use_cache and not force_refresh:
+                stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                if isinstance(stale, pd.DataFrame) and not stale.empty:
+                    return _normalize_bulk_frame(stale, clean_syms), "canonical_cache_stale"
+            raise ProviderUnavailableError(f"bloomberg bulk reference service is unavailable: {exc}") from exc
+        except Exception as exc:
+            raise ProviderResponseError(f"bloomberg bulk reference request failed: {exc}") from exc
+
+        if frame.empty:
+            if self._quota is not None:
+                self._quota.record_usage(clean_syms, len(clean_syms), call_type="BDS")
+            raise ProviderResponseError(f"bloomberg returned no bulk reference rows for {clean_field}")
+
+        if self._quota is not None:
+            self._quota.record_usage(clean_syms, max(len(clean_syms), len(frame)), call_type="BDS")
+            if use_cache:
+                self._quota.cache_set(cache_key, "BDS", clean_syms, frame, ttl_seconds=cache_ttl)
+        return frame, "bloomberg"
+
+    def fetch_field_history(
+        self,
+        symbols: Sequence[str],
+        field: str,
+        *,
+        start: date | str,
+        end: date | str,
+        use_cache: bool = True,
+        cache_ttl: int = 43200,
+        allow_ingest: bool = True,
+        force_refresh: bool = False,
+    ) -> tuple[pd.DataFrame, str]:
+        """Fetch governed historical series for one non-price Bloomberg field (e.g. ``EQY_SH_OUT``).
+
+        Returns ``(wide_df, source)`` where ``wide_df`` has a tz-naive normalized DatetimeIndex
+        and one numeric column per symbol, persisted in ``dao_bloomberg_cache`` without polluting
+        ``daily_prices.close_price``.
+        """
+        clean_syms = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+        clean_field = str(field).strip()
+        if not clean_syms or not clean_field:
+            return pd.DataFrame(), "canonical_cache"
+
+        start_dt = date.fromisoformat(str(start)[:10]) if isinstance(start, str) else (
+            start.date() if isinstance(start, datetime) else start
+        )
+        end_dt = date.fromisoformat(str(end)[:10]) if isinstance(end, str) else (
+            end.date() if isinstance(end, datetime) else end
+        )
+        cache_key = make_bbg_cache_key(
+            "DAO_BDH_FIELD", sorted(clean_syms), clean_field, start_dt.isoformat(), end_dt.isoformat()
+        )
+        if self._quota is not None and use_cache and not force_refresh:
+            cached, is_fresh = self._quota.cache_get(
+                cache_key, max_age_seconds=cache_ttl, allow_stale=not allow_ingest
+            )
+            if isinstance(cached, pd.DataFrame) and not cached.empty:
+                return _normalize_field_history_frame(cached, clean_syms, clean_field), (
+                    "canonical_cache" if is_fresh else "canonical_cache_stale"
+                )
+
+        if not allow_ingest:
+            return pd.DataFrame(), "canonical_cache"
+
+        if self._quota is not None:
+            span_days = max(1, (end_dt - start_dt).days + 1)
+            est_bdays = max(1, int(span_days * 5 / 7) + 1)
+            est_pts = max(1, len(clean_syms) * est_bdays)
+            allowed, reason = self._quota.check_budget(
+                clean_syms, estimated_points=est_pts, call_type="BDH"
+            )
+            if not allowed:
+                if use_cache:
+                    stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                    if isinstance(stale, pd.DataFrame) and not stale.empty:
+                        return _normalize_field_history_frame(stale, clean_syms, clean_field), "canonical_cache_stale"
+                raise ProviderUnavailableError(reason)
+
+        try:
+            raw = self._client.bdh(
+                clean_syms,
+                [clean_field],
+                start_dt.strftime("%Y%m%d"),
+                end_dt.strftime("%Y%m%d"),
+                ovrds=[],
+                elms=[],
+                longdata=False,
+            )
+            wide = _normalize_field_history_frame(raw, clean_syms, clean_field)
+        except ProviderError:
+            if self._quota is not None and use_cache and not force_refresh:
+                stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                if isinstance(stale, pd.DataFrame) and not stale.empty:
+                    return _normalize_field_history_frame(stale, clean_syms, clean_field), "canonical_cache_stale"
+            raise
+        except (TimeoutError, ConnectionError, OSError) as exc:
+            if self._quota is not None and use_cache and not force_refresh:
+                stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                if isinstance(stale, pd.DataFrame) and not stale.empty:
+                    return _normalize_field_history_frame(stale, clean_syms, clean_field), "canonical_cache_stale"
+            raise ProviderUnavailableError(f"bloomberg field history service is unavailable: {exc}") from exc
+        except Exception as exc:
+            raise ProviderResponseError(f"bloomberg field history request failed: {exc}") from exc
+
+        if wide.empty:
+            if self._quota is not None:
+                self._quota.record_usage(clean_syms, len(clean_syms), call_type="BDH")
+            raise ProviderResponseError(f"bloomberg returned no history for field {clean_field}")
+
+        if self._quota is not None:
+            pts = max(len(clean_syms), wide.shape[0] * max(1, wide.shape[1]))
+            self._quota.record_usage(clean_syms, pts, call_type="BDH")
+            if use_cache:
+                self._quota.cache_set(cache_key, "BDH", clean_syms, wide, ttl_seconds=cache_ttl)
+        return wide, "bloomberg"
+
+    def fetch_multi_field_history(
+        self,
+        symbols: Sequence[str],
+        fields: Sequence[str],
+        *,
+        start: date | str,
+        end: date | str,
+        use_cache: bool = True,
+        cache_ttl: int = 43200,
+        allow_ingest: bool = True,
+        force_refresh: bool = False,
+    ) -> tuple[pd.DataFrame, str]:
+        """Fetch governed multi-field Bloomberg BDH series in canonical long format (ticker, date, field, value)."""
+        clean_syms = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+        clean_fields = list(dict.fromkeys(str(f).strip() for f in fields if str(f).strip()))
+        if not clean_syms or not clean_fields:
+            return pd.DataFrame(), "canonical_cache"
+
+        start_dt = date.fromisoformat(str(start)[:10]) if isinstance(start, str) else (
+            start.date() if isinstance(start, datetime) else start
+        )
+        end_dt = date.fromisoformat(str(end)[:10]) if isinstance(end, str) else (
+            end.date() if isinstance(end, datetime) else end
+        )
+        cache_key = make_bbg_cache_key(
+            "DAO_BDH_LONG", sorted(clean_syms), sorted(clean_fields), start_dt.isoformat(), end_dt.isoformat()
+        )
+        if self._quota is not None and use_cache and not force_refresh:
+            cached, is_fresh = self._quota.cache_get(
+                cache_key, max_age_seconds=cache_ttl, allow_stale=not allow_ingest
+            )
+            if isinstance(cached, pd.DataFrame) and not cached.empty:
+                return _normalize_long_bdh_frame(cached, clean_syms), (
+                    "canonical_cache" if is_fresh else "canonical_cache_stale"
+                )
+
+        if not allow_ingest:
+            return pd.DataFrame(), "canonical_cache"
+
+        if self._quota is not None:
+            span_days = max(1, (end_dt - start_dt).days + 1)
+            est_bdays = max(1, int(span_days * 5 / 7) + 1)
+            est_pts = max(1, len(clean_syms) * len(clean_fields) * est_bdays)
+            allowed, reason = self._quota.check_budget(
+                clean_syms, estimated_points=est_pts, call_type="BDH"
+            )
+            if not allowed:
+                if use_cache:
+                    stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                    if isinstance(stale, pd.DataFrame) and not stale.empty:
+                        return _normalize_long_bdh_frame(stale, clean_syms), "canonical_cache_stale"
+                raise ProviderUnavailableError(reason)
+
+        long_fn = getattr(self._client, "bdh_long", None)
+        if not callable(long_fn):
+            raise ProviderUnavailableError("Bloomberg client does not support governed multi-field BDH")
+
+        try:
+            raw = long_fn(clean_syms, clean_fields, start_dt.isoformat(), end_dt.isoformat())
+            frame = _normalize_long_bdh_frame(raw, clean_syms)
+        except ProviderError:
+            if self._quota is not None and use_cache and not force_refresh:
+                stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                if isinstance(stale, pd.DataFrame) and not stale.empty:
+                    return _normalize_long_bdh_frame(stale, clean_syms), "canonical_cache_stale"
+            raise
+        except (TimeoutError, ConnectionError, OSError) as exc:
+            if self._quota is not None and use_cache and not force_refresh:
+                stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                if isinstance(stale, pd.DataFrame) and not stale.empty:
+                    return _normalize_long_bdh_frame(stale, clean_syms), "canonical_cache_stale"
+            raise ProviderUnavailableError(f"bloomberg multi-field history service is unavailable: {exc}") from exc
+        except Exception as exc:
+            raise ProviderResponseError(f"bloomberg multi-field history request failed: {exc}") from exc
+
+        if frame.empty:
+            if self._quota is not None:
+                self._quota.record_usage(clean_syms, len(clean_syms), call_type="BDH")
+            return pd.DataFrame(), "bloomberg"
+
+        if self._quota is not None:
+            self._quota.record_usage(clean_syms, max(len(clean_syms), len(frame)), call_type="BDH")
+            if use_cache:
+                self._quota.cache_set(cache_key, "BDH", clean_syms, frame, ttl_seconds=cache_ttl)
+        return frame, "bloomberg"
+
+    def fetch_intraday_bars(
+        self,
+        symbol: str,
+        start: datetime | str,
+        end: datetime | str,
+        *,
+        bar_size: int = 15,
+        tz_name: str = "Asia/Singapore",
+        use_cache: bool = True,
+        cache_ttl: int = 300,
+        allow_ingest: bool = True,
+    ) -> tuple[pd.DataFrame, str]:
+        """Fetch governed intraday OHLCV bars (localized to ``tz_name``) with quota & SQL caching."""
+        clean_sym = str(symbol).strip()
+        if not clean_sym:
+            return pd.DataFrame(), "canonical_cache"
+
+        try:
+            import pytz as _tz
+
+            local_tz = _tz.timezone(tz_name)
+            utc_tz = _tz.timezone("UTC")
+
+            def _to_utc_iso(val: datetime | str) -> str:
+                if hasattr(val, "strftime"):
+                    ts = pd.to_datetime(val)
+                    if ts.tzinfo is None:
+                        ts = local_tz.localize(ts.to_pydatetime())
+                    return ts.astimezone(utc_tz).strftime("%Y-%m-%dT%H:%M:%S")
+                return str(val)
+
+            start_utc = _to_utc_iso(start)
+            end_utc = _to_utc_iso(end)
+        except Exception:
+            start_utc = start.strftime("%Y-%m-%dT%H:%M:%S") if hasattr(start, "strftime") else str(start)
+            end_utc = end.strftime("%Y-%m-%dT%H:%M:%S") if hasattr(end, "strftime") else str(end)
+
+        cache_key = make_bbg_cache_key("DAO_BDBARS", clean_sym, start_utc, end_utc, int(bar_size), tz_name)
+        if self._quota is not None and use_cache:
+            cached, is_fresh = self._quota.cache_get(
+                cache_key, max_age_seconds=cache_ttl, allow_stale=not allow_ingest
+            )
+            if isinstance(cached, pd.DataFrame) and not cached.empty:
+                return cached, ("canonical_cache" if is_fresh else "canonical_cache_stale")
+
+        if not allow_ingest:
+            return pd.DataFrame(), "canonical_cache"
+
+        if self._quota is not None:
+            allowed, reason = self._quota.check_budget([clean_sym], estimated_points=50, call_type="BDBARS")
+            if not allowed:
+                if use_cache:
+                    stale, _ = self._quota.cache_get(cache_key, allow_stale=True)
+                    if isinstance(stale, pd.DataFrame) and not stale.empty:
+                        return stale, "canonical_cache_stale"
+                raise ProviderUnavailableError(reason)
+
+        bars_fn = getattr(self._client, "intraday_bars", None)
+        if not callable(bars_fn):
+            raise ProviderUnavailableError("Bloomberg client does not support governed intraday bars")
+
+        try:
+            quotes = bars_fn(clean_sym, start_utc, end_utc, bar_size=int(bar_size))
+        except ProviderError:
+            raise
+        except (TimeoutError, ConnectionError, OSError) as exc:
+            raise ProviderUnavailableError(f"bloomberg intraday bar service is unavailable: {exc}") from exc
+        except Exception as exc:
+            raise ProviderResponseError(f"bloomberg intraday bar request failed: {exc}") from exc
+
+        if not isinstance(quotes, pd.DataFrame) or quotes.empty:
+            return pd.DataFrame(), "bloomberg"
+
+        out = quotes.copy()
+        if getattr(out.index, "tz", None) is None:
+            out.index = pd.to_datetime(out.index).tz_localize("UTC").tz_convert(tz_name)
+        else:
+            out.index = out.index.tz_convert(tz_name)
+
+        if self._quota is not None:
+            self._quota.record_usage([clean_sym], max(1, len(out)), call_type="BDBARS")
+            if use_cache:
+                self._quota.cache_set(cache_key, "BDBARS", [clean_sym], out, ttl_seconds=cache_ttl)
+        return out, "bloomberg"
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(timezone.utc)
@@ -747,6 +1608,164 @@ def parse_curve_snapshot_response(response: object) -> dict[str, float]:
         except (TypeError, ValueError):
             continue
     return rates
+
+
+def _normalize_bdp_frame(
+    raw: object,
+    symbols: Sequence[str],
+    fields: Sequence[str],
+) -> pd.DataFrame:
+    """Normalize xbbg/pdblp/cached BDP frames into a wide DataFrame indexed by symbol."""
+    if not isinstance(raw, pd.DataFrame) or raw.empty:
+        return pd.DataFrame()
+    df = raw.copy()
+    lower_cols = {str(c).strip().lower(): c for c in df.columns}
+    if {"ticker", "field", "value"}.issubset(lower_cols):
+        t_col = lower_cols["ticker"]
+        f_col = lower_cols["field"]
+        v_col = lower_cols["value"]
+        df[t_col] = df[t_col].astype(str).str.strip()
+        df[f_col] = df[f_col].astype(str).str.strip()
+        wide = df.pivot_table(index=t_col, columns=f_col, values=v_col, aggfunc="last")
+        wide.index.name = "symbol"
+        wide.columns.name = None
+    else:
+        wide = df.copy()
+        if "ticker" in lower_cols:
+            wide = wide.set_index(lower_cols["ticker"])
+        elif "symbol" in lower_cols:
+            wide = wide.set_index(lower_cols["symbol"])
+        wide.index = pd.Index([str(idx).strip() for idx in wide.index], name="symbol")
+
+    # Map case-insensitive column names back to caller-requested field names
+    req_field_by_upper = {str(f).strip().upper(): str(f).strip() for f in fields}
+    rename_map = {}
+    for col in wide.columns:
+        u = str(col).strip().upper()
+        if u in req_field_by_upper:
+            rename_map[col] = req_field_by_upper[u]
+    if rename_map:
+        wide = wide.rename(columns=rename_map)
+
+    # Map case-insensitive index back to caller-requested symbol casing
+    req_sym_by_upper = {str(s).strip().upper(): str(s).strip() for s in symbols}
+    wide.index = pd.Index(
+        [req_sym_by_upper.get(str(idx).strip().upper(), str(idx).strip()) for idx in wide.index],
+        name="symbol",
+    )
+    return wide
+
+
+def _normalize_bulk_frame(
+    raw: object,
+    symbols: Sequence[str],
+) -> pd.DataFrame:
+    """Normalize xbbg/pdblp/cached BDS bulk reference frames, ensuring a ``ticker`` column."""
+    if not isinstance(raw, pd.DataFrame) or raw.empty:
+        return pd.DataFrame()
+    df = raw.copy()
+    lower_cols = {str(c).strip().lower(): c for c in df.columns}
+    if "ticker" in lower_cols:
+        t_col = lower_cols["ticker"]
+        if t_col != "ticker":
+            df = df.rename(columns={t_col: "ticker"})
+    elif "symbol" in lower_cols:
+        df = df.rename(columns={lower_cols["symbol"]: "ticker"})
+    elif df.index.name and str(df.index.name).strip().lower() in {"ticker", "symbol"}:
+        df = df.reset_index().rename(columns={df.index.name: "ticker"})
+    elif len(symbols) == 1:
+        df.insert(0, "ticker", str(symbols[0]).strip())
+    if "ticker" in df.columns:
+        req_sym_by_upper = {str(s).strip().upper(): str(s).strip() for s in symbols}
+        df["ticker"] = df["ticker"].astype(str).str.strip().map(
+            lambda x: req_sym_by_upper.get(x.upper(), x)
+        )
+    return df.reset_index(drop=True)
+
+
+def _normalize_field_history_frame(
+    raw: object,
+    symbols: Sequence[str],
+    field: str,
+) -> pd.DataFrame:
+    """Normalize canonical long or wide BDH output for one custom field into wide DatetimeIndex x symbol."""
+    if not isinstance(raw, pd.DataFrame) or raw.empty:
+        return pd.DataFrame()
+    df = raw.copy()
+    clean_field = str(field).strip()
+    lower_cols = {str(c).strip().lower(): c for c in df.columns}
+
+    if {"symbol", "trade_date"}.issubset(lower_cols):
+        sym_col = lower_cols["symbol"]
+        dt_col = lower_cols["trade_date"]
+        val_col = (
+            lower_cols.get(clean_field.lower())
+            or lower_cols.get("value")
+            or lower_cols.get("close_price")
+        )
+        if val_col is None:
+            return pd.DataFrame()
+        df[dt_col] = pd.to_datetime(df[dt_col], errors="coerce").dt.tz_localize(None).dt.normalize()
+        df[val_col] = pd.to_numeric(df[val_col], errors="coerce")
+        df = df.dropna(subset=[dt_col])
+        wide = df.pivot_table(index=dt_col, columns=sym_col, values=val_col, aggfunc="last")
+    elif {"ticker", "date", "value"}.issubset(lower_cols):
+        sym_col = lower_cols["ticker"]
+        dt_col = lower_cols["date"]
+        val_col = lower_cols["value"]
+        df[dt_col] = pd.to_datetime(df[dt_col], errors="coerce").dt.tz_localize(None).dt.normalize()
+        df[val_col] = pd.to_numeric(df[val_col], errors="coerce")
+        df = df.dropna(subset=[dt_col])
+        wide = df.pivot_table(index=dt_col, columns=sym_col, values=val_col, aggfunc="last")
+    else:
+        wide = df.copy()
+        if isinstance(wide.columns, pd.MultiIndex):
+            wide = wide.droplevel(1, axis=1)
+        wide.index = pd.to_datetime(wide.index, errors="coerce")
+        if getattr(wide.index, "tz", None) is not None:
+            wide.index = wide.index.tz_localize(None)
+        wide.index = wide.index.normalize()
+        wide = wide.loc[wide.index.notna()]
+        for col in wide.columns:
+            wide[col] = pd.to_numeric(wide[col], errors="coerce")
+
+    req_sym_by_upper = {str(s).strip().upper(): str(s).strip() for s in symbols}
+    wide = wide.rename(
+        columns={c: req_sym_by_upper.get(str(c).strip().upper(), str(c).strip()) for c in wide.columns}
+    )
+    wide.index.name = "trade_date"
+    wide.columns.name = None
+    return wide.sort_index()
+
+
+def _normalize_long_bdh_frame(
+    raw: object,
+    symbols: Sequence[str],
+) -> pd.DataFrame:
+    """Normalize xbbg/pdblp/cached multi-field BDH output into (ticker, date, field, value)."""
+    if not isinstance(raw, pd.DataFrame) or raw.empty:
+        return pd.DataFrame()
+    df = raw.copy()
+    lower_cols = {str(c).strip().lower(): c for c in df.columns}
+    if {"ticker", "date", "field", "value"}.issubset(lower_cols):
+        out = pd.DataFrame({
+            "ticker": df[lower_cols["ticker"]].astype(str).str.strip(),
+            "date": pd.to_datetime(df[lower_cols["date"]], errors="coerce").dt.date,
+            "field": df[lower_cols["field"]].astype(str).str.strip(),
+            "value": df[lower_cols["value"]],
+        })
+    elif {"symbol", "trade_date", "field", "value"}.issubset(lower_cols):
+        out = pd.DataFrame({
+            "ticker": df[lower_cols["symbol"]].astype(str).str.strip(),
+            "date": pd.to_datetime(df[lower_cols["trade_date"]], errors="coerce").dt.date,
+            "field": df[lower_cols["field"]].astype(str).str.strip(),
+            "value": df[lower_cols["value"]],
+        })
+    else:
+        return pd.DataFrame()
+    req_sym_by_upper = {str(s).strip().upper(): str(s).strip() for s in symbols}
+    out["ticker"] = out["ticker"].map(lambda x: req_sym_by_upper.get(x.upper(), x))
+    return out.dropna(subset=["ticker", "date", "field"]).reset_index(drop=True)
 
 
 def _is_bloomberg_listening(host: str = '127.0.0.1', port: int = 8194, timeout: float = 0.1) -> bool:

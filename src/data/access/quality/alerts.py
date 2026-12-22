@@ -176,7 +176,8 @@ class InMemoryIssueStore:
                     continue
                 if dataset_id is not None and issue.dataset_id != dataset_id:
                     continue
-                if issue.last_seen < cutoff:
+                age_match = issue.last_seen <= cutoff if float(max_age_hours) <= 0.0 else issue.last_seen < cutoff
+                if age_match:
                     self._by_fingerprint[fp] = replace(issue, resolved_at=resolved_at)
                     count += 1
         return count
@@ -338,10 +339,10 @@ class AlertManager:
         dataset_id: str | None = None,
         resolved_at: datetime | None = None,
     ) -> int:
-        """Resolve open issues older than ``max_age_hours`` without deleting history."""
+        """Resolve open issues older than ``max_age_hours`` without deleting history (0.0 = all open)."""
         hours = float(max_age_hours)
-        if hours <= 0.0:
-            raise ValueError("max_age_hours must be positive")
+        if hours < 0.0:
+            raise ValueError("max_age_hours must be non-negative")
         timestamp = resolved_at if resolved_at is not None else self._clock()
         _require_aware(timestamp, "resolved_at")
 
@@ -358,7 +359,7 @@ class AlertManager:
         cutoff = timestamp - timedelta(hours=hours)
         resolved_count = 0
         for issue in self.report(dataset_id=dataset_id, include_resolved=False):
-            if issue.last_seen < cutoff:
+            if (issue.last_seen <= cutoff) if hours <= 0.0 else (issue.last_seen < cutoff):
                 self.resolve(issue.issue_id, resolved_at=timestamp)
                 resolved_count += 1
         return resolved_count

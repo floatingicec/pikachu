@@ -1,0 +1,40 @@
+{
+  "dataset_id": "research.macro_themes",
+  "version": 1,
+  "canonical_fields": [
+    "theme_name",
+    "mention_count",
+    "consensus_sentiment",
+    "dealers_contributing",
+    "synthesis_summary",
+    "as_of_date",
+    "source"
+  ],
+  "required_fields": [
+    "theme_name",
+    "mention_count",
+    "source"
+  ],
+  "natural_key": [
+    "theme_name",
+    "as_of_date"
+  ],
+  "frequency": "daily",
+  "freshness_target_seconds": 172800,
+  "maximum_usable_age_seconds": 2592000,
+  "minimum_coverage": 0.0,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "theme_name": 0.0,
+    "mention_count": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "research_rag"
+  ],
+  "reconciliation_tolerance_bps": 0.0,
+  "timezone": "UTC",
+  "manual_override_allowed": true,
+  "vintage_mode": "market_close",
+  "default_grading": 2
+}

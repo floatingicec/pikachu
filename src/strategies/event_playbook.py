@@ -560,15 +560,14 @@ class EventPlaybook:
         end = _dt.datetime.now()
 
         try:
-            now_utc = _dt.datetime.now(_dt.timezone.utc)
             try:
-                frame = self._data_access.market.history(
+                from src.data.access.live_helpers import load_live_history
+                frame = load_live_history(
+                    self._data_access,
                     symbols=(asset_ticker,),
                     start=start.date(),
                     end=end.date(),
                     fields=("close_price",),
-                    policy=AccessPolicy.BACKTEST,
-                    knowledge_cutoff=now_utc,
                 ).require_usable()
             except TypeError:
                 frame = self._data_access.market.history(

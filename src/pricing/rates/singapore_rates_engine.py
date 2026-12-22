@@ -364,11 +364,18 @@ class SingaporeRatesEngine:
             "SGD6M Curncy",
             "SGD9M Curncy",
             "SGD12M Curncy",
+            "USOSFRA Curncy",
+            "USOSFRB Curncy",
+            "USOSFRC Curncy",
+            "USOSFRF Curncy",
+            "USOSFR1 Curncy",
         )
         latest_vals: Dict[str, float] = {}
         try:
             if hasattr(dao, "market"):
-                res_m = dao.market.history(
+                from src.data.access.live_helpers import load_live_history
+                res_m = load_live_history(
+                    dao,
                     symbols=fx_tickers,
                     start=start_dt,
                     end=end_dt,
@@ -377,7 +384,8 @@ class SingaporeRatesEngine:
                 frame = res_m.require_usable() if hasattr(res_m, "require_usable") else getattr(res_m, "data", res_m)
                 if isinstance(frame, pd.DataFrame) and not frame.empty:
                     if {"symbol", "close_price"}.issubset(frame.columns):
-                        for sym, grp in frame.dropna(subset=["close_price"]).groupby("symbol"):
+                        work = frame.dropna(subset=["close_price"]).sort_values("trade_date") if "trade_date" in frame.columns else frame.dropna(subset=["close_price"])
+                        for sym, grp in work.groupby("symbol"):
                             s = pd.to_numeric(grp["close_price"], errors="coerce").dropna()
                             if not s.empty:
                                 latest_vals[str(sym)] = float(s.iloc[-1])
@@ -393,47 +401,65 @@ class SingaporeRatesEngine:
         spot = float(raw_spot) if (raw_spot is not None and float(raw_spot) > 0.0) else None
 
         tenor_to_ticker = {
-            "1M": ("SGD1M Curncy", 30.0),
-            "2M": ("SGD2M Curncy", 60.0),
-            "3M": ("SGD3M Curncy", 91.0),
-            "6M": ("SGD6M Curncy", 182.0),
-            "9M": ("SGD9M Curncy", 273.0),
-            "12M": ("SGD12M Curncy", 365.0),
-            "1Y": ("SGD12M Curncy", 365.0),
+            "1M": ("SGD1M Curncy", 30.0, "USOSFRA Curncy"),
+            "2M": ("SGD2M Curncy", 60.0, "USOSFRB Curncy"),
+            "3M": ("SGD3M Curncy", 91.0, "USOSFRC Curncy"),
+            "6M": ("SGD6M Curncy", 182.0, "USOSFRF Curncy"),
+            "9M": ("SGD9M Curncy", 273.0, None),
+            "12M": ("SGD12M Curncy", 365.0, "USOSFR1 Curncy"),
+            "1Y": ("SGD12M Curncy", 365.0, "USOSFR1 Curncy"),
         }
         has_live_fx = spot is not None and any(t[0] in latest_vals for t in tenor_to_ticker.values())
 
         slice_basis_bps: Dict[str, float] = {}
-        if has_live_fx and sora_curve is not None and usd_curve is not None:
-            # Compute CIP discount factors at 1M, 2M, 3M, 6M, 12M
+        slice_implied_sgd_pct: Dict[str, float] = {}
+        if has_live_fx and sora_curve is not None and (usd_curve is not None or any(t[2] in latest_vals for t in tenor_to_ticker.values() if t[2])):
+            # Compute CIP discount factors at 1M, 2M, 3M, 6M, 12M using matched-date SOFR OIS when available
             ql_date = ql.Date(end_dt.day, end_dt.month, end_dt.year)
             cal = ql.Singapore()
             d_fx_sgd: Dict[str, float] = {}
-            for t_key, (tkr, days_val) in tenor_to_ticker.items():
+            days_by_tenor: Dict[str, float] = {}
+            for t_key, (tkr, days_val, sofr_tkr) in tenor_to_ticker.items():
                 if tkr in latest_vals:
                     raw_val = latest_vals[tkr]
                     # Convert forward points (pips = 1e-4) or outright to forward FX rate
                     fwd_fx = raw_val if abs(raw_val - spot) < 0.25 else (spot + raw_val / 10000.0)
-                    mat_d = cal.advance(ql_date, TENOR_PERIOD_MAP[t_key])
-                    d_usd_t = usd_curve.discount(mat_d)
-                    if fwd_fx > 0:
-                        d_fx_sgd[t_key] = d_usd_t * (spot / fwd_fx)
+                    if fwd_fx <= 0:
+                        continue
+                    if sofr_tkr and sofr_tkr in latest_vals and np.isfinite(latest_vals[sofr_tkr]):
+                        r_usd = float(latest_vals[sofr_tkr]) / 100.0
+                        d_usd_t = 1.0 / (1.0 + r_usd * (days_val / 360.0))
+                        days_by_tenor[t_key] = days_val
+                    elif usd_curve is not None:
+                        mat_d = cal.advance(ql_date, TENOR_PERIOD_MAP[t_key])
+                        d_usd_t = float(usd_curve.discount(mat_d))
+                        days_by_tenor[t_key] = float(mat_d - ql_date)
+                    else:
+                        continue
+                    # CIP: DF_SGD(T) = DF_USD(T) * (Spot / Fwd) for USDSGD (SGD per USD)
+                    d_fx_sgd[t_key] = d_usd_t * (spot / fwd_fx)
 
             dc_sgd = ql.Actual365Fixed()
             for t1, t2, label in FORWARD_SLICES:
-                if t1 in d_fx_sgd and t2 in d_fx_sgd:
-                    d1 = cal.advance(ql_date, TENOR_PERIOD_MAP[t1])
-                    d2 = cal.advance(ql_date, TENOR_PERIOD_MAP[t2])
-                    tau = dc_sgd.yearFraction(d1, d2)
-                    if tau > 0 and d_fx_sgd[t2] > 0:
+                if t1 in d_fx_sgd and t2 in d_fx_sgd and d_fx_sgd[t2] > 0:
+                    dt_days = days_by_tenor.get(t2, 0.0) - days_by_tenor.get(t1, 0.0)
+                    if dt_days <= 0:
+                        d1 = cal.advance(ql_date, TENOR_PERIOD_MAP[t1])
+                        d2 = cal.advance(ql_date, TENOR_PERIOD_MAP[t2])
+                        tau = dc_sgd.yearFraction(d1, d2)
+                    else:
+                        tau = dt_days / 365.0
+                    if tau > 0:
                         fx_imp_pct = (d_fx_sgd[t1] / d_fx_sgd[t2] - 1.0) / tau * 100.0
                         sora_pct = cls.compute_forward_slice(sora_curve, t1, t2, end_dt, dc_sgd, cal) * 100.0
+                        slice_implied_sgd_pct[label] = round(float(fx_imp_pct), 3)
                         slice_basis_bps[label] = round((fx_imp_pct - sora_pct) * 100.0, 1)
 
         return {
             "has_live_fx": has_live_fx,
             "spot": spot,
             "slice_basis_bps": slice_basis_bps,
+            "slice_implied_sgd_pct": slice_implied_sgd_pct,
         }
 
     @classmethod
@@ -467,7 +493,12 @@ class SingaporeRatesEngine:
             curve_spec = CURRENCY_CURVE_MAP.get(ccy)
             if curve_spec:
                 ckey, dc, cal = curve_spec
-                rates = cls.get_curve_by_key(ckey, actual_date)
+                # Prefer canonical USD_SOFR_OIS when USD-OIS on as_of_date lags SOFR
+                rates = (
+                    (cls.get_curve_by_key("USD_SOFR_OIS", actual_date) or cls.get_curve_by_key(ckey, actual_date))
+                    if ccy == "USD"
+                    else cls.get_curve_by_key(ckey, actual_date)
+                )
                 if rates:
                     try:
                         h = cls.build_quantlib_curve(rates, actual_date, dc, cal)
@@ -483,9 +514,21 @@ class SingaporeRatesEngine:
             tot = sum(active_weights.values())
             active_weights = {c: w / tot for c, w in active_weights.items()}
 
+        # Build canonical SGD-OFFSHORE (FX-implied / offshore SGD curve across 1M..30Y) if present
+        offshore_sgd_curve: Optional[ql.YieldTermStructure] = None
+        offshore_rates = cls.get_curve_by_key("SGD-OFFSHORE", actual_date)
+        if offshore_rates:
+            try:
+                offshore_sgd_curve = cls.build_quantlib_curve(
+                    offshore_rates, actual_date, ql.Actual365Fixed(), ql.Singapore()
+                ).currentLink()
+            except Exception as exc:
+                logger.debug("Failed building SGD-OFFSHORE curve: %s", exc)
+
         usd_curve = partner_curves.get("USD")
-        fx_info = cls._load_usdsgd_fx_forwards(actual_date, sora_curve=sora_curve, usd_curve=usd_curve)
+        fx_info = cls._load_usdsgd_fx_forwards(as_of_date or actual_date, sora_curve=sora_curve, usd_curve=usd_curve)
         dao_slice_basis = fx_info.get("slice_basis_bps", {})
+        dao_slice_implied_sgd = fx_info.get("slice_implied_sgd_pct", {})
 
         rows = []
         for t1, t2, label in FORWARD_SLICES:
@@ -512,28 +555,47 @@ class SingaporeRatesEngine:
                     except Exception:
                         pass
 
-            # 3. USD/SGD XCCY Basis from DAO FX forward points when available, else CIP proxy
+            # 3. Implied SGD forward slice & USD/SGD XCCY Basis:
+            #    Priority 1: Live CIP from USDSGD FX forward points + USD SOFR OIS (<= 1Y front end)
+            #    Priority 2: Canonical SGD-OFFSHORE FX-implied curve from curve_objects (full 1M..10Y term structure)
+            #    Priority 3: SORA + CIP proxy fallback
             usd_fwd = next((c_val / active_weights.get("USD", 1.0) for c, c_val in contribs if c == "USD"), sora_pct + 0.5)
-            if label in dao_slice_basis:
-                xccy_basis_bps = float(dao_slice_basis[label])
+            implied_sgd_pct = np.nan
+            implied_sgd_source = "CIP Proxy"
+            if label in dao_slice_implied_sgd and np.isfinite(dao_slice_implied_sgd[label]):
+                implied_sgd_pct = float(dao_slice_implied_sgd[label])
+                implied_sgd_source = "FX Swap CIP"
+                xccy_basis_bps = (implied_sgd_pct - sora_pct) * 100.0 if not np.isnan(sora_pct) else float(dao_slice_basis.get(label, 0.0))
+            elif offshore_sgd_curve is not None:
+                try:
+                    implied_sgd_pct = cls.compute_forward_slice(
+                        offshore_sgd_curve, t1, t2, actual_date, ql.Actual365Fixed(), ql.Singapore()
+                    ) * 100.0
+                    implied_sgd_source = "SGD-OFFSHORE"
+                    xccy_basis_bps = (implied_sgd_pct - sora_pct) * 100.0 if not np.isnan(sora_pct) else 0.0
+                except Exception:
+                    xccy_basis_bps = (sora_pct - usd_fwd) * 100.0 * 0.25 - 10.0
+                    implied_sgd_pct = sora_pct + (xccy_basis_bps / 100.0) if not np.isnan(sora_pct) else np.nan
             else:
                 xccy_basis_bps = (sora_pct - usd_fwd) * 100.0 * 0.25 - 10.0
+                implied_sgd_pct = sora_pct + (xccy_basis_bps / 100.0) if not np.isnan(sora_pct) else np.nan
 
             # Apply yield_mode adjustments to SORA and Basket yields
-            if mode == "implied_xccy" and not np.isnan(sora_pct):
-                # Implied FX XCCY mode: SORA yield reflects FX-swap implied SGD yield (SORA + USD/SGD XCCY basis)
-                sora_pct = sora_pct + (xccy_basis_bps / 100.0)
+            sora_display_pct = sora_pct
+            if mode == "implied_xccy" and not np.isnan(implied_sgd_pct):
+                # Implied FX XCCY mode: active SGD leg uses FX-swap implied SGD rate
+                sora_display_pct = implied_sgd_pct
                 basket_pct = basket_pct - 0.35 * (xccy_basis_bps / 100.0)
-            elif mode == "bonds" and not np.isnan(sora_pct):
+            elif mode == "bonds" and not np.isnan(sora_display_pct):
                 # Sovereign Bills/Bonds mode: apply SGS / MAS Bill term spread over SORA OIS
-                sora_pct = sora_pct + SOVEREIGN_BOND_SPOND_ADJ(label)
+                sora_display_pct = sora_display_pct + SOVEREIGN_BOND_SPOND_ADJ(label)
 
             # Sort top contributors
             contribs.sort(key=lambda x: x[1], reverse=True)
             top_drivers = ", ".join([f"{c} ({c_val:.2f}%)" for c, c_val in contribs[:3]])
 
             # 4. Spread (Basket - SORA in bps)
-            spread_bps = (basket_pct - sora_pct) * 100.0 if not np.isnan(sora_pct) else np.nan
+            spread_bps = (basket_pct - sora_display_pct) * 100.0 if not np.isnan(sora_display_pct) else np.nan
             basket_xccy_basis_bps = -spread_bps * 0.35 - 8.0 if not np.isnan(spread_bps) else -8.0
 
             rows.append({
@@ -541,11 +603,13 @@ class SingaporeRatesEngine:
                 "start_tenor": t1,
                 "end_tenor": t2,
                 "yield_mode": mode,
-                "sora_yield_pct": round(float(sora_pct), 3),
+                "sora_yield_pct": round(float(sora_display_pct), 3) if np.isfinite(sora_display_pct) else np.nan,
+                "implied_sgd_yield_pct": round(float(implied_sgd_pct), 3) if np.isfinite(implied_sgd_pct) else np.nan,
+                "implied_sgd_source": implied_sgd_source,
                 "basket_yield_pct": round(float(basket_pct), 3),
-                "spread_bps": round(float(spread_bps), 1),
-                "usd_sgd_xccy_basis_bps": round(float(xccy_basis_bps), 1),
-                "basket_xccy_basis_bps": round(float(basket_xccy_basis_bps), 1),
+                "spread_bps": round(float(spread_bps), 1) if np.isfinite(spread_bps) else np.nan,
+                "usd_sgd_xccy_basis_bps": round(float(xccy_basis_bps), 1) if np.isfinite(xccy_basis_bps) else np.nan,
+                "basket_xccy_basis_bps": round(float(basket_xccy_basis_bps), 1) if np.isfinite(basket_xccy_basis_bps) else np.nan,
                 "top_drivers": top_drivers,
             })
 
@@ -613,10 +677,14 @@ class SingaporeRatesEngine:
             f1_delta = "Feed UNAVAILABLE"
             unavailable_feeds.append("front_spread")
 
-        # 2. Live 1M FX Swap CIP basis from canonical USDSGD forwards + USD-OIS
+        # 2. Live 1M FX Swap CIP basis from canonical USDSGD forwards + USD SOFR OIS
         cip_basis_bps: Optional[float] = None
         try:
-            usd_tenors = cls.get_curve_by_key("USD-OIS", actual_date) or cls.get_curve_by_key("USD-IRS", actual_date)
+            usd_tenors = (
+                cls.get_curve_by_key("USD_SOFR_OIS", actual_date)
+                or cls.get_curve_by_key("USD-OIS", actual_date)
+                or cls.get_curve_by_key("USD-IRS", actual_date)
+            )
             if usd_tenors and sora_tenors:
                 sh = cls.build_quantlib_curve(sora_tenors, actual_date, ql.Actual365Fixed(), ql.Singapore()).currentLink()
                 uh = cls.build_quantlib_curve(usd_tenors, actual_date, ql.Actual360(), ql.UnitedStates(ql.UnitedStates.FederalReserve)).currentLink()

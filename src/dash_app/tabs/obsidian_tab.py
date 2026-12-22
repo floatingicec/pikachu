@@ -208,8 +208,11 @@ def export_obsidian(n_clicks, path, checks, refresh_count=0):
         if 1 in checks:
             fn = os.path.join(vault_path, f"AI_Run_Card_{now_str}.md")
             try:
-                carry_df = _safe_data(unified_dao.datasets.load("analytics.fx_carry.latest"))
-                carry_md = carry_df.to_markdown() if not carry_df.empty else "No carry data available."
+                from src.analytics.engines.fx_carry_engine import FXCarryEngine
+                carry_df = FXCarryEngine.fetch_latest_fx_carry()
+                if carry_df is None or carry_df.empty:
+                    carry_df = _safe_data(unified_dao.datasets.load("analytics.fx_carry.latest", max_age_hours=24.0))
+                carry_md = carry_df.to_markdown(index=False) if not carry_df.empty else "No carry data available."
             except Exception:
                 carry_md = "Carry data cache active."
             with open(fn, "w", encoding="utf-8") as f:

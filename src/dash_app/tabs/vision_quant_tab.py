@@ -30,13 +30,16 @@ class VisionQuantEngine:
         return resolved
 
     def compute_price_history(self, ticker: str, lookback: int = 252) -> pd.Series:
+        from src.data.access.live_helpers import load_live_history
+
         end_dt = dt.date.today()
         start_dt = end_dt - dt.timedelta(days=int(lookback))
-        res = dao.market.history(
+        res = load_live_history(
+            dao,
             symbols=(ticker,),
             start=start_dt,
             end=end_dt,
-            lookback=lookback,
+            fields=("close_price",),
         )
         df = getattr(res, "data", res)
         if df is None or (hasattr(df, "empty") and df.empty):
@@ -56,7 +59,9 @@ class VisionQuantEngine:
 
         for sym in universe + (["SPX Index"] if "SPX Index" not in universe else []):
             try:
-                res = unified_dao.market.history(symbols=(sym,), start=start_dt, end=end_dt, fields=("close_price",))
+                from src.data.access.live_helpers import load_live_history
+
+                res = load_live_history(unified_dao, symbols=(sym,), start=start_dt, end=end_dt, fields=("close_price",))
                 df = getattr(res, "data", res)
                 if df is None or getattr(df, "empty", True):
                     continue

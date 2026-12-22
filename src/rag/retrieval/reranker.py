@@ -36,6 +36,7 @@ SOURCE_QUALITY_TIERS = {
     "Citi": 1.10,
     "Bank of America": 1.10,
     "UBS": 1.05,
+    "Vanda Research": 1.05,
     "Nomura": 1.05,
     "External Research": 1.00,
 }

@@ -463,21 +463,56 @@ class BQLDataLoader:
                 warnings.warn(f"Could not initialize BQL: {e}")
     
     def _load_rates_bql(self, tickers: Dict[str, str], label: str) -> List[Tuple[str, float]]:
-        """Load rates using BQL for a set of tickers."""
+        """Load rates using BQL with persistent DAO SQL caching and Bloomberg quota governance."""
         if not BLOOMBERG_AVAILABLE or self.connection is None:
             return []
-        
-        results = []
+
+        gov = None
+        make_key = None
+        try:
+            from src.data.access.providers.bbg_quota import (
+                get_bloomberg_quota_governor,
+                make_bbg_cache_key,
+            )
+            gov = get_bloomberg_quota_governor()
+            make_key = make_bbg_cache_key
+        except Exception:
+            pass
+
+        cache_key = (
+            make_key("BQL", label, sorted(tickers.items()))
+            if (gov is not None and make_key is not None)
+            else None
+        )
+        if gov is not None and cache_key is not None:
+            cached, is_fresh = gov.cache_get(cache_key, max_age_seconds=900)
+            if isinstance(cached, list) and is_fresh:
+                return [(str(t), float(v)) for t, v in cached]
+            allowed, reason = gov.check_budget(list(tickers.values()), max(1, len(tickers)), call_type="BQL")
+            if not allowed:
+                stale, _ = gov.cache_get(cache_key, allow_stale=True)
+                if isinstance(stale, list):
+                    return [(str(t), float(v)) for t, v in stale]
+                warnings.warn(f"BQL quota guard active: {reason}")
+                return []
+
+        results: List[Tuple[str, float]] = []
+        queried_syms: List[str] = []
         for tenor, ticker in tickers.items():
             try:
                 query = f"GET PX_LAST FOR Securities('{ticker}')"
                 result = self.connection.execute(query)
+                queried_syms.append(ticker)
                 if result and len(result) > 0:
                     rate = result[0].get_value()
                     if rate is not None:
                         results.append((tenor, rate / 100))
             except Exception as e:
                 warnings.warn(f"BQL error for {ticker}: {e}")
+        if gov is not None and queried_syms:
+            gov.record_usage(queried_syms, max(1, len(queried_syms)), call_type="BQL")
+            if cache_key is not None and results:
+                gov.cache_set(cache_key, "BQL", queried_syms, [[t, v] for t, v in results], ttl_seconds=900)
         return results
     
     def load_deposit_rates_bql(self, tickers: Dict[str, str],

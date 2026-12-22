@@ -2790,6 +2790,342 @@ def run_fx_vol_backtest(
     )
 
 
+def _parse_tenor_spec(tenor: str | int) -> tuple[str, int, str]:
+    """Parse an FX option tenor (e.g. ``1``, ``'1M'``, ``'2W'``, ``'1Y'``) to ``(label, count, unit)``."""
+    if isinstance(tenor, (int, float)) and not isinstance(tenor, bool):
+        n = max(1, int(round(float(tenor))))
+        return f"{n}M", n, "M"
+    raw = str(tenor or "1M").strip().upper()
+    if raw == "ON":
+        return "ON", 1, "D"
+    if raw.isdigit():
+        n = max(1, int(raw))
+        return f"{n}M", n, "M"
+    import re
+    m = re.match(r"^(\d+)\s*(D|DAY|DAYS|W|WK|WKS|M|MO|MTH|MTHS|Y|YR|YRS)$", raw)
+    if m:
+        n = max(1, int(m.group(1)))
+        u = m.group(2)[0]
+        return f"{n}{u}", n, u
+    return "1M", 1, "M"
+
+
+def resolve_fx_option_expiry(
+    pair: str,
+    entry_date: dt.date | dt.datetime | pd.Timestamp,
+    tenor: str | int = "1M",
+) -> pd.Timestamp:
+    """Compute the exact FX option expiry date using QuantLib pair JointCalendar (Modified Following).
+
+    Reuses ``src.pricing.variance_calendar.get_pair_calendar`` so weekend rolls and
+    base/quote bank holidays match the institutional backtest calendar rather than a
+    fixed 21-row lag approximation.
+    """
+    ts = pd.Timestamp(entry_date).normalize()
+    d = ts.date()
+    _, count, unit = _parse_tenor_spec(tenor)
+    clean_pair = normalize_fx_pair(pair)
+    try:
+        import QuantLib as ql
+        from src.pricing.variance_calendar import get_pair_calendar
+
+        cal = get_pair_calendar(clean_pair)
+        ql_entry = ql.Date(d.day, d.month, d.year)
+        unit_map = {"D": ql.Days, "W": ql.Weeks, "M": ql.Months, "Y": ql.Years}
+        ql_exp = cal.advance(ql_entry, ql.Period(count, unit_map[unit]), ql.ModifiedFollowing)
+        return pd.Timestamp(ql_exp.year(), ql_exp.month(), ql_exp.dayOfMonth())
+    except Exception:
+        if unit == "D":
+            target = ts + pd.Timedelta(days=count)
+        elif unit == "W":
+            target = ts + pd.Timedelta(days=7 * count)
+        elif unit == "Y":
+            target = ts + pd.DateOffset(years=count)
+        else:
+            target = ts + pd.DateOffset(months=count)
+        # Modified Following weekday roll fallback
+        if target.weekday() >= 5:
+            next_mon = target + pd.Timedelta(days=(7 - target.weekday()))
+            if next_mon.month != target.month:
+                target = target - pd.Timedelta(days=(target.weekday() - 4))
+            else:
+                target = next_mon
+        return pd.Timestamp(target).normalize()
+
+
+def compute_exact_option_realization(
+    pair: str,
+    spot: pd.Series,
+    iv_pct: pd.Series,
+    tenor: str | int = "1M",
+    *,
+    annualization: float = 252.0,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Compare each historical trade date's exact option IV against realized vol over its exact life ``[t, T(t)]``.
+
+    Reuses the backtesting framework's exact FX expiry calendar (``resolve_fx_option_expiry`` /
+    QuantLib ``JointCalendar`` Modified Following), day-count convention (``DAYS_PER_YEAR = 365``),
+    and ATM straddle breakeven math (``IV * sqrt(2/pi * tau)``).
+
+    For each trade date ``t`` with a valid ATM implied vol quote ``IV(t)`` (in vol % points):
+    - Computes exact Modified Following expiry date ``T_target = resolve_fx_option_expiry(pair, t, tenor)``.
+    - If ``T_target <= last_spot_date`` (settled / expired option):
+      - Settles on the first spot bar ``T_actual >= T_target`` (matching ``_step_cohort``).
+      - Computes exact daily delta-hedged zero-mean RMS realized volatility over ``(t, T_actual]``:
+        ``RV_[t, T] = sqrt((252 / N) * sum(log(S_k / S_{k-1})^2)) * 100``.
+      - Computes ``realized_minus_implied = RV_[t, T] - IV(t)`` (positive = long vol won),
+        ``vrp_pct = IV(t) - RV_[t, T]``, terminal spot move ``|S_T / S_t - 1|``, and ATM
+        straddle breakeven ``IV(t) * sqrt(2/pi * tau)``.
+    - If ``T_target > last_spot_date`` (unexpired option):
+      - Leaves ``realized_vol_pct`` and spreads strictly ``NaN`` (Zero-Mock / no look-ahead),
+        and computes ``accrued_rv_pct`` over ``(t, last_spot_date]`` when at least 3 return bars exist.
+    """
+    tenor_label, _, _ = _parse_tenor_spec(tenor)
+    clean_pair = normalize_fx_pair(pair)
+    cols = [
+        "entry_date", "expiry_target", "expiry_date", "is_expired",
+        "trading_days", "cal_days", "entry_spot", "exit_spot",
+        "entry_iv_pct", "realized_vol_pct", "rv_sample_pct", "accrued_rv_pct",
+        "realized_minus_implied", "vrp_pct", "rv_iv_ratio",
+        "gamma_weighted_rv_pct", "accrued_gamma_rv_pct",
+        "gamma_rv_minus_implied", "gamma_vrp_pct", "gamma_hedged_pnl_pct", "beat_gamma_iv",
+        "be_move_pct", "spot_move_pct", "accrued_spot_move_pct", "unhedged_pnl_pct",
+        "beat_iv", "beat_be",
+    ]
+    empty_summary: dict[str, Any] = {
+        "pair": clean_pair,
+        "tenor_label": tenor_label,
+        "n_total": 0,
+        "n_expired": 0,
+        "n_unexpired": 0,
+        "long_vol_win_rate_pct": float("nan"),
+        "avg_vrp_pct": float("nan"),
+        "avg_realized_minus_implied_pct": float("nan"),
+        "avg_rv_iv_ratio": float("nan"),
+        "gamma_win_rate_pct": float("nan"),
+        "avg_gamma_vrp_pct": float("nan"),
+        "avg_gamma_rv_iv_ratio": float("nan"),
+        "avg_gamma_hedged_pnl_pct": float("nan"),
+        "straddle_beat_be_rate_pct": float("nan"),
+        "avg_unhedged_pnl_pct": float("nan"),
+        "median_trading_days": 0,
+        "median_cal_days": 0,
+    }
+    if spot is None or iv_pct is None or len(spot) < 3 or len(iv_pct) == 0:
+        return pd.DataFrame(columns=cols), empty_summary
+
+    s_clean = pd.to_numeric(spot, errors="coerce").dropna()
+    s_clean = s_clean[s_clean > 0.0]
+    if len(s_clean) < 3:
+        return pd.DataFrame(columns=cols), empty_summary
+    s_clean.index = pd.to_datetime(s_clean.index).tz_localize(None).normalize()
+    s_clean = s_clean[~s_clean.index.duplicated(keep="last")].sort_index()
+
+    iv_clean = pd.to_numeric(iv_pct, errors="coerce").dropna()
+    iv_clean = iv_clean[iv_clean > 0.0]
+    if iv_clean.empty:
+        return pd.DataFrame(columns=cols), empty_summary
+    iv_clean.index = pd.to_datetime(iv_clean.index).tz_localize(None).normalize()
+    iv_clean = iv_clean[~iv_clean.index.duplicated(keep="last")].sort_index()
+
+    spot_dates = s_clean.index
+    spot_vals = s_clean.to_numpy(dtype=float)
+    spot_ns = spot_dates.asi8
+    spot_ords = np.array([d.toordinal() for d in spot_dates], dtype=float)
+    last_spot_ts = spot_dates[-1]
+    n_spot = len(spot_vals)
+
+    log_ret = np.zeros(n_spot, dtype=float)
+    log_ret[1:] = np.log(spot_vals[1:] / spot_vals[:-1])
+    cs_r = np.cumsum(log_ret)
+    cs_r2 = np.cumsum(log_ret * log_ret)
+    ann = float(annualization)
+
+    def _compute_gamma_weighted_rv(
+        idx_start: int,
+        idx_end: int,
+        expiry_ord: float,
+        strike: float,
+        iv_dec: float,
+    ) -> tuple[float, float]:
+        """Exact Garman-Kohlhagen dollar-gamma weighted realized vol (%) & hedged gamma-theta PnL (%)."""
+        s_prev = spot_vals[idx_start:idx_end]
+        r_slice = log_ret[idx_start + 1 : idx_end + 1]
+        tau_prev = np.maximum((expiry_ord - spot_ords[idx_start:idx_end]) / DAYS_PER_YEAR, 1.0 / DAYS_PER_YEAR)
+        gk = gk_price_and_greeks(s_prev, strike, tau_prev, 0.0, 0.0, iv_dec, True)
+        gamma_arr = np.asarray(gk["gamma"], dtype=float)
+        w = np.where(np.isfinite(gamma_arr) & (gamma_arr > 0.0), gamma_arr * np.square(s_prev), 0.0)
+        w_sum = float(np.sum(w))
+        if not math.isfinite(w_sum) or w_sum <= 1e-18:
+            return float("nan"), float("nan")
+        r2 = np.square(r_slice)
+        gw_rv = math.sqrt(max(0.0, ann * float(np.sum(w * r2)) / w_sum)) * 100.0
+        # Daily delta-hedged ATM straddle gamma-theta PnL (% of entry spot):
+        # Straddle gamma = 2 * call_gamma -> 0.5 * (2 * gamma) * S^2 * (r^2 - sigma^2 / ann)
+        hedged_pnl_pct = (100.0 / max(strike, 1e-8)) * float(np.sum(w * (r2 - (iv_dec * iv_dec) / ann)))
+        return gw_rv, hedged_pnl_pct
+
+    records: list[dict[str, Any]] = []
+    for entry_ts, iv_val in iv_clean.items():
+        iv_f = float(iv_val)
+        if not math.isfinite(iv_f) or iv_f <= 0.0:
+            continue
+        iv_dec = iv_f / 100.0
+        # Match entry spot bar on or immediately preceding trade date (max 5 cal days staleness)
+        pos_right = int(np.searchsorted(spot_ns, entry_ts.value, side="right")) - 1
+        if pos_right < 0:
+            continue
+        if (entry_ts - spot_dates[pos_right]).days > 5:
+            continue
+        i = pos_right
+        s_entry = float(spot_vals[i])
+        entry_actual = spot_dates[i]
+
+        expiry_target = resolve_fx_option_expiry(clean_pair, entry_ts, tenor)
+        if expiry_target <= last_spot_ts:
+            j = int(np.searchsorted(spot_ns, expiry_target.value, side="left"))
+            if j >= n_spot:
+                j = n_spot - 1
+            n_bars = j - i
+            if n_bars < 2:
+                continue
+            expiry_actual = spot_dates[j]
+            s_exit = float(spot_vals[j])
+            sum_r2 = max(0.0, float(cs_r2[j] - cs_r2[i]))
+            sum_r = float(cs_r[j] - cs_r[i])
+            rv_rms = math.sqrt((ann / float(n_bars)) * sum_r2) * 100.0
+            mean_r = sum_r / float(n_bars)
+            var_sample = max(0.0, (sum_r2 - float(n_bars) * mean_r * mean_r) / float(n_bars - 1))
+            rv_sample = math.sqrt(ann * var_sample) * 100.0
+
+            cal_days = max(1, int((expiry_actual - entry_actual).days))
+            tau = float(cal_days) / DAYS_PER_YEAR
+            c0 = float(gk_price_and_greeks(s_entry, s_entry, tau, 0.0, 0.0, iv_dec, True)["price"])
+            p0 = float(gk_price_and_greeks(s_entry, s_entry, tau, 0.0, 0.0, iv_dec, False)["price"])
+            be_move = ((c0 + p0) / max(s_entry, 1e-8)) * 100.0
+            if not math.isfinite(be_move) or be_move <= 0.0:
+                be_move = iv_dec * math.sqrt(tau) * _SQRT_2_OVER_PI * 100.0
+            spot_move = abs(s_exit / s_entry - 1.0) * 100.0
+            unhedged_pnl = spot_move - be_move
+            diff_rv_iv = rv_rms - iv_f
+
+            gw_rv, gw_pnl = _compute_gamma_weighted_rv(i, j, float(spot_ords[j]), s_entry, iv_dec)
+            gw_diff = (gw_rv - iv_f) if math.isfinite(gw_rv) else float("nan")
+            records.append({
+                "entry_date": entry_ts,
+                "expiry_target": expiry_target,
+                "expiry_date": expiry_actual,
+                "is_expired": True,
+                "trading_days": int(n_bars),
+                "cal_days": cal_days,
+                "entry_spot": s_entry,
+                "exit_spot": s_exit,
+                "entry_iv_pct": round(iv_f, 4),
+                "realized_vol_pct": round(rv_rms, 4),
+                "rv_sample_pct": round(rv_sample, 4),
+                "accrued_rv_pct": float("nan"),
+                "realized_minus_implied": round(diff_rv_iv, 4),
+                "vrp_pct": round(-diff_rv_iv, 4),
+                "rv_iv_ratio": round(rv_rms / iv_f, 4),
+                "gamma_weighted_rv_pct": round(gw_rv, 4) if math.isfinite(gw_rv) else float("nan"),
+                "accrued_gamma_rv_pct": float("nan"),
+                "gamma_rv_minus_implied": round(gw_diff, 4) if math.isfinite(gw_diff) else float("nan"),
+                "gamma_vrp_pct": round(-gw_diff, 4) if math.isfinite(gw_diff) else float("nan"),
+                "gamma_hedged_pnl_pct": round(gw_pnl, 4) if math.isfinite(gw_pnl) else float("nan"),
+                "beat_gamma_iv": bool(math.isfinite(gw_rv) and gw_rv > iv_f),
+                "be_move_pct": round(be_move, 4),
+                "spot_move_pct": round(spot_move, 4),
+                "accrued_spot_move_pct": float("nan"),
+                "unhedged_pnl_pct": round(unhedged_pnl, 4),
+                "beat_iv": bool(rv_rms > iv_f),
+                "beat_be": bool(spot_move > be_move),
+            })
+        else:
+            # Open / unexpired option: leave settled RV strictly NaN; compute accrued metrics if >= 3 returns
+            n_acc = (n_spot - 1) - i
+            accrued_rv = float("nan")
+            accrued_gw_rv = float("nan")
+            accrued_move = float("nan")
+            if n_acc >= 3:
+                sum_r2_acc = max(0.0, float(cs_r2[n_spot - 1] - cs_r2[i]))
+                accrued_rv = round(math.sqrt((ann / float(n_acc)) * sum_r2_acc) * 100.0, 4)
+                gw_acc, _ = _compute_gamma_weighted_rv(i, n_spot - 1, float(expiry_target.toordinal()), s_entry, iv_dec)
+                if math.isfinite(gw_acc):
+                    accrued_gw_rv = round(gw_acc, 4)
+            if n_acc >= 1:
+                accrued_move = round(abs(float(spot_vals[n_spot - 1]) / s_entry - 1.0) * 100.0, 4)
+            cal_days_target = max(1, int((expiry_target - entry_ts).days))
+            tau_target = float(cal_days_target) / DAYS_PER_YEAR
+            c0_t = float(gk_price_and_greeks(s_entry, s_entry, tau_target, 0.0, 0.0, iv_dec, True)["price"])
+            p0_t = float(gk_price_and_greeks(s_entry, s_entry, tau_target, 0.0, 0.0, iv_dec, False)["price"])
+            be_move_target = ((c0_t + p0_t) / max(s_entry, 1e-8)) * 100.0
+            if not math.isfinite(be_move_target) or be_move_target <= 0.0:
+                be_move_target = iv_dec * math.sqrt(tau_target) * _SQRT_2_OVER_PI * 100.0
+            records.append({
+                "entry_date": entry_ts,
+                "expiry_target": expiry_target,
+                "expiry_date": pd.NaT,
+                "is_expired": False,
+                "trading_days": int(max(0, n_acc)),
+                "cal_days": cal_days_target,
+                "entry_spot": s_entry,
+                "exit_spot": float("nan"),
+                "entry_iv_pct": round(iv_f, 4),
+                "realized_vol_pct": float("nan"),
+                "rv_sample_pct": float("nan"),
+                "accrued_rv_pct": accrued_rv,
+                "realized_minus_implied": float("nan"),
+                "vrp_pct": float("nan"),
+                "rv_iv_ratio": float("nan"),
+                "gamma_weighted_rv_pct": float("nan"),
+                "accrued_gamma_rv_pct": accrued_gw_rv,
+                "gamma_rv_minus_implied": float("nan"),
+                "gamma_vrp_pct": float("nan"),
+                "gamma_hedged_pnl_pct": float("nan"),
+                "beat_gamma_iv": None,
+                "be_move_pct": round(be_move_target, 4),
+                "spot_move_pct": float("nan"),
+                "accrued_spot_move_pct": accrued_move,
+                "unhedged_pnl_pct": float("nan"),
+                "beat_iv": None,
+                "beat_be": None,
+            })
+
+    if not records:
+        return pd.DataFrame(columns=cols), empty_summary
+
+    df = pd.DataFrame(records, columns=cols)
+    expired = df[df["is_expired"]].copy()
+    n_exp = int(len(expired))
+    n_unexp = int(len(df) - n_exp)
+    if n_exp > 0:
+        gw_valid = expired.dropna(subset=["gamma_weighted_rv_pct"])
+        summary = {
+            "pair": clean_pair,
+            "tenor_label": tenor_label,
+            "n_total": int(len(df)),
+            "n_expired": n_exp,
+            "n_unexpired": n_unexp,
+            "long_vol_win_rate_pct": round(float(expired["beat_iv"].astype(bool).mean()) * 100.0, 1),
+            "avg_vrp_pct": round(float(expired["vrp_pct"].mean()), 2),
+            "avg_realized_minus_implied_pct": round(float(expired["realized_minus_implied"].mean()), 2),
+            "avg_rv_iv_ratio": round(float(expired["rv_iv_ratio"].mean()), 2),
+            "gamma_win_rate_pct": round(float(gw_valid["beat_gamma_iv"].astype(bool).mean()) * 100.0, 1) if not gw_valid.empty else float("nan"),
+            "avg_gamma_vrp_pct": round(float(gw_valid["gamma_vrp_pct"].mean()), 2) if not gw_valid.empty else float("nan"),
+            "avg_gamma_rv_iv_ratio": round(float((gw_valid["gamma_weighted_rv_pct"] / gw_valid["entry_iv_pct"]).mean()), 2) if not gw_valid.empty else float("nan"),
+            "avg_gamma_hedged_pnl_pct": round(float(gw_valid["gamma_hedged_pnl_pct"].mean()), 3) if not gw_valid.empty else float("nan"),
+            "straddle_beat_be_rate_pct": round(float(expired["beat_be"].astype(bool).mean()) * 100.0, 1),
+            "avg_unhedged_pnl_pct": round(float(expired["unhedged_pnl_pct"].mean()), 3),
+            "median_trading_days": int(round(float(expired["trading_days"].median()))),
+            "median_cal_days": int(round(float(expired["cal_days"].median()))),
+        }
+    else:
+        summary = dict(empty_summary)
+        summary["n_total"] = int(len(df))
+        summary["n_unexpired"] = n_unexp
+    return df, summary
+
+
 __all__ = [
     "ALL_STRUCTURES",
     "CALENDAR_FAR_TENOR",
@@ -2802,7 +3138,9 @@ __all__ = [
     "TENOR_TO_YEARS",
     "TENOR_TRADING_BARS",
     "compute_dynamic_vega_spread_mult",
+    "compute_exact_option_realization",
     "compute_whalley_wilmott_band",
     "load_bfix_tn_series",
+    "resolve_fx_option_expiry",
     "run_fx_vol_backtest",
 ]

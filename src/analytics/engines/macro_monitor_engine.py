@@ -22,8 +22,8 @@ from src.risk.market_driver_engine import MarketDriverEngine
 
 _CLOSE_HISTORY_CACHE: dict[tuple, tuple[float, pd.DataFrame]] = {}
 
-def _load_close_history(symbols, start, end, *, data_access=None, policy=AccessPolicy.BACKTEST) -> pd.DataFrame:
-    """Load and pivot canonical close history for a complete symbol set using BACKTEST + knowledge_cutoff."""
+def _load_close_history(symbols, start, end, *, data_access=None, policy=None) -> pd.DataFrame:
+    """Load and pivot canonical close history via delta-first ensure_history (or explicit PIT policy)."""
     import time as _t
     _now = _t.time()
     cache_key = (tuple(sorted(symbols)), str(start), str(end))
@@ -41,14 +41,25 @@ def _load_close_history(symbols, start, end, *, data_access=None, policy=AccessP
     else:
         frame = None
         try:
-            res = unified_dao.market.history(
-                symbols=tuple(symbols),
-                start=start,
-                end=end,
-                fields=('close_price',),
-                policy=policy,
-                knowledge_cutoff=now_utc if policy == AccessPolicy.BACKTEST else None,
-            )
+            from src.data.access.live_helpers import load_live_history
+            dao_obj = data_access if data_access is not None else unified_dao
+            if policy == AccessPolicy.BACKTEST:
+                res = dao_obj.market.history(
+                    symbols=tuple(symbols),
+                    start=start,
+                    end=end,
+                    fields=('close_price',),
+                    policy=AccessPolicy.BACKTEST,
+                    knowledge_cutoff=now_utc,
+                )
+            else:
+                res = load_live_history(
+                    dao_obj,
+                    symbols=tuple(symbols),
+                    start=start,
+                    end=end,
+                    fields=('close_price',),
+                )
             frame = _safe_data(res)
         except Exception:
             frame = None

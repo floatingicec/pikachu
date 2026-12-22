@@ -509,23 +509,36 @@ def _supplement_from_bloomberg(
     t_end: Optional[_dt.datetime],
 ) -> None:
     """
-    Attempt to pull next FOMC date from Bloomberg BDP.
-    Silently returns if Bloomberg is unavailable.
+    Attempt to pull next FOMC date via governed Unified DAO reference snapshot.
+    Silently returns if unavailable.
     """
     try:
-        from src.core import api_bloomberg as bw
-        res = bw.bdp_cached(["FOMC0 Index"], "NEXT_RELEASE_DATE")
-        if res is None or res.empty:
+        from src.data import unified_dao
+        res = unified_dao.reference.snapshot(
+            ("FOMC0 Index",),
+            ("NEXT_RELEASE_DATE",),
+            allow_ingest=True,
+            cache_ttl=3600,
+        )
+        df = getattr(res, "data", None)
+        if df is None or df.empty:
             return
-        val = res.iloc[0]["value"]
-        if val is None:
+        row = df.iloc[0]
+        val = None
+        for col in ("NEXT_RELEASE_DATE", "next_release_date", "value"):
+            if col in df.columns:
+                val = row[col]
+                break
+        if val is None and len(df.columns) > 0:
+            val = row.iloc[0]
+        if val is None or (isinstance(val, float) and val != val):
             return
-        # Bloomberg returns date as string or datetime
+        # Provider returns date as string or datetime
         if hasattr(val, "date"):
             next_date = val.date().isoformat()
         else:
             next_date = str(val)[:10]
-        ev = _make_event(next_date, "FOMC", note="BBG")
+        ev = _make_event(next_date, "FOMC", note="DAO")
         if t_start and ev.dt < t_start:
             return
         if t_end and ev.dt > t_end:
@@ -534,9 +547,9 @@ def _supplement_from_bloomberg(
         existing_dates = {e.dt.date() for e in events if e.event_type == "FOMC"}
         if ev.dt.date() not in existing_dates:
             events.append(ev)
-            logger.debug(f"Added FOMC date from Bloomberg: {next_date}")
+            logger.debug(f"Added FOMC date from Unified DAO: {next_date}")
     except Exception as exc:
-        logger.debug(f"Bloomberg FOMC lookup: {exc}")
+        logger.debug(f"Unified DAO FOMC lookup: {exc}")
 
 
 def get_next_cb_meeting(

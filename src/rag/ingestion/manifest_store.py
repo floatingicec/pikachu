@@ -46,6 +46,16 @@ PORTAL_ALIASES: Dict[str, str] = {
     "ms_matrix": "ms",
     "ms_research": "ms",
     "matrix": "ms",
+    "ubs": "ubs",
+    "ubs_neo": "ubs",
+    "ubsneo": "ubs",
+    "neo": "ubs",
+    "ubs_research": "ubs",
+    "vanda": "vanda",
+    "vanda_research": "vanda",
+    "vandaresearch": "vanda",
+    "vanda_analytics": "vanda",
+    "launchpad": "vanda",
 }
 
 

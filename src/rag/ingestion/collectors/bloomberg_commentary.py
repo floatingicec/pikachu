@@ -430,70 +430,60 @@ class BloombergCommentaryCollector:
     def capture_bql_market_brief(
         self,
         symbols: Sequence[str] = ("SPX Index", "DXY Curncy", "EURUSD Curncy", "USDJPY Curncy", "USGG10YR Index", "GC1 Comdty", "CL1 Comdty"),
+        *,
+        data_access: Any = None,
     ) -> Dict[str, Any]:
-        """Capture factual Bloomberg market snapshot via ``//blp/refdata`` when terminal is online."""
-        from src.data.fx_vol_cuts import is_bloomberg_online
-
-        if not is_bloomberg_online():
-            return {
-                "status": DataStatus.UNAVAILABLE.value,
-                "data_status": DataStatus.UNAVAILABLE,
-                "reason": "Bloomberg Terminal (:8194) is offline; cannot capture market brief.",
-            }
+        """Capture factual Bloomberg market snapshot strictly via Unified DAO (reference.snapshot)."""
+        if data_access is None:
+            from src.data import unified_dao as data_access
 
         try:
-            import blpapi
-            opts = blpapi.SessionOptions()
-            opts.setServerHost("127.0.0.1")
-            opts.setServerPort(8194)
-            session = blpapi.Session(opts)
-            if not session.start():
-                raise RuntimeError("Failed to start blpapi Session")
-            try:
-                if not session.openService("//blp/refdata"):
-                    raise RuntimeError("Failed to open //blp/refdata")
-                svc = session.getService("//blp/refdata")
-                req = svc.createRequest("ReferenceDataRequest")
-                for sym in symbols:
-                    req.getElement("securities").appendValue(str(sym))
-                for fld in ("PX_LAST", "CHG_PCT_1D", "CHG_PCT_5D"):
-                    req.getElement("fields").appendValue(fld)
-                session.sendRequest(req)
-                lines: List[str] = []
-                deadline_loops = 0
-                while deadline_loops < 40:
-                    deadline_loops += 1
-                    ev = session.nextEvent(250)
-                    for msg in ev:
-                        if msg.hasElement("securityData"):
-                            sec_arr = msg.getElement("securityData")
-                            for i in range(sec_arr.numValues()):
-                                sec = sec_arr.getValueAsElement(i)
-                                sym = sec.getElementAsString("security")
-                                fd = sec.getElement("fieldData")
-                                px = fd.getElementAsFloat("PX_LAST") if fd.hasElement("PX_LAST") else None
-                                c1 = fd.getElementAsFloat("CHG_PCT_1D") if fd.hasElement("CHG_PCT_1D") else None
-                                c5 = fd.getElementAsFloat("CHG_PCT_5D") if fd.hasElement("CHG_PCT_5D") else None
-                                if px is not None:
-                                    c1s = f"{c1:+.2f}%" if c1 is not None else "n/a"
-                                    c5s = f"{c5:+.2f}%" if c5 is not None else "n/a"
-                                    lines.append(f"- {sym}: Last={px:.4f} | 1D={c1s} | 5D={c5s}")
-                    if ev.eventType() == blpapi.Event.RESPONSE:
-                        break
-            finally:
-                session.stop()
+            snap_res = data_access.reference.snapshot(
+                list(symbols),
+                ("PX_LAST", "CHG_PCT_1D", "CHG_PCT_5D"),
+                allow_ingest=True,
+                cache_ttl=300,
+            )
+            snap_df = snap_res.data if snap_res is not None else None
         except Exception as exc:
             return {
                 "status": DataStatus.UNAVAILABLE.value,
                 "data_status": DataStatus.UNAVAILABLE,
-                "reason": f"Bloomberg refdata snapshot failed: {exc}",
+                "reason": f"Unified DAO Bloomberg snapshot failed: {exc}",
             }
 
+        lines: List[str] = []
+        if snap_df is not None and not snap_df.empty:
+            for sym in symbols:
+                if sym not in snap_df.index:
+                    continue
+                row = snap_df.loc[sym]
+                px_raw = row.get("PX_LAST")
+                c1_raw = row.get("CHG_PCT_1D")
+                c5_raw = row.get("CHG_PCT_5D")
+                try:
+                    px = float(px_raw) if px_raw is not None and str(px_raw).strip() not in ("", "nan", "None") else None
+                except (TypeError, ValueError):
+                    px = None
+                try:
+                    c1 = float(c1_raw) if c1_raw is not None and str(c1_raw).strip() not in ("", "nan", "None") else None
+                except (TypeError, ValueError):
+                    c1 = None
+                try:
+                    c5 = float(c5_raw) if c5_raw is not None and str(c5_raw).strip() not in ("", "nan", "None") else None
+                except (TypeError, ValueError):
+                    c5 = None
+                if px is not None:
+                    c1s = f"{c1:+.2f}%" if c1 is not None else "n/a"
+                    c5s = f"{c5:+.2f}%" if c5 is not None else "n/a"
+                    lines.append(f"- {sym}: Last={px:.4f} | 1D={c1s} | 5D={c5s}")
+
         if not lines:
+            warn_msg = "; ".join(w.message for w in getattr(snap_res, "warnings", ())) if snap_res is not None else ""
             return {
                 "status": DataStatus.UNAVAILABLE.value,
                 "data_status": DataStatus.UNAVAILABLE,
-                "reason": "Bloomberg returned zero security quotes.",
+                "reason": warn_msg or "Bloomberg returned zero security quotes.",
             }
         today_str = date.today().isoformat()
         body = f"Bloomberg Cross-Asset Snapshot ({today_str})\n\n" + "\n".join(lines)

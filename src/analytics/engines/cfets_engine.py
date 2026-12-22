@@ -60,15 +60,15 @@ class CFETSEngine:
 
         now_utc = _dt.datetime.now(timezone.utc)
         start_d = date.today() - timedelta(days=cls.LOOKBACK_DAYS)
+        from src.data.access.live_helpers import load_live_history
         end_d = date.today()
         symbols = [s for ccy, s in cls._get_symbol_map().items() if ccy != 'USD' and s != 'USDUSD']
-        res = unified_dao.market.history(
+        res = load_live_history(
+            unified_dao,
             symbols=tuple(symbols),
             start=start_d,
             end=end_d,
             fields=('close_price',),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=now_utc,
         )
 
         data = getattr(res, 'data', None)
@@ -81,13 +81,12 @@ class CFETSEngine:
 
                 def _fetch_one(sym: str):
                     try:
-                        r1 = unified_dao.market.history(
+                        r1 = load_live_history(
+                            unified_dao,
                             symbols=(sym,),
                             start=start_d,
                             end=end_d,
                             fields=('close_price',),
-                            policy=AccessPolicy.BACKTEST,
-                            knowledge_cutoff=now_utc,
                         )
                         d1 = getattr(r1, 'data', None)
                         return d1 if isinstance(d1, pd.DataFrame) and not d1.empty else None

@@ -237,8 +237,38 @@ def _download_fred_csv(series_id: str, timeout_sec: int = 20) -> pd.Series:
         return pd.Series(dtype=float, name=series_id, index=pd.DatetimeIndex([]))
 
 
+def _load_dao_fred_series(series_id: str) -> pd.Series:
+    """Query governed ``unified_dao.free.fred_history`` before falling back to local cache/HTTP."""
+    try:
+        from src.data import unified_dao
+        res = unified_dao.free.fred_history(series_id=series_id, limit=25_000)
+        frame = getattr(res, "data", res)
+        if isinstance(frame, pd.DataFrame) and not frame.empty:
+            dt_col = "report_date" if "report_date" in frame.columns else ("date" if "date" in frame.columns else None)
+            val_col = "value" if "value" in frame.columns else frame.columns[-1]
+            if dt_col is not None:
+                s = pd.Series(
+                    pd.to_numeric(frame[val_col], errors="coerce").values,
+                    index=pd.to_datetime(frame[dt_col], errors="coerce"),
+                    name=series_id,
+                ).dropna()
+            else:
+                s = pd.to_numeric(frame[val_col], errors="coerce").dropna()
+                s.index = pd.to_datetime(s.index, errors="coerce")
+                s.name = series_id
+            if not s.empty:
+                return s.sort_index()
+    except Exception as exc:
+        logger.debug("DAO free.fred_history(%s) unavailable: %s", series_id, exc)
+    return pd.Series(dtype=float, name=series_id)
+
+
 def fetch_fred_series(series_id: str, use_cache: bool = True) -> pd.Series:
-    """Fetch genuine public series with local parquet caching and LKG fallback on offline errors."""
+    """Fetch genuine public series via governed DAO FRED store first, then local parquet/HTTP."""
+    if use_cache:
+        dao_series = _load_dao_fred_series(series_id)
+        if not dao_series.empty:
+            return dao_series
     cache_path = _get_cache_path(series_id)
     if use_cache:
         cached = _read_series_cache(cache_path)

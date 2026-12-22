@@ -1,7 +1,23 @@
+# Institutional Research Harvester Rules — Dashboard-Aligned Investment Scope
+# Aligned to Pikachu Dashboard desks:
+#   - Macro & 9-Angle Scoring: BoP/CA, Inflation (CPI/PCE/HICP/Supercore), Growth (GDP/PMI/NFP/JOLTS/Nowcast),
+#     Financial Conditions (FCI/Credit), Monetary Policy (Fed/ECB/BoE/BoJ/MAS/PBoC/RBI/BoK/RBA/RBNZ),
+#     Fiscal/Supply (Deficit/QRA/Refunding/LGFV/Tariffs), Terms of Trade, Capital Flows, Geopolitics
+#   - Rates, Curves, RV & Liquidity: SOFR, ESTR, SONIA, TONA, CORRA, SORA/SGS, KTB/MSB, IGB/FAR/MIBOR/TREPS,
+#     CGB/DR007/SHIBOR/LPR/MLF, XCCY basis, swap spreads/ASW, CTD/futures basis, box trades, QT/RRP/TGA/repo,
+#     XVA/SA-CCR/Basel III
+#   - FX, Vol, Carry & Positioning: G10/EM/Asia FX, S$NEER, CFETS, NDF, BFIX fixing, FX vol/skew/risk reversal/gamma,
+#     carry trade, CFTC/COT, CTA/trend/systematic, flows & crowding
+#   - Commodities & AgriQuant: WTI, Brent, OPEC, natural gas/LNG, gold, silver, copper, iron ore,
+#     crack/crush/spark spreads, corn/soybeans/wheat/coffee/cocoa/sugar, inventories
+#   - Equities & Cross-Asset: Earnings/EPS, AI/semis, style factors, sector rotation, KOSPI, CSI 300/HSI,
+#     Stock Connect, retail flows, ETF flows, crypto/digital assets, macro regime & trade ideas
+
 browser:
   default_channel: chrome
   timeout_seconds: 300
   download_dir: data/raw_research
+  max_parallel_portals: 8
 jpmm:
   enabled: true
   name: J.P. Morgan Markets
@@ -19,6 +35,13 @@ jpmm:
   - Equity Strategy
   - Global Research
   - Industry and Policy Thematics
+  - Global Rates Strategy
+  - Commodities Strategy
+  - Credit Strategy
+  - Quantitative Strategy
+  - Asia Rates & FX Strategy
+  - Volatility & Derivatives
+  - Positioning & Flows
   author_watchlist:
   - Bruce Kasman
   - Joseph Lupton
@@ -48,10 +71,118 @@ jpmm:
   - Sector Preview
   - Q3 Preview
   - Earnings
+  # Macro, Inflation, Labor & 9-Angle Economics
+  - CPI
+  - Core PCE
+  - Inflation
+  - Disinflation
+  - Shelter
+  - Nonfarm Payrolls
+  - NFP
+  - JOLTS
+  - ECI
+  - GDP
+  - PMI
+  - ISM
+  - Nowcast
+  - Fiscal Deficit
+  - Refunding
+  - QRA
+  - Tariff
+  - Balance of Payments
+  - Term Premium
+  - Neutral Rate
+  - Dot Plot
+  # Rates, RV, Liquidity & Capital
+  - SOFR
+  - ESTR
+  - SONIA
+  - TONA
+  - Swap Spread
+  - Asset Swap
+  - XCCY
+  - Cross-Currency Basis
+  - Futures Basis
+  - Steepener
+  - Flattener
+  - QT
+  - RRP
+  - Bank Reserves
+  - Repo
+  - Treasury Auction
+  - Sovereign Issuance
+  - Basel III
+  - SA-CCR
+  # Central Banks & Asia Local Markets (SG, KR, IN, CN, JP)
+  - ECB
+  - BOE
+  - BOJ
+  - PBOC
+  - RBI
+  - MAS
+  - S$NEER
+  - SORA
+  - BOK
+  - RBA
+  - RBNZ
+  - KTB
+  - KRW
+  - USDKRW
+  - Korea Flows
+  - NPS
+  - CFETS
+  - CNH
+  - CNY
+  - CGB
+  - DR007
+  - LPR
+  - MLF
+  - RRR
+  - IGB
+  - MIBOR
+  - TREPS
+  - SGD
+  - INR
+  # FX, Vol, Carry, Positioning & Quant
+  - FX Volatility
+  - Risk Reversal
+  - FX Carry
+  - BFIX
+  - NDF
+  - CTA
+  - CFTC
+  - COT
+  - Positioning
+  - Deleveraging
+  - Systematic
+  - Momentum
+  - Seasonality
+  # Commodities, Credit, Equities & Cross-Asset
+  - Commodities
+  - Crude Oil
+  - WTI
+  - Brent
+  - OPEC
+  - Natural Gas
+  - Gold
+  - Silver
+  - Copper
+  - Iron Ore
+  - Agriculture
+  - Credit Spreads
+  - High Yield
+  - Private Credit
+  - CRE
+  - AI Capex
+  - Semiconductors
+  - Stock Connect
+  - Factor Rotation
+  - Macro Regime
+  - Trade Ideas
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 3
+  max_search_queries: 5
 citi:
   enabled: true
   name: Citi Velocity
@@ -66,6 +197,13 @@ citi:
   - FX Strategy
   - Macro Strategy
   - Commodities Strategy
+  - Asia Economics & Strategy
+  - Cross-Asset Strategy
+  - Equity Strategy
+  - Credit Strategy
+  - Quantitative Strategy
+  - Positioning & Flows
+  - Volatility & Derivatives
   author_watchlist:
   - Dirk Willer
   - Kit Wei Zheng
@@ -85,10 +223,111 @@ citi:
   - Fed Watch
   - Inflation Tracker
   - Asset Allocation Monthly
+  # Macro, Inflation, Labor & 9-Angle Economics
+  - FOMC
+  - CPI
+  - Core PCE
+  - Disinflation
+  - Nonfarm Payrolls
+  - NFP
+  - JOLTS
+  - Economic Surprise
+  - GDP
+  - PMI
+  - ISM
+  - Fiscal Deficit
+  - Refunding
+  - QRA
+  - Tariff
+  - Current Account
+  - Balance of Payments
+  - Terms of Trade
+  - Capital Flows
+  # Rates, RV & Liquidity
+  - Yield Curve
+  - Steepener
+  - Flattener
+  - Term Premium
+  - SOFR
+  - ESTR
+  - SONIA
+  - TONA
+  - Swap Spread
+  - XCCY
+  - Cross-Currency Basis
+  - QT
+  - Bank Reserves
+  - Repo
+  - Treasury Supply
+  - Sovereign Bond
+  # Asia Local Markets (SG, KR, IN, CN, ASEAN)
+  - SORA
+  - SGS
+  - Singapore
+  - RBI
+  - India Rates
+  - IGB
+  - MIBOR
+  - TREPS
+  - FAR
+  - BOK
+  - KTB
+  - USDKRW
+  - KRW
+  - NPS
+  - Korea Flows
+  - PBOC
+  - CFETS
+  - CNH
+  - CNY
+  - CGB
+  - DR007
+  - LPR
+  - RRR
+  - RBA
+  - RBNZ
+  - BOJ
+  - ECB
+  - BOE
+  # FX, Vol, Carry & Positioning
+  - FX Volatility
+  - Risk Reversal
+  - FX Carry
+  - NDF
+  - BFIX
+  - Positioning
+  - CTA
+  - COT
+  - CFTC
+  - USDJPY
+  - EURUSD
+  - USDSGD
+  - USDINR
+  - USDCNH
+  # Commodities, Credit & Equities
+  - Crude Oil
+  - WTI
+  - Brent
+  - OPEC
+  - Natural Gas
+  - Gold
+  - Silver
+  - Copper
+  - Iron Ore
+  - Crack Spread
+  - Agriculture
+  - Credit Spreads
+  - Private Credit
+  - Equity Strategy
+  - Earnings
+  - Semiconductors
+  - AI Capex
+  - Stock Connect
+  - KOSPI
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 3
+  max_search_queries: 5
 gs:
   enabled: true
   name: Goldman Sachs Marquee
@@ -103,6 +342,12 @@ gs:
   - Global FX
   - Commodities
   - Credit Strategy
+  - Equity Strategy
+  - Cross-Asset Strategy
+  - Emerging Markets
+  - Quantitative Strategy
+  - Volatility & Derivatives
+  - Positioning & Flows
   author_watchlist:
   - Jan Hatzius
   - Praveen Korapaty
@@ -122,10 +367,109 @@ gs:
   - FOMC Preview
   - Treasury Refunding
   - Global Markets Daily
+  # Macro, Inflation, Labor & 9-Angle Economics
+  - CPI
+  - Core PCE
+  - Inflation
+  - Disinflation
+  - Shelter
+  - Supercore
+  - Nonfarm Payrolls
+  - NFP
+  - JOLTS
+  - ECI
+  - GDP
+  - PMI
+  - ISM
+  - Financial Conditions
+  - Fiscal Deficit
+  - QRA
+  - Tariff
+  - Balance of Payments
+  - Geopolitics
+  - Neutral Rate
+  # Rates, RV & Liquidity
+  - Yield Curve
+  - Steepener
+  - Flattener
+  - Term Premium
+  - SOFR
+  - ESTR
+  - SONIA
+  - TONA
+  - Swap Spread
+  - XCCY
+  - Futures Basis
+  - QT
+  - RRP
+  - Bank Reserves
+  - Repo
+  - Treasury Auction
+  - Sovereign Supply
+  # Central Banks & Asia (CN, JP, SG, KR, IN)
+  - ECB
+  - BOE
+  - BOJ
+  - PBOC
+  - RBI
+  - MAS
+  - S$NEER
+  - SORA
+  - BOK
+  - RBA
+  - KTB
+  - USDKRW
+  - Korea Flows
+  - CFETS
+  - CNH
+  - CNY
+  - CGB
+  - LPR
+  - RRR
+  - IGB
+  - INR
+  # FX, Vol, Carry & Positioning
+  - FX Volatility
+  - Risk Reversal
+  - FX Carry
+  - Gamma
+  - Skew
+  - NDF
+  - CTA
+  - Positioning
+  - CFTC
+  - Flow of Funds
+  - Systematic
+  - Prime Brokerage
+  # Commodities, Credit & Equities
+  - Crude Oil
+  - WTI
+  - Brent
+  - OPEC
+  - Natural Gas
+  - LNG
+  - Gold
+  - Silver
+  - Copper
+  - Iron Ore
+  - Base Metals
+  - Inventory
+  - Credit Spreads
+  - High Yield
+  - Private Credit
+  - CRE
+  - S&P 500
+  - Earnings
+  - EPS
+  - AI Capex
+  - Semiconductors
+  - Sector Rotation
+  - Buyback
+  - China Stimulus
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 3
+  max_search_queries: 5
   extra_research_urls:
   - https://marquee.gs.com/content/research/themes/homepage-macro-global.html
   - https://marquee.gs.com/content/research/themes/homepage-rates.html
@@ -134,8 +478,8 @@ gs:
 bnp:
   enabled: true
   name: BNP Paribas Markets 360
-  login_url: https://markets360.bnpparibas.com/
-  research_url: https://markets360.bnpparibas.com/
+  login_url: https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360
+  research_url: https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360
   min_download_interval_sec: 35.0
   max_download_interval_sec: 180.0
   categories:
@@ -146,6 +490,11 @@ bnp:
   - Emerging Markets
   - Credit Strategy
   - Cross-Asset Strategy
+  - Commodities Strategy
+  - Equity Strategy
+  - Volatility & Derivatives
+  - Positioning & Flows
+  - Quantitative Strategy
   author_watchlist:
   - Michael Sneyd
   - Sam Lynton-Brown
@@ -166,15 +515,97 @@ bnp:
   - ECB
   - Inflation
   - Cross-Asset
+  # Macro, Inflation, Labor & 9-Angle Economics
+  - CPI
+  - Core PCE
+  - HICP
+  - Disinflation
+  - Nonfarm Payrolls
+  - NFP
+  - JOLTS
+  - GDP
+  - PMI
+  - ISM
+  - Fiscal Deficit
+  - Refunding
+  - Tariff
+  - Balance of Payments
+  - Term Premium
+  - Macro Regime
+  # Rates, RV & Liquidity
+  - Yield Curve
+  - Steepener
+  - Flattener
+  - SOFR
+  - ESTR
+  - SONIA
+  - TONA
+  - Swap Spread
+  - Asset Swap
+  - XCCY
+  - Cross-Currency Basis
+  - QT
+  - Bank Reserves
+  - Repo
+  - Treasury Supply
+  - Bund
+  - OAT
+  - BTP
+  # Asia & EM Local Markets
+  - BOJ
+  - BOE
+  - PBOC
+  - RBI
+  - MAS
+  - S$NEER
+  - SORA
+  - BOK
+  - RBA
+  - KTB
+  - USDKRW
+  - CFETS
+  - CNH
+  - CGB
+  - RRR
+  - IGB
+  - INR
+  # FX, Vol, Carry & Positioning
+  - FX Volatility
+  - Risk Reversal
+  - FX Carry
+  - BFIX
+  - NDF
+  - Positioning
+  - CTA
+  - CFTC
+  - COT
+  - Systematic
+  - Momentum
+  # Commodities, Credit & Equities
+  - Commodities
+  - Crude Oil
+  - WTI
+  - Brent
+  - Natural Gas
+  - Gold
+  - Bubble
+  - Copper
+  - Silver
+  - Credit Spreads
+  - Private Credit
+  - Equity Strategy
+  - Earnings
+  - Semiconductors
+  - Volatility
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 3
+  max_search_queries: 5
 db:
   enabled: true
   name: Deutsche Bank Research
   login_url: https://research.db.com/Research/
-  research_url: https://research.db.com/Research/
+  research_url: https://research.db.com/research/Research/Latest
   min_download_interval_sec: 35.0
   max_download_interval_sec: 180.0
   categories:
@@ -185,6 +616,11 @@ db:
   - Quantitative Strategy
   - Emerging Markets
   - Macro Research
+  - Cross-Asset Strategy
+  - Commodities Strategy
+  - Equity Strategy
+  - Volatility & Derivatives
+  - Positioning & Flows
   author_watchlist:
   - George Saravelos
   - Jim Reid
@@ -204,10 +640,97 @@ db:
   - Inflation
   - Cross-Asset
   - QuantCraft
+  # Macro, Inflation, Labor & 9-Angle Economics
+  - CPI
+  - Core PCE
+  - HICP
+  - Disinflation
+  - Nonfarm Payrolls
+  - NFP
+  - JOLTS
+  - GDP
+  - PMI
+  - ISM
+  - Fiscal Deficit
+  - Refunding
+  - QRA
+  - Tariff
+  - Balance of Payments
+  - Term Premium
+  - Geopolitics
+  # Rates, RV & Liquidity
+  - Steepener
+  - Flattener
+  - SOFR
+  - ESTR
+  - SONIA
+  - TONA
+  - Swap Spread
+  - Asset Swap
+  - XCCY
+  - Cross-Currency Basis
+  - QT
+  - Bank Reserves
+  - Repo
+  - Treasury Auction
+  - Bund
+  - OAT
+  - BTP
+  # Central Banks & Asia Local Markets
+  - ECB
+  - BOE
+  - BOJ
+  - PBOC
+  - RBI
+  - MAS
+  - S$NEER
+  - SORA
+  - BOK
+  - RBA
+  - KTB
+  - USDKRW
+  - KRW
+  - CFETS
+  - CNH
+  - CNY
+  - CGB
+  - RRR
+  - IGB
+  - INR
+  # FX, Vol, Carry & Positioning
+  - FX Volatility
+  - Risk Reversal
+  - FX Carry
+  - BFIX
+  - NDF
+  - Positioning
+  - CTA
+  - CFTC
+  - COT
+  - Systematic
+  - Capital Flows
+  # Commodities, Credit & Equities
+  - Commodities
+  - Crude Oil
+  - WTI
+  - Brent
+  - Natural Gas
+  - Gold
+  - Copper
+  - Silver
+  - Credit Spreads
+  - High Yield
+  - Private Credit
+  - CRE
+  - Equity Strategy
+  - Earnings
+  - AI Capex
+  - Semiconductors
+  - Volatility
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 3
+  max_search_queries: 5
 ms:
   enabled: true
   name: Morgan Stanley Matrix
@@ -223,6 +746,11 @@ ms:
   - Emerging Markets
   - Equity Strategy
   - Cross-Asset Strategy
+  - Commodities Strategy
+  - Credit Strategy
+  - Quantitative Strategy
+  - Volatility & Derivatives
+  - Positioning & Flows
   author_watchlist:
   - Michael Gapen
   - Michael T Gapen
@@ -246,7 +774,315 @@ ms:
   - Yield Curve
   - Equity Strategy
   - Volatility
+  # Macro, Inflation, Labor & 9-Angle Economics
+  - CPI
+  - Core PCE
+  - Inflation
+  - Disinflation
+  - Nonfarm Payrolls
+  - NFP
+  - JOLTS
+  - GDP
+  - PMI
+  - ISM
+  - Fiscal Deficit
+  - Refunding
+  - QRA
+  - Tariff
+  - Balance of Payments
+  - Term Premium
+  - Neutral Rate
+  # Rates, RV & Liquidity
+  - Steepener
+  - Flattener
+  - SOFR
+  - ESTR
+  - SONIA
+  - TONA
+  - Swap Spread
+  - XCCY
+  - Cross-Currency Basis
+  - QT
+  - RRP
+  - Bank Reserves
+  - Repo
+  - Treasury Supply
+  - Sovereign Bond
+  # Central Banks & Asia Local Markets
+  - ECB
+  - BOE
+  - BOJ
+  - PBOC
+  - RBI
+  - MAS
+  - S$NEER
+  - SORA
+  - BOK
+  - RBA
+  - KTB
+  - USDKRW
+  - KRW
+  - Korea Flows
+  - CFETS
+  - CNH
+  - CNY
+  - CGB
+  - LPR
+  - RRR
+  - IGB
+  - INR
+  # FX, Vol, Carry & Positioning
+  - FX Volatility
+  - Risk Reversal
+  - FX Carry
+  - Gamma
+  - Skew
+  - NDF
+  - BFIX
+  - Positioning
+  - CTA
+  - CFTC
+  - COT
+  - Systematic
+  - Deleveraging
+  # Commodities, Credit & Equities
+  - Commodities
+  - Crude Oil
+  - WTI
+  - Brent
+  - Natural Gas
+  - Gold
+  - Silver
+  - Copper
+  - Iron Ore
+  - Credit Spreads
+  - Private Credit
+  - CRE
+  - S&P 500
+  - Earnings
+  - EPS
+  - AI Capex
+  - Semiconductors
+  - Sector Rotation
+  - Factor Rotation
+  - Stock Connect
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 3
+  max_search_queries: 5
+ubs:
+  enabled: true
+  name: UBS Neo
+  login_url: https://neo.ubs.com/
+  research_url: https://neo.ubs.com/feed/discover/suggested
+  min_download_interval_sec: 35.0
+  max_download_interval_sec: 180.0
+  categories:
+  - Global Economics
+  - FX Strategy
+  - Rates Strategy
+  - Macro Strategy
+  - Emerging Markets
+  - Credit Strategy
+  - Equity Strategy
+  - Cross-Asset Strategy
+  - Quantitative Strategy
+  - Commodities Strategy
+  - Volatility & Derivatives
+  - Positioning & Flows
+  author_watchlist:
+  - Arend Kapteyn
+  - Bhanu Baweja
+  - Jonathan Pingle
+  - Shahab Jalinoos
+  - Vassili Serebriakov
+  - Rohan Khanna
+  - Reinout De Bock
+  - Manik Narain
+  - Nicolas Le Roux
+  - Alan Detmeister
+  - Rebecca Cheong
+  keyword_watchlist:
+  - Global Macro
+  - Global Economic Perspectives
+  - FX Strategy
+  - Rates Strategy
+  - FOMC
+  - Yield Curve
+  - Inflation
+  - Cross-Asset
+  - CTA
+  - Positioning
+  # Macro, Inflation, Labor & 9-Angle Economics
+  - CPI
+  - Core PCE
+  - Shelter
+  - OER
+  - Disinflation
+  - Nonfarm Payrolls
+  - NFP
+  - JOLTS
+  - GDP
+  - PMI
+  - ISM
+  - Fiscal Deficit
+  - Refunding
+  - QRA
+  - Tariff
+  - Balance of Payments
+  - Term Premium
+  - Geopolitics
+  # Rates, RV & Liquidity
+  - Steepener
+  - Flattener
+  - SOFR
+  - ESTR
+  - SONIA
+  - TONA
+  - Swap Spread
+  - XCCY
+  - Cross-Currency Basis
+  - QT
+  - Bank Reserves
+  - Repo
+  - Treasury Supply
+  # Central Banks & Asia Local Markets
+  - ECB
+  - BOE
+  - BOJ
+  - PBOC
+  - RBI
+  - MAS
+  - S$NEER
+  - SORA
+  - BOK
+  - RBA
+  - KTB
+  - USDKRW
+  - KRW
+  - Korea Flows
+  - CFETS
+  - CNH
+  - CNY
+  - CGB
+  - RRR
+  - IGB
+  - INR
+  # FX, Vol, Carry & Quant
+  - FX Volatility
+  - Risk Reversal
+  - FX Carry
+  - Gamma
+  - Skew
+  - NDF
+  - BFIX
+  - CFTC
+  - COT
+  - Systematic
+  - Momentum
+  - Deleveraging
+  # Commodities, Credit & Equities
+  - Commodities
+  - Crude Oil
+  - WTI
+  - Brent
+  - Natural Gas
+  - Gold
+  - Silver
+  - Copper
+  - Iron Ore
+  - Credit Spreads
+  - Private Credit
+  - Equity Strategy
+  - Earnings
+  - AI Capex
+  - Semiconductors
+  - Factor Rotation
+  - Stock Connect
+  max_lookback_days: 14
+  max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 5
+vanda:
+  enabled: true
+  name: Vanda Research
+  login_url: https://www.vanda-analytics.com/launchpad
+  research_url: https://www.vanda-analytics.com/launchpad
+  min_download_interval_sec: 35.0
+  max_download_interval_sec: 180.0
+  categories:
+  - Positioning & Sentiment
+  - Retail Flows
+  - Equity Strategy
+  - Cross-Asset Strategy
+  - Global Economics
+  - Quantitative Strategy
+  - Crypto & Digital Assets
+  - FX Strategy
+  - Rates Strategy
+  - Commodities Strategy
+  - Volatility & Derivatives
+  - Emerging Markets
+  author_watchlist:
+  - Viraj Patel
+  - Marco Iachini
+  keyword_watchlist:
+  - Retail
+  - Flows
+  - Positioning
+  - Sentiment
+  - Options
+  - Gamma
+  - Daily
+  - Weekly
+  - Crypto
+  # Expanded Dashboard-Aligned Cross-Asset & Flow Scope
+  - VandaTrack
+  - FlowPro
+  - CTA
+  - Systematic
+  - Deleveraging
+  - Crowding
+  - Volatility
+  - VIX
+  - Skew
+  - FX Carry
+  - USDJPY
+  - EURUSD
+  - USDKRW
+  - USDCNH
+  - CNH
+  - China
+  - Korea
+  - KOSPI
+  - Asia
+  - Equities
+  - S&P 500
+  - Nasdaq
+  - Semiconductors
+  - AI Capex
+  - Earnings
+  - Buyback
+  - ETF Flows
+  - Rates
+  - Treasury
+  - Yield Curve
+  - Inflation
+  - CPI
+  - FOMC
+  - Fed
+  - ECB
+  - BOJ
+  - Gold
+  - Silver
+  - Copper
+  - Crude Oil
+  - WTI
+  - Commodities
+  - Tariff
+  - Macro Regime
+  - Snapshot
+  max_lookback_days: 14
+  max_downloads_per_run: 20
+  enable_watchlist_search: true
+  max_search_queries: 5

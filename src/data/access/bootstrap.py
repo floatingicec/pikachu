@@ -148,8 +148,10 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
         except Exception:
             issue_store = InMemoryIssueStore()
         alert_manager = AlertManager(issue_store)
+        from .providers.bbg_quota import configure_bloomberg_quota_governor
+        quota_governor = configure_bloomberg_quota_governor(engine)
         providers = {
-            "bloomberg": BloombergProvider(),
+            "bloomberg": BloombergProvider(quota_governor=quota_governor),
             "krx": KRXProvider(),
             "wind": WindProvider(),
             "public_market": PublicMarketProvider(),
@@ -171,6 +173,9 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
             calendar=_business_calendar,
             curve_snapshot_refresh=curve_snapshot_refresh.refresh,
         )
+        auto_tier2 = str(os.environ.get("PIKACHU_WATCHDOG_AUTO_TIER2", "false")).strip().lower() in {
+            "1", "true", "yes", "on",
+        }
         watchdog = ProactiveDataWatchdog(
             engine=engine,
             query=query,
@@ -179,12 +184,15 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
             max_heal_tier2=int(os.environ.get("PIKACHU_WATCHDOG_MAX_HEAL_SYMBOLS", "200")),
             tier1_interval_seconds=float(os.environ.get("PIKACHU_WATCHDOG_TIER1_SECONDS", "1800")),
             tier2_interval_seconds=float(os.environ.get("PIKACHU_WATCHDOG_TIER2_SECONDS", "86400")),
+            enable_auto_tier2=auto_tier2,
+            quota_governor=quota_governor,
         )
         admin = AdminService(
             store=admin_store,
             alerts=alert_manager,
             query=query,
             watchdog=watchdog,
+            quota_governor=quota_governor,
         )
         reference = ReferenceService(SQLReferenceRepository(engine))
         datasets = DatasetService(SQLDatasetRepository(engine))

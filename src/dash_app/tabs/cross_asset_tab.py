@@ -13,6 +13,10 @@ from src.dash_app.components.factor_basket_lab_view import (
     build_factor_basket_lab_layout,
     register_factor_basket_lab_callbacks,
 )
+from src.dash_app.components.win_rate_odds_view import (
+    build_win_rate_odds_layout,
+    register_win_rate_odds_callbacks,
+)
 
 def _create_rv_pair_layout():
     return html.Div([
@@ -168,6 +172,7 @@ def layout():
                 dbc.Tab(label="FX MarFA PCA", tab_id="cross-asset-fx-marfa-tab"),
                 dbc.Tab(label="BNP Signals", tab_id="cross-asset-bnp-signals-tab"),
                 dbc.Tab(label="Factor Basket Lab", tab_id="cross-asset-factor-lab-tab"),
+                dbc.Tab(label="🎯 Win-Rate vs. Odds (CICC)", tab_id="cross-asset-winrate-odds-tab"),
             ],
             id="cross-asset-tabs",
             active_tab="cross-asset-risk-regime-tab",
@@ -177,6 +182,7 @@ def layout():
 
 
 register_factor_basket_lab_callbacks(app, "ca-fbl")
+register_win_rate_odds_callbacks(app)
 
 
 @callback(
@@ -194,6 +200,7 @@ def render_cross_asset_tab(active_tab):
         "cross-asset-fx-marfa-tab": _create_fx_marfa_layout,
         "cross-asset-bnp-signals-tab": _create_bnp_signals_layout,
         "cross-asset-factor-lab-tab": _create_factor_lab_layout,
+        "cross-asset-winrate-odds-tab": build_win_rate_odds_layout,
     }
     builder = tab_builders.get(active_tab, _create_risk_regime_layout)
     return builder()

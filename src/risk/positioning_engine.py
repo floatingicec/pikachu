@@ -44,13 +44,13 @@ def _canonical_close_history(
     start_d = start.date() if hasattr(start, "date") else start
     end_d = end.date() if hasattr(end, "date") else end
     try:
-        res = data_access.market.history(
+        from src.data.access.live_helpers import load_live_history
+        res = load_live_history(
+            data_access,
             symbols=tuple(symbols),
             start=start_d,
             end=end_d,
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=now_utc,
         )
         frame = res.data if getattr(res, "data", None) is not None and not res.data.empty else res.require_usable()
     except TypeError:

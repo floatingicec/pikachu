@@ -141,6 +141,138 @@
       }
     });
 
+    // Global weekend-gap continuity + subtle weekend separators for any date-axis chart
+    // that did not already configure rangebreaks or server-side weekend_continuity.
+    try {
+      var layoutMeta = (plotEl.layout && plotEl.layout.meta) || (fl && fl.meta) || {};
+      if (!layoutMeta.weekend_continuity && !plotEl._pikachuWeekendDone) {
+        var fullDataAll = Array.isArray(plotEl._fullData) ? plotEl._fullData : [];
+        var axisDateMap = {};
+        var cartTypes = { scatter: 1, scattergl: 1, candlestick: 1, ohlc: 1, bar: 1 };
+        for (var di = 0; di < fullDataAll.length; di++) {
+          var dtr = fullDataAll[di];
+          if (!dtr || !cartTypes[(dtr.type || '').toLowerCase()]) continue;
+          var xarr = dtr.x;
+          if (!Array.isArray(xarr) || xarr.length < 4) continue;
+          var axRef = dtr.xaxis || 'x';
+          var axKey = (axRef === 'x') ? 'xaxis' : ('xaxis' + axRef.slice(1));
+          var axObj = fl[axKey];
+          if (!axObj || axObj.type !== 'date') continue;
+          if (Array.isArray(axObj.rangebreaks) && axObj.rangebreaks.length > 0) continue;
+          if (!axisDateMap[axRef]) axisDateMap[axRef] = [];
+          for (var xi = 0; xi < xarr.length; xi++) {
+            var xv = xarr[xi];
+            if (xv == null) continue;
+            var ms = (typeof xv === 'number') ? xv : Date.parse(String(xv));
+            if (isFinite(ms)) axisDateMap[axRef].push(ms);
+          }
+        }
+
+        var existingShapes = (plotEl.layout && Array.isArray(plotEl.layout.shapes))
+          ? plotEl.layout.shapes.filter(function(sh) { return !sh || sh.name !== '__weekend_sep__'; })
+          : [];
+        var shapesAdded = false;
+        var sepColor = light ? 'rgba(100, 116, 139, 0.30)' : 'rgba(148, 163, 184, 0.26)';
+
+        Object.keys(axisDateMap).forEach(function(axRef) {
+          var rawMs = axisDateMap[axRef];
+          if (rawMs.length < 4) return;
+          rawMs.sort(function(a, b) { return a - b; });
+          // Deduplicate sorted timestamps
+          var uniq = [rawMs[0]];
+          for (var u = 1; u < rawMs.length; u++) {
+            if (rawMs[u] !== rawMs[u - 1]) uniq.push(rawMs[u]);
+          }
+          if (uniq.length < 4) return;
+
+          var diffsH = [];
+          var sunCount = 0;
+          var satMidCount = 0;
+          for (var k = 0; k < uniq.length; k++) {
+            var dtObj = new Date(uniq[k]);
+            var dow = dtObj.getDay(); // 0=Sun, 6=Sat
+            if (dow === 0) sunCount++;
+            if (dow === 6 && dtObj.getHours() >= 9) satMidCount++;
+            if (k > 0) {
+              var dh = (uniq[k] - uniq[k - 1]) / 3600000;
+              if (dh > 0) diffsH.push(dh);
+            }
+          }
+          if (diffsH.length < 3) return;
+          diffsH.sort(function(a, b) { return a - b; });
+          var medianH = diffsH[Math.floor(diffsH.length / 2)];
+          // Skip monthly/quarterly macro charts and 24/7 crypto assets
+          if (medianH >= 20 * 24) return;
+          if (sunCount / uniq.length > 0.08 || satMidCount / uniq.length > 0.08) return;
+
+          var axKey = (axRef === 'x') ? 'xaxis' : ('xaxis' + axRef.slice(1));
+          var rbs = [];
+          var sepMs = [];
+
+          if (medianH < 12) {
+            var stepMs = medianH * 3600000;
+            for (var m = 1; m < uniq.length; m++) {
+              var gapH = (uniq[m] - uniq[m - 1]) / 3600000;
+              if (gapH >= 18) {
+                var spansWe = false;
+                for (var h = 0; h <= gapH; h += 6) {
+                  var dw = new Date(uniq[m - 1] + h * 3600000).getDay();
+                  if (dw === 0 || dw === 6) { spansWe = true; break; }
+                }
+                if (spansWe) {
+                  var b0 = uniq[m - 1] + stepMs;
+                  var b1 = uniq[m] - 1000;
+                  if (b0 < b1) {
+                    rbs.push({ bounds: [new Date(b0).toISOString(), new Date(b1).toISOString()] });
+                    sepMs.push(uniq[m]);
+                  }
+                }
+              }
+            }
+          } else {
+            rbs.push({ bounds: ['sat', 'mon'] });
+            for (var d = 1; d < uniq.length; d++) {
+              var gapD = (uniq[d] - uniq[d - 1]) / 86400000;
+              var dCurr = new Date(uniq[d]).getDay();
+              var dPrev = new Date(uniq[d - 1]).getDay();
+              if (gapD >= 2 && (dCurr === 1 || dPrev === 5)) {
+                sepMs.push(uniq[d]);
+              }
+            }
+          }
+
+          if (rbs.length > 0) {
+            update[axKey + '.rangebreaks'] = rbs;
+            if (sepMs.length > 0 && sepMs.length <= 26) {
+              var yKey = (axRef === 'x') ? 'yaxis' : ('yaxis' + axRef.slice(1));
+              var yRef = fl[yKey] ? ((axRef === 'x' ? 'y' : ('y' + axRef.slice(1))) + ' domain') : 'paper';
+              for (var s = 0; s < sepMs.length; s++) {
+                var iso = new Date(sepMs[s]).toISOString();
+                existingShapes.push({
+                  type: 'line',
+                  name: '__weekend_sep__',
+                  xref: axRef,
+                  yref: yRef,
+                  x0: iso,
+                  x1: iso,
+                  y0: 0,
+                  y1: 1,
+                  layer: 'below',
+                  line: { color: sepColor, width: 1, dash: 'dot' }
+                });
+                shapesAdded = true;
+              }
+            }
+          }
+        });
+
+        if (shapesAdded) {
+          update.shapes = existingShapes;
+        }
+        plotEl._pikachuWeekendDone = true;
+      }
+    } catch (weErr) {}
+
     // Recolor subplot titles & layout annotations whose font color clashes with active theme
     var anns = (plotEl.layout && Array.isArray(plotEl.layout.annotations))
       ? plotEl.layout.annotations
@@ -234,6 +366,7 @@
       var el = (typeof gd === 'string') ? document.getElementById(gd) : gd;
       if (el) {
         el._pikachuStyledTheme = null;
+        el._pikachuWeekendDone = false;
         if (res && typeof res.then === 'function') {
           res.then(function() { restyleSinglePlot(el); });
         } else {

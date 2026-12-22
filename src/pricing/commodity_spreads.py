@@ -37,12 +37,12 @@ class CommoditySpreadPricer:
         except KeyError as exc:
             raise ValueError(f"Unsupported commodity spread: {spread_type}") from exc
         try:
-            res = self._dao.market.history(
+            from src.data.access.live_helpers import load_live_history
+            res = load_live_history(
+                self._dao,
                 symbols=tickers,
                 start=start_date,
                 end=end_date,
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=datetime.datetime.now(datetime.timezone.utc),
             )
             history = res.data if getattr(res, "data", None) is not None and not res.data.empty else res.require_usable()
         except TypeError:

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import threading
 from typing import List, Optional, Dict, Any, Union
 import uuid
 
@@ -72,6 +73,7 @@ class ExternalSourceAuditLogger:
 
         self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
         self._init_db()
 
     def _init_db(self) -> None:
@@ -134,42 +136,43 @@ class ExternalSourceAuditLogger:
             stack_trace=stack_trace,
         )
 
-        # 1. JSONL write
-        try:
-            self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.jsonl_path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(event.to_dict(), default=str) + "\n")
-        except Exception:
-            pass
+        # 1. JSONL write (thread-safe for parallel portal harvesters)
+        with self._lock:
+            try:
+                self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)
+                with open(self.jsonl_path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(event.to_dict(), default=str) + "\n")
+            except Exception:
+                pass
 
-        # 2. DuckDB write
-        try:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            with duckdb.connect(str(self.db_path)) as con:
-                con.execute("""
-                    INSERT OR REPLACE INTO external_sources_audit (
-                        event_id, timestamp, source_id, source_name,
-                        action_type, status, latency_ms, endpoint_or_url,
-                        request_details, response_details, artifacts_generated,
-                        error_message, stack_trace
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, [
-                    event.event_id,
-                    event.timestamp,
-                    event.source_id,
-                    event.source_name,
-                    event.action_type,
-                    event.status,
-                    event.latency_ms,
-                    event.endpoint_or_url,
-                    json.dumps(event.request_details or {}),
-                    json.dumps(event.response_details or {}),
-                    json.dumps(event.artifacts_generated or []),
-                    event.error_message,
-                    event.stack_trace,
-                ])
-        except Exception:
-            pass
+            # 2. DuckDB write
+            try:
+                self.db_path.parent.mkdir(parents=True, exist_ok=True)
+                with duckdb.connect(str(self.db_path)) as con:
+                    con.execute("""
+                        INSERT OR REPLACE INTO external_sources_audit (
+                            event_id, timestamp, source_id, source_name,
+                            action_type, status, latency_ms, endpoint_or_url,
+                            request_details, response_details, artifacts_generated,
+                            error_message, stack_trace
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, [
+                        event.event_id,
+                        event.timestamp,
+                        event.source_id,
+                        event.source_name,
+                        event.action_type,
+                        event.status,
+                        event.latency_ms,
+                        event.endpoint_or_url,
+                        json.dumps(event.request_details or {}),
+                        json.dumps(event.response_details or {}),
+                        json.dumps(event.artifacts_generated or []),
+                        event.error_message,
+                        event.stack_trace,
+                    ])
+            except Exception:
+                pass
 
         return event
 

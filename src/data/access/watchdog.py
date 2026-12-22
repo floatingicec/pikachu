@@ -185,6 +185,8 @@ class ProactiveDataWatchdog:
         tier2_interval_seconds: float = 86_400.0,
         startup_delay_seconds: float = 15.0,
         runs_table: str = "dao_watchdog_runs",
+        enable_auto_tier2: bool = False,
+        quota_governor: Any = None,
     ) -> None:
         self._engine = engine
         self._query = query
@@ -201,6 +203,8 @@ class ProactiveDataWatchdog:
         self._tier2_interval = max(60.0, float(tier2_interval_seconds))
         self._startup_delay = max(0.0, float(startup_delay_seconds))
         self._runs_table = runs_table
+        self._enable_auto_tier2 = bool(enable_auto_tier2)
+        self._quota_governor = quota_governor
 
         self._sweep_lock = threading.Lock()
         self._daemon_lock = threading.Lock()
@@ -446,6 +450,23 @@ class ProactiveDataWatchdog:
                     summary=f"{tier_norm.upper()}: all {len(universe)} symbols have complete holiday-adjusted coverage.",
                 )
                 self._persist_run(result)
+                if tier_norm == "tier2":
+                    t1_universe = self._resolve_universe("tier1")
+                    self._persist_run(
+                        WatchdogSweepResult(
+                            run_id=uuid.uuid4().hex,
+                            tier="tier1",
+                            started_at=now,
+                            completed_at=done_at,
+                            symbols_scanned=len(t1_universe),
+                            symbols_gapped=0,
+                            symbols_healed=0,
+                            symbols_unhealed=0,
+                            batches_executed=0,
+                            status="HEALTHY",
+                            summary=f"TIER1 (synced via TIER2): all {len(t1_universe)} symbols have complete holiday-adjusted coverage.",
+                        )
+                    )
                 return result
 
             max_heal = self._max_heal_tier1 if tier_norm == "tier1" else self._max_heal_tier2
@@ -462,6 +483,21 @@ class ProactiveDataWatchdog:
             for idx in range(0, len(heal_targets), self._batch_size):
                 if self._stop_event.is_set():
                     break
+                # Stop Tier-2 archive healing early if Bloomberg quota is already >= 85% used
+                if tier_norm == "tier2" and self._quota_governor is not None:
+                    try:
+                        qst = self._quota_governor.status()
+                        if qst.status in {"EXHAUSTED", "DISABLED"} or qst.daily_pct >= 85.0 or qst.monthly_pct >= 85.0:
+                            logger.warning(
+                                "Watchdog Tier-2 healing paused to preserve Bloomberg quota "
+                                "(daily=%.1f%%, monthly=%.1f%%, status=%s)",
+                                qst.daily_pct,
+                                qst.monthly_pct,
+                                qst.status,
+                            )
+                            break
+                    except Exception:
+                        pass
                 batch = tuple(heal_targets[idx : idx + self._batch_size])
                 batch_start = min(date.fromisoformat(d) for s in batch for d in gaps[s])
                 batch_end = max(date.fromisoformat(d) for s in batch for d in gaps[s])
@@ -480,7 +516,11 @@ class ProactiveDataWatchdog:
                     "market.daily_prices", healed_syms, resolved_at=done_at
                 )
 
-            for sym in unhealed_syms:
+            # Only emit "could not backfill" alerts for symbols actually attempted in this sweep
+            # (prevents Tier-2 archive queues beyond max_heal_tier2 from flooding 2,400+ alerts).
+            attempted_set = set(heal_targets)
+            attempted_unhealed = tuple(s for s in unhealed_syms if s in attempted_set)
+            for sym in attempted_unhealed:
                 missing_dates = gaps_after[sym]
                 issue_id = uuid.uuid5(
                     uuid.NAMESPACE_URL,
@@ -521,6 +561,36 @@ class ProactiveDataWatchdog:
                 unhealed_symbols=unhealed_syms,
             )
             self._persist_run(result)
+            if tier_norm == "tier2":
+                # Keep Tier-1 telemetry synchronized with Tier-2's live scan & heal outcome
+                t1_universe = self._resolve_universe("tier1")
+                t1_gapped_before = [s for s in t1_universe if s in gaps]
+                t1_unhealed_after = tuple(s for s in t1_universe if s in gaps_after)
+                t1_healed_cnt = len([s for s in t1_gapped_before if s not in gaps_after])
+                t1_status = (
+                    "HEALTHY"
+                    if not t1_gapped_before
+                    else ("HEALED" if not t1_unhealed_after else "PARTIAL")
+                )
+                self._persist_run(
+                    WatchdogSweepResult(
+                        run_id=uuid.uuid4().hex,
+                        tier="tier1",
+                        started_at=now,
+                        completed_at=done_at,
+                        symbols_scanned=len(t1_universe),
+                        symbols_gapped=len(t1_gapped_before),
+                        symbols_healed=t1_healed_cnt,
+                        symbols_unhealed=len(t1_unhealed_after),
+                        batches_executed=batches_executed if t1_gapped_before else 0,
+                        status=t1_status,
+                        summary=(
+                            f"TIER1 (synced via TIER2): scanned {len(t1_universe)} symbols — "
+                            f"{len(t1_gapped_before)} gapped, {t1_healed_cnt} healed, {len(t1_unhealed_after)} pending."
+                        ),
+                        unhealed_symbols=t1_unhealed_after,
+                    )
+                )
             return result
         except Exception as exc:
             done_at = self._clock()
@@ -664,9 +734,9 @@ class ProactiveDataWatchdog:
             )
             self._thread.start()
             logger.info(
-                "DAO Proactive Watchdog started (Tier1 every %.0fs, Tier2 every %.0fs)",
+                "DAO Proactive Watchdog started (Tier1 every %.0fs; Tier2 %s)",
                 self._tier1_interval,
-                self._tier2_interval,
+                f"every {self._tier2_interval:.0f}s" if self._enable_auto_tier2 else "manual-only (Bloomberg quota protected)",
             )
             return True
 
@@ -692,14 +762,15 @@ class ProactiveDataWatchdog:
                 )
                 if tier1_due:
                     self.run_sweep("tier1")
-                st = self.status()
-                now = self._clock()
-                tier2_due = (
-                    st.last_tier2 is None
-                    or (now - st.last_tier2.completed_at).total_seconds() >= self._tier2_interval
-                )
-                if tier2_due and not self._stop_event.is_set():
-                    self.run_sweep("tier2")
+                if self._enable_auto_tier2 and not self._stop_event.is_set():
+                    st = self.status()
+                    now = self._clock()
+                    tier2_due = (
+                        st.last_tier2 is None
+                        or (now - st.last_tier2.completed_at).total_seconds() >= self._tier2_interval
+                    )
+                    if tier2_due and not self._stop_event.is_set():
+                        self.run_sweep("tier2")
             except Exception as exc:
                 logger.warning("DAO Watchdog loop iteration error: %s", exc)
             if self._stop_event.wait(self._tier1_interval):

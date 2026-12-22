@@ -38,15 +38,15 @@ class RelativeValueEngine:
         import datetime as dt
         from src.data.access.types import AccessPolicy
         end = dt.date.today()
+        from src.data.access.live_helpers import load_live_history
         start = end - dt.timedelta(days=int(lookback_days))
         frame = _safe_data(
-            unified_dao.market.history(
+            load_live_history(
+                unified_dao,
                 symbols=(asset1, asset2),
                 start=start,
                 end=end,
                 fields=('close_price',),
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=dt.datetime.now(dt.timezone.utc),
             )
         )
         required = {'trade_date', 'symbol', 'close_price'}
@@ -142,14 +142,14 @@ class RelativeValueEngine:
         end = dt.date.today()
         start = end - dt.timedelta(days=max(252, int(lookback_days)))
         try:
+            from src.data.access.live_helpers import load_live_history
             raw = _safe_data(
-                unified_dao.market.history(
+                load_live_history(
+                    unified_dao,
                     symbols=all_syms,
                     start=start,
                     end=end,
                     fields=('close_price',),
-                    policy=AccessPolicy.BACKTEST,
-                    knowledge_cutoff=dt.datetime.now(dt.timezone.utc),
                 )
             )
         except Exception:

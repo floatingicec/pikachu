@@ -266,6 +266,60 @@ class MorganStanleyHarvester(ConfigurableWebHarvester):
             reports.extend(self._parse_feed_sections(payload, limit - len(reports), seen_ids))
         return reports
 
+    def discover_subscription_reports(
+        self,
+        page: Any,
+        limit: int = 20,
+    ) -> List[DiscoveredReport]:
+        """Reads MS Matrix subscriptions (`/subscriptionservice/v3/get`) and fetches matching reports."""
+        if is_mock_page(page) or not hasattr(page, "evaluate") or limit <= 0:
+            return []
+        try:
+            sub_names = page.evaluate(
+                """async () => {
+                    try {
+                        const r = await fetch('/eqr/research/webapp/rlservices/subscriptionservice/v3/get', {credentials: 'include'});
+                        if (!r.ok) return [];
+                        const d = await r.json();
+                        const subs = Array.isArray(d && d.subscription) ? d.subscription : [];
+                        const enabled = [];
+                        const fallback = [];
+                        for (const s of subs) {
+                            if (!s || !s.name) continue;
+                            const name = String(s.name).trim();
+                            if (!name) continue;
+                            fallback.push(name);
+                            const types = Array.isArray(s.alertContentType) ? s.alertContentType : [];
+                            if (types.some(t => t && t.enabled === true)) {
+                                enabled.push(name);
+                            }
+                        }
+                        return enabled.length ? enabled : fallback;
+                    } catch (e) {
+                        return [];
+                    }
+                }"""
+            )
+        except Exception as exc:
+            logger.debug("[%s] MS subscription list fetch failed: %s", self.portal_id, exc)
+            return []
+
+        if not isinstance(sub_names, list) or not sub_names:
+            return []
+
+        unique_names: List[str] = []
+        seen_n: set[str] = set()
+        for nm in sub_names:
+            k = str(nm).strip().lower()
+            if k and k not in seen_n:
+                seen_n.add(k)
+                unique_names.append(str(nm).strip())
+
+        found = self.search_reports(page, queries=unique_names[:6], limit=limit)
+        for rep in found:
+            rep.from_subscription = True
+        return found
+
     def search_reports(
         self,
         page: Any,

@@ -66,11 +66,20 @@ class AdminService:
         alerts: _AlertAdapter,
         query: _QueryAdapter,
         watchdog: object | None = None,
+        quota_governor: object | None = None,
     ) -> None:
         self._store = store
         self._alerts = alerts
         self._query = query
         self._watchdog = watchdog
+        self._quota_governor = quota_governor
+
+    def bloomberg_quota_status(self):
+        """Return live Bloomberg daily hit and monthly unique-security quota utilization."""
+        if self._quota_governor is not None and callable(getattr(self._quota_governor, "status", None)):
+            return self._quota_governor.status()  # type: ignore[attr-defined]
+        from .providers.bbg_quota import get_bloomberg_quota_governor
+        return get_bloomberg_quota_governor().status()
 
     def watchdog_status(self):
         """Return live status and recent sweep history from ProactiveDataWatchdog."""

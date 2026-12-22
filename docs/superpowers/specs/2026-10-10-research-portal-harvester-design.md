@@ -4,17 +4,21 @@
 
 ## 🎯 Executive Overview & Goals
 
-Phase 3 establishes an enterprise-grade automated research harvesting engine for the Pikachu Macro & Rates RAG platform. It automates the discovery, downloading, and indexing of institutional sell-side research PDFs across three primary dealer portals:
-1. **J.P. Morgan Markets (JPMM)** (`jpmm.com`)
-2. **Citi Velocity** (`citivelocity.com/login/`)
-3. **Goldman Sachs Marquee** (`marquee.gs.com/welcome/login/`)
+Phase 3 establishes an enterprise-grade automated research harvesting engine for the Pikachu Macro & Rates RAG platform. It automates the discovery, downloading, and indexing of institutional sell-side research PDFs across **six primary dealer portals** (updated 2026-12-18):
+1. **J.P. Morgan Markets (JPMM)** (`jpmm.com` + MyAlert subscriptions)
+2. **Citi Velocity** (`citivelocity.com` + MarketBuzz custom tabs/signals)
+3. **Goldman Sachs Marquee** (`marquee.gs.com`, headed Chrome + silent SSO refresh + `my-content.html` / `following.html` subscriptions)
+4. **BNP Paribas Markets 360** (`markets360.bnpparibas.com`, `PUT research_documents` API + `/evo/slink/` PDFs + `myFeed` subscriptions)
+5. **Deutsche Bank Research** (`research.db.com`, `GET /research/api/1.0/research/latest` + `namedFileProxy` PDFs + `/alerts/saved` periodical/topic subscriptions)
+6. **Morgan Stanley Matrix** (`ny.matrix.ms.com`, `portal-content-service` + `frontmatter` PDFs + `subscriptionservice/v3/get`)
 
 ### Key Pillars
-* **Interactive 1-Click Browser Login Bootstrap**: Solves enterprise SSO, MFA, push approvals, and hardware tokens by launching a visible browser DOM window (**Google Chrome** primary, **Microsoft Edge** fallback). Captures session storage, cookies, and tokens into persistent state files (`config/browser_state/{portal}_auth.json`).
-* **Headless Background Harvester**: Utilizes saved session states to navigate portal feeds headlessly, applying user-configured YAML filtering rules (authors, topics, categories, keywords).
+* **Interactive 1-Click Browser Login Bootstrap**: Solves enterprise SSO, MFA, push approvals, and hardware tokens by launching a visible browser DOM window (**Google Chrome** primary, **Microsoft Edge** fallback; `auto_close_on_url=False` so the user completes MFA at their own pace) or importing cookies/cURL. Captures session storage, cookies, and tokens into persistent state files (`config/browser_state/{portal}_auth.json`).
+* **Subscription-Aware Discovery, Declarative Recipes & 4-Layer Deduplication**: Combines each portal's live research feed, live user subscription list (`discover_subscription_reports()`), watchlist search, and optional YAML recipes (`config/harvester_recipes/<portal>.yaml`, recorded via **Teach Navigation**). Deduplicates across `report_id`, normalized title, `.manifest.json`, and post-download SHA-256 checksums.
+* **Organic Human-Like Download Pacing**: Enforces right-skewed Beta(2.0, 3.2) dwell delays (`35s–180s` configurable per portal), initial 2.5–6.5s page-glance pauses, subtle smooth scroll jitter, and 8–22s inter-portal switch delays across all 6 downloaders, logging every wait as `PACING_WAIT`.
 * **Automated 4-Stage Ingestion**: Automatically detects newly downloaded PDFs, checks deduplication manifests, and routes files through `RAGPipeline.ingest_pdf()` for parsing, chart extraction, trade normalization, vector indexing into DuckDB, and sidecar generation.
-* **Comprehensive External Source Audit & Debug Logging**: Maintains a granular, structured audit trail of every interaction with external portals and catalog sources (authentication, queries, responses, downloads, errors, latency, and sha256 checksums) viewable directly in the Dash UI.
-* **Dash UI Control Center**: Embeds a dedicated "📡 Dealer Harvester Fleet" management subtab into `/research-rag` for 1-click authentication, harvest triggering, session health monitoring, and live audit log inspection.
+* **Comprehensive External Source Audit & Debug Logging**: Maintains a granular, structured audit trail of every interaction with external portals and catalog sources (authentication, queries, responses, downloads, pacing waits, selector drift bundles, errors, latency, and sha256 checksums) viewable directly in the Dash UI.
+* **Dash UI Control Center**: Embeds a dedicated "📡 Dealer Harvester Fleet" management subtab into `/research-rag` featuring a persistent **Last Fleet Run** fetched-report summary strip, per-dealer fetched/stored counts, 1-click Login/Harvest/Cookie Import/Teach Navigation/Recipe YAML editor, Execution Waterfall, and live audit log inspection.
 
 ---
 

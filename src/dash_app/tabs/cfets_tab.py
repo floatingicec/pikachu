@@ -348,19 +348,19 @@ def update_currency_baskets(
         margin=dict(l=40, r=40, t=60, b=40)
     )
 
-    # Build forward term structure curves from fx_forwards
+    # Build forward term structure curves from live canonical DAO FX forward points
     fwd_fig = go.Figure()
     summary_table_rows = []
+    ordered_baskets = [b for b in ('CFETS', 'SGD', 'THB', 'TWD') if b in visible_baskets]
+    cw_map = {active_basket_for_weights: custom_w_map} if custom_w_map and active_basket_for_weights else None
+    all_fwd_curves = CurrencyBasketEngine.fetch_all_basket_forward_curves(
+        ordered_baskets,
+        custom_weights_map=cw_map,
+        tenors=selected_tenors,
+    )
 
-    for b_key in ['CFETS', 'SGD', 'THB', 'TWD']:
-        if b_key not in visible_baskets:
-            continue
-        w_dict = custom_w_map if (b_key == active_basket_for_weights and custom_w_map) else None
-        fwd_res = CurrencyBasketEngine.fetch_basket_forward_curve(
-            basket_key=b_key,
-            custom_weights=w_dict,
-            tenors=selected_tenors,
-        )
+    for b_key in ordered_baskets:
+        fwd_res = all_fwd_curves.get(b_key, {})
         curve = fwd_res.get('curve', [])
         if curve:
             x_tenors = ['Spot'] + [item['tenor'] for item in curve]
@@ -374,6 +374,8 @@ def update_currency_baskets(
                 line=dict(color=colors.get(b_key, '#ffffff'), width=2)
             ))
 
+            as_of_str = fwd_res.get('as_of_date') or 'N/A'
+            src_str = fwd_res.get('source') or 'DAO_LIVE_FX_FWD'
             for item in curve:
                 summary_table_rows.append({
                     "Basket": b_key,
@@ -381,10 +383,12 @@ def update_currency_baskets(
                     "Forward Level": item['forward_level'],
                     "Fwd Points (pips)": item['forward_points_pips'],
                     "Implied Carry (% p.a.)": item['implied_carry_pa'],
+                    "As-Of": as_of_str,
+                    "Source": src_str,
                 })
 
     fwd_fig.update_layout(
-        title="Basket Forward Curves Implied from Market Outrights (fx_forwards)",
+        title="Basket Forward Curves Implied from Live FX Forward Points (Canonical DAO)",
         height=420,
         template="plotly_dark",
         xaxis_title="Tenor Milestone",
@@ -863,6 +867,8 @@ def layout():
                                 {"field": "Forward Level", "headerName": "FORWARD LEVEL", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toFixed(4)"}},
                                 {"field": "Fwd Points (pips)", "headerName": "FWD POINTS (PIPS)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toFixed(2)"}},
                                 {"field": "Implied Carry (% p.a.)", "headerName": "IMPLIED CARRY (% P.A.)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "cellRenderer": "StitchPnlCell", "valueFormatter": {"function": "params.value == null ? '—' : (Number(params.value) >= 0 ? '+' : '') + Number(params.value).toFixed(2)"}},
+                                {"field": "As-Of", "headerName": "AS-OF", "minWidth": 110},
+                                {"field": "Source", "headerName": "SOURCE", "minWidth": 140},
                             ],
                         ),
 

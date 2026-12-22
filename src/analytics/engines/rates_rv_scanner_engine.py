@@ -895,7 +895,7 @@ def compute_xccy_forward_basis_matrix(pair: str) -> dict:
     fx_syms = tuple([str(spec["fx_ticker"])] + list(pts_map.values()))
     try:
         res_fx = unified_dao.market.ensure_history(
-            symbols=fx_syms, start=start_d, end=today, fields=("close_price",), allow_ingest=False,
+            symbols=fx_syms, start=start_d, end=today, fields=("close_price",), allow_ingest=True,
         )
         df_fx = res_fx.data if getattr(res_fx, "data", None) is not None else pd.DataFrame()
     except Exception as exc:

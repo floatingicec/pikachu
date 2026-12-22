@@ -11,6 +11,11 @@ from pathlib import Path
 
 from src.core.cfg_base import agg_dict, default_csv_path
 from src.data import dao, unified_dao
+from src.data.access.storage.intraday_parquet import (
+    IntradayBarStore,
+    is_intraday_period,
+    normalize_bar_size,
+)
 from src.data.access.types import AccessPolicy
 
 
@@ -68,16 +73,22 @@ class BacktestData:
         symbols: Union[str, List[str]] = None,
         *,
         data_access=dao,
+        intraday_store: Optional[IntradayBarStore] = None,
     ):
         """
         Initialize BacktestData
         
         Args:
             symbols: Single symbol or list of symbols to load
+            data_access: UnifiedDAO / DAO wrapper for canonical reads
+            intraday_store: Optional Hive-partitioned Parquet intraday bar store
         """
         self.symbols = _flatten_and_sanitize_symbols(symbols)
         self._dao = data_access
         self._unified_dao = data_access if hasattr(data_access, 'market') else unified_dao
+        self._intraday_store = intraday_store
+        self._bar_size: Optional[str] = None
+        self._asset_class: str = "fx"
         self._data: Dict[str, pd.DataFrame] = {}
         self._merged_data: Optional[pd.DataFrame] = None
         
@@ -119,27 +130,136 @@ class BacktestData:
                       start_date: Union[str, datetime],
                       end_date: Union[str, datetime],
                       period: str = "D",
-                      simulation_date: Optional[datetime] = None) -> 'BacktestData':
+                      simulation_date: Optional[datetime] = None,
+                      *,
+                      target_timezone: Optional[str] = None,
+                      asset_class: str = "fx") -> 'BacktestData':
         """
-        Load data from SQL database with optional look-ahead gating.
-        
-        Args:
-            symbols: List of SQL table names
-            start_date: Start date
-            end_date: End date
-            period: Data period (D for daily, M for minute)
-            simulation_date: Optional constraint to prevent loading future data
-            
-        Returns:
-            Self for chaining
+        Load data from canonical storage with optional look-ahead gating.
+
+        Daily/weekly/monthly periods read from ``daily_prices`` via UnifiedDAO.
+        Intraday periods (e.g. ``"1m"``, ``"5m"``, ``"15m"``, ``"60m"``, ``"1h"``,
+        ``"M"``) route to the partitioned Parquet ``IntradayBarStore`` with
+        MariaDB ``minute_prices`` fallback.
         """
-        if simulation_date:
+        if simulation_date is not None:
             end = pd.to_datetime(end_date)
             sim_date = pd.to_datetime(simulation_date)
+            if end.tzinfo is None and sim_date.tzinfo is not None:
+                end = end.tz_localize(sim_date.tzinfo)
+            elif end.tzinfo is not None and sim_date.tzinfo is None:
+                sim_date = sim_date.tz_localize(end.tzinfo)
             if end > sim_date:
                 raise ValueError(f"Look-ahead detected: Requested end_date {end} is after simulation_date {sim_date}")
-        
+
+        if is_intraday_period(period):
+            return self.load_from_intraday(
+                symbols=symbols,
+                start_date=start_date,
+                end_date=end_date,
+                bar_size=period,
+                simulation_date=simulation_date,
+                target_timezone=target_timezone,
+                asset_class=asset_class,
+            )
+
+        self._asset_class = asset_class
         return self._load_from_dao(symbols, start_date, end_date, period)
+
+    def load_from_intraday(
+        self,
+        symbols: List[str],
+        start_date: Union[str, datetime],
+        end_date: Union[str, datetime],
+        *,
+        bar_size: Union[str, int] = "15m",
+        simulation_date: Optional[datetime] = None,
+        as_of: Optional[datetime] = None,
+        target_timezone: Optional[str] = None,
+        asset_class: str = "fx",
+        fallback_to_sql: bool = True,
+    ) -> 'BacktestData':
+        """Load intraday OHLCV bars from partitioned Parquet (with optional MariaDB fallback)."""
+        symbols = _flatten_and_sanitize_symbols(symbols)
+        if simulation_date is not None:
+            end_chk = pd.to_datetime(end_date)
+            sim_chk = pd.to_datetime(simulation_date)
+            if end_chk.tzinfo is None and sim_chk.tzinfo is not None:
+                end_chk = end_chk.tz_localize(sim_chk.tzinfo)
+            elif end_chk.tzinfo is not None and sim_chk.tzinfo is None:
+                sim_chk = sim_chk.tz_localize(end_chk.tzinfo)
+            if end_chk > sim_chk:
+                raise ValueError(
+                    f"Look-ahead detected: Requested end_date {end_chk} is after simulation_date {sim_chk}"
+                )
+
+        norm_bar = normalize_bar_size(bar_size)
+        store = self._intraday_store if self._intraday_store is not None else IntradayBarStore()
+        loaded = store.read_bars(
+            symbols,
+            start=start_date,
+            end=end_date,
+            bar_size=norm_bar,
+            simulation_date=simulation_date,
+            as_of=as_of,
+            target_timezone=target_timezone,
+        )
+
+        missing = [s for s in symbols if s not in loaded or loaded[s].empty]
+        if missing and fallback_to_sql and hasattr(self._unified_dao, "market") and hasattr(self._unified_dao.market, "intraday_bars"):
+            eff_end = min(pd.to_datetime(end_date), pd.to_datetime(simulation_date)) if simulation_date is not None else pd.to_datetime(end_date)
+            start_str = pd.to_datetime(start_date).strftime("%Y-%m-%d %H:%M:%S")
+            end_str = eff_end.strftime("%Y-%m-%d 23:59:59")
+            bar_mins = int(str(norm_bar).rstrip("m")) if str(norm_bar).rstrip("m").isdigit() else 15
+            tz_name = str(target_timezone) if target_timezone else "Asia/Singapore"
+            for sym in list(missing):
+                try:
+                    res = self._unified_dao.market.intraday_bars(
+                        sym,
+                        start_str,
+                        end_str,
+                        bar_size=bar_mins,
+                        timezone=tz_name,
+                        allow_ingest=False,
+                        policy=AccessPolicy.BACKTEST,
+                    )
+                    q = getattr(res, "data", None)
+                except Exception:
+                    q = None
+                if isinstance(q, pd.DataFrame) and not q.empty:
+                    q = q.copy()
+                    if "trade_time" in q.columns:
+                        q["trade_time"] = pd.to_datetime(q["trade_time"])
+                        q = q.set_index("trade_time")
+                    else:
+                        q.index = pd.to_datetime(q.index)
+                    q.attrs["bar_size"] = norm_bar
+                    q.attrs["data_source"] = f"UnifiedDAO: intraday_bars ({getattr(res, 'source', 'canonical')})"
+                    loaded[sym] = q
+
+        still_missing = [s for s in symbols if s not in loaded or loaded[s].empty]
+        if still_missing:
+            raise RuntimeError(
+                f"Intraday bar history ({norm_bar}) unavailable for: " + ", ".join(still_missing)
+            )
+
+        ohlcv_cols = ["open_price", "high_price", "low_price", "close_price", "volume"]
+        for sym in symbols:
+            raw_df = loaded[sym]
+            keep = [c for c in ohlcv_cols if c in raw_df.columns]
+            std = self._standardize_columns(raw_df[keep]).dropna(subset=[OHLCVColumns.CLOSE])
+            std.attrs["bar_size"] = norm_bar
+            std.attrs["asset_class"] = asset_class
+            std.attrs["data_source"] = raw_df.attrs.get(
+                "data_source", f"IntradayBarStore (Parquet: bar_size={norm_bar})"
+            )
+            self._data[sym] = std
+            if sym not in self.symbols:
+                self.symbols.append(sym)
+        self._bar_size = norm_bar
+        self._asset_class = asset_class
+        self._merged_data = None
+        return self
 
     def _load_from_dao(
         self,

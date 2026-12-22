@@ -1128,24 +1128,53 @@ class FXPointsEngine:
         scale: float,
         spot_s: pd.Series,
         pillar_wide: pd.DataFrame,
+        *,
+        data_access: Any = None,
     ) -> tuple[pd.Series, pd.DataFrame]:
-        from sqlalchemy import text
+        df_fx = pd.DataFrame()
+        if data_access is not None and hasattr(data_access, "datasets"):
+            try:
+                res = data_access.datasets.load(
+                    "fx_forwards.history",
+                    filters={"pair": clean_pair, "start_date": start_dt},
+                    max_age_hours=8760.0,
+                )
+                raw = getattr(res, "data", None)
+                if raw is not None and not raw.empty:
+                    df_fx = raw.copy()
+                    df_fx["quote_date"] = pd.to_datetime(df_fx["quote_date"])
+                    df_fx = df_fx[df_fx["quote_date"].dt.date <= end_dt]
+                if df_fx.empty:
+                    res_all = data_access.datasets.load(
+                        "fx_forwards.history",
+                        filters={"pair": clean_pair, "start_date": dt.date(2000, 1, 1)},
+                        max_age_hours=8760.0,
+                    )
+                    raw_all = getattr(res_all, "data", None)
+                    if raw_all is not None and not raw_all.empty:
+                        df_fx = raw_all.tail(2000).copy()
+            except Exception:
+                df_fx = pd.DataFrame()
+        if df_fx.empty and conn is not None:
+            from sqlalchemy import text
 
-        fx_rows = conn.execute(
-            text(
-                "SELECT quote_date, tenor, fwd_points, outright FROM fx_forwards "
-                "WHERE pair = :pair AND quote_date BETWEEN :start_dt AND :end_dt ORDER BY quote_date ASC"
-            ),
-            {"pair": clean_pair, "start_dt": start_dt, "end_dt": end_dt},
-        ).fetchall()
-        if not fx_rows:
             fx_rows = conn.execute(
-                text("SELECT quote_date, tenor, fwd_points, outright FROM fx_forwards WHERE pair = :pair ORDER BY quote_date DESC LIMIT 2000"),
-                {"pair": clean_pair},
+                text(
+                    "SELECT quote_date, tenor, fwd_points, outright FROM fx_forwards "
+                    "WHERE pair = :pair AND quote_date BETWEEN :start_dt AND :end_dt ORDER BY quote_date ASC"
+                ),
+                {"pair": clean_pair, "start_dt": start_dt, "end_dt": end_dt},
             ).fetchall()
-        if not fx_rows:
+            if not fx_rows:
+                fx_rows = conn.execute(
+                    text("SELECT quote_date, tenor, fwd_points, outright FROM fx_forwards WHERE pair = :pair ORDER BY quote_date DESC LIMIT 2000"),
+                    {"pair": clean_pair},
+                ).fetchall()
+            if fx_rows:
+                df_fx = pd.DataFrame(fx_rows, columns=["quote_date", "tenor", "fwd_points", "outright"])
+        if df_fx.empty:
             return spot_s, pillar_wide
-        df_fx = pd.DataFrame(fx_rows, columns=["quote_date", "tenor", "fwd_points", "outright"])
+        df_fx = df_fx[["quote_date", "tenor", "fwd_points", "outright"]].copy()
         df_fx["fwd_points"] = pd.to_numeric(df_fx["fwd_points"], errors="coerce")
         df_fx["outright"] = pd.to_numeric(df_fx["outright"], errors="coerce")
         df_fx = df_fx.dropna(subset=["fwd_points", "outright"])
@@ -1273,10 +1302,9 @@ class FXPointsEngine:
         wide_dp = res.data if getattr(res, "data", None) is not None else pd.DataFrame()
         spot_s, tn_s, pillar_wide = self._extract_series_from_wide(wide_dp, spot_sym, roll_syms, tenors, pillar_syms)
         if not {"1W", "1M", "3M"}.issubset(pillar_wide.columns):
-            with dao_obj.canonical_connection() as conn:
-                spot_s, pillar_wide = self._supplement_pillar_df_from_fx_forwards(
-                    conn, clean_pair, start_dt, end_dt, scale, spot_s, pillar_wide
-                )
+            spot_s, pillar_wide = self._supplement_pillar_df_from_fx_forwards(
+                None, clean_pair, start_dt, end_dt, scale, spot_s, pillar_wide, data_access=dao_obj
+            )
         return spot_s, tn_s, pillar_wide
 
     def _load_pair_pillar_history(

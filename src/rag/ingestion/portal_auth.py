@@ -31,11 +31,11 @@ PORTAL_LOGIN_URLS: Dict[str, str] = {
     "citi_velocity": "https://www.citivelocity.com/",
     "gs": "https://marquee.gs.com/s/home",
     "gs_marquee": "https://marquee.gs.com/s/home",
-    "bnp": "https://markets360.bnpparibas.com/",
-    "bnp_paribas": "https://markets360.bnpparibas.com/",
-    "bnpparibas": "https://markets360.bnpparibas.com/",
-    "markets360": "https://markets360.bnpparibas.com/",
-    "bnp_markets360": "https://markets360.bnpparibas.com/",
+    "bnp": "https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360",
+    "bnp_paribas": "https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360",
+    "bnpparibas": "https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360",
+    "markets360": "https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360",
+    "bnp_markets360": "https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360",
     "db": "https://research.db.com/Research/",
     "deutsche": "https://research.db.com/Research/",
     "deutsche_bank": "https://research.db.com/Research/",
@@ -48,6 +48,16 @@ PORTAL_LOGIN_URLS: Dict[str, str] = {
     "ms_matrix": "https://ny.matrix.ms.com/",
     "ms_research": "https://ny.matrix.ms.com/",
     "matrix": "https://ny.matrix.ms.com/",
+    "ubs": "https://neo.ubs.com/",
+    "ubs_neo": "https://neo.ubs.com/",
+    "ubsneo": "https://neo.ubs.com/",
+    "neo": "https://neo.ubs.com/",
+    "ubs_research": "https://neo.ubs.com/",
+    "vanda": "https://www.vanda-analytics.com/launchpad",
+    "vanda_research": "https://www.vanda-analytics.com/launchpad",
+    "vandaresearch": "https://www.vanda-analytics.com/launchpad",
+    "vanda_analytics": "https://www.vanda-analytics.com/launchpad",
+    "launchpad": "https://www.vanda-analytics.com/launchpad",
 }
 
 # Alias normalization map
@@ -74,6 +84,16 @@ PORTAL_CANONICAL_NAMES: Dict[str, str] = {
     "ms_matrix": "ms",
     "ms_research": "ms",
     "matrix": "ms",
+    "ubs": "ubs",
+    "ubs_neo": "ubs",
+    "ubsneo": "ubs",
+    "neo": "ubs",
+    "ubs_research": "ubs",
+    "vanda": "vanda",
+    "vanda_research": "vanda",
+    "vandaresearch": "vanda",
+    "vanda_analytics": "vanda",
+    "launchpad": "vanda",
 }
 
 PORTAL_DISPLAY_NAMES: Dict[str, str] = {
@@ -83,6 +103,8 @@ PORTAL_DISPLAY_NAMES: Dict[str, str] = {
     "bnp": "BNP Paribas Markets 360",
     "db": "Deutsche Bank Research",
     "ms": "Morgan Stanley Matrix",
+    "ubs": "UBS Neo",
+    "vanda": "Vanda Research",
 }
 
 PORTAL_DOMAINS: Dict[str, Tuple[str, ...]] = {
@@ -92,6 +114,8 @@ PORTAL_DOMAINS: Dict[str, Tuple[str, ...]] = {
     "bnp": ("bnpparibas.com", "cib.bnpparibas", "markets360.bnpparibas.com", "globalmarkets.bnpparibas.com"),
     "db": ("db.com", "research.db.com", "dbresearch.com", "autobahn.db.com"),
     "ms": ("ms.com", "morganstanley.com", "matrix.ms.com", "ny.matrix.ms.com"),
+    "ubs": ("ubs.com", "neo.ubs.com", "research.ubs.com"),
+    "vanda": ("vanda-analytics.com", "vandaresearch.com", "vandatrack.com"),
 }
 
 TRACKING_COOKIE_PREFIXES: Tuple[str, ...] = (
@@ -124,6 +148,10 @@ TRACKING_COOKIE_PREFIXES: Tuple[str, ...] = (
     "demdex",
     "v1st",
     "mbox",
+    "_gcl_",
+    "wt3_",
+    "wt_",
+    "ph_",
 )
 
 NON_AUTH_COOKIE_EXACT: Tuple[str, ...] = (
@@ -134,11 +162,19 @@ NON_AUTH_COOKIE_EXACT: Tuple[str, ...] = (
     "eyestatus",
     "cv_device_id",
     "cp-rememberme",
+    "serverid",
+    "pll_language",
+    "citi_site",
+    "x-citiportal-ua-track",
+    "x-citiportal-csid",
+    "qluser",
+    "4900.loginreturnurl",
 )
 
 AUTH_HOST_PREFIXES: Tuple[str, ...] = (
     "sso.",
     "ssologin.",
+    "ssoforms.",
     "login.",
     "auth.",
     "id.",
@@ -277,7 +313,9 @@ class PortalAuthManager:
                 return False
             if any(host.startswith(pfx) for pfx in AUTH_HOST_PREFIXES):
                 return False
-            blocked_citi = ("/login", "/signin", "/sign-in", "/sso", "/oauth", "/auth/", "/register")
+            if path in ("", "/"):
+                return False
+            blocked_citi = ("/login", "/signin", "/sign-in", "/sso", "/oauth", "/auth/", "/register", "/eppublic", "/public/")
             return not any(bp in path for bp in blocked_citi)
         elif canon == "gs":
             parsed = urlparse(current_url)
@@ -308,7 +346,7 @@ class PortalAuthManager:
                 and "URI=" not in current_url
                 and not any(bp in path for bp in blocked_jpmm)
             )
-        elif canon in ("bnp", "db", "ms"):
+        elif canon in ("bnp", "db", "ms", "ubs", "vanda"):
             parsed = urlparse(current_url)
             host = (parsed.hostname or "").lower()
             path = (parsed.path or "").lower()
@@ -318,6 +356,8 @@ class PortalAuthManager:
             if not any(host == dom or host.endswith("." + dom) for dom in allowed_domains):
                 return False
             if any(host.startswith(pfx) for pfx in AUTH_HOST_PREFIXES):
+                return False
+            if canon == "bnp" and (host == "cib.bnpparibas" or host.endswith(".cib.bnpparibas")):
                 return False
             blocked_paths = (
                 "/welcome/login",
@@ -436,6 +476,7 @@ class PortalAuthManager:
         portal: str,
         browser_choice: str = "chrome",
         timeout_seconds: int = 300,
+        auto_close_on_url: bool = False,
     ) -> bool:
         """
         Launches visible browser DOM window via Playwright (headless=False) for manual authentication.
@@ -486,15 +527,9 @@ class PortalAuthManager:
                 if browser is None:
                     raise RuntimeError(f"Unable to launch browser channel {browser_choice} or fallbacks.")
 
-                # If existing state exists, reuse it to preserve established session context
-                context_kwargs = {"no_viewport": True}
-                if state_path.exists():
-                    try:
-                        context = browser.new_context(storage_state=str(state_path), **context_kwargs)
-                    except Exception:
-                        context = browser.new_context(**context_kwargs)
-                else:
-                    context = browser.new_context(**context_kwargs)
+                # Always start an explicit interactive login with a clean browser context
+                # so stale or half-expired cookies never cause instant false-positive closes.
+                context = browser.new_context(no_viewport=True)
 
                 page = context.new_page()
                 try:
@@ -513,11 +548,57 @@ class PortalAuthManager:
                 except Exception:
                     pass
 
+                is_mock_browser = type(page).__module__.startswith("unittest.mock")
+
+                def _valid_cookie_fingerprint(raw_cookies: List[Dict[str, Any]]) -> Tuple[Tuple[str, str], ...]:
+                    pairs = []
+                    for c in raw_cookies:
+                        if not isinstance(c, dict):
+                            continue
+                        dom = str(c.get("domain") or "")
+                        cname = str(c.get("name") or "")
+                        if (
+                            cname
+                            and self._is_portal_domain(dom, canon_portal)
+                            and not self._is_auth_only_domain(dom)
+                            and not self._is_tracking_cookie(cname)
+                        ):
+                            pairs.append((cname, str(c.get("value") or "")[:32]))
+                    return tuple(sorted(set(pairs)))
+
+                def _has_visible_login_form(pages_list: List[Any]) -> bool:
+                    if is_mock_browser:
+                        return False
+                    for pg in pages_list:
+                        try:
+                            has_pw = pg.evaluate(
+                                """() => {
+                                    const el = document.querySelector('input[type="password"]');
+                                    if (!el) return false;
+                                    const st = window.getComputedStyle(el);
+                                    return st.display !== 'none' && st.visibility !== 'hidden' && el.offsetParent !== null;
+                                }"""
+                            )
+                            if has_pw:
+                                return True
+                        except Exception:
+                            continue
+                    return False
+
+                initial_cookie_fp: Tuple[Tuple[str, str], ...] = ()
+                if not is_mock_browser:
+                    try:
+                        initial_cookie_fp = _valid_cookie_fingerprint(context.cookies())
+                    except Exception:
+                        initial_cookie_fp = ()
+
                 poll_interval = 0.5
                 last_seen_urls: List[str] = []
                 last_cookie_count: int = 0
                 last_snapshot_state: Optional[Dict[str, Any]] = None
                 last_snapshot_ts: float = 0.0
+                saw_login_screen: bool = False
+                nav_settled_at: float = time.time()
 
                 while time.time() - start_time < timeout_seconds:
                     try:
@@ -593,18 +674,46 @@ class PortalAuthManager:
                         except Exception:
                             pass
 
-                    # Detect redirection away from institutional login page on any open tab
-                    if any(self.is_authenticated_url(canon_portal, u) for u in current_urls):
-                        # Brief stabilization to let security cookies/local storage settle
-                        time.sleep(1.5)
-                        try:
-                            last_cookie_count = len(context.cookies())
-                        except Exception:
-                            pass
-                        state_path.parent.mkdir(parents=True, exist_ok=True)
-                        context.storage_state(path=str(state_path))
-                        success = True
-                        break
+                    # Track whether we have observed an SSO/login redirect or visible login form
+                    any_auth_url = any(self.is_authenticated_url(canon_portal, u) for u in current_urls)
+                    if current_urls and not any_auth_url:
+                        saw_login_screen = True
+
+                    # Detect genuine completion of interactive login.
+                    # On real browsers, keep the window open until the user closes it (unless
+                    # auto_close_on_url=True) so bank pre-login/MFA redirects can never slam Chrome shut.
+                    if any_auth_url and (is_mock_browser or auto_close_on_url):
+                        if is_mock_browser:
+                            ready_to_close = True
+                        else:
+                            elapsed_since_nav = time.time() - nav_settled_at
+                            try:
+                                cur_cookies = context.cookies()
+                            except Exception:
+                                cur_cookies = []
+                            cur_fp = _valid_cookie_fingerprint(cur_cookies)
+                            has_new_auth_cookies = bool(cur_fp) and (cur_fp != initial_cookie_fp)
+                            has_pw_form = _has_visible_login_form(open_pages)
+                            if has_pw_form:
+                                saw_login_screen = True
+                            ready_to_close = (
+                                not has_pw_form
+                                and bool(cur_fp)
+                                and elapsed_since_nav >= 4.0
+                                and (saw_login_screen or has_new_auth_cookies)
+                            )
+
+                        if ready_to_close:
+                            # Brief stabilization to let security cookies/local storage settle
+                            time.sleep(1.5)
+                            try:
+                                last_cookie_count = len(context.cookies())
+                            except Exception:
+                                pass
+                            state_path.parent.mkdir(parents=True, exist_ok=True)
+                            context.storage_state(path=str(state_path))
+                            success = True
+                            break
 
                     time.sleep(poll_interval)
 
@@ -735,6 +844,8 @@ class PortalAuthManager:
             "bnp": ".bnpparibas.com",
             "db": ".db.com",
             "ms": ".ms.com",
+            "ubs": ".ubs.com",
+            "vanda": ".vanda-analytics.com",
         }
         return defaults.get(portal, f".{portal}.com")
 

@@ -806,8 +806,9 @@ def test_bnp_db_ms_factory_auth_rules_cli_and_metadata(tmp_path):
         browser_state_dir=tmp_path / "state",
         audit_logger=ExternalSourceAuditLogger(jsonl_path=tmp_path / "a.jsonl", db_path=tmp_path / "a.duckdb"),
     )
-    assert auth_mgr.is_authenticated_url("bnp", "https://markets360.bnpparibas.com/home")
-    assert not auth_mgr.is_authenticated_url("bnp", "https://ssologin.bnpparibas.com/login")
+    assert auth_mgr.is_authenticated_url("bnp", "https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360")
+    assert not auth_mgr.is_authenticated_url("bnp", "https://ssologin.bnpparibas.com/cib/Select.aspx")
+    assert not auth_mgr.is_authenticated_url("bnp", "https://globalmarkets.cib.bnpparibas/")
     assert auth_mgr.is_authenticated_url("db", "https://research.db.com/Research/Document?id=12345")
     assert not auth_mgr.is_authenticated_url("db", "https://login.db.com/sso")
     assert auth_mgr.is_authenticated_url("ms", "https://ny.matrix.ms.com/eqr/research/webapp/rl/")
@@ -1013,6 +1014,548 @@ def test_ms_matrix_json_feed_and_frontmatter_pdf_rendition(tmp_path):
         download_url_or_selector="https://ny.matrix.ms.com/eqr/article/webapp/11111111-1111-1111-1111-111111111111",
     )
     assert ms.download_report(page, no_pdf_rep) is None
+
+
+def test_bnp_research_documents_put_api_and_slink_pdf_download(tmp_path):
+    """Verify BNPParibasHarvester parses research_documents PUT JSON and downloads Evo slink PDFs."""
+    import base64
+    from src.rag.ingestion.harvesters import BNPParibasHarvester
+
+    fake_pdf = b"%PDF-1.7 BNP Paribas Research Test PDF"
+    slink = "https://markets360.bnpparibas.com/evo/slink/test-signed-token-937893"
+
+    class _FakeBNPPage:
+        url = "https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360"
+
+        def query_selector_all(self, _sel):
+            return []
+
+        def evaluate(self, _script, arg=None):
+            if isinstance(arg, dict) and arg.get("endpoint") == "/contentportal/research-service/v1.1/research_documents":
+                return {
+                    "totalHit": 2,
+                    "researchDocuments": [
+                        {
+                            "id": "937893",
+                            "title": "DM rates: Receive EUR 1y1y vs short GER 5y5y",
+                            "publishDate": "Wed, 16 Dec 2026 17:26:53 GMT",
+                            "primaryAuthor": "Camille De Courcel",
+                            "documentLink": slink,
+                            "tags": {
+                                "assetClasses": ["Rates"],
+                                "authors": ["Camille De Courcel", "Anubhav Lamichhane"],
+                            },
+                        },
+                        {
+                            "id": "937894",
+                            "title": "Video Only Clip",
+                            "publishDate": "Wed, 16 Dec 2026 17:30:00 GMT",
+                            "documentLink": "",
+                        },
+                    ],
+                }
+            if arg == slink:
+                return base64.b64encode(fake_pdf).decode("ascii")
+            return None
+
+    bnp = BNPParibasHarvester(output_dir=tmp_path / "bnp")
+    page = _FakeBNPPage()
+    reps = bnp.discover_reports(page, limit=10)
+    assert len(reps) == 1
+    assert reps[0].report_id == "937893"
+    assert reps[0].publication_date == "2026-12-16"
+    assert reps[0].authors == ["Camille De Courcel", "Anubhav Lamichhane"]
+    assert reps[0].category == "Global Rates Strategy"
+
+    saved = bnp.download_report(page, reps[0])
+    assert saved is not None and saved.read_bytes() == fake_pdf
+
+
+def test_db_research_latest_api_and_named_file_proxy_pdf_download(tmp_path):
+    from src.rag.ingestion.harvesters.deutsche_bank import DeutscheBankHarvester
+
+    fake_pdf = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF"
+
+    class _FakeResp:
+        def __init__(self, url: str, ct: str, body: bytes):
+            self.url = url
+            self.status = 200
+            self.headers = {"content-type": ct}
+            self._body = body
+
+        def body(self):
+            return self._body
+
+    class _FakeDocPage:
+        def __init__(self):
+            self._handlers = []
+            self.url = ""
+
+        def on(self, evt, fn):
+            if evt == "response":
+                self._handlers.append(fn)
+
+        def goto(self, url, **_kw):
+            proxy_url = "https://research.db.com/research/namedFileProxy/2795-01M9YWY/01M9YWY.pdf?filetoken=abc"
+            self.url = proxy_url
+            for fn in self._handlers:
+                fn(_FakeResp(proxy_url, "application/pdf", fake_pdf))
+
+        def wait_for_timeout(self, _ms):
+            pass
+
+        def close(self):
+            pass
+
+    class _FakeCtx:
+        def new_page(self):
+            return _FakeDocPage()
+
+    class _FakeDBPage:
+        url = "https://research.db.com/research/Research/Latest"
+        context = _FakeCtx()
+
+        def evaluate(self, script, arg=None):
+            if isinstance(arg, str) and "/research/api/1.0/research/latest" in arg:
+                return {
+                    "ok": True,
+                    "status": 200,
+                    "data": {
+                        "data": {
+                            "count": 2,
+                            "items": [
+                                {
+                                    "documentKey": "2795-01M9YWYED38D33GMEZM62026Q6-20261217",
+                                    "title": "Focus Europe: ECB Reaction: Let the data decide ",
+                                    "dateAsOf": "2026-12-17T18:45:14.999Z",
+                                    "analysts": [{"name": "Mark Wall"}, {"name": "Peter Sidorov"}],
+                                    "topics": [{"name": "European Economics"}],
+                                    "presComponentFormat": "PDF",
+                                },
+                                {
+                                    "documentKey": "2795-AUDIO1-20261217",
+                                    "title": "Podcast Episode",
+                                    "dateAsOf": "2026-12-17T18:00:00.000Z",
+                                    "presComponentFormat": "AUDIO",
+                                },
+                            ],
+                        }
+                    },
+                }
+            return None
+
+    db = DeutscheBankHarvester(output_dir=tmp_path / "db")
+    page = _FakeDBPage()
+    reps = db.discover_reports(page, limit=10)
+    assert len(reps) == 1
+    assert reps[0].report_id == "01M9YWYED38D33GMEZM62026Q6"
+    assert reps[0].publication_date == "2026-12-17"
+    assert reps[0].authors == ["Mark Wall", "Peter Sidorov"]
+    assert reps[0].category == "Global Economics"
+    assert "rid=01M9YWYED38D33GMEZM62026Q6" in reps[0].download_url_or_selector
+
+    saved = db.download_report(page, reps[0])
+    assert saved is not None and saved.read_bytes() == fake_pdf
+
+
+def test_subscription_reports_merged_deduplicated_and_approved(tmp_path):
+    from src.rag.ingestion.harvesters.deutsche_bank import DeutscheBankHarvester
+    from src.rag.ingestion.harvesters.base import DiscoveredReport
+    from src.rag.ingestion.manifest_store import ManifestStore
+    from src.rag.ingestion.rules_engine import HarvesterRulesEngine
+
+    manifest = ManifestStore(manifest_path=tmp_path / "manifest.json")
+    manifest.record_download("db", "ALREADY_DL", "Already Downloaded", [], "2026-12-17", "x.pdf", "sha1", 10)
+    rules = HarvesterRulesEngine()
+
+    db = DeutscheBankHarvester(
+        rules_engine=rules,
+        manifest_store=manifest,
+        output_dir=tmp_path / "db",
+    )
+
+    # 1. Subscribed report with non-matching category should still be approved (within lookback)
+    # 2. Duplicate by report_id or normalized title in the same batch should be collapsed
+    # 3. Report already in manifest should be skipped
+    # 4. Subscribed report older than lookback should be rejected
+    candidates = [
+        DiscoveredReport("db", "SUB_1", "Unique Niche Subscribed Note", [], "2026-12-17", "Unlisted Category", "u1", from_subscription=True),
+        DiscoveredReport("db", "SUB_1", "Unique Niche Subscribed Note", [], "2026-12-17", "Unlisted Category", "u1", from_subscription=True),
+        DiscoveredReport("db", "SUB_1_ALT", "Unique Niche Subscribed Note!", [], "2026-12-17", "Unlisted Category", "u2", from_subscription=True),
+        DiscoveredReport("db", "ALREADY_DL", "Already Downloaded", [], "2026-12-17", "Global Economics", "u3", from_subscription=True),
+        DiscoveredReport("db", "OLD_SUB", "Ancient Subscribed Report", [], "2020-01-01", "Global Economics", "u4", from_subscription=True),
+    ]
+    approved = db.filter_and_deduplicate(candidates)
+    assert [r.report_id for r in approved] == ["SUB_1"]
+
+
+def test_db_discover_subscription_reports_uses_saved_alerts(tmp_path):
+    from src.rag.ingestion.harvesters.deutsche_bank import DeutscheBankHarvester
+
+    class _FakeSubDBPage:
+        url = "https://research.db.com/research/Research/Latest"
+
+        def evaluate(self, script, arg=None):
+            if arg == "/research/api/1.0/alerts/saved":
+                return {
+                    "ok": True,
+                    "data": {
+                        "data": {
+                            "items": [
+                                {"alertType": "periodical", "alertTypeId": "47301", "criteria": '{"periodicalIds":["47301"]}', "isSubscribed": True},
+                                {"alertType": "topic", "alertTypeId": "RS0039", "criteria": '{"topicIds":["RS0039"]}', "isSubscribed": True},
+                            ]
+                        }
+                    },
+                }
+            if isinstance(arg, str) and "periodicalIds=47301" in arg:
+                return {
+                    "ok": True,
+                    "data": {
+                        "data": {
+                            "items": [
+                                {
+                                    "documentKey": "2795-SUBDOC1-20261217",
+                                    "title": "Asia Macro Strategy Notes: China Liquidity",
+                                    "dateAsOf": "2026-12-17T12:00:00Z",
+                                    "analysts": [{"name": "Perry Kojodjojo"}],
+                                    "topics": [{"name": "Asia Macro Strategy"}],
+                                    "presComponentFormat": "PDF",
+                                }
+                            ]
+                        }
+                    },
+                }
+            if isinstance(arg, str) and "topicIds=RS0039" in arg:
+                return {
+                    "ok": True,
+                    "data": {
+                        "data": {
+                            "items": [
+                                {
+                                    "documentKey": "2795-SUBDOC1-20261217",
+                                    "title": "Asia Macro Strategy Notes: China Liquidity",
+                                    "dateAsOf": "2026-12-17T12:00:00Z",
+                                    "presComponentFormat": "PDF",
+                                }
+                            ]
+                        }
+                    },
+                }
+            return {"ok": False}
+
+    db = DeutscheBankHarvester(output_dir=tmp_path / "db")
+    reps = db.discover_subscription_reports(_FakeSubDBPage(), limit=10)
+    assert len(reps) == 1
+    assert reps[0].report_id == "SUBDOC1"
+    assert reps[0].from_subscription is True
+
+
+def test_gs_discover_subscription_reports_from_my_content(tmp_path):
+    from src.rag.ingestion.harvesters.gs_marquee import GSMarqueeHarvester
+
+    class _FakeGSPage:
+        url = ""
+
+        def goto(self, url, **_kw):
+            self.url = url
+
+        def wait_for_selector(self, *_a, **_kw):
+            pass
+
+        def wait_for_timeout(self, *_a, **_kw):
+            pass
+
+        def evaluate(self, _script):
+            if "my-content.html" in self.url:
+                return [
+                    {
+                        "href": "https://marquee.gs.com/content/research/en/reports/2026/12/17/42eb61c7-13e.html",
+                        "text": "European Daily: ECB Recap",
+                        "byline": "By Sven Jari Stehn",
+                    }
+                ]
+            return []
+
+    gs = GSMarqueeHarvester(output_dir=tmp_path / "gs")
+    reps = gs.discover_subscription_reports(_FakeGSPage(), limit=10)
+    assert len(reps) == 1
+    assert reps[0].report_id == "42eb61c7-13e"
+    assert reps[0].from_subscription is True
+    assert reps[0].publication_date == "2026-12-17"
+
+
+def test_all_six_fleet_harvesters_enforce_human_like_download_pacing(tmp_path, monkeypatch):
+    from src.rag.ingestion.harvesters import get_harvester
+    from src.rag.ingestion.harvesters.base import sample_human_delay
+
+    samples = [sample_human_delay(35.0, 180.0) for _ in range(50)]
+    assert all(35.0 <= s <= 180.0 for s in samples)
+    assert len(set(samples)) > 20  # organic non-constant timing
+
+    for pid in ("jpmm", "citi", "gs", "bnp", "db", "ms", "ubs", "vanda"):
+        out_dir = tmp_path / f"pace_{pid}"
+        rules_mock = MagicMock(spec=HarvesterRulesEngine)
+        rules_mock.get_portal_config.return_value = PortalRuleConfig(
+            enabled=True,
+            min_download_interval_sec=35.0,
+            max_download_interval_sec=180.0,
+        )
+        rules_mock.should_harvest.return_value = True
+        audit_mock = MagicMock(spec=ExternalSourceAuditLogger)
+        manifest_mock = MagicMock(spec=ManifestStore)
+        manifest_mock.is_duplicate.return_value = False
+        manifest_mock.compute_sha256.side_effect = lambda p: f"sha_{p.name}"
+        auth_mock = MagicMock(spec=PortalAuthManager)
+        auth_mock.check_session_status.return_value = {"status": "ACTIVE"}
+
+        h = get_harvester(
+            pid,
+            auth_manager=auth_mock,
+            rules_engine=rules_mock,
+            manifest_store=manifest_mock,
+            audit_logger=audit_mock,
+            output_dir=out_dir,
+        )
+        r1 = DiscoveredReport(portal=pid, report_id=f"{pid}_1", title="Macro Outlook One", download_url_or_selector="https://example.com/1.pdf")
+        r2 = DiscoveredReport(portal=pid, report_id=f"{pid}_2", title="Macro Outlook Two", download_url_or_selector="https://example.com/2.pdf")
+
+        sleeps = []
+        monkeypatch.setattr("time.sleep", lambda s: sleeps.append(s))
+        monkeypatch.setattr(h, "navigate_to_research", lambda _p: True)
+        monkeypatch.setattr(h, "discover_reports", lambda _p, limit=25: [r1, r2])
+        monkeypatch.setattr(h, "discover_subscription_reports", lambda _p, limit=20: [])
+
+        def _fake_dl(_p, r, _out=out_dir):
+            _out.mkdir(parents=True, exist_ok=True)
+            fp = _out / f"{r.report_id}.pdf"
+            fp.write_bytes(b"%PDF-1.7 test")
+            return fp
+
+        monkeypatch.setattr(h, "download_report", _fake_dl)
+        downloaded = h.harvest_new_reports(page=MagicMock(), max_reports=2)
+        assert len(downloaded) == 2, f"{pid} did not download 2 reports"
+        assert len(sleeps) == 1, f"{pid} did not sleep between downloads"
+        assert 35.0 <= sleeps[0] <= 180.0, f"{pid} sleep {sleeps[0]} outside [35, 180]"
+        pacing_evts = [c for c in audit_mock.log_event.call_args_list if c.kwargs.get("action_type") == "PACING_WAIT"]
+        assert len(pacing_evts) == 1, f"{pid} missing PACING_WAIT audit log"
+
+
+def test_ubs_neo_global_content_follows_and_pdf_download(tmp_path):
+    import base64
+    from src.rag.ingestion.harvesters.ubs_neo import UBSNeoHarvester
+
+    fake_pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF"
+    pdf_url = "https://neo.ubs.com/api/super-grid-provider-research/v1/document/ued57726.pdf"
+
+    class _FakeUBSPage:
+        url = "https://neo.ubs.com/feed/discover/suggested"
+
+        def evaluate(self, script, arg=None):
+            if isinstance(arg, list) and arg and "/api/search/v2/global-content" in str(arg[0]):
+                body_obj = arg[2] if len(arg) > 2 else None
+                if body_obj and body_obj.get("author"):
+                    return {
+                        "ok": True,
+                        "data": {
+                            "categories": {
+                                "global-content": [
+                                    {
+                                        "publicationId": "researchMetadata-cta99001",
+                                        "publicationType": "RESEARCH",
+                                        "title": ["CTA Positioning Weekly"],
+                                        "publicationDate": "2026-12-18T09:00:00Z",
+                                        "gpn": ["43675413"],
+                                        "productName": ["Quantitative Strategy"],
+                                    }
+                                ]
+                            }
+                        },
+                    }
+                return {
+                    "ok": True,
+                    "data": {
+                        "categories": {
+                            "global-content": [
+                                {
+                                    "publicationId": "researchMetadata-ued57726",
+                                    "publicationType": "RESEARCH",
+                                    "title": ["US Economics Weekly: Fed Outlook"],
+                                    "publicationDate": "2026-12-18T13:52:54Z",
+                                    "gpn": ["43513604"],
+                                    "productName": ["US Economics Weekly"],
+                                }
+                            ]
+                        }
+                    },
+                }
+            if isinstance(arg, list) and arg and "/api/people/v1/profiles" in str(arg[0]):
+                return {"profiles": [{"gpn": "43513604", "firstName": "Jonathan", "lastName": "Pingle"}]}
+            if arg is None and "/follows" in script:
+                return [{"authorName": "Nicolas Le Roux", "authorGuid": "PSI43675413"}]
+            if arg == pdf_url:
+                return base64.b64encode(fake_pdf).decode("ascii")
+            return None
+
+    ubs = UBSNeoHarvester(output_dir=tmp_path / "ubs")
+    page = _FakeUBSPage()
+    reps = ubs.discover_reports(page, limit=10)
+    assert len(reps) == 1
+    assert reps[0].report_id == "ued57726"
+    assert reps[0].publication_date == "2026-12-18"
+    assert reps[0].authors == ["Jonathan Pingle"]
+    assert reps[0].download_url_or_selector == pdf_url
+
+    subs = ubs.discover_subscription_reports(page, limit=10)
+    assert len(subs) == 1
+    assert subs[0].report_id == "cta99001"
+    assert subs[0].authors == ["Nicolas Le Roux"]
+    assert subs[0].from_subscription is True
+
+    saved = ubs.download_report(page, reps[0])
+    assert saved is not None and saved.read_bytes() == fake_pdf
+
+
+def test_vanda_cms_discovery_and_direct_markdown_adapter(tmp_path):
+    from src.rag.ingestion.harvesters.vanda_research import (
+        VandaResearchHarvester,
+        html_to_compact_markdown,
+    )
+    from src.rag.ingestion.parser import DocumentParser
+    from src.data.access.providers.vanda import VandaStructuredAdapter
+    import pandas as pd
+
+    # 1. HTML -> compact Markdown preserves data tables and strips style/boilerplate
+    sample_html = (
+        "<!DOCTYPE html><html><head><style>.x{color:red}</style></head><body>"
+        "<h2>US Equity Positioning</h2><p>Aggregate z-score remains stretched.</p>"
+        "<table><tr><th>Asset</th><th>Z-Score</th></tr><tr><td>USDCLP</td><td>+2.48</td></tr></table>"
+        "<img src='https://media.vanda-analytics.com/charts/retail_flows.png' alt='Retail Net Flows'/>"
+        "<p>Read on Vanda Analytics</p></body></html>"
+    )
+    md = html_to_compact_markdown(sample_html)
+    assert "## US Equity Positioning" in md
+    assert "| Asset | Z-Score |" in md
+    assert "| USDCLP | +2.48 |" in md
+    assert "Retail Net Flows" in md
+    assert "color:red" not in md
+    assert "Read on Vanda Analytics" not in md
+
+    # 2. Lane 1 structured adapter DuckDB + Parquet + compact Positioning Snapshot
+    adapter = VandaStructuredAdapter(data_dir=tmp_path)
+    pos_df = pd.DataFrame([
+        {"series_id": "1", "series_label": "CLFXCOMB-USDCLP", "name": "USDCLP", "asset_type": "FX", "ts": "2026-12-18T00:00:00Z", "as_of_date": "2026-12-18", "zscore": 2.48, "unit": "zscore", "signal": "crowded_long", "direction": "LONG", "captured_at": "2026-12-20T00:00:00Z"},
+        {"series_id": "2", "series_label": "JPFICOMB", "name": "Japan Bonds", "asset_type": "FI", "ts": "2026-12-18T00:00:00Z", "as_of_date": "2026-12-18", "zscore": -1.75, "unit": "zscore", "signal": "crowded_short", "direction": "SHORT", "captured_at": "2026-12-20T00:00:00Z"},
+    ])
+    charts_df = pd.DataFrame([
+        {"chart_id": "cht_1", "title": "US equity disaggregated positioning", "subtitle": "Z-score by investor type", "chart_type": "us_equities", "data_mode": "live", "thumbnail_url": "https://example.com/c.png", "updated_at": "2026-12-19T13:17:00Z", "captured_at": "2026-12-20T00:00:00Z"}
+    ])
+    saved_meta = adapter.save_snapshots(pos_df, charts_df)
+    assert saved_meta["positioning_rows"] == 2
+    assert saved_meta["chart_rows"] == 1
+    reloaded = adapter.load_latest_positioning()
+    assert len(reloaded) == 2 and reloaded.iloc[0]["series_label"] == "CLFXCOMB-USDCLP"
+    as_of, snap_md = adapter.build_positioning_snapshot_markdown(pos_df, charts_df)
+    assert as_of == "2026-12-18"
+    assert "USDCLP" in snap_md and "Japan Bonds" in snap_md and "US equity disaggregated positioning" in snap_md
+
+    # 3. Lane 2 direct HTML -> Markdown harvest + DocumentParser.parse_document()
+    class _FakeVandaPage:
+        url = "https://www.vanda-analytics.com/launchpad"
+
+        def evaluate(self, _script, arg=None):
+            if not isinstance(arg, list) or len(arg) < 2:
+                return None
+            api_url = str(arg[1])
+            if "creation_type=manual" in api_url:
+                return {
+                    "ok": True,
+                    "data": {
+                        "data": [
+                            {
+                                "id": 708,
+                                "title": "Equities will continue rallying in Q1",
+                                "content_type": "The CIO Risk Report",
+                                "asset_type": "The CIO Risk Report",
+                                "creation_type": "manual",
+                                "authors": [{"name": "Eric Liu"}],
+                                "published_at": "2026-12-19T13:17:21Z",
+                            }
+                        ]
+                    },
+                }
+            if "creation_type=automated" in api_url:
+                return {
+                    "ok": True,
+                    "data": {
+                        "data": [
+                            {
+                                "id": 705,
+                                "title": "Positioning stays defensive as retail shorts cash",
+                                "content_type": "US Equity Insight",
+                                "tags": ["Positioning"],
+                                "creation_type": "automated",
+                                "author": "cms-api",
+                                "authors": [],
+                                "published_at": "2026-12-18T10:01:32Z",
+                            }
+                        ]
+                    },
+                }
+            if "/cms/intelligence/vanda/" in api_url:
+                return {
+                    "ok": True,
+                    "data": {
+                        "data": [
+                            {
+                                "id": 999,
+                                "title": "How oil and the franc shape inflation",
+                                "post_author": "Rebecca Marks",
+                                "post_date": "2026-12-08T16:53:07Z",
+                                "post_content": "<p>Oil and CHF macro view.</p>",
+                            }
+                        ]
+                    },
+                }
+            if "/cms/intelligence/exantedata/" in api_url:
+                return {"ok": True, "data": {"data": []}}
+            if api_url.endswith("/cms/pages/708"):
+                return {
+                    "ok": True,
+                    "data": {
+                        "id": 708,
+                        "content_type": "The CIO Risk Report",
+                        "content_html": sample_html,
+                    },
+                }
+            return {"ok": False, "status": 404}
+
+    vanda = VandaResearchHarvester(output_dir=tmp_path / "vanda")
+    vanda._fetch_vanda_v1_api_json = lambda _u: None
+    vanda._sync_structured_snapshot_report = lambda _p: None
+    page = _FakeVandaPage()
+    reps = vanda.discover_reports(page, limit=10)
+    assert [r.report_id for r in reps] == ["page_708", "page_705", "intel_999"]
+    assert reps[0].authors == ["Eric Liu"]
+    assert reps[1].category == "Retail Flows"
+
+    saved_md = vanda.download_report(page, reps[0])
+    assert saved_md is not None and saved_md.suffix == ".md"
+    txt = saved_md.read_text(encoding="utf-8")
+    assert "| USDCLP | +2.48 |" in txt
+
+    parsed = DocumentParser(output_root=tmp_path / "processed").parse_document(saved_md, source_override="vanda")
+    assert parsed.metadata.source == "Vanda Research"
+    assert len(parsed.chunks) >= 1
+    assert "USDCLP" in parsed.chunks[0].content
+
+
+
+
+
+
+
+
 
 
 

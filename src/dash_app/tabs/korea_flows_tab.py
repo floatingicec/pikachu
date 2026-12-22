@@ -62,6 +62,10 @@ from src.data.korea_flows.bop import (
     sync_all_bop_data,
 )
 from src.data.korea_flows.chart import prepare_krx_flow_frame, prepare_seibro_flow_frame
+from src.data.korea_flows.etf_dividend_outflow import (
+    load_korea_etf_dividends,
+    sync_korea_etf_dividends,
+)
 from src.data.korea_flows.fwd_hedge_model import (
     calculate_fwd_hedge_demand_matrix,
     calculate_net_bop_flow_pressure,
@@ -243,13 +247,14 @@ def _fetch_live_market_tape(
     spot_vals: Dict[str, Optional[float]] = {}
     df_all = pd.DataFrame()
     try:
+        from src.data.access.live_helpers import load_live_history
         active_dao = globals().get("dao", unified_dao)
-        res = active_dao.market.history(
+        res = load_live_history(
+            active_dao,
             symbols=tuple(s[0] for s in tape_spec),
             start=start_dt,
             end=end_dt,
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
         )
         df_all = _safe_data(res)
     except Exception as exc:
@@ -686,6 +691,7 @@ def update_bop_kpi_banner(
         try:
             sync_korea_flows(force=True)
             sync_all_bop_data(force=True)
+            sync_korea_etf_dividends(force=True)
         except Exception as exc:
             logger.warning("Force refresh failed in KPI banner: %s", exc)
 
@@ -752,6 +758,8 @@ def render_active_bop_tab(
     fgn_v = _safe_float_param(fgn_hedge, 85.0)
     as_of_dt = _parse_as_of(as_of_val)
 
+    etf_div_df = _safe_load_df(load_korea_etf_dividends, as_of_dt)
+
     if active_tab == "tab-current-account":
         return html.Div(
             id="current-account-container",
@@ -763,6 +771,8 @@ def render_active_bop_tab(
                 tot_df=slice_as_of(load_terms_of_trade(), as_of_dt),
                 horizon=hz,
                 agg_mode=ag,
+                etf_div_df=etf_div_df,
+                as_of=as_of_dt,
             ),
         )
 
@@ -796,6 +806,7 @@ def render_active_bop_tab(
             horizon=hz,
             bop_cutoff_date=bop_cutoff,
             as_of=as_of_dt,
+            etf_div_df=etf_div_df,
         )
 
     if active_tab == "tab-hedging-iip":
@@ -832,6 +843,7 @@ def render_active_bop_tab(
             pit_datasets=pit_datasets,
             as_of=as_of_dt,
             usdkrw_spot=usdkrw,
+            etf_div_df=etf_div_df,
         ),
     )
 

@@ -39,15 +39,15 @@ DEFAULT_LOOKBACK: int = 365
 
 def fetch_regime_data(lookback_days: int = DEFAULT_LOOKBACK) -> pd.DataFrame:
     """Fetch daily OHLC close prices for all regime symbols."""
+    from src.data.access.live_helpers import load_live_history
     end_dt = date.today()
     start_dt = end_dt - timedelta(days=lookback_days)
-    df = unified_dao.market.history(
+    df = load_live_history(
+        unified_dao,
         symbols=tuple(SYMBOLS),
         start=start_dt,
         end=end_dt,
         fields=("close_price",),
-        policy=AccessPolicy.BACKTEST,
-        knowledge_cutoff=datetime.now(timezone.utc),
     ).require_usable()
     if not df.empty and "close_price" in df.columns:
         df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")

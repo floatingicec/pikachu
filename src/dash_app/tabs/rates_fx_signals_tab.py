@@ -72,22 +72,20 @@ def _fetch_policy_rates_map() -> dict[str, float]:
     }
     rates: dict[str, float] = {}
     try:
-        keys = tuple(curve_ccy.keys())
-        placeholders = ",".join(f":ck_{i}" for i in range(len(keys)))
-        key_params = {f"ck_{i}": k for i, k in enumerate(keys)}
-        sql = (
-            f"SELECT c.curve_key, c.tenor_rates FROM curve_objects c "
-            f"INNER JOIN (SELECT curve_key, MAX(as_of_date) AS max_d FROM curve_objects WHERE curve_key IN ({placeholders}) GROUP BY curve_key) m "
-            f"ON c.curve_key = m.curve_key AND c.as_of_date = m.max_d"
-        )
-        with unified_dao.canonical_connection() as conn:
-            for ck, raw_t in conn.execute(text(sql), key_params).fetchall():
+        res = unified_dao.datasets.load("curves.latest_all", max_age_hours=8760.0)
+        df = getattr(res, "data", None)
+        if df is not None and not df.empty:
+            for row in df.to_dict("records"):
+                ck = str(row.get("curve_key", ""))
+                if ck not in curve_ccy:
+                    continue
+                raw_t = row.get("tenor_rates")
                 td = json.loads(raw_t) if isinstance(raw_t, str) else raw_t
                 if not isinstance(td, dict):
                     continue
                 val = td.get("3M") or td.get("1M") or td.get("1Y")
                 if val is not None:
-                    rates[curve_ccy[str(ck)]] = float(val)
+                    rates[curve_ccy[ck]] = float(val)
     except Exception:
         pass
     return rates
@@ -111,13 +109,13 @@ def build_live_rates_fx_scorecard(force_refresh: bool = False) -> tuple[pd.DataF
     # 1. FX Universe
     fx_syms = tuple(sym for sym, _, _ in _FX_UNIVERSE)
     try:
-        res_fx = unified_dao.market.history(
+        from src.data.access.live_helpers import load_live_history
+        res_fx = load_live_history(
+            unified_dao,
             symbols=fx_syms,
             start=start_d,
             end=end_d,
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=now_utc,
         )
         fx_df = res_fx.data if res_fx is not None and res_fx.data is not None else pd.DataFrame()
     except Exception:
@@ -169,58 +167,59 @@ def build_live_rates_fx_scorecard(force_refresh: bool = False) -> tuple[pd.DataF
                 "As-Of": as_of,
             })
 
-    # 2. Rates Universe from canonical curve_objects
+    # 2. Rates Universe via canonical DAO curves.history
     try:
-        with unified_dao.canonical_connection() as conn:
-            for ck, tenor, r_label in _RATES_CURVES:
-                c_rows = conn.execute(
-                    text("SELECT as_of_date, tenor_rates FROM curve_objects WHERE curve_key = :ck ORDER BY as_of_date DESC LIMIT 260"),
-                    {"ck": ck},
-                ).fetchall()
-                if len(c_rows) < 25:
+        for ck, tenor, r_label in _RATES_CURVES:
+            c_res = unified_dao.datasets.load(
+                "curves.history",
+                filters={"curve_key": ck, "start_date": start_d, "end_date": end_d},
+                max_age_hours=8760.0,
+            )
+            c_df = getattr(c_res, "data", None)
+            if c_df is None or len(c_df) < 25:
+                continue
+            pts = []
+            slopes = []
+            for d_val, raw_t in c_df[["as_of_date", "tenor_rates"]].tail(260).itertuples(index=False, name=None):
+                td = json.loads(raw_t) if isinstance(raw_t, str) else raw_t
+                if not isinstance(td, dict) or tenor not in td:
                     continue
-                pts = []
-                slopes = []
-                for d_val, raw_t in reversed(c_rows):
-                    td = json.loads(raw_t) if isinstance(raw_t, str) else raw_t
-                    if not isinstance(td, dict) or tenor not in td:
-                        continue
-                    y5 = float(td[tenor])
-                    y1 = float(td.get("1Y") or td.get("3M") or y5)
-                    pts.append((pd.Timestamp(d_val).strftime("%Y-%m-%d"), y5))
-                    slopes.append(y5 - y1)
-                if len(pts) < 25:
-                    continue
-                y_arr = np.asarray([p[1] for p in pts], dtype=float)
-                s_arr = np.asarray(slopes, dtype=float)
-                as_of = pts[-1][0]
-                latest_dates.append(as_of)
+                y5 = float(td[tenor])
+                y1 = float(td.get("1Y") or td.get("3M") or y5)
+                pts.append((pd.Timestamp(d_val).strftime("%Y-%m-%d"), y5))
+                slopes.append(y5 - y1)
+            if len(pts) < 25:
+                continue
+            y_arr = np.asarray([p[1] for p in pts], dtype=float)
+            s_arr = np.asarray(slopes, dtype=float)
+            as_of = pts[-1][0]
+            latest_dates.append(as_of)
 
-                dy = np.diff(y_arr) * 100.0  # daily bps change
-                vol_bp_day = max(float(np.std(dy[-20:], ddof=1)), 0.5) if len(dy) >= 20 else 3.0
-                vol_bp_ann = vol_bp_day * math.sqrt(252.0)
-                # Receive signal = yields falling (+), or high carry slope (+), or cheap high yield (+)
-                chg20_bp = (y_arr[-1] - y_arr[-21]) * 100.0 if len(y_arr) > 21 else 0.0
-                mom_z = float(np.clip(-chg20_bp / (vol_bp_day * math.sqrt(20.0)), -3.5, 3.5))
-                carry_z = float(np.clip(s_arr[-1] / 0.75, -3.0, 3.0))
-                val_z = float(np.clip(_zscore_last(y_arr, 252), -3.5, 3.5))
-                combined = 0.40 * mom_z + 0.35 * carry_z + 0.25 * val_z
-                signal = "RECEIVE" if combined >= 0.35 else ("PAY" if combined <= -0.35 else "NEUTRAL")
-                dv01_k = round(100.0 / vol_bp_day, 1) if abs(combined) >= 0.2 else 0.0
+            dy = np.diff(y_arr) * 100.0  # daily bps change
+            vol_bp_day = max(float(np.std(dy[-20:], ddof=1)), 0.5) if len(dy) >= 20 else 3.0
+            vol_bp_ann = vol_bp_day * math.sqrt(252.0)
+            # Receive signal = yields falling (+), or high carry slope (+), or cheap high yield (+)
+            chg20_bp = (y_arr[-1] - y_arr[-21]) * 100.0 if len(y_arr) > 21 else 0.0
+            mom_z = float(np.clip(-chg20_bp / (vol_bp_day * math.sqrt(20.0)), -3.5, 3.5))
+            carry_z = float(np.clip(s_arr[-1] / 0.75, -3.0, 3.0))
+            val_z = float(np.clip(_zscore_last(y_arr, 252), -3.5, 3.5))
+            combined = 0.40 * mom_z + 0.35 * carry_z + 0.25 * val_z
+            signal = "RECEIVE" if combined >= 0.35 else ("PAY" if combined <= -0.35 else "NEUTRAL")
+            dv01_k = round(100.0 / vol_bp_day, 1) if abs(combined) >= 0.2 else 0.0
 
-                rows.append({
-                    "Class": "Rates",
-                    "Asset": r_label,
-                    "Spot / Yield": f"{y_arr[-1]:.3f}%",
-                    "Mom (Z)": round(mom_z, 2),
-                    "Carry (Z)": round(carry_z, 2),
-                    "Val (Z)": round(val_z, 2),
-                    "20D Vol": f"{vol_bp_ann:.1f} bp",
-                    "Combined Score": round(combined, 3),
-                    "Signal": signal,
-                    "Risk Size": f"${dv01_k:.0f}k/bp" if dv01_k > 0 else "Flat",
-                    "As-Of": as_of,
-                })
+            rows.append({
+                "Class": "Rates",
+                "Asset": r_label,
+                "Spot / Yield": f"{y_arr[-1]:.3f}%",
+                "Mom (Z)": round(mom_z, 2),
+                "Carry (Z)": round(carry_z, 2),
+                "Val (Z)": round(val_z, 2),
+                "20D Vol": f"{vol_bp_ann:.1f} bp",
+                "Combined Score": round(combined, 3),
+                "Signal": signal,
+                "Risk Size": f"${dv01_k:.0f}k/bp" if dv01_k > 0 else "Flat",
+                "As-Of": as_of,
+            })
     except Exception:
         pass
 

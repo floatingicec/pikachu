@@ -423,13 +423,13 @@ def _load_regime_series_readonly(
     if data_access is not None and hasattr(data_access, "market"):
         symbols = ("VIX Index", "DXY Curncy", "USGG2YR Index")
         try:
-            res = data_access.market.history(
+            from src.data.access.live_helpers import load_live_history
+            res = load_live_history(
+                data_access,
                 symbols=symbols,
                 start=start_d - timedelta(days=120),
                 end=end_d,
                 fields=("close_price",),
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=datetime.now(timezone.utc),
             )
             raw = getattr(res, "data", None)
             if isinstance(raw, pd.DataFrame) and not raw.empty:

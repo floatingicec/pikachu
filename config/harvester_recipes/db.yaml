@@ -1,0 +1,42 @@
+portal: db
+version: 1
+learned_at: '2026-12-17T19:03:30+00:00'
+source: recorded_llm
+research_url: https://research.db.com/Research/
+blocked_url_tokens:
+- /Subscriptions
+discovery:
+  strategy: dom_links
+  link_selector: a[href]
+  url_include:
+  - https://research.db.com/Research/
+  url_exclude:
+  - /Subscriptions
+  - /Login
+  - /logout
+  - 'javascript:'
+  id_regex: null
+pdf_resolver:
+  strategy: direct_field
+notes: 'INCOMPLETE TRACE: the session recorded only two navigations (https://research.db.com/Research/
+  and /research/Subscriptions) with zero json_feeds, zero json_lookups and zero pdf_downloads,
+  so no feed schema, lookup contract or PDF URL pattern could be observed. Strategy
+  choices above are conservative placeholders, not verified findings: discovery falls
+  back to dom_links over the research landing page, and pdf_resolver falls back to
+  direct_field (take the PDF href exposed in the discovery anchor itself) because
+  no {id}-based resolver was captured. No id_regex could be derived - null means ''do
+  not extract an id; use the anchor href verbatim'' - and it must be replaced with
+  a real pattern once document links are captured. blocked_url_tokens lists only the
+  one token evidenced by the trace (/Subscriptions, a paywalled subscription-management
+  path); /Login, /logout and javascript: are standard-safety additions, unconfirmed.
+  To produce a production recipe, re-capture the session and, at minimum, resolve
+  whether the listing pages are server-rendered HTML (keep dom_links) or hydrated
+  from a JSON feed (switch to json_feeds, capturing endpoints, items_path and the
+  id/title/pub_date/authors/category/report_url/pdf_url field paths plus a filter_exclude
+  for the subscription/paywall promo items); also capture one real PDF download to
+  determine whether the file URL is embedded in the listing DOM (direct_field), derived
+  from a document id (url_template or json_lookup), or served through a tokenised/redirecting
+  endpoint that will need session cookies or a Referer header. Note that research.db.com
+  is often behind a login/subscription wall, so expect 401/403 or redirects to /Subscriptions
+  for non-entitled content and design the crawler to distinguish paywalled items from
+  true fetch failures.'

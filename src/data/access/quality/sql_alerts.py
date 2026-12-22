@@ -320,7 +320,8 @@ class SQLIssueStore:
             "resolved_at": _dt_to_str(resolved_at),
             "cutoff": _dt_to_str(cutoff),
         }
-        clauses = ["resolved_at IS NULL", "last_seen < :cutoff"]
+        cmp_op = "<=" if float(max_age_hours) <= 0.0 else "<"
+        clauses = ["resolved_at IS NULL", f"last_seen {cmp_op} :cutoff"]
         if dataset_id is not None:
             clauses.append("dataset_id = :dataset_id")
             params["dataset_id"] = dataset_id

@@ -24,7 +24,14 @@ from src.dash_app.app import cache
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from src.dash_app.utils import apply_plotly_theme
 from src.rag.scorers.hawk_dove_cascade import HawkDoveCascadeScorer
-from src.risk.cb_policy_monitor import CBPolicyMonitor
+from src.risk.cb_policy_monitor import CBPolicyMonitor, build_fomc_path_comparison
+
+_COMPARE_STYLE: dict[str, tuple[str, str, str]] = {
+    "1W": ("1W Ago", "#ffd43b", "dash"),
+    "1M": ("1M Ago", "#ff922b", "dashdot"),
+    "3M": ("3M Ago", "#f06595", "dot"),
+}
+_DEFAULT_COMPARE_OFFSETS: list[str] = ["1W", "1M"]
 
 
 @cache.memoize(timeout=300)
@@ -204,36 +211,23 @@ def _build_fed_snapshot_view(snap: dict | None):
     ])
 
 
-def _build_fomc_path_section(monitor, snap: dict | None):
-    """Build Live Market-Implied FOMC Rate Path & FF1..FF12 Curve section."""
-    path_df = pd.DataFrame()
-    ff_curve: dict = {}
-    if monitor is not None:
-        try:
-            path_df = monitor.get_fomc_meeting_path()
-        except Exception:
-            path_df = pd.DataFrame()
-        try:
-            ff_curve = monitor.get_ff_curve() or {}
-        except Exception:
-            ff_curve = {}
+def _build_fomc_and_ff_figures(
+    path_df: pd.DataFrame | None,
+    ff_curve: dict | None,
+    curr_rate: float | None,
+    compare_offsets: list[str] | tuple[str, ...] | None = None,
+    comparison: dict | None = None,
+) -> tuple[go.Figure | None, go.Figure | None, list]:
+    """Build FOMC meeting implied rate path & FF1..FF12 curve figures with optional 1W / 1M / 3M overlays."""
+    selected = [str(x).strip().upper() for x in (compare_offsets or []) if str(x).strip().upper() in _COMPARE_STYLE]
+    curves_map = (comparison or {}).get("curves", {}) if isinstance(comparison, dict) else {}
+    now_curve_meta = curves_map.get("NOW", {}) if isinstance(curves_map, dict) else {}
+    now_date_lbl = str(now_curve_meta.get("as_of_date") or "").strip()
+    now_suffix = f" ({now_date_lbl})" if now_date_lbl else ""
 
-    if (path_df is None or path_df.empty) and not ff_curve:
-        return html.Div([
-            html.H4("Live Market-Implied FOMC Rate Path (Fed Funds Futures)", className="mt-4"),
-            _unavailable_alert("Fed Funds futures implied FOMC rate path"),
-        ])
-
-    children = [
-        html.H4("Live Market-Implied FOMC Rate Path (Fed Funds Futures)", className="mt-4"),
-        html.P(
-            "CME FedWatch implied post-meeting rates, cumulative bps priced across upcoming FOMC meetings, and FF1..FF12 futures curve.",
-            className="text-muted",
-        ),
-    ]
-
-    chart_cols = []
-    curr_rate = _finite_float(snap.get("current_rate")) if isinstance(snap, dict) else None
+    path_fig: go.Figure | None = None
+    ff_fig: go.Figure | None = None
+    shift_badges: list = []
 
     if path_df is not None and not path_df.empty:
         work = path_df.copy()
@@ -242,26 +236,69 @@ def _build_fomc_path_section(monitor, snap: dict | None):
         work = work.dropna(subset=["implied_post_rate"])
 
         if not work.empty:
+            x_meetings = work["meeting_date"].astype(str).tolist()
+            now_m_rates = {m: float(r) for m, r in zip(x_meetings, work["implied_post_rate"])}
             path_fig = go.Figure()
             path_fig.add_trace(go.Bar(
-                x=work["meeting_date"].astype(str).tolist(),
+                x=x_meetings,
                 y=work["cumulative_bps"].fillna(0.0).astype(float).tolist(),
                 name="Cumulative Change (bps)",
                 yaxis="y2",
-                marker_color="rgba(0, 212, 255, 0.28)",
+                marker_color="rgba(0, 212, 255, 0.24)",
                 hovertemplate="Meeting: %{x}<br>Cumulative: %{y:+.1f} bps<extra></extra>",
             ))
             path_fig.add_trace(go.Scatter(
-                x=work["meeting_date"].astype(str).tolist(),
+                x=x_meetings,
                 y=work["implied_post_rate"].astype(float).tolist(),
                 mode="lines+markers+text",
-                name="Implied Post-Meeting Rate (%)",
+                name=f"Now{now_suffix}",
                 text=[f"{v:.2f}%" for v in work["implied_post_rate"]],
                 textposition="top center",
-                line=dict(color="#4361ee", width=2.5),
+                line=dict(color="#00f5d4", width=2.8),
                 marker=dict(size=8, color="#00f5d4"),
-                hovertemplate="Meeting: %{x}<br>Implied Rate: %{y:.2f}%<extra></extra>",
+                hovertemplate="Meeting: %{x}<br>Now Implied Rate: %{y:.2f}%<extra></extra>",
             ))
+            for key in selected:
+                hist = curves_map.get(key)
+                if not hist:
+                    continue
+                hist_rates = hist.get("meeting_rates") or {}
+                xs_h, ys_h, deltas_h = [], [], []
+                for m in x_meetings:
+                    rv = _finite_float(hist_rates.get(m))
+                    if rv is not None:
+                        xs_h.append(m)
+                        ys_h.append(round(rv, 4))
+                        now_v = now_m_rates.get(m)
+                        deltas_h.append(round((now_v - rv) * 100.0, 1) if now_v is not None else 0.0)
+                if xs_h:
+                    lbl_base, clr, dash_style = _COMPARE_STYLE[key]
+                    dt_s = str(hist.get("as_of_date") or "")
+                    trace_lbl = f"{lbl_base} ({dt_s})" if dt_s else lbl_base
+                    path_fig.add_trace(go.Scatter(
+                        x=xs_h,
+                        y=ys_h,
+                        customdata=deltas_h,
+                        mode="lines+markers",
+                        name=trace_lbl,
+                        line=dict(color=clr, width=2.0, dash=dash_style),
+                        marker=dict(size=5, color=clr),
+                        hovertemplate=(
+                            f"{trace_lbl}<br>Meeting: %{{x}}<br>"
+                            "Implied Rate: %{y:.2f}%<br>"
+                            "Repricing (Now − Hist): %{customdata:+.1f} bps<extra></extra>"
+                        ),
+                    ))
+                    # Add shift summary badge at the furthest overlapping meeting
+                    far_delta = deltas_h[-1]
+                    b_color = "danger" if far_delta > 2.0 else ("success" if far_delta < -2.0 else "secondary")
+                    shift_badges.append(
+                        dbc.Badge(
+                            f"vs {key} ({xs_h[-1][:7]}): {far_delta:+.1f} bps",
+                            color=b_color,
+                            className="me-1 px-2 py-1",
+                        )
+                    )
             if curr_rate is not None:
                 path_fig.add_hline(
                     y=curr_rate,
@@ -270,17 +307,15 @@ def _build_fomc_path_section(monitor, snap: dict | None):
                     annotation_text=f"Current EFFR ({curr_rate:.2f}%)",
                 )
             path_fig.update_layout(
-                title="Upcoming FOMC Meeting Implied Rate Path & Cumulative bps Priced",
-                height=360,
+                title="Upcoming FOMC Meeting Implied Rate Path (Calendar-Aligned Now vs. Historical)",
+                height=385,
                 yaxis=dict(title="Implied Rate (%)"),
                 yaxis2=dict(title="Cumulative (bps)", overlaying="y", side="right", showgrid=False),
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0),
             )
             path_fig = apply_plotly_theme(path_fig)
-            chart_cols.append(dbc.Col(dcc.Graph(id="cb-fomc-path-graph", figure=path_fig), md=7))
 
     if ff_curve:
-        # Sort contracts numerically: FF1, FF2, ..., FF12
         def _ff_sort_key(item):
             k = str(item[0]).upper().replace(" COMDTY", "").strip()
             digits = "".join(ch for ch in k if ch.isdigit())
@@ -291,29 +326,140 @@ def _build_fomc_path_section(monitor, snap: dict | None):
             fv = _finite_float(v)
             if fv is not None:
                 implied_rate = (100.0 - fv) if fv > 50.0 else fv
-                sorted_ff.append((str(k).replace(" Comdty", "").strip(), round(implied_rate, 4)))
+                sorted_ff.append((str(k).replace(" Comdty", "").strip().upper(), round(implied_rate, 4)))
 
         if sorted_ff:
+            ff_labels = [x[0] for x in sorted_ff]
+            now_ff_map = {x[0]: x[1] for x in sorted_ff}
             ff_fig = go.Figure()
             ff_fig.add_trace(go.Scatter(
-                x=[x[0] for x in sorted_ff],
+                x=ff_labels,
                 y=[x[1] for x in sorted_ff],
                 mode="lines+markers",
-                name="FF Implied Rate (%)",
-                line=dict(color="#00d4ff", width=2.5),
-                marker=dict(size=7),
-                hovertemplate="%{x}: %{y:.3f}%<extra></extra>",
+                name=f"Now{now_suffix}",
+                line=dict(color="#00d4ff", width=2.8),
+                marker=dict(size=7, color="#00d4ff"),
+                hovertemplate="%{x} Now: %{y:.3f}%<extra></extra>",
             ))
+            for key in selected:
+                hist = curves_map.get(key)
+                if not hist:
+                    continue
+                hist_ff = hist.get("ff_rates") or {}
+                xs_f, ys_f, deltas_f = [], [], []
+                for lbl in ff_labels:
+                    rv = _finite_float(hist_ff.get(lbl))
+                    if rv is not None:
+                        xs_f.append(lbl)
+                        ys_f.append(round(rv, 4))
+                        deltas_f.append(round((now_ff_map[lbl] - rv) * 100.0, 1))
+                if xs_f:
+                    lbl_base, clr, dash_style = _COMPARE_STYLE[key]
+                    dt_s = str(hist.get("as_of_date") or "")
+                    trace_lbl = f"{lbl_base} ({dt_s})" if dt_s else lbl_base
+                    ff_fig.add_trace(go.Scatter(
+                        x=xs_f,
+                        y=ys_f,
+                        customdata=deltas_f,
+                        mode="lines+markers",
+                        name=trace_lbl,
+                        line=dict(color=clr, width=2.0, dash=dash_style),
+                        marker=dict(size=5, color=clr),
+                        hovertemplate=(
+                            f"{trace_lbl}<br>%{{x}}: %{{y:.3f}}%<br>"
+                            "Repricing (Now − Hist): %{customdata:+.1f} bps<extra></extra>"
+                        ),
+                    ))
             if curr_rate is not None:
                 ff_fig.add_hline(y=curr_rate, line_dash="dot", line_color="#ffbe0b")
             ff_fig.update_layout(
                 title="Fed Funds Futures Implied Rate Curve (FF1..FF12)",
                 xaxis_title="Contract",
                 yaxis_title="Implied Rate (%)",
-                height=360,
+                height=385,
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0),
             )
             ff_fig = apply_plotly_theme(ff_fig)
-            chart_cols.append(dbc.Col(dcc.Graph(id="cb-ff-curve-graph", figure=ff_fig), md=5 if chart_cols else 12))
+
+    return path_fig, ff_fig, shift_badges
+
+
+def _build_fomc_path_section(monitor, snap: dict | None, compare_offsets: list[str] | None = None):
+    """Build Live Market-Implied FOMC Rate Path & FF1..FF12 Curve section with 1W/1M/3M historical comparison."""
+    path_df = pd.DataFrame()
+    ff_curve: dict = {}
+    snapshots: dict = {}
+    if monitor is not None:
+        try:
+            path_df = monitor.get_fomc_meeting_path()
+        except Exception:
+            path_df = pd.DataFrame()
+        try:
+            ff_curve = monitor.get_ff_curve() or {}
+        except Exception:
+            ff_curve = {}
+        try:
+            if hasattr(monitor, "get_curve_comparison_snapshots"):
+                snapshots = monitor.get_curve_comparison_snapshots() or {}
+        except Exception:
+            snapshots = {}
+
+    if (path_df is None or path_df.empty) and not ff_curve:
+        return html.Div([
+            html.H4("Live Market-Implied FOMC Rate Path (Fed Funds Futures)", className="mt-4"),
+            _unavailable_alert("Fed Funds futures implied FOMC rate path"),
+        ])
+
+    active_offsets = _DEFAULT_COMPARE_OFFSETS if compare_offsets is None else list(compare_offsets)
+    meeting_dates = path_df["meeting_date"].astype(str).tolist() if (path_df is not None and not path_df.empty and "meeting_date" in path_df.columns) else None
+    comparison = build_fomc_path_comparison(meeting_dates=meeting_dates, offsets=("1W", "1M", "3M"), snapshots=snapshots) if snapshots else {}
+
+    curr_rate = _finite_float(snap.get("current_rate")) if isinstance(snap, dict) else None
+    path_fig, ff_fig, shift_badges = _build_fomc_and_ff_figures(
+        path_df,
+        ff_curve,
+        curr_rate,
+        compare_offsets=active_offsets,
+        comparison=comparison,
+    )
+
+    compare_bar = dbc.Row([
+        dbc.Col([
+            html.Span("Compare Curve vs:", className="small text-muted fw-semibold me-2"),
+            dbc.Checklist(
+                id="cb-curve-compare",
+                options=[
+                    {"label": " 1W Ago", "value": "1W"},
+                    {"label": " 1M Ago", "value": "1M"},
+                    {"label": " 3M Ago", "value": "3M"},
+                ],
+                value=active_offsets,
+                inline=True,
+                switch=True,
+                className="d-inline-flex gap-3 small mb-0",
+            ),
+        ], md=6, className="d-flex align-items-center flex-wrap"),
+        dbc.Col(
+            html.Div(id="cb-curve-shift-badges", children=shift_badges, className="d-flex flex-wrap justify-content-md-end gap-1"),
+            md=6,
+            className="d-flex align-items-center justify-content-md-end mt-2 mt-md-0",
+        ),
+    ], className="mb-2 align-items-center")
+
+    children = [
+        html.H4("Live Market-Implied FOMC Rate Path (Fed Funds Futures)", className="mt-4"),
+        html.P(
+            "CME FedWatch implied post-meeting rates, cumulative bps priced across upcoming FOMC meetings, and FF1..FF12 futures curve. Toggle 1W / 1M / 3M Ago to compare curve repricing.",
+            className="text-muted mb-2",
+        ),
+        compare_bar,
+    ]
+
+    chart_cols = []
+    if path_fig is not None:
+        chart_cols.append(dbc.Col(dcc.Graph(id="cb-fomc-path-graph", figure=path_fig), md=7))
+    if ff_fig is not None:
+        chart_cols.append(dbc.Col(dcc.Graph(id="cb-ff-curve-graph", figure=ff_fig), md=5 if chart_cols else 12))
 
     if chart_cols:
         children.append(dbc.Row(chart_cols, className="mb-3"))
@@ -567,6 +713,41 @@ def _build_policy_view(monitor=None):
         dbc.Row([dbc.Col(be_div, md=6), dbc.Col(ry_div, md=6)], className="mb-4"),
         dbc.Row([dbc.Col(div_div, width=12)], className="mb-4"),
     ])
+
+
+@callback(
+    Output("cb-fomc-path-graph", "figure"),
+    Output("cb-ff-curve-graph", "figure"),
+    Output("cb-curve-shift-badges", "children"),
+    Input("cb-curve-compare", "value"),
+    prevent_initial_call=True,
+)
+def update_cb_curve_comparison(compare_offsets):
+    """Toggle 1W / 1M / 3M ago historical curve overlays on both FOMC path and FF1..FF12 charts."""
+    try:
+        monitor = cached_fetch_all()
+        snap = monitor.get_fed_snapshot()
+        path_df = monitor.get_fomc_meeting_path()
+        ff_curve = monitor.get_ff_curve() or {}
+        snapshots = monitor.get_curve_comparison_snapshots() or {}
+    except Exception:
+        return dash.no_update, dash.no_update, dash.no_update
+
+    meeting_dates = path_df["meeting_date"].astype(str).tolist() if (path_df is not None and not path_df.empty and "meeting_date" in path_df.columns) else None
+    comparison = build_fomc_path_comparison(meeting_dates=meeting_dates, offsets=("1W", "1M", "3M"), snapshots=snapshots) if snapshots else {}
+    curr_rate = _finite_float(snap.get("current_rate")) if isinstance(snap, dict) else None
+    path_fig, ff_fig, shift_badges = _build_fomc_and_ff_figures(
+        path_df,
+        ff_curve,
+        curr_rate,
+        compare_offsets=list(compare_offsets or []),
+        comparison=comparison,
+    )
+    return (
+        path_fig if path_fig is not None else dash.no_update,
+        ff_fig if ff_fig is not None else dash.no_update,
+        shift_badges,
+    )
 
 
 @callback(

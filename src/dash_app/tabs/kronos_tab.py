@@ -210,7 +210,7 @@ def layout():
                         size='sm',
                         className='mt-2',
                     ),
-                    html.Small('Resolves canonical UnifiedDAO tickers and common desk aliases via BACKTEST snapshot access.', className='text-muted d-block mt-1'),
+                    html.Small('Resolves canonical UnifiedDAO tickers and desk aliases via live delta-first ingestion (auto-refreshes stale/missing bars).', className='text-muted d-block mt-1'),
                     html.Label('Forecasting Engine', className='mt-3 fw-bold'),
                     dbc.Select(id='kronos-engine-type', options=ENGINE_OPTIONS, value='chronos-bolt'),
                     html.Label('Model / Variant', className='mt-3 fw-bold'),
@@ -229,7 +229,10 @@ def layout():
                     dcc.Slider(id='kronos-samples', min=1, max=10, step=1, value=3, marks={1: '1', 5: '5', 10: '10'}),
                 ], width=4),
             ]),
-            dbc.Button('🚀 Generate AI Forecast', id='generate-kronos-btn', color='primary', className='mt-4 w-100')
+            dbc.Row([
+                dbc.Col(dbc.Button('🚀 Generate AI Forecast', id='generate-kronos-btn', color='primary', className='w-100'), md=9),
+                dbc.Col(dbc.Button('🔄 Refresh Live DAO', id='kronos-refresh-btn', color='info', outline=True, className='w-100'), md=3),
+            ], className='mt-4 g-2')
         ]), className='mb-4 shadow-sm'),
         dcc.Loading([html.Div(id='kronos-output-container')])
     ], fluid=True, className='mt-3')
@@ -257,12 +260,20 @@ def update_model_options(engine_type):
     State('kronos-temp', 'value'),
     State('kronos-samples', 'value'),
     State('kronos-custom-ticker', 'value'),
+    Input('kronos-refresh-btn', 'n_clicks'),
     prevent_initial_call=False
 )
-def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict_days, temperature, samples, custom_ticker=None):
+def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict_days, temperature, samples, custom_ticker=None, refresh_clicks=None):
     raw_ticker = (custom_ticker or "").strip() or (ticker or "").strip()
     if not raw_ticker:
         return html.Div('Please select or enter a ticker symbol.', className='text-warning')
+
+    triggered_id = None
+    try:
+        triggered_id = getattr(dash.callback_context, "triggered_id", None)
+    except Exception:
+        triggered_id = None
+    force_refresh = triggered_id == "kronos-refresh-btn" and bool(refresh_clicks)
 
     engine_type = engine_type or 'chronos-bolt'
     model_name = model_name or 'bolt-tiny'
@@ -272,49 +283,55 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
     samples = int(samples or 3)
 
     try:
-        # 1. Resolve canonical aliases and fetch data from UnifiedDAO via BACKTEST policy
+        # 1. Resolve canonical aliases and load via delta-first live DAO ingestion
         start_dt = date.today() - timedelta(days=(lookback + 60) * 2)
         df = pd.DataFrame()
         resolved_sym = raw_ticker
         data_status_str = DataStatus.UNAVAILABLE.value
-        cutoff_utc = datetime.now(timezone.utc)
+        data_source_str = "none"
+        dao_warnings: list[str] = []
+        last_err: str | None = None
         for cand in _resolve_kronos_candidates(raw_ticker):
             try:
-                try:
-                    res = unified_dao.market.history(
-                        symbols=(cand,),
-                        start=start_dt,
-                        end=date.today(),
-                        fields=('open_price', 'high_price', 'low_price', 'close_price'),
-                        policy=AccessPolicy.BACKTEST,
-                        knowledge_cutoff=cutoff_utc,
-                    )
-                except TypeError:
-                    res = unified_dao.market.history(
-                        symbols=(cand,),
-                        start=start_dt,
-                        end=date.today(),
-                        fields=('open_price', 'high_price', 'low_price', 'close_price'),
-                        policy=AccessPolicy.BACKTEST,
-                    )
+                from src.data.access.live_helpers import load_live_history
+                res = load_live_history(
+                    unified_dao,
+                    symbols=(cand,),
+                    start=start_dt,
+                    end=date.today(),
+                    fields=('open_price', 'high_price', 'low_price', 'close_price'),
+                    allow_ingest=True,
+                    force_refresh=force_refresh,
+                )
                 status_val = getattr(res, 'status', None)
                 status_name = str(getattr(status_val, 'value', status_val)).upper()
+                cand_warns = [
+                    f"{getattr(w, 'code', 'WARN')}: {getattr(w, 'message', str(w))}"
+                    for w in (getattr(res, 'warnings', ()) or ())
+                ]
                 if status_name in ('UNAVAILABLE', 'INVALID'):
+                    dao_warnings.extend(cand_warns)
                     continue
                 parsed = _extract_ohlcv_df(res, cand)
                 if not parsed.empty:
                     df = parsed.tail(lookback + 60).reset_index(drop=True)
                     resolved_sym = cand
                     data_status_str = status_name
+                    data_source_str = str(getattr(res, 'source', None) or 'canonical_db')
+                    dao_warnings = cand_warns
                     break
-            except Exception:
+                dao_warnings.extend(cand_warns)
+            except Exception as exc:
+                last_err = f"{cand}: {exc}"
                 continue
 
         if df is None or df.empty or 'close' not in df.columns:
             empty_fig = go.Figure().update_layout(template='plotly_dark', title=f"No Data Available for {raw_ticker}")
+            detail = "; ".join(dao_warnings[:3]) if dao_warnings else (last_err or "")
+            detail_suffix = f" Details: {detail}" if detail else ""
             alert = dbc.Alert(
                 f"DataStatus.UNAVAILABLE: Historical market data for '{raw_ticker}' is unpopulated or missing in Unified DAO. "
-                "Select a canonical ticker from the dropdown or trigger data ingestion before forecasting.",
+                f"Select a canonical ticker or click 'Refresh Live DAO'.{detail_suffix}",
                 color="warning",
                 className="my-3"
             )
@@ -506,9 +523,12 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
             style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}
         )
 
+        warn_suffix = f" | Warnings: {'; '.join(dao_warnings[:2])}" if dao_warnings else ""
+        refresh_tag = " [forced refresh]" if force_refresh else ""
         status_note = dbc.Alert(
-            f"Canonical DAO Series: {display_ticker} ({len(df)} bars, last={visible_hist.index[-1].strftime('%Y-%m-%d') if hasattr(visible_hist.index[-1], 'strftime') else visible_hist.index[-1]}, Status={data_status_str}).",
-            color="info" if data_status_str == "VALID" else "secondary",
+            f"Canonical DAO Series: {display_ticker} ({len(df)} bars, last={visible_hist.index[-1].strftime('%Y-%m-%d') if hasattr(visible_hist.index[-1], 'strftime') else visible_hist.index[-1]}, "
+            f"Source={data_source_str}, Status={data_status_str}{refresh_tag}){warn_suffix}.",
+            color="info" if data_status_str == "VALID" else "warning",
             className="mb-3 py-2 small",
         )
 

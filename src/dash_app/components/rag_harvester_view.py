@@ -25,6 +25,7 @@ from dash_iconify import DashIconify
 
 from src.rag.ingestion.portal_auth import PortalAuthManager, BrowserChannel
 from src.rag.ingestion.harvest_manager import HarvestManager
+from src.rag.ingestion.harvesters import PortalRecipe, RecipeStore, teach_portal_navigation
 from src.rag.tracing.tracer import RAGTracer
 from src.rag.audit.audit_logger import ExternalSourceAuditLogger
 from src.rag.ingestion.manifest_store import ManifestStore
@@ -59,7 +60,7 @@ PORTALS = [
         "name": "BNP Paribas Markets 360",
         "code": "BNP",
         "icon": "carbon:globe",
-        "url": "https://markets360.bnpparibas.com/",
+        "url": "https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360",
     },
     {
         "id": "db",
@@ -75,15 +76,32 @@ PORTALS = [
         "icon": "carbon:portfolio",
         "url": "https://ny.matrix.ms.com/eqr/research/portal/home/global",
     },
+    {
+        "id": "ubs",
+        "name": "UBS Neo",
+        "code": "UBS",
+        "icon": "carbon:enterprise",
+        "url": "https://neo.ubs.com/",
+    },
+    {
+        "id": "vanda",
+        "name": "Vanda Research",
+        "code": "Vanda",
+        "icon": "carbon:chart-network",
+        "url": "https://www.vanda-analytics.com/launchpad",
+    },
 ]
 
 _PORTAL_IDS = tuple(p["id"] for p in PORTALS)
 _HARVEST_BTN_IDS = frozenset(f"btn-harvest-{pid}" for pid in _PORTAL_IDS)
 _LOGIN_BTN_IDS = frozenset(f"btn-login-{pid}" for pid in _PORTAL_IDS)
 _IMPORT_COOKIE_BTN_IDS = frozenset(f"btn-import-cookies-{pid}" for pid in _PORTAL_IDS)
+_TEACH_BTN_IDS = frozenset(f"btn-teach-{pid}" for pid in _PORTAL_IDS)
+_RECIPE_BTN_IDS = frozenset(f"btn-recipe-{pid}" for pid in _PORTAL_IDS)
 
 SPAN_DISPLAY_MAP = {
     "source_acquisition": ("Source Acquisition", "info"),
+    "fleet_summary": ("Fleet Summary", "info"),
     "docling_parse": ("Docling Parse", "primary"),
     "document_parsing": ("Docling Parse", "primary"),
     "schema_extraction": ("Schema Extraction", "warning"),
@@ -112,7 +130,7 @@ def render_harvester_fleet_view() -> html.Div:
                         ], className="fw-bold mb-1", style={"color": "#f8fafc"}),
                         html.P(
                             "Multi-dealer automated research acquisition (JPMM, Citi Velocity, GS Marquee, "
-                            "BNP Paribas Markets 360, Deutsche Bank Research, Morgan Stanley Matrix) "
+                            "BNP Paribas Markets 360, Deutsche Bank Research, Morgan Stanley Matrix, UBS Neo, Vanda Research) "
                             "with waterfall execution telemetry, SHA-256 deduplication manifests, and audit logging.",
                             className="small mb-0",
                             style={"color": "#cbd5e1"},
@@ -245,6 +263,9 @@ def render_harvester_fleet_view() -> html.Div:
 
         # Manual Session Cookie / cURL Import Modal (no popup browser required)
         render_cookie_import_modal(),
+
+        # Learned Navigation Recipe Inspector / YAML Editor Modal
+        render_recipe_modal(),
     ])
 
 
@@ -252,48 +273,265 @@ def render_harvester_fleet_view() -> html.Div:
 # SECTION 1: PORTAL HEALTH CARDS
 # =============================================================================
 
-def _get_last_sync_by_portal() -> Dict[str, str]:
-    """Return latest harvest/download ISO timestamp per portal from traces & manifest."""
-    latest: Dict[str, str] = {}
+def _get_harvest_metrics() -> Dict[str, Any]:
+    """Return latest fleet run summary, per-portal last-run fetched counts, and stored totals."""
+    last_sync: Dict[str, str] = {}
+    last_by_portal: Dict[str, Dict[str, Any]] = {}
+    last_fleet: Optional[Dict[str, Any]] = None
+    stored_by_portal: Dict[str, int] = {pid: 0 for pid in _PORTAL_IDS}
 
-    # 1. Check recent HARVEST traces (JSONL avoids DuckDB lock contention)
-    traces_path = Path("data/logs/rag_job_traces.jsonl")
+    try:
+        traces_path = RAGTracer().jsonl_path
+    except Exception:
+        traces_path = Path("data/logs/rag_job_traces.jsonl")
+    if not traces_path.is_file():
+        traces_path = Path("data/logs/rag_job_traces.jsonl")
+
     if traces_path.is_file():
         try:
-            for line in traces_path.read_text(encoding="utf-8").splitlines():
+            for line in traces_path.read_text(encoding="utf-8", errors="replace").splitlines():
                 if not line.strip():
                     continue
-                rec = json.loads(line)
-                if rec.get("job_type") != "HARVEST":
+                try:
+                    rec = json.loads(line)
+                except Exception:
                     continue
-                pid = (rec.get("source") or "").lower()
+                if not isinstance(rec, dict):
+                    continue
+                jtype = rec.get("job_type")
                 ts = rec.get("end_time") or rec.get("start_time") or ""
-                if pid and ts and ts > latest.get(pid, ""):
-                    latest[pid] = ts
+                spans = rec.get("spans") or []
+
+                if jtype == "HARVEST":
+                    pid = (rec.get("source") or "").lower()
+                    if pid and ts and ts >= last_sync.get(pid, ""):
+                        last_sync[pid] = ts
+                    if pid and ts >= (last_by_portal.get(pid, {}).get("timestamp") or ""):
+                        acq_out: Dict[str, Any] = {}
+                        for sp in spans:
+                            if sp.get("span_name") == "source_acquisition":
+                                acq_out = sp.get("output_summary") or {}
+                                break
+                        dl_cnt = acq_out.get("downloaded_count")
+                        if dl_cnt is None:
+                            dl_cnt = acq_out.get("downloaded")
+                        if dl_cnt is None:
+                            dl_cnt = len([a for a in (rec.get("artifacts_created") or []) if str(a).lower().endswith((".pdf", ".md"))])
+                        last_by_portal[pid] = {
+                            "status": rec.get("status", "UNKNOWN"),
+                            "outcome": acq_out.get("outcome", rec.get("status", "UNKNOWN")),
+                            "discovered": int(acq_out.get("discovered", 0) or 0),
+                            "downloaded": int(dl_cnt or 0),
+                            "timestamp": ts,
+                        }
+                elif jtype == "HARVEST_ALL":
+                    if last_fleet is None or ts >= (last_fleet.get("timestamp") or ""):
+                        summary_out: Dict[str, Any] = {}
+                        for sp in spans:
+                            if sp.get("span_name") == "fleet_summary":
+                                summary_out = sp.get("output_summary") or {}
+                                break
+                        artifacts = rec.get("artifacts_created") or []
+                        dl_total = summary_out.get("total_downloaded")
+                        if dl_total is None:
+                            dl_total = len([a for a in artifacts if str(a).lower().endswith((".pdf", ".md"))])
+                        last_fleet = {
+                            "trace_id": rec.get("trace_id", ""),
+                            "status": rec.get("status", "COMPLETED"),
+                            "timestamp": ts,
+                            "total_discovered": int(summary_out.get("total_discovered", 0) or 0),
+                            "total_downloaded": int(dl_total or 0),
+                            "total_ingested": int(summary_out.get("total_ingested", 0) or 0),
+                            "portals": summary_out.get("portals") or {},
+                        }
         except Exception:
             pass
 
-    # 2. Check ManifestStore latest download per portal
-    manifest_path = Path("data/raw_research/.manifest.json")
+    try:
+        manifest_path = ManifestStore().manifest_path
+    except Exception:
+        manifest_path = Path("data/raw_research/.manifest.json")
+    if not manifest_path.is_file():
+        manifest_path = Path("data/raw_research/.manifest.json")
+
     if manifest_path.is_file():
         try:
             mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
             for rep in mdata.get("reports", []):
                 pid = (rep.get("portal") or "").lower()
+                if pid:
+                    stored_by_portal[pid] = stored_by_portal.get(pid, 0) + 1
                 ts = rep.get("downloaded_at") or ""
-                if pid and ts and ts > latest.get(pid, ""):
-                    latest[pid] = ts
+                if pid and ts and ts > last_sync.get(pid, ""):
+                    last_sync[pid] = ts
         except Exception:
             pass
 
-    return latest
+    return {
+        "last_sync": last_sync,
+        "last_by_portal": last_by_portal,
+        "last_fleet": last_fleet,
+        "stored_by_portal": stored_by_portal,
+        "total_stored": sum(stored_by_portal.values()),
+    }
 
 
-def render_portal_health_cards(browser_label: str = "Chrome") -> dbc.Row:
-    """Renders the Dealer Portal Health cards (JPMM, Citi, GS, BNP, DB, MS)."""
+def _get_last_sync_by_portal() -> Dict[str, str]:
+    """Return latest harvest/download ISO timestamp per portal from traces & manifest."""
+    return _get_harvest_metrics()["last_sync"]
+
+
+def _format_local_ts(raw_ts: Optional[str]) -> str:
+    if not raw_ts:
+        return "Never"
+    try:
+        dt_utc = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+        return dt_utc.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return raw_ts[:19].replace("T", " ")
+
+
+def render_fleet_summary_strip(
+    metrics: Dict[str, Any],
+    last_fleet_result: Optional[Dict[str, Any]] = None,
+) -> dbc.Card:
+    """Renders a persistent summary bar showing how many reports the fleet fetched."""
+    fleet = None
+    is_live_fleet = False
+    if isinstance(last_fleet_result, dict) and last_fleet_result:
+        is_live_fleet = True
+        p_raw = last_fleet_result.get("portals") or {}
+        fleet = {
+            "status": last_fleet_result.get("status", "COMPLETED"),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "total_discovered": int(last_fleet_result.get("total_discovered", sum(int(r.get("discovered_count", 0)) for r in p_raw.values()))),
+            "total_downloaded": int(last_fleet_result.get("total_downloaded", 0)),
+            "total_ingested": int(last_fleet_result.get("total_ingested", 0)),
+            "portals": {
+                pid: {
+                    "status": r.get("status", "UNKNOWN"),
+                    "discovered": int(r.get("discovered_count", 0)),
+                    "downloaded": int(r.get("downloaded_count", 0)),
+                    "ingested": int(r.get("ingested_count", 0)),
+                }
+                for pid, r in p_raw.items()
+            },
+        }
+    elif metrics.get("last_fleet"):
+        fleet = metrics["last_fleet"]
+
+    last_by_portal = metrics.get("last_by_portal") or {}
+    stored_by_portal = metrics.get("stored_by_portal") or {}
+    total_stored = int(metrics.get("total_stored", 0))
+
+    if fleet:
+        fetched_total = int(fleet.get("total_downloaded", 0))
+        discovered_total = int(fleet.get("total_discovered", 0))
+        ingested_total = int(fleet.get("total_ingested", 0))
+        fleet_status = str(fleet.get("status", "COMPLETED")).upper()
+        fleet_ts = _format_local_ts(fleet.get("timestamp"))
+        run_label = "Last Fleet Run" + (" (Just Now)" if is_live_fleet else "")
+        per_portal_map = fleet.get("portals") or last_by_portal
+    else:
+        fetched_total = sum(int(v.get("downloaded", 0)) for v in last_by_portal.values())
+        discovered_total = sum(int(v.get("discovered", 0)) for v in last_by_portal.values())
+        ingested_total = 0
+        fleet_status = "PER-PORTAL" if last_by_portal else "IDLE"
+        latest_ts = max((v.get("timestamp", "") for v in last_by_portal.values()), default="")
+        fleet_ts = _format_local_ts(latest_ts) if latest_ts else "No runs yet"
+        run_label = "Latest Portal Runs"
+        per_portal_map = last_by_portal
+
+    status_color = (
+        "success" if fleet_status == "SUCCESS"
+        else ("warning" if fleet_status in ("PARTIAL", "PER-PORTAL") else ("danger" if fleet_status == "FAILED" else "secondary"))
+    )
+
+    portal_badges = []
+    for p in PORTALS:
+        pid = p["id"]
+        pcode = p["code"]
+        pinfo = per_portal_map.get(pid) or last_by_portal.get(pid)
+        if pinfo:
+            dl = int(pinfo.get("downloaded", 0))
+            st = str(pinfo.get("status", "")).upper()
+            if st == "ABSTAIN":
+                b_color = "warning"
+                b_txt = f"{pcode}: skipped (auth)"
+            elif st == "FAILED":
+                b_color = "danger"
+                b_txt = f"{pcode}: failed"
+            elif dl > 0:
+                b_color = "success"
+                b_txt = f"{pcode}: {dl} fetched"
+            else:
+                b_color = "secondary"
+                b_txt = f"{pcode}: 0 new"
+        else:
+            b_color = "dark"
+            b_txt = f"{pcode}: —"
+        portal_badges.append(
+            dbc.Badge(
+                b_txt,
+                color=b_color,
+                className="me-2 mb-1 px-2 py-1 border border-secondary border-opacity-25",
+            )
+        )
+
+    sub_parts = [f"{discovered_total} discovered"]
+    if ingested_total:
+        sub_parts.append(f"{ingested_total} ingested")
+    sub_parts.append(f"at {fleet_ts}")
+
+    return dbc.Card([
+        dbc.CardBody([
+            dbc.Row([
+                dbc.Col([
+                    html.Div([
+                        html.Small(run_label, className="text-muted text-uppercase fw-semibold d-block"),
+                        html.Div([
+                            html.Span(
+                                f"{fetched_total} report{'s' if fetched_total != 1 else ''} fetched",
+                                className="fs-4 fw-bold text-success me-2" if fetched_total > 0 else "fs-4 fw-bold text-light me-2",
+                            ),
+                            dbc.Badge(fleet_status, color=status_color, className="align-middle"),
+                        ], className="d-flex align-items-center flex-wrap"),
+                        html.Small(" · ".join(sub_parts), className="text-muted font-monospace"),
+                    ]),
+                ], md=4, className="mb-2 mb-md-0"),
+                dbc.Col([
+                    html.Small("Per-Dealer Last Fetch", className="text-muted text-uppercase fw-semibold d-block mb-1"),
+                    html.Div(portal_badges, className="d-flex flex-wrap align-items-center"),
+                ], md=6, className="mb-2 mb-md-0"),
+                dbc.Col([
+                    html.Div([
+                        html.Small("Total Stored Library", className="text-muted text-uppercase fw-semibold d-block"),
+                        html.Span(f"{total_stored} PDFs", className="fs-4 fw-bold text-info"),
+                        html.Small(
+                            f" ({sum(1 for c in stored_by_portal.values() if c > 0)}/{len(PORTALS)} dealers)",
+                            className="text-muted d-block",
+                        ),
+                    ], className="text-md-end"),
+                ], md=2),
+            ], className="align-items-center"),
+        ], className="py-2 px-3"),
+    ], id="harvester-fleet-summary-card", className="border border-info border-opacity-25 bg-dark bg-opacity-50 shadow-sm mb-3")
+
+
+def render_portal_health_cards(
+    browser_label: str = "Chrome",
+    last_fleet_result: Optional[Dict[str, Any]] = None,
+) -> html.Div:
+    """Renders the Fleet Fetch Summary strip + Dealer Portal Health cards (JPMM, Citi, GS, BNP, DB, MS)."""
     auth_mgr = PortalAuthManager()
     rules_engine = HarvesterRulesEngine()
-    last_sync_map = _get_last_sync_by_portal()
+    metrics = _get_harvest_metrics()
+    last_sync_map = metrics["last_sync"]
+    last_by_portal = metrics["last_by_portal"]
+    stored_by_portal = metrics["stored_by_portal"]
+    recipes_map = RecipeStore().list_recipes()
+
+    fleet_summary_card = render_fleet_summary_strip(metrics, last_fleet_result=last_fleet_result)
 
     cards = []
     for p in PORTALS:
@@ -329,14 +567,25 @@ def render_portal_health_cards(browser_label: str = "Chrome") -> dbc.Row:
         kw_count = len(pcfg.keyword_watchlist) if pcfg else 0
 
         raw_sync = last_sync_map.get(pid) or last_mod
-        if raw_sync:
-            try:
-                dt_utc = datetime.fromisoformat(raw_sync.replace("Z", "+00:00"))
-                last_sync_str = dt_utc.astimezone().strftime("%Y-%m-%d %H:%M:%S")
-            except Exception:
-                last_sync_str = raw_sync[:19].replace("T", " ")
+        last_sync_str = _format_local_ts(raw_sync)
+
+        p_last = (
+            (last_fleet_result.get("portals") or {}).get(pid)
+            if isinstance(last_fleet_result, dict)
+            else None
+        )
+        if p_last:
+            last_fetched_cnt = int(p_last.get("downloaded_count", 0))
+            last_disc_cnt = int(p_last.get("discovered_count", 0))
+            last_run_str = f"{last_fetched_cnt} fetched ({last_disc_cnt} found)"
+        elif pid in last_by_portal:
+            last_fetched_cnt = int(last_by_portal[pid].get("downloaded", 0))
+            last_disc_cnt = int(last_by_portal[pid].get("discovered", 0))
+            last_run_str = f"{last_fetched_cnt} fetched ({last_disc_cnt} found)"
         else:
-            last_sync_str = "Never"
+            last_fetched_cnt = 0
+            last_run_str = "None yet"
+        stored_cnt = int(stored_by_portal.get(pid, 0))
 
         card = dbc.Col([
             dbc.Card([
@@ -378,8 +627,27 @@ def render_portal_health_cards(browser_label: str = "Chrome") -> dbc.Row:
                             html.Span(f"Lookback: {lookback} days | Max: {max_dl} docs/run", className="text-muted"),
                         ], className="small mb-1"),
                         html.Div([
+                            DashIconify(icon="carbon:document-download", className="me-1 text-success"),
+                            html.Span(
+                                f"Last run: {last_run_str} | Stored: {stored_cnt} PDFs",
+                                className="text-light fw-semibold" if last_fetched_cnt > 0 else "text-muted",
+                            ),
+                        ], className="small mb-1"),
+                        html.Div([
                             DashIconify(icon="carbon:time", className="me-1 text-secondary"),
                             html.Span(f"Last sync: {last_sync_str}", className="text-muted font-monospace"),
+                        ], className="small mb-1"),
+                        html.Div([
+                            DashIconify(icon="carbon:bot", className="me-1 text-warning"),
+                            html.Span(
+                                (
+                                    f"Recipe: Learned ({(recipes_map[pid].discovery or {}).get('strategy', 'custom')}, "
+                                    f"{(recipes_map[pid].learned_at or '')[:10]})"
+                                )
+                                if pid in recipes_map
+                                else "Recipe: Built-in default",
+                                className="text-info fw-semibold" if pid in recipes_map else "text-muted",
+                            ),
                         ], className="small"),
                     ], className="mb-3 p-2 bg-dark bg-opacity-25 rounded border border-secondary border-opacity-25"),
 
@@ -405,15 +673,32 @@ def render_portal_health_cards(browser_label: str = "Chrome") -> dbc.Row:
                         color="info",
                         outline=True,
                         size="sm",
-                        className="w-100",
+                        className="w-100 mb-2",
                     ),
+                    html.Div([
+                        dbc.Button(
+                            [DashIconify(icon="carbon:education", className="me-1"), "Teach Navigation"],
+                            id=f"btn-teach-{pid}",
+                            color="warning",
+                            outline=True,
+                            size="sm",
+                            className="flex-fill me-2",
+                        ),
+                        dbc.Button(
+                            [DashIconify(icon="carbon:code", className="me-1"), "Recipe"],
+                            id=f"btn-recipe-{pid}",
+                            color="secondary",
+                            outline=True,
+                            size="sm",
+                        ),
+                    ], className="d-flex w-100"),
                 ], className="py-3"),
             ], className="h-100 border border-secondary border-opacity-25 bg-dark bg-opacity-25 shadow-sm")
         ], width=4, className="mb-3")
 
         cards.append(card)
 
-    return dbc.Row(cards)
+    return html.Div([fleet_summary_card, dbc.Row(cards)])
 
 
 # =============================================================================
@@ -571,8 +856,14 @@ def render_waterfall_explorer() -> html.Div:
             # Detail pill
             s_out = s.get("output_summary") or {}
             out_desc = []
-            if "downloaded" in s_out:
-                out_desc.append(f"dl: {s_out['downloaded']}")
+            if "downloaded_count" in s_out:
+                dl_val = s_out["downloaded_count"]
+                disc_val = s_out.get("discovered")
+                out_desc.append(f"fetched: {dl_val}/{disc_val} found" if disc_val is not None else f"fetched: {dl_val}")
+            elif "downloaded" in s_out:
+                out_desc.append(f"fetched: {s_out['downloaded']}")
+            elif "total_downloaded" in s_out:
+                out_desc.append(f"fleet fetched: {s_out['total_downloaded']}")
             if "chunks" in s_out:
                 out_desc.append(f"{s_out['chunks']} chunks")
             if "trades_extracted" in s_out:
@@ -891,6 +1182,7 @@ def update_login_button_labels(browser_choice: str):
         Input("btn-run-harvester-fleet", "n_clicks"),
         *[Input(f"btn-harvest-{pid}", "n_clicks") for pid in _PORTAL_IDS],
         *[Input(f"btn-login-{pid}", "n_clicks") for pid in _PORTAL_IDS],
+        *[Input(f"btn-teach-{pid}", "n_clicks") for pid in _PORTAL_IDS],
         Input("btn-refresh-harvester-status", "n_clicks"),
     ],
     [
@@ -917,20 +1209,41 @@ def handle_harvester_actions(*args):
     should_auto_ingest = bool(auto_ingest)
 
     alert_banner = None
+    fleet_res: Optional[Dict[str, Any]] = None
 
     if trigger_id == "btn-run-harvester-fleet":
         try:
             mgr = HarvestManager()
             res = mgr.run_all(auto_ingest=should_auto_ingest, browser_choice=b_choice)
+            fleet_res = res
             status = res.get("status", "COMPLETED")
+            total_disc = res.get("total_discovered", 0)
             total_dl = res.get("total_downloaded", 0)
             total_ing = res.get("total_ingested", 0)
             trace_id = res.get("trace_id", "N/A")
+            portal_results = res.get("portals") or {}
+            breakdown_parts = []
+            for p in PORTALS:
+                pid = p["id"]
+                if pid in portal_results:
+                    pr = portal_results[pid]
+                    pst = str(pr.get("status", "")).upper()
+                    if pst == "ABSTAIN":
+                        breakdown_parts.append(f"{p['code']}: skipped")
+                    elif pst == "FAILED":
+                        breakdown_parts.append(f"{p['code']}: failed")
+                    else:
+                        breakdown_parts.append(f"{p['code']}: {pr.get('downloaded_count', 0)}")
 
             alert_color = "success" if status == "SUCCESS" else ("warning" if status == "PARTIAL" else "info")
             alert_banner = dbc.Alert([
                 html.Strong(f"Harvester Fleet Run {status}: "),
-                f"Downloaded {total_dl} publications, ingested {total_ing} documents into RAG pipeline. ",
+                f"Fetched {total_dl} report{'s' if total_dl != 1 else ''} "
+                f"(discovered {total_disc}, ingested {total_ing} into RAG). ",
+                html.Span(
+                    f"[{' | '.join(breakdown_parts)}] " if breakdown_parts else "",
+                    className="fw-semibold",
+                ),
                 html.Span(f"(Trace ID: {trace_id})", className="font-monospace small"),
             ], color=alert_color, dismissable=True)
         except Exception as e:
@@ -942,15 +1255,17 @@ def handle_harvester_actions(*args):
             mgr = HarvestManager()
             res = mgr.run_harvest(portal=portal_id, auto_ingest=should_auto_ingest, browser_choice=b_choice)
             status = res.get("status", "COMPLETED")
+            disc_cnt = res.get("discovered_count", 0)
             dl_cnt = res.get("downloaded_count", 0)
             ing_cnt = res.get("ingested_count", 0)
             trace_id = res.get("trace_id", "N/A")
 
             alert_banner = dbc.Alert([
                 html.Strong(f"{portal_id.upper()} Harvest {status}: "),
-                f"Downloaded {dl_cnt} reports, ingested {ing_cnt} documents. ",
+                f"Fetched {dl_cnt} report{'s' if dl_cnt != 1 else ''} "
+                f"(discovered {disc_cnt}, ingested {ing_cnt} documents). ",
                 html.Span(f"(Trace ID: {trace_id})", className="font-monospace small"),
-            ], color="info" if status in ("SUCCESS", "PARTIAL") else "secondary", dismissable=True)
+            ], color="success" if dl_cnt > 0 else ("info" if status in ("SUCCESS", "PARTIAL") else "secondary"), dismissable=True)
         except Exception as e:
             alert_banner = dbc.Alert(f"Harvest failed for {portal_id}: {str(e)}", color="danger", dismissable=True)
 
@@ -970,9 +1285,29 @@ def handle_harvester_actions(*args):
 
         alert_banner = dbc.Alert([
             html.Strong("🚀 Interactive Login Window Launched: "),
-            f"Opened {b_label} browser for {p_name}. Please complete login and MFA in the browser window. "
-            f"Session cookies will be automatically saved to config/browser_state/{portal_id}_auth.json upon completion.",
+            f"Opened {b_label} browser for {p_name}. Complete login and MFA at your own pace, then close the browser window "
+            f"— your session cookies will be saved automatically to config/browser_state/{portal_id}_auth.json.",
         ], color="info", dismissable=True)
+
+    elif trigger_id in _TEACH_BTN_IDS:
+        portal_id = trigger_id.replace("btn-teach-", "")
+        p_name = next((p["name"] for p in PORTALS if p["id"] == portal_id), portal_id.upper())
+
+        def _bg_teach(target_portal: str, ch: str):
+            try:
+                res = teach_portal_navigation(target_portal, browser_choice=ch, timeout_seconds=300)
+                logger.info("Compiled navigation recipe for %s: %s", target_portal, res)
+            except Exception as exc:
+                logger.error("Teach navigation error for %s: %s", target_portal, exc)
+
+        threading.Thread(target=_bg_teach, args=(portal_id, b_choice), daemon=True).start()
+
+        alert_banner = dbc.Alert([
+            html.Strong(f"🎓 Teach Navigation Started ({p_name}): "),
+            f"Opened {b_label}. Sign in if needed, navigate to the research feed, click/download 1–2 PDFs, "
+            f"then close the browser window. A deterministic recipe will be compiled and saved to "
+            f"config/harvester_recipes/{portal_id}.yaml (click Refresh Fleet afterward to inspect).",
+        ], color="warning", dismissable=True)
 
     elif trigger_id == "btn-refresh-harvester-status":
         refreshed_at = datetime.now().strftime("%H:%M:%S")
@@ -986,7 +1321,11 @@ def handle_harvester_actions(*args):
     # Re-render all views safely so a transient lock in one panel cannot break refresh
     refreshed_cards = _safe_render_section(
         "portal health cards",
-        lambda: render_portal_health_cards(browser_label=b_label),
+        (
+            (lambda: render_portal_health_cards(browser_label=b_label, last_fleet_result=fleet_res))
+            if fleet_res is not None
+            else (lambda: render_portal_health_cards(browser_label=b_label))
+        ),
     )
     refreshed_waterfall = _safe_render_section("execution waterfall", render_waterfall_explorer)
     refreshed_manifest = _safe_render_section("manifest blotter", render_manifest_blotter)
@@ -1270,3 +1609,139 @@ def save_imported_session_cookies(n_clicks, portal_id, raw_input, browser_choice
         render_portal_health_cards(browser_label=b_label),
         render_audit_console(),
     )
+
+
+def render_recipe_modal() -> html.Div:
+    """Renders modal to inspect, edit, or delete a portal's learned YAML navigation recipe."""
+    return html.Div([
+        dcc.Store(id="recipe-modal-portal-store", data="bnp"),
+        dbc.Modal([
+            dbc.ModalHeader(
+                dbc.ModalTitle(id="recipe-modal-title", children="Navigation Recipe YAML"),
+                close_button=True,
+                className="bg-dark text-light border-secondary",
+            ),
+            dbc.ModalBody([
+                html.P(
+                    "Declarative navigation recipe executed before built-in scraper fallbacks "
+                    "(stored at config/harvester_recipes/<portal>.yaml). Use 'Teach Navigation' to auto-generate "
+                    "from a recorded browser session, or edit and save directly here.",
+                    className="small text-muted mb-2",
+                ),
+                dbc.Textarea(
+                    id="recipe-modal-yaml-textarea",
+                    placeholder="No learned recipe yet. Click 'Teach Navigation' on the portal card or paste a YAML recipe here...",
+                    rows=14,
+                    className="font-monospace small bg-black text-light border-secondary mb-2",
+                ),
+                html.Div(id="recipe-modal-feedback"),
+            ], className="bg-dark text-light"),
+            dbc.ModalFooter([
+                dbc.Button("Delete Recipe", id="btn-delete-recipe", color="danger", outline=True, size="sm", className="me-auto"),
+                dbc.Button("Close", id="btn-close-recipe-modal", color="secondary", outline=True, size="sm"),
+                dbc.Button(
+                    [DashIconify(icon="carbon:save", className="me-1"), "Save Recipe YAML"],
+                    id="btn-save-recipe-yaml",
+                    color="warning",
+                    size="sm",
+                    className="fw-semibold",
+                ),
+            ], className="bg-dark border-secondary"),
+        ], id="harvester-recipe-modal", is_open=False, size="lg", centered=True),
+    ])
+
+
+@callback(
+    [
+        Output("harvester-recipe-modal", "is_open"),
+        Output("recipe-modal-portal-store", "data"),
+        Output("recipe-modal-title", "children"),
+        Output("recipe-modal-yaml-textarea", "value"),
+        Output("recipe-modal-feedback", "children"),
+    ],
+    [
+        *[Input(f"btn-recipe-{pid}", "n_clicks") for pid in _PORTAL_IDS],
+        Input("btn-close-recipe-modal", "n_clicks"),
+    ],
+    prevent_initial_call=True,
+)
+def toggle_recipe_modal(*_args):
+    """Opens or closes the Navigation Recipe YAML inspector/editor modal."""
+    triggered = [t for t in (ctx.triggered or []) if t.get("value")]
+    if not triggered:
+        return no_update, no_update, no_update, no_update, no_update
+
+    prop_id = str(triggered[0].get("prop_id") or "")
+    trig = prop_id.split(".")[0] if "." in prop_id else ctx.triggered_id
+    if trig == "btn-close-recipe-modal":
+        return False, no_update, no_update, no_update, None
+
+    if trig in _RECIPE_BTN_IDS:
+        pid = trig.replace("btn-recipe-", "")
+        pname = next((p["name"] for p in PORTALS if p["id"] == pid), pid.upper())
+        rec = RecipeStore().load_recipe(pid)
+        yaml_text = rec.to_yaml() if rec is not None else ""
+        return True, pid, f"🧭 Navigation Recipe — {pname}", yaml_text, None
+
+    return no_update, no_update, no_update, no_update, no_update
+
+
+@callback(
+    [
+        Output("harvester-recipe-modal", "is_open", allow_duplicate=True),
+        Output("recipe-modal-feedback", "children", allow_duplicate=True),
+        Output("harvester-execution-status-banner", "children", allow_duplicate=True),
+        Output("harvester-health-cards-container", "children", allow_duplicate=True),
+    ],
+    [
+        Input("btn-save-recipe-yaml", "n_clicks"),
+        Input("btn-delete-recipe", "n_clicks"),
+    ],
+    [
+        State("recipe-modal-portal-store", "data"),
+        State("recipe-modal-yaml-textarea", "value"),
+        State("harvester-browser-choice", "value"),
+    ],
+    prevent_initial_call=True,
+)
+def save_or_delete_portal_recipe(n_save, n_del, portal_id, raw_yaml, browser_choice):
+    """Validates and saves or deletes a portal's YAML navigation recipe."""
+    triggered = [t for t in (ctx.triggered or []) if t.get("value")]
+    if not triggered or not portal_id:
+        return no_update, no_update, no_update, no_update
+
+    prop_id = str(triggered[0].get("prop_id") or "")
+    trig = prop_id.split(".")[0] if "." in prop_id else ctx.triggered_id
+    b_label = "Chrome" if (browser_choice or "chrome") == "chrome" else "Edge"
+    store = RecipeStore()
+    pname = next((p["name"] for p in PORTALS if p["id"] == portal_id), str(portal_id).upper())
+
+    if trig == "btn-delete-recipe":
+        removed = store.delete_recipe(portal_id)
+        banner = dbc.Alert(
+            f"Deleted custom recipe for {pname}; reverted to built-in scraper."
+            if removed
+            else f"No saved recipe existed for {pname}.",
+            color="secondary",
+            dismissable=True,
+        )
+        return False, None, banner, render_portal_health_cards(browser_label=b_label)
+
+    if trig == "btn-save-recipe-yaml":
+        try:
+            recipe = PortalRecipe.from_yaml(raw_yaml or "", default_portal=portal_id)
+            recipe.portal = str(portal_id).strip().lower()
+            recipe.source = "manual"
+            saved_path = store.save_recipe(recipe)
+        except Exception as exc:
+            err = dbc.Alert(f"⚠️ Invalid recipe YAML: {exc}", color="danger", className="small mb-0 mt-2")
+            return True, err, no_update, no_update
+
+        banner = dbc.Alert(
+            f"✅ Saved navigation recipe for {pname} ({saved_path}).",
+            color="success",
+            dismissable=True,
+        )
+        return False, None, banner, render_portal_health_cards(browser_label=b_label)
+
+    return no_update, no_update, no_update, no_update

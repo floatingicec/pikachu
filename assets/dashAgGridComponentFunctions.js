@@ -157,6 +157,62 @@
     return React.createElement('span', { style: { color: color, fontWeight: weight, fontVariantNumeric: 'tabular-nums' } }, txt);
   };
 
+  function resolveTaylorStanceStyle(stanceOrGap) {
+    if (typeof stanceOrGap === 'number' && !isNaN(stanceOrGap)) {
+      if (stanceOrGap >= 200) return { fg: '#ff1744', bg: 'rgba(255, 23, 68, 0.14)', border: 'rgba(255, 23, 68, 0.42)' };
+      if (stanceOrGap >= 50) return { fg: '#ffa000', bg: 'rgba(255, 160, 0, 0.14)', border: 'rgba(255, 160, 0, 0.42)' };
+      if (stanceOrGap >= -50) return { fg: '#00c853', bg: 'rgba(0, 200, 83, 0.14)', border: 'rgba(0, 200, 83, 0.42)' };
+      if (stanceOrGap >= -200) return { fg: '#2979ff', bg: 'rgba(41, 121, 255, 0.14)', border: 'rgba(41, 121, 255, 0.42)' };
+      return { fg: '#7c4dff', bg: 'rgba(124, 77, 255, 0.14)', border: 'rgba(124, 77, 255, 0.42)' };
+    }
+    var u = String(stanceOrGap || '').toUpperCase();
+    if (u.indexOf('SIGNIFICANTLY LOOSE') !== -1) return { fg: '#ff1744', bg: 'rgba(255, 23, 68, 0.14)', border: 'rgba(255, 23, 68, 0.42)' };
+    if (u.indexOf('MODERATELY LOOSE') !== -1 || u.indexOf('LOOSE') !== -1) return { fg: '#ffa000', bg: 'rgba(255, 160, 0, 0.14)', border: 'rgba(255, 160, 0, 0.42)' };
+    if (u.indexOf('NEUTRAL') !== -1) return { fg: '#00c853', bg: 'rgba(0, 200, 83, 0.14)', border: 'rgba(0, 200, 83, 0.42)' };
+    if (u.indexOf('SIGNIFICANTLY TIGHT') !== -1) return { fg: '#7c4dff', bg: 'rgba(124, 77, 255, 0.14)', border: 'rgba(124, 77, 255, 0.42)' };
+    if (u.indexOf('MODERATELY TIGHT') !== -1 || u.indexOf('TIGHT') !== -1) return { fg: '#2979ff', bg: 'rgba(41, 121, 255, 0.14)', border: 'rgba(41, 121, 255, 0.42)' };
+    return { fg: 'var(--text-secondary)', bg: 'rgba(120, 144, 156, 0.14)', border: 'rgba(120, 144, 156, 0.35)' };
+  }
+
+  dagfuncs.StitchTaylorStancePill = function (props) {
+    var React = window.React;
+    var raw = props && props.value != null ? String(props.value).trim() : '';
+    if (!raw) {
+      return React.createElement('span', { style: { color: 'var(--text-muted)' } }, '—');
+    }
+    var st = resolveTaylorStanceStyle(raw);
+    return React.createElement(
+      'span',
+      {
+        className: 'stitch-ag-status-pill',
+        style: {
+          color: st.fg,
+          backgroundColor: st.bg,
+          borderColor: st.border,
+          fontWeight: '600',
+        },
+      },
+      React.createElement('span', { className: 'stitch-ag-status-dot', style: { backgroundColor: st.fg } }),
+      raw
+    );
+  };
+
+  dagfuncs.StitchTaylorGapCell = function (props) {
+    var React = window.React;
+    var val = props ? props.value : null;
+    if (val === null || val === undefined || val === '') {
+      return React.createElement('span', { style: { color: 'var(--text-muted)' } }, '—');
+    }
+    var num = typeof val === 'number' ? val : parseFloat(String(val).replace(/[^0-9.\-+]/g, ''));
+    var txt = !isNaN(num) ? (num > 0 ? '+' + Math.round(num) : String(Math.round(num))) : String(val);
+    var st = resolveTaylorStanceStyle(num);
+    return React.createElement(
+      'span',
+      { style: { color: st.fg, fontWeight: '600', fontVariantNumeric: 'tabular-nums' } },
+      txt
+    );
+  };
+
   function getGridApi(gridId) {
     if (!gridId || !window.dash_ag_grid || typeof window.dash_ag_grid.getApi !== 'function') {
       return null;

@@ -14,7 +14,12 @@ from .requests import HistoryRequest
 
 
 _DATASET_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
-_CONTRACT_KEYS = frozenset(
+_RELEASE_TIME_LOCAL = re.compile(r"^\d{2}:\d{2}$")
+_VALID_VINTAGE_MODES = frozenset(
+    {"bitemporal", "market_close", "lag_shifted_proxy", "unvintaged"}
+)
+_VALID_DEFAULT_GRADINGS = frozenset({1, 2, 3})
+_REQUIRED_CONTRACT_KEYS = frozenset(
     {
         "dataset_id",
         "version",
@@ -33,6 +38,17 @@ _CONTRACT_KEYS = frozenset(
         "manual_override_allowed",
     }
 )
+_OPTIONAL_PIT_KEYS = frozenset(
+    {
+        "vintage_mode",
+        "eop_lag_days",
+        "mop_lag_days",
+        "release_time_local",
+        "default_grading",
+        "max_ffill_days",
+    }
+)
+_CONTRACT_KEYS = _REQUIRED_CONTRACT_KEYS | _OPTIONAL_PIT_KEYS
 
 
 @dataclass(frozen=True)
@@ -54,6 +70,12 @@ class DatasetContract:
     reconciliation_tolerance_bps: float
     timezone: str
     manual_override_allowed: bool
+    vintage_mode: str = "unvintaged"
+    eop_lag_days: int | None = None
+    mop_lag_days: int | None = None
+    release_time_local: str | None = None
+    default_grading: int = 3
+    max_ffill_days: int = 3
 
     def __post_init__(self) -> None:
         """Validate and defensively normalize every public construction path."""
@@ -74,6 +96,12 @@ class DatasetContract:
                 "reconciliation_tolerance_bps": self.reconciliation_tolerance_bps,
                 "timezone": self.timezone,
                 "manual_override_allowed": self.manual_override_allowed,
+                "vintage_mode": self.vintage_mode,
+                "eop_lag_days": self.eop_lag_days,
+                "mop_lag_days": self.mop_lag_days,
+                "release_time_local": self.release_time_local,
+                "default_grading": self.default_grading,
+                "max_ffill_days": self.max_ffill_days,
             }
         )
         for name, value in values.items():
@@ -142,7 +170,7 @@ def _load_contract(path: Path) -> DatasetContract:
     if not isinstance(payload, dict):
         raise ValueError("contract must be a JSON object")
     unknown = set(payload) - _CONTRACT_KEYS
-    missing = _CONTRACT_KEYS - set(payload)
+    missing = _REQUIRED_CONTRACT_KEYS - set(payload)
     if unknown:
         raise ValueError(f"contract contains unknown keys: {sorted(unknown)!r}")
     if missing:
@@ -205,7 +233,57 @@ def _normalised_contract_values(payload: Mapping[str, object]) -> dict[str, obje
         "manual_override_allowed": _boolean(
             payload["manual_override_allowed"], "manual_override_allowed"
         ),
+        **_normalised_pit_values(payload),
     }
+
+
+def _normalised_pit_values(payload: Mapping[str, object]) -> dict[str, object]:
+    vintage_mode = _vintage_mode(payload.get("vintage_mode", "unvintaged"))
+    eop_lag_days = _optional_nonnegative_integer(payload.get("eop_lag_days"), "eop_lag_days")
+    mop_lag_days = _optional_nonnegative_integer(payload.get("mop_lag_days"), "mop_lag_days")
+    release_time_local = _optional_release_time(payload.get("release_time_local"))
+    default_grading = _default_grading(payload.get("default_grading", 3))
+    max_ffill_days = _nonnegative_integer(payload.get("max_ffill_days", 3), "max_ffill_days")
+    return {
+        "vintage_mode": vintage_mode,
+        "eop_lag_days": eop_lag_days,
+        "mop_lag_days": mop_lag_days,
+        "release_time_local": release_time_local,
+        "default_grading": default_grading,
+        "max_ffill_days": max_ffill_days,
+    }
+
+
+def _vintage_mode(value: object) -> str:
+    mode = _string(value, "vintage_mode")
+    if mode not in _VALID_VINTAGE_MODES:
+        raise ValueError(
+            f"vintage_mode must be one of {sorted(_VALID_VINTAGE_MODES)!r}, got {mode!r}"
+        )
+    return mode
+
+
+def _default_grading(value: object) -> int:
+    if type(value) is not int or value not in _VALID_DEFAULT_GRADINGS:
+        raise ValueError(f"default_grading must be one of (1, 2, 3), got {value!r}")
+    return value
+
+
+def _optional_nonnegative_integer(value: object, label: str) -> int | None:
+    if value is None:
+        return None
+    return _nonnegative_integer(value, label)
+
+
+def _optional_release_time(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _RELEASE_TIME_LOCAL.fullmatch(value):
+        raise ValueError(f"release_time_local must match HH:MM, got {value!r}")
+    hour, minute = int(value[:2]), int(value[3:])
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ValueError(f"release_time_local out of range: {value!r}")
+    return value
 
 
 def _string(value: object, label: str) -> str:

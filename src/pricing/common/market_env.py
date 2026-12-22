@@ -360,6 +360,7 @@ class MarketEnvironment:
         ),
         commodities: Sequence[str] = ("GC", "CL", "HG", "SI"),
         data_access=None,
+        allow_ingest: bool = True,
     ) -> "MarketEnvironment":
         """Build an immutable ``MarketEnvironment`` from canonical Unified DAO tables."""
         end_dt = as_of_date or dt.date.today()
@@ -417,14 +418,16 @@ class MarketEnvironment:
         latest_px: Dict[str, float] = {}
         hist_series: Dict[str, pd.Series] = {}
         try:
+            from src.data.access.live_helpers import load_live_history
             start_dt = end_dt - dt.timedelta(days=120)
-            res = da.market.history(
+            res = load_live_history(
+                da,
                 symbols=tuple(dict.fromkeys(symbols)),
                 start=start_dt,
                 end=end_dt,
                 fields=("close_price",),
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=dt.datetime.now(dt.timezone.utc),
+                as_of=end_dt if (as_of_date is not None and end_dt < dt.date.today()) else None,
+                allow_ingest=bool(allow_ingest),
             )
             frame = res.data if getattr(res, "data", None) is not None else res.require_usable()
             if isinstance(frame, pd.DataFrame) and not frame.empty:

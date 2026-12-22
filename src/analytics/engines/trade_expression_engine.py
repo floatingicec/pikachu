@@ -272,6 +272,7 @@ class TradeExpressionEngine:
         r_base: Optional[float] = None,
         r_quote: Optional[float] = None,
     ) -> tuple[float, list[str]]:
+        stale_fwd_fallback: tuple[float, dt.date, list[str]] | None = None
         try:
             dates_result = self._unified_dao.datasets.load('fx_forwards.dates', filters={'pair': pair})
             dates = _safe_data(dates_result)
@@ -285,27 +286,37 @@ class TradeExpressionEngine:
                 selected = snapshot[snapshot['tenor'].astype(str).str.upper() == tenor.upper()]
                 if not selected.empty:
                     warnings = [warning.message for result in (dates_result, snapshot_result) for warning in result.warnings]
-                    return (float(selected.iloc[-1]['forward_rate']), warnings)
+                    fwd_val = float(selected.iloc[-1]['forward_rate'])
+                    if (as_of_date - snapshot_date).days <= 7:
+                        return (fwd_val, warnings)
+                    stale_fwd_fallback = (fwd_val, snapshot_date, warnings)
         except Exception:
             pass
 
         # Covered Interest Parity (CIP) analytical forward rate from live DAO benchmark rates
-        from src.pricing.fx_forward_pricer import FXForwardPricer
-        _, resolved_quote, resolved_base = self._resolve_pricing_rates(
-            f'{pair.split()[0].upper()} Curncy',
-            horizon_days=horizon_days,
-            r_dom=r_quote,
-            r_for=r_base,
-        )
-        horizon_years = horizon_days / 365.0
-        fwd_rate = FXForwardPricer.cip_theoretical_forward(
-            spot,
-            r_base=resolved_base,
-            r_quote=resolved_quote,
-            tenor_years=horizon_years,
-            pair=pair.split()[0].upper(),
-        )
-        return (fwd_rate, [f'FX forward calculated via live-DAO Covered Interest Parity (CIP) for {pair} {tenor}.'])
+        try:
+            from src.pricing.fx_forward_pricer import FXForwardPricer
+            _, resolved_quote, resolved_base = self._resolve_pricing_rates(
+                f'{pair.split()[0].upper()} Curncy',
+                horizon_days=horizon_days,
+                r_dom=r_quote,
+                r_for=r_base,
+            )
+            horizon_years = horizon_days / 365.0
+            fwd_rate = FXForwardPricer.cip_theoretical_forward(
+                spot,
+                r_base=resolved_base,
+                r_quote=resolved_quote,
+                tenor_years=horizon_years,
+                pair=pair.split()[0].upper(),
+            )
+            return (fwd_rate, [f'FX forward calculated via live-DAO Covered Interest Parity (CIP) for {pair} {tenor}.'])
+        except Exception:
+            if stale_fwd_fallback is not None:
+                fwd_val, snap_dt, warns = stale_fwd_fallback
+                warns.append(f'DataStatus.DEGRADED: Legacy fx_forwards snapshot as-of {snap_dt.isoformat()} used for {pair} {tenor}.')
+                return (fwd_val, warns)
+            raise
 
     def evaluate_expressions(
         self,

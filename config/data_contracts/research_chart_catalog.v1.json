@@ -1,0 +1,42 @@
+{
+  "dataset_id": "research.chart_catalog",
+  "version": 1,
+  "canonical_fields": [
+    "chart_id",
+    "title",
+    "subtitle",
+    "chart_type",
+    "data_mode",
+    "thumbnail_url",
+    "updated_at",
+    "as_of_date",
+    "source"
+  ],
+  "required_fields": [
+    "chart_id",
+    "title",
+    "source"
+  ],
+  "natural_key": [
+    "chart_id",
+    "source"
+  ],
+  "frequency": "daily",
+  "freshness_target_seconds": 172800,
+  "maximum_usable_age_seconds": 2592000,
+  "minimum_coverage": 0.0,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "chart_id": 0.0,
+    "title": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "vanda"
+  ],
+  "reconciliation_tolerance_bps": 0.0,
+  "timezone": "UTC",
+  "manual_override_allowed": true,
+  "vintage_mode": "market_close",
+  "default_grading": 2
+}

@@ -234,3 +234,147 @@ print("LIVE_SMOKE_OK=" + json.dumps(results))
     )
     assert proc.returncode == 0, f"Live smoke failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     assert "LIVE_SMOKE_OK=" in proc.stdout
+
+
+def test_stale_weekday_triggers_auto_refresh_and_live_badge(monkeypatch):
+    """When live DB bars are stale on a weekday, auto_refresh invokes Bloomberg delta refresh."""
+    from src.analytics.engines import fx_microstructure_engine as fme
+
+    stale_bars = _make_intraday_ohlc_bars(
+        periods=200, base_price=1.0800, reported_volume=5000.0, end="2026-12-12 05:45:00"
+    )
+    fresh_now = pd.Timestamp.now().floor("15min")
+    fresh_bars = _make_intraday_ohlc_bars(
+        periods=200,
+        base_price=1.0725,
+        reported_volume=9000.0,
+        end=fresh_now.strftime("%Y-%m-%d %H:%M:%S"),
+    )
+    state = {"refreshed": False, "calls": []}
+
+    class _DynamicDatasets:
+        def load(self, dataset_name: str, filters: dict | None = None):
+            assert dataset_name == "market.intraday.recent"
+            df = fresh_bars if state["refreshed"] else stale_bars
+            return SimpleNamespace(data=df, require_usable=lambda: df)
+
+    fake_dao = SimpleNamespace(datasets=_DynamicDatasets())
+
+    def _fake_refresh(symbols, **kw):
+        state["calls"].append((symbols, kw))
+        state["refreshed"] = True
+        return {"updated_rows": 393, "symbols": {str(symbols): 393}, "errors": {}}
+
+    monkeypatch.setattr(fme, "refresh_intraday_minute_prices", _fake_refresh)
+    monkeypatch.setattr("src.data.dao", fake_dao)
+
+    df_loaded, meta = fme.load_intraday_microstructure_data(
+        "EURUSD",
+        lookback_days=30,
+        auto_refresh=True,
+    )
+    assert len(state["calls"]) == 1
+    assert meta["stale_hours"] < 1.0
+    assert meta["is_stale_or_weekend"] is False
+
+    df_loaded.attrs["microstructure_meta"] = meta
+    monkeypatch.setattr(
+        fxvol_tab,
+        "_load_intraday_microstructure",
+        lambda pair, lb, **kw: (df_loaded, meta["source_name"]),
+    )
+    tree = fxvol_tab.compute_microstructure(1, "EURUSD", 30)
+    _assert_valid_microstructure_tree(tree, expect_estimated=False)
+    assert "Live Intraday (" in str(tree)
+
+
+def test_interactive_vwap_presets_zoom_and_click_to_anchor(monkeypatch):
+    """Verify presets, chart-zoom relayoutData, click-to-anchor AVWAP, ±1σ/±2σ bands, and synced VP."""
+    import dash
+    from src.analytics.engines.fx_microstructure_engine import compute_window_vwap_profile
+
+    bars = _make_intraday_ohlc_bars(
+        periods=1200, base_price=1.0750, reported_volume=8000.0, end="2026-12-18 03:45:00"
+    ).set_index("trade_time")
+    bars["effective_volume"] = bars["volume"]
+
+    # 1. Test all presets + exact math check on 24H
+    for p in ("4H", "24H", "SESSION", "3D", "1W", "2W", "FULL", "CUSTOM"):
+        res = compute_window_vwap_profile(bars, preset=p, custom_hours=36)
+        assert math.isfinite(res["active_vwap"]) and res["active_vwap"] > 0
+        assert math.isfinite(res["window_poc"]) and res["window_poc"] > 0
+        av = res["avwap_df"]
+        assert not av.empty
+        assert (av["upper_2s"] >= av["upper_1s"] - 1e-12).all()
+        assert (av["upper_1s"] >= av["vwap"] - 1e-12).all()
+        assert (av["vwap"] >= av["lower_1s"] - 1e-12).all()
+        assert (av["lower_1s"] >= av["lower_2s"] - 1e-12).all()
+
+    # Exact weighted mean check on explicit zoom window
+    z0 = bars.index[-120]
+    z1 = bars.index[-20]
+    res_z = compute_window_vwap_profile(bars, window_start=z0, window_end=z1)
+    sl = bars.loc[z0:z1]
+    expected_vwap = float((sl["close_price"] * sl["effective_volume"]).sum() / sl["effective_volume"].sum())
+    assert res_z["active_vwap"] == pytest.approx(expected_vwap, rel=1e-9)
+    assert res_z["mode"] == "zoom"
+
+    # 2. Test interactive Dash callback (zoom relayout, click-to-anchor, identical-range loop guard, reset)
+    store = {
+        "pair": "EURUSD",
+        "lb": 30,
+        "vwap_basis": "Rep. Vol",
+        "vol_axis_label": "Reported Volume / Tick Count",
+        "vwap_24h": 1.075,
+        "vwap_1w": 1.074,
+        "poc_full": 1.073,
+        "ts": [ts.isoformat() for ts in bars.index],
+        "px": bars["close_price"].astype(float).tolist(),
+        "vol": bars["effective_volume"].astype(float).tolist(),
+    }
+
+    # Simulate chart zoom relayoutData
+    monkeypatch.setattr(
+        dash,
+        "ctx",
+        SimpleNamespace(
+            triggered_id="fxv-micro-price-graph",
+            triggered=[{"prop_id": "fxv-micro-price-graph.relayoutData"}],
+        ),
+    )
+    relayout = {"xaxis.range[0]": z0.isoformat(), "xaxis.range[1]": z1.isoformat()}
+    summary, fig_px, fig_vp, state1 = fxvol_tab.update_microstructure_interactive_vwap(
+        "1W", 48, True, True, None, relayout, None, store, None
+    )
+    assert state1["mode"] == "zoom"
+    assert "Chart Window" in str(summary)
+    assert len(fig_px.data) == 6  # 4 bands + spot + active VWAP
+    json.dumps(fig_px.to_plotly_json(), allow_nan=False)
+    json.dumps(fig_vp.to_plotly_json(), allow_nan=False)
+
+    # Identical relayoutData must short-circuit with no_update (loop guard)
+    s_noop, f1_noop, f2_noop, st_noop = fxvol_tab.update_microstructure_interactive_vwap(
+        "1W", 48, True, True, None, relayout, None, store, state1
+    )
+    assert s_noop is dash.no_update and f1_noop is dash.no_update
+
+    # Simulate click-to-anchor on a bar (bands off, sync_vp off)
+    anchor_bar = bars.index[-60]
+    monkeypatch.setattr(
+        dash,
+        "ctx",
+        SimpleNamespace(
+            triggered_id="fxv-micro-price-graph",
+            triggered=[{"prop_id": "fxv-micro-price-graph.clickData"}],
+        ),
+    )
+    summary2, fig_px2, fig_vp2, state2 = fxvol_tab.update_microstructure_interactive_vwap(
+        "1W", 48, False, False, {"points": [{"x": anchor_bar.isoformat()}]}, None, None, store, state1
+    )
+    assert state2["mode"] == "anchor"
+    assert state2["anchor_time"] == anchor_bar.isoformat()
+    assert "Anchored VWAP" in str(summary2)
+    assert len(fig_px2.data) == 2  # bands off -> spot + active AVWAP only
+    assert "Full 30D" in str(fig_vp2.layout.title.text)
+    json.dumps(fig_px2.to_plotly_json(), allow_nan=False)
+    json.dumps(fig_vp2.to_plotly_json(), allow_nan=False)

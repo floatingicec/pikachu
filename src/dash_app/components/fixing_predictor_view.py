@@ -7,12 +7,15 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
+import json
 import logging
+import os
 import tempfile
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import dash
 import dash_bootstrap_components as dbc
 import numpy as np
 import pandas as pd
@@ -49,6 +52,38 @@ logger = logging.getLogger(__name__)
 _REGISTERED_APP_IDS: set[int] = set()
 _JOB_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="fp-opt")
 _LOCAL_JOB_CACHE: Dict[str, Dict[str, Any]] = {}
+_OPT_CACHE_DIR = Path(__file__).resolve().parents[3] / "data" / "cache" / "rates_fixing"
+
+
+def _opt_cache_path(b_id: BenchmarkId) -> Path:
+    return _OPT_CACHE_DIR / f"opt_results_{b_id.value.lower()}.json"
+
+
+def _load_cached_opt_result(b_id: BenchmarkId) -> Optional[Dict[str, Any]]:
+    """Load persisted LKG walk-forward optimization result for instant (<5ms) chart hydration."""
+    path = _opt_cache_path(b_id)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("status") == "OK" and data.get("benchmark_id") == b_id.value:
+            return data
+    except Exception as exc:
+        logger.debug("Skipping unreadable fixing opt cache %s: %s", path, exc)
+    return None
+
+
+def _save_cached_opt_result(b_id: BenchmarkId, payload: Dict[str, Any]) -> None:
+    """Persist successful walk-forward optimization output (skipped during pytest runs)."""
+    if os.environ.get("PYTEST_CURRENT_TEST") is not None:
+        return
+    if not isinstance(payload, dict) or payload.get("status") != "OK":
+        return
+    try:
+        _OPT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        _opt_cache_path(b_id).write_text(json.dumps(payload), encoding="utf-8")
+    except Exception as exc:
+        logger.warning("Failed persisting fixing opt cache for %s: %s", b_id.value, exc)
 
 
 def _get_job_cache() -> Any:
@@ -392,7 +427,20 @@ def run_fixing_optimization_job(payload: Dict[str, Any]) -> Dict[str, Any]:
     cost_mult = max(0.0, float(payload.get("cost_multiplier", 1.0)))
     fast = bool(payload.get("fast", False))
     end_d = dt.date.today()
-    panel_res = UnifiedFixingDAO().load_historical_panel(b_id, end_d - dt.timedelta(days=lookback), end_d, policy=AccessPolicy.BACKTEST)
+    start_d = end_d - dt.timedelta(days=lookback)
+    f_dao = UnifiedFixingDAO()
+    panel_res = f_dao.load_historical_panel(b_id, start_d, end_d, policy=AccessPolicy.BACKTEST)
+    if (
+        (panel_res.status == DataStatus.UNAVAILABLE or panel_res.data is None or len(panel_res.data) < 40)
+        and os.environ.get("PYTEST_CURRENT_TEST") is None
+    ):
+        # Self-heal unhydrated Parquet cache from governed Bloomberg/public feeds once
+        try:
+            bf_res = f_dao.backfill(b_id, end_d - dt.timedelta(days=max(lookback, 1000)), end_d, include_bbg=True)
+            if bf_res.status != DataStatus.UNAVAILABLE and bf_res.data is not None and len(bf_res.data) >= 40:
+                panel_res = f_dao.load_historical_panel(b_id, start_d, end_d, policy=AccessPolicy.BACKTEST)
+        except Exception as exc:
+            logger.warning("Auto-backfill failed for %s: %s", b_id.value, exc)
     if panel_res.status == DataStatus.UNAVAILABLE or panel_res.data is None or len(panel_res.data) < 40:
         warns = [w.message for w in panel_res.warnings] if panel_res.warnings else ["Insufficient history."]
         return _to_json_safe({"status": "UNAVAILABLE", "benchmark_id": b_id.value, "data_status": "UNAVAILABLE", "warnings": warns})
@@ -420,7 +468,9 @@ def run_fixing_optimization_job(payload: Dict[str, Any]) -> Dict[str, Any]:
     friction_res = run_friction_stress_sweep(det, sweep_base, n_trials=wf_res.total_trading_trials)
     rand_wf = run_multiple_randomized_backtests({b_id: panel_res.data}, {b_id: rec_cfg}, n_draws=12 if fast else 40)
     decision = evaluate_promotion_gates(wf_res, sens_res, loss_boot, stress_res, rand_wf_res=rand_wf)
-    return _package_job_output(b_id, panel_res, wf_res, sens_res, (loss_boot, pnl_boot, stress_res, friction_res, rand_wf, decision))
+    out = _package_job_output(b_id, panel_res, wf_res, sens_res, (loss_boot, pnl_boot, stress_res, friction_res, rand_wf, decision))
+    _save_cached_opt_result(b_id, out)
+    return out
 
 
 def _build_control_bar() -> dbc.Card:
@@ -475,13 +525,13 @@ def render_fixing_predictor_tab() -> html.Div:
 
 
 def _register_live_callback(dash_app: Any) -> None:
-    """Register live forecast refresh callback."""
+    """Register live forecast refresh callback (auto-runs on tab open and benchmark switch)."""
     @dash_app.callback(
         [Output("fp-live-kpis", "children"), Output("fp-waterfall-chart", "figure"), Output("fp-data-status-badge", "children"), Output("fp-status-alert", "children")],
         [Input("fp-refresh-live-btn", "n_clicks"), Input("fp-benchmark-select", "value")],
-        prevent_initial_call=True,
+        prevent_initial_call=False,
     )
-    def _refresh_live_forecast(n_clicks: int, bench_val: str):
+    def _refresh_live_forecast(n_clicks: Optional[int], bench_val: str):
         del n_clicks
         b_id = BenchmarkId(bench_val or "HIBOR_ON")
         now = dt.datetime.now()
@@ -497,18 +547,42 @@ def _register_live_callback(dash_app: Any) -> None:
 
 
 def _register_async_opt_callbacks(dash_app: Any) -> None:
-    """Register async job launch and polling callbacks."""
+    """Register async job launch (with instant LKG hydration on tab open) and polling callbacks."""
     @dash_app.callback(
-        [Output("fp-job-store", "data"), Output("fp-job-poll", "disabled"), Output("fp-status-alert", "children", allow_duplicate=True)],
-        Input("fp-run-opt-btn", "n_clicks"),
-        [State("fp-benchmark-select", "value"), State("fp-cv-mode-select", "value"), State("fp-lookback-input", "value"), State("fp-cost-mult-input", "value")],
-        prevent_initial_call=True,
+        [
+            Output("fp-results-store", "data"),
+            Output("fp-job-store", "data"),
+            Output("fp-job-poll", "disabled"),
+            Output("fp-status-alert", "children", allow_duplicate=True),
+        ],
+        [Input("fp-run-opt-btn", "n_clicks"), Input("fp-benchmark-select", "value")],
+        [State("fp-cv-mode-select", "value"), State("fp-lookback-input", "value"), State("fp-cost-mult-input", "value")],
+        prevent_initial_call="initial_duplicate",
     )
-    def _launch_opt_job(n_clicks: int, bench_val: str, cv_mode: str, lookback: int, cost_mult: float):
-        if not n_clicks:
-            return no_update, no_update, no_update
+    def _launch_opt_job(n_clicks: Optional[int], bench_val: str, cv_mode: str, lookback: int, cost_mult: float):
+        b_id = BenchmarkId(bench_val or "HIBOR_ON")
+        triggered_id = None
+        try:
+            ctx = dash.callback_context
+            if ctx and ctx.triggered:
+                triggered_id = ctx.triggered[0]["prop_id"].split(".")[0]
+        except Exception:
+            triggered_id = None
+
+        force_recompute = triggered_id == "fp-run-opt-btn" and bool(n_clicks)
+        if not force_recompute:
+            cached_res = _load_cached_opt_result(b_id)
+            if cached_res is not None:
+                return cached_res, {"status": "CACHED", "benchmark_id": b_id.value}, True, no_update
+
         job_id = str(uuid.uuid4())
-        req = {"benchmark_id": bench_val or "HIBOR_ON", "cv_mode": cv_mode or "expanding", "lookback_days": lookback or 750, "cost_multiplier": cost_mult if cost_mult is not None else 1.0, "fast": False}
+        req = {
+            "benchmark_id": b_id.value,
+            "cv_mode": cv_mode or "expanding",
+            "lookback_days": lookback or 750,
+            "cost_multiplier": cost_mult if cost_mult is not None else 1.0,
+            "fast": True,
+        }
         _put_job_state(job_id, {"status": "RUNNING"})
 
         def _worker(jid: str, arg: Dict[str, Any]) -> None:
@@ -519,10 +593,19 @@ def _register_async_opt_callbacks(dash_app: Any) -> None:
                 _put_job_state(jid, {"status": "ERROR", "error": str(exc)})
 
         _JOB_POOL.submit(_worker, job_id, req)
-        return {"job_id": job_id, "status": "RUNNING"}, False, dbc.Alert(f"Running walk-forward optimization ({req['benchmark_id']})...", color="info", className="py-2 mb-2")
+        return (
+            no_update,
+            {"job_id": job_id, "status": "RUNNING"},
+            False,
+            dbc.Alert(f"Running walk-forward optimization ({req['benchmark_id']})...", color="info", className="py-2 mb-2"),
+        )
 
     @dash_app.callback(
-        [Output("fp-results-store", "data"), Output("fp-job-store", "data", allow_duplicate=True), Output("fp-job-poll", "disabled", allow_duplicate=True)],
+        [
+            Output("fp-results-store", "data", allow_duplicate=True),
+            Output("fp-job-store", "data", allow_duplicate=True),
+            Output("fp-job-poll", "disabled", allow_duplicate=True),
+        ],
         Input("fp-job-poll", "n_intervals"),
         State("fp-job-store", "data"),
         prevent_initial_call=True,
@@ -555,7 +638,7 @@ def _register_render_and_export_callbacks(dash_app: Any) -> None:
     @dash_app.callback(
         [Output("fp-oos-chart", "figure"), Output("fp-gates-container", "children"), Output("fp-sensitivity-heatmap", "figure"), Output("fp-bootstrap-hist", "figure"), Output("fp-regime-tables", "children"), Output("fp-friction-chart", "figure"), Output("fp-status-alert", "children", allow_duplicate=True)],
         Input("fp-results-store", "data"),
-        prevent_initial_call=True,
+        prevent_initial_call="initial_duplicate",
     )
     def _render_opt_results(res_data: Optional[Dict[str, Any]]):
         if not res_data:

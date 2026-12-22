@@ -58,12 +58,12 @@ class FuturesCurvePricer:
             return None, None
         try:
             try:
-                res = self._dao.market.history(
+                from src.data.access.live_helpers import load_live_history
+                res = load_live_history(
+                    self._dao,
                     symbols=tuple(symbols),
                     start=start_d,
                     end=end_d,
-                    policy=AccessPolicy.BACKTEST,
-                    knowledge_cutoff=now_utc,
                 )
                 df_hist = res.data if getattr(res, "data", None) is not None else res.require_usable()
             except TypeError:

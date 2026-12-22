@@ -53,23 +53,14 @@ def _canonical_close_series(ticker, start, end):
     # Fast canonical fallback for stale/weekend symbols where ANALYSIS policy blocks
     try:
         cutoff_utc = dt.datetime.now(dt.timezone.utc)
-        try:
-            bt_res = unified_dao.market.history(
-                symbols=(ticker,),
-                start=start.date() if isinstance(start, dt.datetime) else start,
-                end=end.date() if isinstance(end, dt.datetime) else end,
-                fields=("close_price",),
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=cutoff_utc,
-            )
-        except TypeError:
-            bt_res = unified_dao.market.history(
-                symbols=(ticker,),
-                start=start.date() if isinstance(start, dt.datetime) else start,
-                end=end.date() if isinstance(end, dt.datetime) else end,
-                fields=("close_price",),
-                policy=AccessPolicy.BACKTEST,
-            )
+        from src.data.access.live_helpers import load_live_history
+        bt_res = load_live_history(
+            unified_dao,
+            symbols=(ticker,),
+            start=start.date() if isinstance(start, dt.datetime) else start,
+            end=end.date() if isinstance(end, dt.datetime) else end,
+            fields=("close_price",),
+        )
         s_bt = _extract_symbol_series(getattr(bt_res, "data", None), ticker)
         if s_bt is not None:
             return s_bt, bt_res
@@ -395,23 +386,14 @@ def _build_snapshot_view(selected_uni, universes=None):
 
     cutoff_utc = dt.datetime.now(dt.timezone.utc)
     try:
-        try:
-            bt_res = unified_dao.market.history(
-                symbols=tuple(tickers),
-                start=start_14d,
-                end=end_d,
-                fields=("close_price",),
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=cutoff_utc,
-            )
-        except TypeError:
-            bt_res = unified_dao.market.history(
-                symbols=tuple(tickers),
-                start=start_14d,
-                end=end_d,
-                fields=("close_price",),
-                policy=AccessPolicy.BACKTEST,
-            )
+        from src.data.access.live_helpers import load_live_history
+        bt_res = load_live_history(
+            unified_dao,
+            symbols=tuple(tickers),
+            start=start_14d,
+            end=end_d,
+            fields=("close_price",),
+        )
         df_snap = getattr(bt_res, "data", None)
     except Exception:
         df_snap = None
@@ -434,23 +416,14 @@ def _build_snapshot_view(selected_uni, universes=None):
         # Fallback: look back 1Y via BACKTEST for stale/archived series so we show true last print
         s_old = None
         try:
-            try:
-                old_res = unified_dao.market.history(
-                    symbols=(t,),
-                    start=start_1y,
-                    end=end_d,
-                    fields=("close_price",),
-                    policy=AccessPolicy.BACKTEST,
-                    knowledge_cutoff=cutoff_utc,
-                )
-            except TypeError:
-                old_res = unified_dao.market.history(
-                    symbols=(t,),
-                    start=start_1y,
-                    end=end_d,
-                    fields=("close_price",),
-                    policy=AccessPolicy.BACKTEST,
-                )
+            from src.data.access.live_helpers import load_live_history
+            old_res = load_live_history(
+                unified_dao,
+                symbols=(t,),
+                start=start_1y,
+                end=end_d,
+                fields=("close_price",),
+            )
             s_old = _extract_symbol_series(getattr(old_res, "data", None), t)
         except Exception:
             s_old = None

@@ -3,6 +3,7 @@ Sidecar Store.
 Provides zero-runtime-LLM document fetching by serving precomputed sidecar JSONs and chart packs.
 """
 
+import hashlib
 from pathlib import Path
 import json
 from typing import List, Dict, Optional, Any
@@ -66,10 +67,15 @@ class SidecarStore:
         return None
 
     def save_sidecar(self, doc_name: str, sidecar_data: Dict[str, Any]) -> str:
-        """Saves a structured sidecar JSON for a document."""
-        doc_dir = self.processed_root / doc_name
+        """Saves a structured sidecar JSON for a document (Windows MAX_PATH safe)."""
+        safe_slug = (
+            f"{doc_name[:60]}_{hashlib.md5(doc_name.encode('utf-8')).hexdigest()[:8]}"
+            if len(doc_name) > 72
+            else doc_name
+        )
+        doc_dir = self.processed_root / safe_slug
         doc_dir.mkdir(parents=True, exist_ok=True)
-        target_path = doc_dir / f"{doc_name}_sidecar.json"
+        target_path = doc_dir / f"{safe_slug}_sidecar.json"
         with open(target_path, "w", encoding="utf-8") as f:
             json.dump(sidecar_data, f, indent=2)
         return str(target_path.resolve())

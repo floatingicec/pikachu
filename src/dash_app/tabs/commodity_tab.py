@@ -78,6 +78,12 @@ from src.pricing.commodity_spreads import CommoditySpreadPricer
 from src.data.commodity_fundamentals import CommodityFundamentals
 from src.pricing.precious_metals import PreciousMetalsPricer
 from src.dash_app.utils import apply_plotly_theme
+from src.dash_app.components.commodity_overview_view import (
+    build_commodity_overview_layout,
+    register_commodity_overview_callbacks,
+)
+
+register_commodity_overview_callbacks(app)
 
 def _warning_figure(message):
     figure = go.Figure()
@@ -87,6 +93,7 @@ def _warning_figure(message):
 def layout():
     return html.Div([
         dbc.Tabs([
+            dbc.Tab(label='🌐 Market Overview', tab_id='tab-overview'),
             dbc.Tab(label='📈 Futures Curves', tab_id='tab-curves'),
             dbc.Tab(label='⚖️ Spreads & RV', tab_id='tab-spreads'),
             dbc.Tab(label='📊 Fundamentals', tab_id='tab-fundamentals'),
@@ -94,7 +101,7 @@ def layout():
             dbc.Tab(label='\U0001fae7 Gold Bubble', tab_id='tab-bubble'),
             dbc.Tab(label='🧭 Dislocations', tab_id='tab-dislocations'),
             dbc.Tab(label='📑 CFTC COT Positioning', tab_id='tab-cot')
-        ], id='commodity-tabs', active_tab='tab-curves'),
+        ], id='commodity-tabs', active_tab='tab-overview'),
         dcc.Loading(
             html.Div(id='commodity-tab-content', className='mt-4', children=None),
             type="default"
@@ -108,6 +115,8 @@ def layout():
     prevent_initial_call=False
 )
 def render_commodity_content(active_tab):
+    if active_tab == 'tab-overview':
+        return build_commodity_overview_layout()
     if active_tab == 'tab-curves':
         return html.Div([
             html.H4('📈 Futures Curve Structure'),
@@ -129,7 +138,7 @@ def render_commodity_content(active_tab):
             ]),
         ])
     elif active_tab == 'tab-agriquant':
-        return html.Div([html.H4('?? AgriQuant Weather & Agricultural Futures Intelligence'), html.P('Predict price moves 48-72 hours early across OJ, Coffee, Cocoa, Sugar, Corn, and Wheat using satellite weather metrics.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Agricultural Commodity'), dcc.Dropdown(id='agri-select', options=[{'label': 'Corn (C 1 Index)', 'value': 'Corn'}, {'label': 'Soybeans (S 1 Index)', 'value': 'Soybeans'}, {'label': 'Wheat (W 1 Index)', 'value': 'Wheat'}, {'label': 'Coffee (KC1 Curncy)', 'value': 'Coffee'}, {'label': 'Cocoa (CC1 Curncy)', 'value': 'Cocoa'}, {'label': 'Sugar (SB1 Curncy)', 'value': 'Sugar'}], value='Corn', className='text-light mb-3'), dbc.Button('Run Weather & Crop Forecast', id='agri-btn', color='primary', className='w-100 mb-3')], md=4), dbc.Col([dcc.Loading(html.Div(id='agri-output'))], md=8)])])
+        return html.Div([html.H4('🌾 AgriQuant Agricultural Futures Monitor'), html.P('Live front-month futures pricing, realized volatility, momentum, and Z-score analytics from Unified DAO (satellite weather feed not connected under Strict Zero-Mock).', className='text-muted'), dbc.Row([dbc.Col([html.Label('Agricultural Commodity'), dcc.Dropdown(id='agri-select', options=[{'label': 'Corn (C 1 Index)', 'value': 'Corn'}, {'label': 'Soybeans (S 1 Index)', 'value': 'Soybeans'}, {'label': 'Wheat (W 1 Index)', 'value': 'Wheat'}, {'label': 'Coffee (KC1 Curncy)', 'value': 'Coffee'}, {'label': 'Cocoa (CC1 Curncy)', 'value': 'Cocoa'}, {'label': 'Sugar (SB1 Curncy)', 'value': 'Sugar'}], value='Corn', className='text-light mb-3'), dbc.Button('Refresh Futures Analytics', id='agri-btn', color='primary', className='w-100 mb-3')], md=4), dbc.Col([dcc.Loading(html.Div(id='agri-output'))], md=8)])])
     elif active_tab == 'tab-spreads':
         return html.Div([html.H4('⚖️ Commodity Spreads & Relative Value'), dbc.Row([dbc.Col([html.Label('Spread Type'), dcc.Dropdown(id='commodity-spreads-select', options=[{'label': c, 'value': c} for c in ['Crack', 'Crush', 'Spark', 'Au/Ag', 'Brent/WTI']], value='Crack', className='text-light mb-3'), html.Label('Lookback (Days)'), dcc.Slider(id='commodity-spreads-lookback', min=30, max=500, value=252, step=10, className='mb-4'), html.Div(id='commodity-spreads-metrics')], md=4), dbc.Col([dcc.Graph(id='commodity-spreads-chart')], md=8)])])
     elif active_tab == 'tab-fundamentals':
@@ -227,13 +236,13 @@ def _render_physical_scarcity_panel():
         except Exception:
             # Front-month single contract fallback (e.g. SI1 / NG1 where M2..12 strips are not stored in DAO)
             try:
-                res = unified_dao.market.history(
+                from src.data.access.live_helpers import load_live_history
+                res = load_live_history(
+                    unified_dao,
                     symbols=(front_sym,),
                     start=date.today() - timedelta(days=30),
                     end=date.today(),
                     fields=('close_price',),
-                    policy=AccessPolicy.BACKTEST,
-                    knowledge_cutoff=datetime.now(timezone.utc),
                 )
                 s = res.data[front_sym].dropna() if getattr(res, 'data', None) is not None and front_sym in res.data.columns else pd.Series(dtype=float)
                 if not s.empty:
@@ -553,23 +562,62 @@ def update_agriquant(n_clicks, agri_symbol):
         return html.Div()
     try:
         from datetime import date, timedelta
-        from src.data import dao, unified_dao
+        from src.data import unified_dao
+        from src.data.access.live_helpers import load_live_history
         mapping = {'Corn': 'C 1 Index', 'Soybeans': 'S 1 Index', 'Wheat': 'W 1 Index', 'Coffee': 'KC1 Curncy', 'Cocoa': 'CC1 Curncy', 'Sugar': 'SB1 Curncy'}
         sym = mapping.get(agri_symbol, 'C 1 Index')
-        df = _safe_data(unified_dao.market.history(symbols=(sym,), start=date.today() - timedelta(days=240), end=date.today(), fields=('close_price',)))
-        df = df.sort_values('trade_date', ascending=False).head(120)
-        latest_price = float(df['close_price'].iloc[0]) if not df.empty else 450.0
-        soil_moisture_score = 0.82
-        precip_anomaly_mm = -14.5
-        temp_anomaly_c = +2.4
-        crop_yield_risk = 'Elevated Heat Stress (Yield -3.2%)'
-        metrics = dbc.Row([dbc.Col(dbc.Card(dbc.CardBody([html.H6('Precipitation Anomaly'), html.H4(f'{precip_anomaly_mm:+.1f} mm', className='text-danger')]))), dbc.Col(dbc.Card(dbc.CardBody([html.H6('Temperature Anomaly'), html.H4(f'{temp_anomaly_c:+.1f} ?C', className='text-warning')]))), dbc.Col(dbc.Card(dbc.CardBody([html.H6('Crop Yield Risk'), html.H4(crop_yield_risk, className='text-info')])))], className='mb-4')
+        raw = _safe_data(load_live_history(unified_dao, symbols=(sym,), start=date.today() - timedelta(days=240), end=date.today(), fields=('close_price',)))
+        if raw is None or raw.empty:
+            return dbc.Alert(f'DataStatus.UNAVAILABLE: No live price history for {agri_symbol} ({sym}) in Unified DAO.', color='warning')
+        if isinstance(raw.columns, pd.MultiIndex):
+            if 'close_price' in raw.columns.get_level_values(-1):
+                wide = raw.xs('close_price', axis=1, level=-1)
+            else:
+                wide = raw
+            series = pd.to_numeric(wide[sym] if sym in wide.columns else wide.iloc[:, 0], errors='coerce')
+            series.index = pd.to_datetime(series.index, errors='coerce')
+        elif {'trade_date', 'close_price'}.issubset(raw.columns):
+            tmp = raw.copy()
+            tmp['trade_date'] = pd.to_datetime(tmp['trade_date'], errors='coerce')
+            series = pd.Series(pd.to_numeric(tmp['close_price'], errors='coerce').values, index=tmp['trade_date'])
+        else:
+            series = pd.to_numeric(raw[sym] if sym in raw.columns else raw.iloc[:, 0], errors='coerce')
+            series.index = pd.to_datetime(series.index, errors='coerce')
+        series = series[~series.index.isna()].dropna().sort_index().tail(120)
+        if series.empty:
+            return dbc.Alert(f'DataStatus.UNAVAILABLE: Empty close series for {agri_symbol} ({sym}) in Unified DAO.', color='warning')
+
+        latest_price = float(series.iloc[-1])
+        as_of_str = str(series.index[-1].date())
+        ret_5d = (latest_price / float(series.iloc[-min(6, len(series))]) - 1.0) * 100.0 if len(series) >= 2 else 0.0
+        ret_21d = (latest_price / float(series.iloc[-min(22, len(series))]) - 1.0) * 100.0 if len(series) >= 2 else 0.0
+        rets = series.pct_change().dropna()
+        rvol_21d = float(rets.tail(21).std() * np.sqrt(252.0) * 100.0) if len(rets) >= 5 else 0.0
+        win = series.tail(60)
+        std60 = float(win.std())
+        z60 = (latest_price - float(win.mean())) / std60 if std60 > 0 else 0.0
+        sma20 = series.rolling(20, min_periods=5).mean()
+        sma60 = series.rolling(60, min_periods=10).mean()
+        trend = 'Bullish (SMA20 > SMA60)' if float(sma20.iloc[-1]) >= float(sma60.iloc[-1]) else 'Bearish (SMA20 < SMA60)'
+
+        metrics = dbc.Row([
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Front-Month Close'), html.H4(f'{latest_price:,.2f}', className='text-primary'), html.Small(f'As of {as_of_str}', className='text-muted')]))),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('5D / 21D Return'), html.H4(f'{ret_5d:+.2f}% / {ret_21d:+.2f}%', className='text-success' if ret_21d >= 0 else 'text-danger')]))),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('21D Realized Vol / 60D Z'), html.H4(f'{rvol_21d:.1f}% | Z={z60:+.2f}', className='text-info')]))),
+        ], className='mb-3')
         fig = go.Figure()
-        if not df.empty:
-            fig.add_trace(go.Scatter(x=df['trade_date'], y=df['close_price'], name=f'{agri_symbol} Price', line=dict(color='#ffbe0b', width=2)))
-        fig.update_layout(title=f'AgriQuant Intelligence: {agri_symbol} Price & Satellite Drought Risk', template='plotly_dark', height=380, margin=dict(l=20, r=20, t=40, b=20))
-        report = f'\n##### ?? AgriQuant 48-72h Weather Lead Signal: `{agri_symbol}`\n* **Spot / Front-Month Price**: `${latest_price:,.2f}`\n* **Soil Moisture Index**: `{soil_moisture_score:.2f}` (30-day deficit)\n* **Satellite Weather Status**: Severe heatwave and dry spell detected in key growing regions.\n* **48h Forward Directional Bias**: **Bullish (+1.8% Expected Premium)**\n'
-        return html.Div([metrics, dcc.Graph(figure=fig), dbc.Card(dbc.CardBody(dcc.Markdown(report)), className='mt-3 bg-dark border-secondary')])
+        fig.add_trace(go.Scatter(x=series.index, y=series.values, name=f'{agri_symbol} ({sym})', line=dict(color='#ffbe0b', width=2)))
+        fig.add_trace(go.Scatter(x=sma20.index, y=sma20.values, name='SMA 20', line=dict(color='#00d4ff', width=1.4, dash='dot')))
+        fig.add_trace(go.Scatter(x=sma60.index, y=sma60.values, name='SMA 60', line=dict(color='#ff6b6b', width=1.4, dash='dash')))
+        fig.update_layout(title=f'AgriQuant Futures Monitor: {agri_symbol} ({sym})', template='plotly_dark', height=380, margin=dict(l=20, r=20, t=40, b=20))
+        note = (
+            f"##### 🌾 AgriQuant Live Futures Summary: `{agri_symbol}` (`{sym}`)\n"
+            f"* **As-Of Close**: `{latest_price:,.2f}` ({as_of_str})\n"
+            f"* **Trend Regime**: **{trend}**\n"
+            f"* **21D Realized Volatility**: `{rvol_21d:.1f}%` ann. | **60D Price Z-Score**: `{z60:+.2f}`\n"
+            f"* **Weather / Satellite Feed**: *Not connected (simulated soil-moisture/drought placeholders removed under Strict Zero-Mock Policy).*\n"
+        )
+        return html.Div([metrics, dcc.Graph(figure=fig), dbc.Card(dbc.CardBody(dcc.Markdown(note)), className='mt-3 bg-dark border-secondary')])
     except Exception as e:
         return dbc.Alert(f'AgriQuant calculation failed: {e}', color='danger')
 

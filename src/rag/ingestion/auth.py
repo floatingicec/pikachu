@@ -18,9 +18,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--portal",
-        choices=["jpmm", "citi", "gs", "bnp", "db", "ms", "all"],
+        choices=["jpmm", "citi", "gs", "bnp", "db", "ms", "ubs", "vanda", "all"],
         required=True,
-        help="Target dealer portal ('jpmm', 'citi', 'gs', 'bnp', 'db', 'ms', or 'all')",
+        help="Target dealer portal ('jpmm', 'citi', 'gs', 'bnp', 'db', 'ms', 'ubs', 'vanda', or 'all')",
     )
     parser.add_argument(
         "--browser",
@@ -43,7 +43,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     auth_mgr = PortalAuthManager()
-    all_portals = ["jpmm", "citi", "gs", "bnp", "db", "ms"]
+    all_portals = ["jpmm", "citi", "gs", "bnp", "db", "ms", "ubs", "vanda"]
     portals = all_portals if args.portal == "all" else [args.portal]
 
     all_success = True

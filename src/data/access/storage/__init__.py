@@ -15,6 +15,15 @@ from .base import (
 )
 from .connections import EnginePool, create_database_engine
 from .mariadb import MariaDBMarketStore
+from .intraday_parquet import (
+    IntradayBarStore,
+    bar_size_to_minutes,
+    default_intraday_root,
+    ensure_minute_prices_columns,
+    infer_periods_per_year,
+    is_intraday_period,
+    normalize_bar_size,
+)
 from .raw_parquet import RawParquetStore, frame_content_hash
 from .snapshots import (
     FileSnapshotManifestRepository,
@@ -39,6 +48,7 @@ __all__ = [
     "EnginePool",
     "FileSnapshotManifestRepository",
     "InMemorySnapshotManifestRepository",
+    "IntradayBarStore",
     "MariaDBMarketStore",
     "RawDataConflictError",
     "RawParquetStore",
@@ -50,6 +60,12 @@ __all__ = [
     "SnapshotManifestRepository",
     "SnapshotStore",
     "SQLAlchemySnapshotManifestRepository",
+    "bar_size_to_minutes",
     "create_database_engine",
+    "default_intraday_root",
+    "ensure_minute_prices_columns",
     "frame_content_hash",
+    "infer_periods_per_year",
+    "is_intraday_period",
+    "normalize_bar_size",
 ]

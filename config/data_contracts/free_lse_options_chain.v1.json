@@ -1,0 +1,58 @@
+{
+  "dataset_id": "free.lse_options_chain",
+  "version": 1,
+  "canonical_fields": [
+    "as_of_date",
+    "underlying",
+    "contract_ticker",
+    "contract_type",
+    "expiry_date",
+    "strike",
+    "dte",
+    "underlying_price",
+    "last_price",
+    "iv",
+    "delta",
+    "gamma",
+    "theta",
+    "vega",
+    "volume_today",
+    "premium_today",
+    "greeks_as_of",
+    "last_trade_at",
+    "source",
+    "dataset_version"
+  ],
+  "required_fields": [
+    "as_of_date",
+    "underlying",
+    "contract_ticker",
+    "contract_type",
+    "expiry_date",
+    "strike"
+  ],
+  "natural_key": [
+    "as_of_date",
+    "underlying",
+    "contract_ticker"
+  ],
+  "frequency": "daily",
+  "freshness_target_seconds": 86400,
+  "maximum_usable_age_seconds": 604800,
+  "minimum_coverage": 0.5,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "as_of_date": 0.0,
+    "underlying": 0.0,
+    "contract_ticker": 0.0,
+    "contract_type": 0.0,
+    "expiry_date": 0.0,
+    "strike": 0.0
+  },
+  "provider_priority": [
+    "lse_data_backup"
+  ],
+  "reconciliation_tolerance_bps": 25.0,
+  "timezone": "UTC",
+  "manual_override_allowed": false
+}

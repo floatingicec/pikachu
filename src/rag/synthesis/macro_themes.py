@@ -1,30 +1,63 @@
 """
 Rolling Macro Themes Aggregator.
-Implements Stream B: Tracking 9 key macro themes across all sell-side dealer research
-over rolling 10-day analytical windows.
+Implements Stream B: Tracking 16 dashboard-aligned institutional investment themes
+across all sell-side dealer & Vanda research over rolling 10-day analytical windows.
 """
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import List, Dict, Any, Optional
+import re
+from typing import List, Dict, Optional
 from .sidecar_store import SidecarStore
 
 
-# The 9 Institutional Macro Themes
-CORE_MACRO_THEMES = [
+# 16 Institutional Investment Themes aligned to Pikachu Dashboard Desks
+CORE_MACRO_THEMES: List[str] = [
     "US Fiscal Deficit & Treasury Supply Absorption",
-    "Central Bank Policy Divergence (Fed vs ECB vs BoJ)",
-    "Disinflation Path & Shelter Lag Normalization",
-    "Yield Curve Steepeners & Front-End Rate Cuts",
-    "Yen Carry Trade Unwind & FX Intervention Risk",
-    "Quantitative Tightening (QT) & Bank Reserves Liquidity",
-    "China Stimulus & Global Cyclical Spillover",
-    "Geopolitical Fragmentation, Tariffs & Supply Chains",
-    "Private Credit & Commercial Real Estate Refinancing Risks",
+    "Central Bank Policy Divergence (Fed vs ECB vs BoE vs BoJ)",
+    "Disinflation Path, Shelter Lag & Supercore Services",
+    "US Labor Market Cooling, NFP Nowcast & Wage Growth",
+    "Yield Curve Steepeners, Term Premium & Swap Spreads",
+    "Quantitative Tightening (QT), Bank Reserves & Repo Liquidity",
+    "Cross-Currency Basis (XCCY), Futures Basis & Rates RV",
+    "Singapore MAS S$NEER Policy & SORA Interbank Liquidity",
+    "Korea FX Flows, BPM6 Balance of Payments, NPS & KTB",
+    "India RBI Liquidity (MIBOR/TREPS), IGB & FAR Inflows",
+    "China Stimulus, PBoC RRR/LPR, CFETS & Property Spillover",
+    "FX Carry, Volatility Skew, BFIX & Yen Intervention Risk",
+    "CTA Trend Positioning, CFTC Crowding & Retail Flows",
+    "Commodities Dislocations: Oil, Gold, Copper & Agri Weather",
+    "Equity Earnings, AI Capex, Semiconductors & Factor Rotation",
+    "Geopolitical Fragmentation, Tariffs, Private Credit & CRE",
 ]
 
+# Specific theme match keywords (used for accurate, non-noisy chunk hits)
+_THEME_MATCH_KEYWORDS: Dict[str, tuple[str, ...]] = {
+    CORE_MACRO_THEMES[0]: ("fiscal deficit", "treasury supply", "refunding", "qra", "auction", "issuance", "deficit"),
+    CORE_MACRO_THEMES[1]: ("fomc", "ecb", "boe", "boj", "policy divergence", "rate cut", "rate hike", "central bank"),
+    CORE_MACRO_THEMES[2]: ("disinflation", "shelter", "oer", "supercore", "core cpi", "core pce", "breakeven", "hicp"),
+    CORE_MACRO_THEMES[3]: ("nonfarm payrolls", "nfp", "jolts", "unemployment", "eci", "labor market", "wage growth"),
+    CORE_MACRO_THEMES[4]: ("steepener", "flattener", "2s10s", "5s30s", "term premium", "swap spread", "asset swap"),
+    CORE_MACRO_THEMES[5]: ("quantitative tightening", "bank reserves", "rrp", "reverse repo", "tga", "repo", "balance sheet"),
+    CORE_MACRO_THEMES[6]: ("xccy", "cross-currency basis", "futures basis", "ctd", "box trade", "relative value", "invoice spread"),
+    CORE_MACRO_THEMES[7]: ("s$neer", "sneer", "mas policy", "sora", "singapore", "sgs", "usdsgd"),
+    CORE_MACRO_THEMES[8]: ("usdkrw", "korea", "krw", "ktb", "nps", "bpm6", "bok", "kospi"),
+    CORE_MACRO_THEMES[9]: ("rbi", "mibor", "treps", "igb", "usdinr", "inr", "india rates", "far"),
+    CORE_MACRO_THEMES[10]: ("pboc", "china stimulus", "cfets", "cnh", "cgb", "dr007", "lpr", "rrr", "lgfv", "stock connect"),
+    CORE_MACRO_THEMES[11]: ("carry trade", "fx volatility", "risk reversal", "bfix", "usdjpy", "fx intervention", "skew", "ndf"),
+    CORE_MACRO_THEMES[12]: ("cta", "positioning", "crowding", "crowded", "cftc", "cot", "retail flow", "vandatrack", "deleveraging"),
+    CORE_MACRO_THEMES[13]: ("wti", "brent", "crude oil", "opec", "gold", "silver", "copper", "iron ore", "natural gas", "corn", "soybeans"),
+    CORE_MACRO_THEMES[14]: ("earnings", "eps", "ai capex", "semiconductor", "factor rotation", "sector rotation", "s&p 500", "nasdaq", "buyback"),
+    CORE_MACRO_THEMES[15]: ("tariff", "tariffs", "geopolit", "sanction", "private credit", "commercial real estate", "cre", "refinancing"),
+}
 
-def _parse_doc_date(raw: Any) -> Optional[date]:
+_BULLISH_TERMS = ("rally", "upside", "bullish", "strong", "surge", "beat", "outperform", "easing", "stimulus", "inflow", "tailwind")
+_BEARISH_TERMS = ("selloff", "downside", "bearish", "weak", "slowdown", "miss", "underperform", "headwind", "outflow", "stress", "risk")
+_ESCALATING_TERMS = ("escalat", "tariff", "deficit", "surge", "accelerat", "crowded", "widening", "tension", "spike")
+
+
+def _parse_doc_date(raw: object) -> Optional[date]:
+    """Parse common ISO / date publication_date values into a ``datetime.date``."""
     if raw is None:
         return None
     if isinstance(raw, datetime):
@@ -34,16 +67,39 @@ def _parse_doc_date(raw: Any) -> Optional[date]:
     txt = str(raw).strip()
     if not txt:
         return None
+    head = txt[:10]
     try:
-        return date.fromisoformat(txt[:10])
+        return date.fromisoformat(head)
     except ValueError:
         pass
-    for fmt in ("%Y/%m/%d", "%Y%m%d", "%d-%m-%Y"):
+    for fmt in ("%Y/%m/%d", "%d %b %Y", "%d %B %Y", "%b %d, %Y", "%B %d, %Y"):
         try:
-            return datetime.strptime(txt[:10], fmt).date()
+            return datetime.strptime(txt, fmt).date()
         except ValueError:
             continue
     return None
+
+
+def _match_term(term: str, text_low: str) -> bool:
+    if len(term) <= 4 and re.fullmatch(r"[a-z0-9]+", term):
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text_low))
+    return term in text_low
+
+
+def _infer_sentiment(snippets: List[str]) -> str:
+    if not snippets:
+        return "neutral"
+    joined = " ".join(snippets).lower()
+    bull = sum(joined.count(t) for t in _BULLISH_TERMS)
+    bear = sum(joined.count(t) for t in _BEARISH_TERMS)
+    esc = sum(joined.count(t) for t in _ESCALATING_TERMS)
+    if esc >= max(2, bull, bear):
+        return "escalating"
+    if bull > bear + 1:
+        return "bullish"
+    if bear > bull + 1:
+        return "bearish"
+    return "neutral"
 
 
 @dataclass
@@ -59,107 +115,73 @@ class MacroThemeDigest:
 
 class MacroThemesAggregator:
     """
-    Aggregates extracted themes from sidecars across a rolling N-day horizon.
+    Aggregates extracted themes from sidecars across a rolling 10-day horizon.
     """
 
     def __init__(self, sidecar_store: SidecarStore):
         self.sidecar_store = sidecar_store
 
-    @staticmethod
-    def _infer_consensus_sentiment(quotes: List[Dict[str, str]]) -> str:
-        if not quotes:
-            return "neutral"
-        corpus = " ".join(q.get("text", "").lower() for q in quotes)
-        esc_hits = sum(corpus.count(w) for w in ("escalat", "surge", "widen", "elevated", "pressure", "risk", "deficit", "tariff"))
-        fade_hits = sum(corpus.count(w) for w in ("fad", "reced", "easing off", "abating", "unlikely", "no longer"))
-        bull_hits = sum(corpus.count(w) for w in ("bullish", "buy", "long", "outperform", "cool", "disinflation", "cut"))
-        bear_hits = sum(corpus.count(w) for w in ("bearish", "sell", "short", "underperform", "hike", "tighten"))
-        if fade_hits > max(esc_hits, bull_hits, bear_hits) and fade_hits > 0:
-            return "fading"
-        if esc_hits > max(bull_hits, bear_hits) and esc_hits > 0:
-            return "escalating"
-        if bull_hits > bear_hits and bull_hits > 0:
-            return "bullish"
-        if bear_hits > bull_hits and bear_hits > 0:
-            return "bearish"
-        return "neutral"
-
-    def build_themes_digest(
-        self,
-        window_days: int = 10,
-        reference_date: Optional[datetime | date] = None,
-    ) -> List[MacroThemeDigest]:
+    def build_themes_digest(self, window_days: int = 10, reference_date: Optional[datetime] = None) -> List[MacroThemeDigest]:
         """
-        Builds cross-dealer synthesis for the 9 macro themes strictly within
-        ``[reference_date - window_days, reference_date]``.
+        Builds cross-dealer synthesis for the 16 dashboard-aligned macro/investment themes
+        over the specified rolling window.
         """
-        if reference_date is None:
-            ref_d = datetime.now().date()
-        elif isinstance(reference_date, datetime):
-            ref_d = reference_date.date()
-        else:
-            ref_d = reference_date
-        eff_window = max(0, int(window_days))
-        cutoff_d = ref_d - timedelta(days=eff_window)
-
+        ref_date = reference_date or datetime.now()
+        cutoff = (ref_date - timedelta(days=max(1, int(window_days)))).strftime("%Y-%m-%d")
         all_docs = self.sidecar_store.list_documents()
-        window_docs = []
-        for doc_summary in all_docs:
-            pub_d = _parse_doc_date(doc_summary.get("publication_date"))
-            if pub_d is None:
+
+        # Prefer documents inside the rolling window; fall back to full corpus only if window has none
+        recent_docs = [d for d in all_docs if (d.get("publication_date") or "") >= cutoff]
+        docs = recent_docs if recent_docs else all_docs
+
+        # Preload document chunks once for speed
+        loaded_docs = []
+        for doc_summary in docs:
+            doc_id = doc_summary.get("doc_id")
+            if not doc_id:
                 continue
-            if cutoff_d <= pub_d <= ref_d:
-                window_docs.append(doc_summary)
+            doc_data = self.sidecar_store.get_document(doc_id)
+            if doc_data:
+                loaded_docs.append((doc_summary, doc_data.get("chunks", [])))
 
         digests: List[MacroThemeDigest] = []
 
         for theme in CORE_MACRO_THEMES:
             contributing_dealers = set()
             quotes: List[Dict[str, str]] = []
+            snippet_texts: List[str] = []
             mentions = 0
-            theme_keywords = [
-                w.lower()
-                for w in theme.replace("(", "").replace(")", "").replace("&", "").replace(",", "").split()
-                if len(w) > 3
-            ]
+            kws = _THEME_MATCH_KEYWORDS.get(theme) or tuple(
+                w.lower() for w in theme.replace("(", "").replace(")", "").replace("&", "").split() if len(w) > 3
+            )
 
-            for doc_summary in window_docs:
-                doc_data = self.sidecar_store.get_document(doc_summary["doc_id"])
-                if not doc_data:
-                    continue
-
-                source = doc_summary["source"]
-                chunks = doc_data.get("chunks", [])
-
+            for doc_summary, chunks in loaded_docs:
+                source = doc_summary.get("source", "Unknown")
                 for ch in chunks:
                     c_text = ch.get("content", "")
                     low = c_text.lower()
-                    if sum(1 for kw in theme_keywords if kw in low) >= 2:
+                    hit_count = sum(1 for kw in kws if _match_term(kw, low))
+                    if hit_count >= 2 or (len(kws) <= 4 and hit_count >= 1):
                         mentions += 1
                         contributing_dealers.add(source)
-                        snippet = c_text[:220].strip()
-                        if len(c_text.strip()) > 220:
-                            snippet += "..."
+                        snippet = c_text[:240].strip()
+                        snippet_texts.append(snippet)
                         quotes.append({
                             "source": source,
-                            "date": str(doc_summary.get("publication_date", "")),
-                            "text": snippet,
+                            "date": doc_summary.get("publication_date", ""),
+                            "text": snippet + ("..." if len(c_text) > 240 else ""),
                         })
                         break
 
             dealers_list = sorted(contributing_dealers)
-            if mentions == 0:
-                sentiment = "neutral"
+            sentiment = _infer_sentiment(snippet_texts)
+            if dealers_list:
                 summary_text = (
-                    f"No dealer commentary matched '{theme}' within the trailing "
-                    f"{eff_window}-day window ending {ref_d.isoformat()}."
+                    f"{mentions} report(s) from {len(dealers_list)} source(s) ({', '.join(dealers_list[:4])}) "
+                    f"addressed this theme (tone: {sentiment})."
                 )
             else:
-                sentiment = self._infer_consensus_sentiment(quotes)
-                summary_text = (
-                    f"{len(dealers_list)} dealer(s) ({', '.join(dealers_list[:3])}) commented on {theme} "
-                    f"({mentions} matched document(s) in the {eff_window}-day window ending {ref_d.isoformat()})."
-                )
+                summary_text = "No matching dealer reports in the current rolling window."
 
             digests.append(MacroThemeDigest(
                 theme_name=theme,
@@ -170,4 +192,5 @@ class MacroThemesAggregator:
                 synthesis_summary=summary_text,
             ))
 
+        digests.sort(key=lambda d: d.mention_count, reverse=True)
         return digests

@@ -123,15 +123,14 @@ def _market_close_history(symbols: list[str] | tuple[str, ...], lookback_days: i
     if cache_key in _SURPRISE_MARKET_CACHE:
         return _SURPRISE_MARKET_CACHE[cache_key].copy()
 
-    now_utc = datetime.now(timezone.utc)
     try:
-        res = unified_dao.market.history(
+        from src.data.access.live_helpers import load_live_history
+        res = load_live_history(
+            unified_dao,
             symbols=requested,
             start=date.today() - timedelta(days=lookback_days),
             end=date.today(),
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=now_utc,
         )
         frame = _safe_data(res)
         wide = pd.DataFrame()

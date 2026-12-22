@@ -491,13 +491,16 @@ def _normalize_market_wide(frame: Optional[pd.DataFrame]) -> pd.DataFrame:
     return work
 
 
-def _read_dao_history_readonly(
+def _read_dao_history(
     access: Any,
     symbols: tuple[str, ...],
     start_d: Any,
     end_d: Any,
+    *,
+    allow_ingest: bool = False,
+    force_refresh: bool = False,
 ) -> pd.DataFrame:
-    """Fast canonical-only market history read (zero blocking provider/BBG calls)."""
+    """Read market history via ``ensure_history`` (canonical-only when ``allow_ingest=False``)."""
     ensure_fn = getattr(access.market, "ensure_history", None)
     if callable(ensure_fn):
         res = ensure_fn(
@@ -505,7 +508,8 @@ def _read_dao_history_readonly(
             start=start_d,
             end=end_d,
             fields=("close_price",),
-            allow_ingest=False,
+            allow_ingest=allow_ingest,
+            force_refresh=force_refresh,
         )
     else:
         res = access.market.history(
@@ -518,28 +522,39 @@ def _read_dao_history_readonly(
     return _normalize_market_wide(frame)
 
 
+# Backward-compatible alias for any callers importing the previous helper name.
+_read_dao_history_readonly = _read_dao_history
+
+
 def load_pboc_parity_defaults(
     target_date: Optional[Any] = None,
     *,
     data_access=None,
+    allow_ingest: Optional[bool] = None,
+    force_refresh: bool = False,
 ) -> dict:
     """Load real DAO-backed defaults for the 3-component PBOC Parity Predictor.
 
     Strict Zero-Mock: never returns hardcoded fallback prices (e.g. 7.2000).
-    Returns ``status='UNAVAILABLE'`` with ``None`` input values if canonical
-    DAO data is absent.
+    For live loads (``target_date is None`` or ``>= today``), automatically
+    delta-refreshes stale/missing CFETS F043/F193 and fixing tickers via
+    ``ensure_history`` unless ``allow_ingest=False`` is explicitly passed.
     """
     from src.data import dao
 
     access = data_access or dao
-    req_date = datetime.now().date() if target_date is None else pd.Timestamp(target_date).date()
+    today_d = datetime.now().date()
+    req_date = today_d if target_date is None else pd.Timestamp(target_date).date()
     start_d = req_date - pd.Timedelta(days=14)
+    eff_ingest = (target_date is None or req_date >= today_d) if allow_ingest is None else bool(allow_ingest)
 
     tickers_map = get_bfix_tickers()
     cny_spot_candidates = ("CNY F043 Curncy", "USDCNY Curncy", "CNY Curncy", "CNH F193 Curncy")
-    fixing_candidates = ("FCCNYFIX Index", "CNYREGN Curncy", "CNY FIXI Curncy")
+    # Official CFETS/PBOC USD/CNY central parity fixing (never mix with Bloomberg survey FCCNYFIX Index)
+    fixing_candidates = ("CNYMUSD Index", "CNYMUSD Curncy")
+    survey_candidates = ("FCCNYFIX Index",)
 
-    all_syms: list[str] = list(dict.fromkeys([*cny_spot_candidates, *fixing_candidates]))
+    all_syms: list[str] = list(dict.fromkeys([*cny_spot_candidates, *fixing_candidates, *survey_candidates]))
     for ccy, ts in tickers_map.items():
         if ccy == "CNY":
             continue
@@ -547,7 +562,14 @@ def load_pboc_parity_defaults(
 
     wide = pd.DataFrame()
     try:
-        wide = _read_dao_history_readonly(access, tuple(dict.fromkeys(all_syms)), start_d, req_date)
+        wide = _read_dao_history(
+            access,
+            tuple(dict.fromkeys(all_syms)),
+            start_d,
+            req_date,
+            allow_ingest=eff_ingest,
+            force_refresh=force_refresh,
+        )
     except Exception as exc:
         logger.debug("DAO read failed in load_pboc_parity_defaults: %s", exc)
         wide = pd.DataFrame()
@@ -643,6 +665,16 @@ def load_pboc_parity_defaults(
                 sources["target_parity"] = f"{f_sym} ({as_of_iso})"
                 break
 
+    # Optional Bloomberg fixing survey estimate (informational only; never substituted for real mid)
+    survey_mid: Optional[float] = None
+    for s_sym in survey_candidates:
+        if s_sym in wide.columns and as_of_ts in wide.index:
+            s_val = wide.at[as_of_ts, s_sym]
+            if pd.notna(s_val) and float(s_val) > 0:
+                survey_mid = round(float(s_val), 4)
+                sources["survey_mid"] = f"{s_sym} ({as_of_iso})"
+                break
+
     # Compute CFETS-stable USD/CNY reference from F043 -> F193 weighted overnight move
     total_weight = float(sum(BASKET_WEIGHTS.values()))
     covered_weight = 0.0
@@ -704,6 +736,7 @@ def load_pboc_parity_defaults(
         "prev_mid": prev_mid,
         "cfets_stable": cfets_stable,
         "target_parity": target_parity,
+        "survey_mid": survey_mid,
         "as_of_date": as_of_iso,
         "basket_move_bps": basket_move_bps,
         "basket_coverage": basket_coverage,

@@ -260,7 +260,9 @@ def load_data(n_clicks, source, db_name, table_name, limit, csv_contents=None, c
         target_ticker = ticker or 'USDJPY'
         try:
             from datetime import date
-            res = unified_dao.market.history(
+            from src.data.access.live_helpers import load_live_history
+            res = load_live_history(
+                unified_dao,
                 symbols=(target_ticker,),
                 start=date(2023, 1, 1),
                 end=date.today(),
@@ -821,8 +823,9 @@ def run_multi_asset_stats(n_clicks, tickers):
     cols = {}
     for sym in selected:
         try:
-            res = unified_dao.market.history(
-                symbols=(sym,), start=start_d, end=end_d, fields=('close_price',), policy=AccessPolicy.BACKTEST
+            from src.data.access.live_helpers import load_live_history
+            res = load_live_history(
+                unified_dao, symbols=(sym,), start=start_d, end=end_d, fields=('close_price',)
             )
             df_s = _safe_data(res)
             if df_s is not None and not df_s.empty:

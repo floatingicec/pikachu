@@ -594,10 +594,9 @@ class FxVolEngine:
         causal (forward-fill only; no look-ahead backfill) and evaluates 25D RR against its
         rolling baseline Z-score rather than a static ``< 0`` threshold.
         """
-        from src.data.access.types import AccessPolicy
-
         if pair is not None and spot_series is None:
             from src.data import unified_dao
+            from src.data.access.live_helpers import load_live_history
             clean_p = pair.replace(" Curncy", "").strip().upper()
             spot_tkr = f"{clean_p} Curncy"
             vol_tkr = f"{clean_p}V1M Curncy"
@@ -605,14 +604,12 @@ class FxVolEngine:
             lb = lookback_days or 90
             end_d = dt.date.today()
             start_d = end_d - dt.timedelta(days=int(lb * 1.5))
-            now_utc = dt.datetime.now(dt.timezone.utc)
-            hist_res = unified_dao.market.history(
+            hist_res = load_live_history(
+                unified_dao,
                 symbols=(spot_tkr, vol_tkr, rr_tkr),
                 start=start_d,
                 end=end_d,
                 fields=("close_price",),
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=now_utc,
             )
             df_hist = hist_res.data if hasattr(hist_res, "data") else None
             if df_hist is not None and not df_hist.empty and spot_tkr in df_hist.columns:

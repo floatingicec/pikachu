@@ -34,6 +34,8 @@ from typing import Any
 import dash
 from dash import html, dcc, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
+import math
+import re
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
@@ -276,14 +278,14 @@ def _market_history(symbols, *, days: int, data_access=None):
     requested = tuple(symbols)
     now_utc = datetime.now(timezone.utc)
     start_d = date.today() - timedelta(days=days)
+    from src.data.access.live_helpers import load_live_history
     end_d = date.today()
-    res = data_access.market.history(
+    res = load_live_history(
+        data_access,
         symbols=requested,
         start=start_d,
         end=end_d,
         fields=('close_price',),
-        policy=AccessPolicy.BACKTEST,
-        knowledge_cutoff=now_utc,
     )
     frame = getattr(res, 'data', None)
     if not isinstance(frame, pd.DataFrame) or frame.empty or any(s not in frame.columns for s in requested):
@@ -315,14 +317,13 @@ def _build_china_hk_governed_proxy_panel():
     """Build live China/HK equity & FX liquidity proxy view from canonical MariaDB daily_prices."""
     try:
         proxy_syms = ('HSI Index', 'HSCEI Index', 'SHCOMP Index', 'USDCNH Curncy', '510300 CH Equity', '513180 CH Equity')
-        now_utc = datetime.now(timezone.utc)
-        res = unified_dao.market.history(
+        from src.data.access.live_helpers import load_live_history
+        res = load_live_history(
+            unified_dao,
             symbols=proxy_syms,
             start=date.today() - timedelta(days=120),
             end=date.today(),
             fields=('close_price',),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=now_utc,
         )
         df = getattr(res, 'data', None)
         if not isinstance(df, pd.DataFrame) or df.empty:
@@ -488,9 +489,23 @@ def _create_vol_surface_layout():
                 ),
             ], md=4),
             dbc.Col([
+                html.Label('Tenor Axis Scale', className='small text-muted d-block'),
+                dbc.RadioItems(
+                    id='eq-vol-tenor-scale',
+                    options=[
+                        {'label': '√T (Vol-Time)', 'value': 'sqrt_t'},
+                        {'label': 'Linear T (Years)', 'value': 'linear_t'},
+                        {'label': 'Uniform', 'value': 'uniform'},
+                    ],
+                    value='sqrt_t',
+                    inline=True,
+                    className='small mt-1',
+                ),
+            ], md=5),
+            dbc.Col([
                 html.Label('\u00a0', className='d-block small'),
                 dbc.Button('Load / Refresh Surface', id='eq-vol-btn', color='primary', className='mb-3'),
-            ], md=4),
+            ], md=3),
         ], className='g-2 mb-2'),
         dcc.Loading(html.Div(id='eq-vol-output')),
     ])
@@ -759,13 +774,46 @@ def compute_decomp(n_clicks, ticker='SPX Index'):
     except Exception as e:
         return dbc.Alert(f'Return decomposition is blocked by unavailable or incomplete inputs: {e}', color='warning')
 
+def _parse_equity_tenor_years(label: str, fallback_idx: int = 0) -> float:
+    """Parse tenor labels (e.g. 1W, 1M, 30DAY, 3M, 6M, 1Y, 18M, 2Y) to year fractions."""
+    raw = str(label or '').strip().upper()
+    m = re.match(r'^(\d+(?:\.\d+)?)\s*(D|DAY|DAYS|W|WK|WKS|M|MO|MTH|MTHS|Y|YR|YRS)$', raw)
+    if m:
+        val = float(m.group(1))
+        unit = m.group(2)
+        if unit.startswith('D'):
+            return max(val / 365.0, 1.0 / 365.0)
+        if unit.startswith('W'):
+            return max((val * 7.0) / 365.0, 1.0 / 365.0)
+        if unit.startswith('M'):
+            return max(val / 12.0, 1.0 / 365.0)
+        if unit.startswith('Y'):
+            return max(val, 1.0 / 365.0)
+    return max((fallback_idx + 1) / 12.0, 1.0 / 365.0)
+
+
+def _resolve_equity_tenor_axis(
+    tenors: list[str],
+    tenor_scale: str = 'sqrt_t',
+) -> tuple[list[float], list[float], str, str]:
+    """Map equity tenor labels to (t_vals_years, y_coords, y_axis_title, scale_label)."""
+    t_vals = [_parse_equity_tenor_years(lbl, i) for i, lbl in enumerate(tenors)]
+    scale = str(tenor_scale or 'sqrt_t').strip().lower()
+    if scale == 'linear_t':
+        return t_vals, [round(tv, 6) for tv in t_vals], 'Tenor (Years, Linear T)', 'Linear T'
+    if scale == 'uniform':
+        return t_vals, [float(i) for i in range(len(tenors))], 'Tenor (Uniform)', 'Uniform'
+    return t_vals, [round(math.sqrt(tv), 6) for tv in t_vals], 'Tenor (√T Vol-Time)', '√T Vol-Time'
+
+
 @callback(
     Output('eq-vol-output', 'children'),
     Input('eq-vol-btn', 'n_clicks'),
     Input('eq-vol-ticker', 'value'),
+    Input('eq-vol-tenor-scale', 'value'),
     prevent_initial_call=False,
 )
-def compute_vol(n_clicks, ticker='SPX Index'):
+def compute_vol(n_clicks, ticker='SPX Index', tenor_scale='sqrt_t'):
     ticker = (ticker or 'SPX Index').strip()
     elements = []
 
@@ -780,6 +828,11 @@ def compute_vol(n_clicks, ticker='SPX Index'):
             if not clean_surf.empty and clean_surf.shape[0] >= 2 and clean_surf.shape[1] >= 2:
                 moneyness = [str(c) for c in clean_surf.columns.tolist()]
                 tenors = [str(t) for t in clean_surf.index.tolist()]
+                t_vals, y_coords, y_axis_title, scale_label = _resolve_equity_tenor_axis(tenors, tenor_scale=tenor_scale)
+                hover_tenors = [
+                    [f'{lbl} ({int(round(tv * 365.0))}d)' for _ in moneyness]
+                    for lbl, tv in zip(tenors, t_vals)
+                ]
                 z_arr = clean_surf.to_numpy(dtype=float)
                 finite_vals = z_arr[np.isfinite(z_arr)]
                 iv_min = float(finite_vals.min()) if finite_vals.size else 0.0
@@ -800,7 +853,8 @@ def compute_vol(n_clicks, ticker='SPX Index'):
                         go.Surface(
                             z=z_list,
                             x=moneyness,
-                            y=tenors,
+                            y=y_coords,
+                            customdata=hover_tenors,
                             colorscale='Viridis',
                             colorbar=dict(title='IV (%)', thickness=14, len=0.75),
                             contours=dict(
@@ -811,13 +865,13 @@ def compute_vol(n_clicks, ticker='SPX Index'):
                                     project_z=True,
                                 )
                             ),
-                            hovertemplate='Tenor: %{y}<br>Moneyness: %{x}<br>Implied Vol: %{z:.2f}%<extra></extra>',
+                            hovertemplate='Tenor: %{customdata}<br>Moneyness: %{x}<br>Implied Vol: %{z:.2f}%<extra></extra>',
                             name=f'{ticker} 3D IV Surface',
                         )
                     ]
                 )
                 surf_fig.update_layout(
-                    title=f'{ticker} 3D Implied Volatility Surface (Moneyness × Tenor)',
+                    title=f'{ticker} 3D Implied Volatility Surface (Moneyness × Tenor · {scale_label})',
                     template='plotly_dark',
                     paper_bgcolor='rgba(0,0,0,0)',
                     plot_bgcolor='rgba(0,0,0,0)',
@@ -825,7 +879,14 @@ def compute_vol(n_clicks, ticker='SPX Index'):
                     margin=dict(l=10, r=10, t=55, b=15),
                     scene=dict(
                         xaxis=dict(title='Moneyness Strike', gridcolor='#263042', backgroundcolor='rgba(12,16,26,0.85)'),
-                        yaxis=dict(title='Tenor', gridcolor='#263042', backgroundcolor='rgba(12,16,26,0.85)'),
+                        yaxis=dict(
+                            title=y_axis_title,
+                            tickmode='array',
+                            tickvals=y_coords,
+                            ticktext=tenors,
+                            gridcolor='#263042',
+                            backgroundcolor='rgba(12,16,26,0.85)',
+                        ),
                         zaxis=dict(title='Implied Vol (%)', gridcolor='#263042', backgroundcolor='rgba(12,16,26,0.85)'),
                         camera=dict(eye=dict(x=1.55, y=-1.65, z=0.85)),
                     ),
@@ -1430,13 +1491,13 @@ def _get_index_tracker_dataset(
 
     # 3A. Canonical UnifiedDAO lookup for headline index price series FIRST (fast MariaDB path)
     try:
-        dao_res = unified_dao.market.history(
+        from src.data.access.live_helpers import load_live_history
+        dao_res = load_live_history(
+            unified_dao,
             symbols=(index_sym,),
             start=dates[0].date(),
             end=dates[-1].date(),
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=now_utc,
         )
         if dao_res.data is not None and index_sym in dao_res.data.columns:
             idx_ser = pd.to_numeric(dao_res.data[index_sym], errors="coerce").dropna()
@@ -1807,6 +1868,15 @@ def _build_constituent_table_data(
     surge_syms = {s["symbol"]: s["z_score"] for s in surges}
     vol_map = vol_zscores or {}
     table = attr_res.get("constituent_table", [])
+    def _finite_or_none(val: Any) -> float | None:
+        if val is None or isinstance(val, bool):
+            return None
+        try:
+            f = float(val)
+            return f if np.isfinite(f) else None
+        except (TypeError, ValueError):
+            return None
+
     rows = []
     for r in table:
         sec = r.get("sector", "Unknown")
@@ -1816,23 +1886,23 @@ def _build_constituent_table_data(
         if selected_tags and not any(t in tags for t in selected_tags):
             continue
         sym = r["symbol"]
-        z = surge_syms.get(sym, vol_map.get(sym, 0.0))
-        is_surge = sym in surge_syms or z >= 2.0
+        z = _finite_or_none(surge_syms.get(sym, vol_map.get(sym, 0.0)))
+        is_surge = sym in surge_syms or (z is not None and z >= 2.0)
 
         rows.append({
             "symbol": sym,
             "name": r.get("name", sym),
             "sector": sec,
             "tags": ", ".join(tags),
-            "weight_pct": r.get("weight_pct", 0.0),
-            "start_price": r.get("price_start", 0.0),
-            "end_price": r.get("price_end", 0.0),
-            "return_pct": r.get("return_pct", 0.0),
-            "point_contribution": r.get("point_contribution", 0.0),
+            "weight_pct": _finite_or_none(r.get("weight_pct", 0.0)),
+            "start_price": _finite_or_none(r.get("price_start")),
+            "end_price": _finite_or_none(r.get("price_end")),
+            "return_pct": _finite_or_none(r.get("return_pct")),
+            "point_contribution": _finite_or_none(r.get("point_contribution", 0.0)),
             "vol_z_score": z,
             "surge_flag": "🔥 SURGE" if is_surge else "Normal",
         })
-    rows.sort(key=lambda x: abs(x["point_contribution"]), reverse=True)
+    rows.sort(key=lambda x: abs(x["point_contribution"] or 0.0), reverse=True)
     return rows
 
 
@@ -1913,13 +1983,13 @@ def update_what_if_simulator(index_code, shock0, shock1, shock2, shock3, shock4)
             }
             idx_sym = idx_sym_map.get(str(index_code or "HSI").strip())
             if idx_sym:
-                res_idx = unified_dao.market.history(
+                from src.data.access.live_helpers import load_live_history
+                res_idx = load_live_history(
+                    unified_dao,
                     symbols=(idx_sym,),
                     start=date.today() - timedelta(days=30),
                     end=date.today(),
                     fields=("close_price",),
-                    policy=AccessPolicy.BACKTEST,
-                    knowledge_cutoff=datetime.now(timezone.utc),
                 )
                 df_idx = getattr(res_idx, "data", None)
                 if df_idx is not None and not df_idx.empty:

@@ -222,18 +222,18 @@ class ForwardScanner:
         )
 
     def _load_canonical_forward_snapshot(self):
-        """Fallback reader for institutional fx_forwards snapshots when daily_prices is sparse."""
+        """Fallback reader for canonical fx_forwards snapshots via Unified DAO."""
         try:
-            from sqlalchemy import text
-
-            with dao.canonical_connection() as conn:
-                rows = conn.execute(
-                    text("SELECT quote_date, tenor, fwd_points, outright FROM fx_forwards WHERE pair = :pair ORDER BY quote_date ASC"),
-                    {"pair": self.pair},
-                ).fetchall()
-            if not rows:
+            from datetime import date as _date
+            fwd_res = dao.datasets.load(
+                "fx_forwards.history",
+                filters={"pair": self.pair, "start_date": _date(2000, 1, 1)},
+                max_age_hours=8760.0,
+            )
+            df_fx = getattr(fwd_res, "data", None)
+            if df_fx is None or df_fx.empty:
                 return None
-            df_fx = pd.DataFrame(rows, columns=["quote_date", "tenor", "fwd_points", "outright"])
+            df_fx = df_fx[["quote_date", "tenor", "fwd_points", "outright"]].copy()
             df_fx["fwd_points"] = pd.to_numeric(df_fx["fwd_points"], errors="coerce")
             df_fx["outright"] = pd.to_numeric(df_fx["outright"], errors="coerce")
             df_fx = df_fx.dropna(subset=["fwd_points", "outright"])
@@ -386,10 +386,10 @@ class ForwardScanner:
                 mom_1m = 0.0
                 mom_3m = 0.0
                 if len(h_prem) >= 21:
-                    pct_chg = h_prem.pct_change(21, fill_method=None).replace([float("inf"), float("-inf")], float("nan")).dropna()
+                    pct_chg = h_prem.pct_change(21).dropna()
                     mom_1m = pct_chg.iloc[-1] if not pct_chg.empty else 0.0
                 if len(h_prem) >= 63:
-                    pct_chg = h_prem.pct_change(63, fill_method=None).replace([float("inf"), float("-inf")], float("nan")).dropna()
+                    pct_chg = h_prem.pct_change(63).dropna()
                     mom_3m = pct_chg.iloc[-1] if not pct_chg.empty else 0.0
             else:
                 mean_prem = fwd_prem

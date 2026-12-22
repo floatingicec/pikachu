@@ -1,6 +1,6 @@
 """
 Strict Dealer Extraction Schema.
-Faithfully models Capula's Slide 14 Pydantic structure with robust validators and whitelists.
+Faithfully models Institutional Slide 14 Pydantic structure with robust validators and whitelists.
 """
 
 from typing import List, Literal, Optional
@@ -18,6 +18,7 @@ KNOWN_DEALER_WHITELIST = {
     "Citi",
     "Bank of America",
     "UBS",
+    "Vanda Research",
     "Nomura",
     "HSBC",
     "Societe Generale",
@@ -76,6 +77,12 @@ MacroTopic = Literal[
     "Cross-Asset",
     "Money Markets",
     "Inflation",
+    "Volatility",
+    "Positioning & Flows",
+    "Relative Value",
+    "Balance of Payments",
+    "Geopolitics",
+    "Crypto & Digital Assets",
 ]
 
 
