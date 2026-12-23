@@ -63,11 +63,11 @@ class WeightRule(str, Enum):
     VEGA_NEUTRAL = "VEGA_NEUTRAL"
 
 
-_RULE_TO_GREEK: Dict[WeightRule, str] = {
-    WeightRule.DV01_NEUTRAL: "dv01",
-    WeightRule.DELTA_NEUTRAL: "delta",
-    WeightRule.VEGA_NEUTRAL: "vega",
-}
+_NEUTRAL_RULE_ORDER: Tuple[Tuple[WeightRule, str], ...] = (
+    (WeightRule.VEGA_NEUTRAL, "vega"),
+    (WeightRule.DV01_NEUTRAL, "dv01"),
+    (WeightRule.DELTA_NEUTRAL, "delta"),
+)
 
 
 class TradeLeg(BaseModel):
@@ -371,13 +371,30 @@ def _build_leg_val(
 
 
 def _propagate_leg_failure(
-    vr: ValuationResult[Any], leg_id: str, native_ccy: str, base_currency: str, as_of_date: dt.date, model: str
+    vr: ValuationResult[Any],
+    leg_id: str,
+    native_ccy: str,
+    base_currency: str,
+    as_of_date: dt.date,
+    model: str,
+    *,
+    inputs_hash: str = "",
+    execution_time_ms: float = 0.0,
 ) -> ValuationResult[Any]:
     msg = f"Leg '{leg_id}' ({vr.status.value}): {vr.message}"
+    eff_ccy = vr.currency or native_ccy
     fn = make_stale_result if vr.status == ValuationStatus.STALE else (
         make_error_result if vr.status == ValuationStatus.ERROR else make_unavailable_result
     )
-    return fn(msg, pricing_model=model or vr.pricing_model, currency=native_ccy, base_currency=base_currency, valuation_date=as_of_date)
+    return fn(
+        msg,
+        pricing_model=model or vr.pricing_model,
+        currency=eff_ccy,
+        base_currency=base_currency,
+        valuation_date=as_of_date,
+        inputs_hash=inputs_hash or vr.inputs_hash,
+        execution_time_ms=execution_time_ms or vr.execution_time_ms,
+    )
 
 
 class _NullMarketAccess:
@@ -454,7 +471,9 @@ def _value_swaption_leg(
     if not vr.is_valid():
         return _propagate_leg_failure(vr, leg.leg_id, ccy, base_currency, as_of_date, "SwaptionPricer")
     qty = float(leg.direction)
-    greeks_native = {"vega": float(vr.greeks["vega"]) * qty, "annuity": float(vr.greeks["annuity"]) * qty}
+    # SwaptionPricer reports Bachelier normal-vol vega strictly per 1 bp of normal vol.
+    vega_bp = float(vr.greeks["vega"]) * qty
+    greeks_native = {"vega": vega_bp, "vega_bp": vega_bp, "annuity": float(vr.greeks["annuity"]) * qty}
     return _build_leg_val(leg, ccy, base_currency, fx_rate, float(vr.present_value) * qty, greeks_native, vr.pricing_model, as_of_date)
 
 
@@ -561,7 +580,13 @@ def _value_fx_option_leg(
     pv_unit = _finite_float(res.get("price"))
     if pv_unit is None:
         return make_error_result(f"Non-finite FX_OPTION valuation on leg '{leg.leg_id}'.", pricing_model=model, currency=p_quote, base_currency=base_currency, valuation_date=as_of_date)
-    greeks_native = {g: float(res[g]) * qty for g in ("delta", "gamma", "vega", "theta")}
+    # Normalize vega to per 1% implied vol (/ 100.0) and theta to per calendar day (/ 365.0) to match FX_DNT.
+    greeks_native = {
+        "delta": float(res["delta"]) * qty,
+        "gamma": float(res["gamma"]) * qty,
+        "vega": (float(res["vega"]) / 100.0) * qty,
+        "theta": (float(res["theta"]) / 365.0) * qty,
+    }
     return _build_leg_val(leg, p_quote, base_currency, fx_rate, pv_unit * qty, greeks_native, model, as_of_date)
 
 
@@ -575,15 +600,17 @@ def _value_fx_dnt_leg(
     terms = leg.contract_terms
     payout_ccy = str(terms.get("payout_currency") or leg.quote_currency or p_quote).strip().upper()
     fx_rate = resolve_fx_rate_to_base(payout_ccy, base_currency, market_ctx)
+    conv = 1.0 if leg.notional_currency == payout_ccy else resolve_fx_rate_to_base(leg.notional_currency, payout_ccy, market_ctx)
     spot = _resolve_pair_spot(pair, p_base, p_quote, terms, market_ctx)
     r_base, r_quote = _resolve_rate_from_ctx(p_base, market_ctx), _resolve_rate_from_ctx(p_quote, market_ctx)
     lb, ub, tau = _pos_finite(terms.get("lower_barrier")), _pos_finite(terms.get("upper_barrier")), _resolve_tau(terms, as_of_date)
     vol_info = _extract_fx_vol(pair, leg.symbol, terms, market_ctx)
-    if fx_rate is None or spot is None or r_base is None or r_quote is None or lb is None or ub is None or tau is None or vol_info is None:
-        return make_unavailable_result(f"Missing FX_DNT inputs or FX conversion rate ({payout_ccy}->{base_currency}) for leg '{leg.leg_id}'.", pricing_model="ql.AnalyticDoubleBarrierBinaryEngine", currency=payout_ccy, base_currency=base_currency, valuation_date=as_of_date)
+    if fx_rate is None or conv is None or spot is None or r_base is None or r_quote is None or lb is None or ub is None or tau is None or vol_info is None:
+        return make_unavailable_result(f"Missing FX_DNT inputs or FX conversion rate ({leg.notional_currency}->{payout_ccy}->{base_currency}) for leg '{leg.leg_id}'.", pricing_model="ql.AnalyticDoubleBarrierBinaryEngine", currency=payout_ccy, base_currency=base_currency, valuation_date=as_of_date)
+    eff_notional = float(leg.notional) * float(conv)
     vr = ql_opt.price_dnt_result(
         spot=spot, lower_barrier=lb, upper_barrier=ub, rd=r_quote, rf=r_base,
-        vol=vol_info["atm"], tau=tau, notional=leg.notional,
+        vol=vol_info["atm"], tau=tau, notional=eff_notional,
         rate_unit=str(terms.get("rate_unit", "decimal")), as_of_date=as_of_date,
         rr25=vol_info["rr25"], bf25=vol_info["bf25"],
         monitoring_dt_years=float(terms.get("monitoring_dt_years", 0.0)),
@@ -591,7 +618,7 @@ def _value_fx_dnt_leg(
     )
     if not vr.is_valid():
         return _propagate_leg_failure(vr, leg.leg_id, payout_ccy, base_currency, as_of_date, "ql.AnalyticDoubleBarrierBinaryEngine")
-    scale = float(leg.direction) * float(leg.notional)
+    scale = float(leg.direction) * eff_notional
     greeks_native = {k: float(v) * scale for k, v in vr.greeks.items()}
     return _build_leg_val(leg, payout_ccy, base_currency, fx_rate, float(vr.present_value) * float(leg.direction), greeks_native, vr.pricing_model, as_of_date)
 
@@ -672,14 +699,34 @@ def _find_anchor_index(trade: MultiLegTrade) -> int:
 
 
 def _leg_greek_base(
-    leg: TradeLeg, greek_key: str, as_of_date: dt.date, market_ctx: Mapping[str, Any], base_currency: str
+    leg: TradeLeg,
+    greek_key: str,
+    as_of_date: dt.date,
+    market_ctx: Mapping[str, Any],
+    base_currency: str,
+    *,
+    required: bool = True,
 ) -> float:
     vr = _value_single_leg(leg, as_of_date, market_ctx, base_currency)
     if not vr.is_valid() or vr.value is None:
         raise ValueError(f"UNAVAILABLE: Cannot value leg '{leg.leg_id}' for weight solving: {vr.message}")
     if greek_key not in vr.value.greeks_base:
-        raise ValueError(f"UNAVAILABLE: Leg '{leg.leg_id}' missing greek '{greek_key}' required by {leg.weight_rule.value}.")
+        if required:
+            raise ValueError(f"UNAVAILABLE: Leg '{leg.leg_id}' missing greek '{greek_key}' required by {leg.weight_rule.value}.")
+        return 0.0
     return float(vr.value.greeks_base[greek_key])
+
+
+def _validate_vega_neutral_family(legs: List[TradeLeg]) -> None:
+    if not any(lg.weight_rule == WeightRule.VEGA_NEUTRAL for lg in legs):
+        return
+    has_swaption = any(lg.instrument_type == InstrumentType.SWAPTION for lg in legs)
+    has_fx_vol = any(lg.instrument_type in (InstrumentType.FX_OPTION, InstrumentType.FX_DNT) for lg in legs)
+    if has_swaption and has_fx_vol:
+        raise ValueError(
+            "Cannot solve cross-family VEGA_NEUTRAL mixing normal-vol SWAPTION (vega_bp) "
+            "with lognormal FX_OPTION/FX_DNT (per-1% vega)."
+        )
 
 
 def solve_neutral_leg_weights(
@@ -687,28 +734,27 @@ def solve_neutral_leg_weights(
     as_of_date: dt.date,
     market_ctx: Mapping[str, Any],
 ) -> MultiLegTrade:
-    """Solve neutral leg notionals (DV01/Delta/Vega) against fixed/anchor legs in base_currency."""
+    """Solve neutral leg notionals in deterministic order (VEGA -> DV01 -> DELTA) in base_currency."""
     neutral_indices = [i for i, lg in enumerate(trade.legs) if lg.weight_rule != WeightRule.FIXED]
     if not neutral_indices:
         return trade.model_copy(deep=True)
+    _validate_vega_neutral_family(trade.legs)
     anchor_idx = _find_anchor_index(trade)
-    by_rule: Dict[WeightRule, List[int]] = {}
-    for idx in neutral_indices:
-        if idx != anchor_idx:
-            by_rule.setdefault(trade.legs[idx].weight_rule, []).append(idx)
     updated = [lg.model_copy(deep=True) for lg in trade.legs]
-    for rule, idxs in by_rule.items():
-        greek_key = _RULE_TO_GREEK[rule]
+    for rule, greek_key in _NEUTRAL_RULE_ORDER:
+        idxs = [i for i in neutral_indices if i != anchor_idx and updated[i].weight_rule == rule]
+        if not idxs:
+            continue
         fixed_total = sum(
-            _leg_greek_base(updated[i], greek_key, as_of_date, market_ctx, trade.base_currency)
-            for i, lg in enumerate(updated) if i == anchor_idx or lg.weight_rule == WeightRule.FIXED
+            _leg_greek_base(updated[i], greek_key, as_of_date, market_ctx, trade.base_currency, required=False)
+            for i in range(len(updated)) if i not in idxs
         )
         target_per_leg = -fixed_total / float(len(idxs))
         for idx in idxs:
             leg = updated[idx]
             probe_n = leg.notional if leg.notional > 0.0 else 1_000_000.0
             probe_leg = leg.model_copy(update={"notional": probe_n})
-            g_per_unit = _leg_greek_base(probe_leg, greek_key, as_of_date, market_ctx, trade.base_currency) / probe_n
+            g_per_unit = _leg_greek_base(probe_leg, greek_key, as_of_date, market_ctx, trade.base_currency, required=True) / probe_n
             if abs(g_per_unit) < 1e-18:
                 raise ValueError(f"Zero sensitivity '{greek_key}' on leg '{leg.leg_id}'; cannot neutralize.")
             raw_n = target_per_leg / g_per_unit
@@ -746,7 +792,10 @@ def value_multileg_trade(
     for leg in trade.legs:
         vr = _value_single_leg(leg, as_of_date, market_ctx, trade.base_currency)
         if not vr.is_valid() or vr.value is None:
-            return _propagate_leg_failure(vr, leg.leg_id, leg.quote_currency, trade.base_currency, as_of_date, vr.pricing_model)
+            return _propagate_leg_failure(
+                vr, leg.leg_id, leg.quote_currency, trade.base_currency, as_of_date, vr.pricing_model,
+                inputs_hash=inputs_hash, execution_time_ms=(time.perf_counter() - t0) * 1000.0,
+            )
         lv = vr.value
         leg_vals.append(lv)
         for gk, gv in lv.greeks_base.items():
