@@ -179,12 +179,12 @@ def _build_wf_card() -> dbc.Card:
         dbc.CardHeader(html.H5("🧭 Purged Walk-Forward Backtest (IS vs OOS)", className="mb-0 text-info")),
         dbc.CardBody([
             dbc.Row([
-                dbc.Col([html.Label("Window Mode"), dcc.Dropdown(id="bt-wf-mode", options=[{"label": "Expanding", "value": "expanding"}, {"label": "Rolling Fixed", "value": "rolling"}], value="expanding", clearable=False, className="text-light")], md=2),
+                dbc.Col([html.Label("Window Mode"), dcc.Dropdown(id="bt-wf-mode", options=[{"label": "Expanding", "value": "expanding"}, {"label": "Rolling Fixed", "value": "rolling"}, {"label": "Purged k-Fold", "value": "kfold"}], value="expanding", clearable=False, className="text-light")], md=2),
                 dbc.Col([html.Label("Folds"), dbc.Input(id="bt-wf-splits", type="number", min=2, max=12, value=4, step=1)], md=2),
                 dbc.Col([html.Label("Purge Gap (days)"), dbc.Input(id="bt-wf-purge", type="number", min=0, max=60, value=5, step=1)], md=2),
                 dbc.Col([html.Label("Embargo (%)"), dbc.Input(id="bt-wf-embargo", type="number", min=0, max=20, value=1.0, step=0.5)], md=2),
                 dbc.Col([html.Label("Param Grid (optional key=v1,v2;...)"), dbc.Input(id="bt-wf-grid", type="text", placeholder="Blank = auto +-40% grid")], md=2),
-                dbc.Col(dbc.Button("▶ Run Walk-Forward", id="bt-wf-run-btn", color="info", className="mt-4 w-100"), md=2),
+                dbc.Col([dbc.Button("▶ Run Walk-Forward", id="bt-wf-run-btn", color="info", className="mt-4 w-100"), dbc.Checklist(id="bt-wf-nested", options=[{"label": "Nested Inner CV", "value": "nested"}], value=[], inline=True, className="small mt-1")], md=2),
             ], className="g-2 mb-3"),
             dcc.Loading(html.Div(id="bt-wf-output", children=html.P("Configure controls on Single & Portfolio tab, then click Run Walk-Forward.", className="text-muted small mb-0"))),
         ]),
@@ -203,7 +203,10 @@ def _build_sensitivity_card(default_strategy: str) -> dbc.Card:
                 dbc.Col([html.Label("Y Min / Max / Steps"), dbc.InputGroup([dbc.Input(id="bt-sens-y-min", type="number", placeholder="Auto"), dbc.Input(id="bt-sens-y-max", type="number", placeholder="Auto"), dbc.Input(id="bt-sens-y-steps", type="number", value=5, min=2, max=15)], size="sm")], md=3),
                 dbc.Col([html.Label("Heatmap Metric"), dcc.Dropdown(id="bt-sens-metric", options=[{"label": "Sharpe Ratio", "value": "sharpe_ratio"}, {"label": "Total Return", "value": "total_return"}, {"label": "Max Drawdown", "value": "max_drawdown"}], value="sharpe_ratio", clearable=False, className="text-light")], md=2),
             ], className="g-2 mb-2"),
-            dbc.Row([dbc.Col(dbc.Button("▶ Run Sensitivity Sweep", id="bt-sens-run-btn", color="warning", size="sm"), md=3)], className="mb-3"),
+            dbc.Row([
+                dbc.Col(dbc.Button("▶ Run Sensitivity Sweep", id="bt-sens-run-btn", color="warning", size="sm"), md=3),
+                dbc.Col(dbc.Checklist(id="bt-sens-oos", options=[{"label": "OOS Folds Plateau", "value": "oos"}], value=[], inline=True, className="small mt-1"), md=4),
+            ], className="mb-3"),
             dcc.Loading(html.Div(id="bt-sens-output", children=html.P("Click Run Sensitivity Sweep to evaluate parameter plateau robustness, DSR & CSCV PBO.", className="text-muted small mb-0"))),
         ]),
     ], className="mb-4 bg-dark border-warning")
@@ -214,25 +217,55 @@ def _build_bootstrap_card() -> dbc.Card:
         dbc.CardHeader(html.H5("🎲 Statistical Block Bootstrap Confidence Intervals", className="mb-0 text-success")),
         dbc.CardBody([
             dbc.Row([
-                dbc.Col([html.Label("Resampling Method"), dcc.Dropdown(id="bt-boot-method", options=[{"label": "Stationary Block (Politis-Romano 1994)", "value": "stationary"}, {"label": "Circular Block (Politis-Romano 1992)", "value": "circular_block"}, {"label": "IID Bootstrap", "value": "iid"}], value="stationary", clearable=False, className="text-light")], md=4),
-                dbc.Col([html.Label("Iterations"), dbc.Input(id="bt-boot-iters", type="number", min=50, max=5000, value=1000, step=100)], md=3),
-                dbc.Col([html.Label("Block Length (blank = auto)"), dbc.Input(id="bt-boot-block", type="number", min=1, max=120, placeholder="Auto T^(1/3)")], md=3),
+                dbc.Col([html.Label("Resampling Method"), dcc.Dropdown(id="bt-boot-method", options=[{"label": "Stationary Block (Politis-Romano 1994)", "value": "stationary"}, {"label": "Circular Block (Politis-Romano 1992)", "value": "circular_block"}, {"label": "IID Bootstrap", "value": "iid"}], value="stationary", clearable=False, className="text-light")], md=3),
+                dbc.Col([html.Label("Bootstrap Scope"), dcc.Dropdown(id="bt-boot-scope", options=[{"label": "Return Block Bootstrap", "value": "returns"}, {"label": "Pre-Signal Input Series Block", "value": "input_series"}], value="returns", clearable=False, className="text-light")], md=3),
+                dbc.Col([html.Label("Iterations"), dbc.Input(id="bt-boot-iters", type="number", min=20, max=5000, value=1000, step=50)], md=2),
+                dbc.Col([html.Label("Block Length"), dbc.Input(id="bt-boot-block", type="number", min=1, max=120, placeholder="Auto")], md=2),
                 dbc.Col(dbc.Button("▶ Run Bootstrap CI", id="bt-boot-run-btn", color="success", className="mt-4 w-100"), md=2),
             ], className="g-2 mb-3"),
-            dcc.Loading(html.Div(id="bt-boot-output", children=html.P("Resamples realized strategy returns (or computes them from active config) with zero synthetic noise.", className="text-muted small mb-0"))),
+            dcc.Loading(html.Div(id="bt-boot-output", children=html.P("Resamples realized strategy returns or pre-signal OHLCV history with zero synthetic noise.", className="text-muted small mb-0"))),
         ]),
     ], className="mb-4 bg-dark border-success")
 
 
+def _build_randomized_wf_card() -> dbc.Card:
+    return dbc.Card([
+        dbc.CardHeader(html.H5("🎯 Pillar 3: Multiple Randomized Sub-Window Backtests", className="mb-0 text-primary")),
+        dbc.CardBody([
+            dbc.Row([
+                dbc.Col([html.Label("Draws"), dbc.Input(id="bt-rand-wf-draws", type="number", min=5, max=200, value=40, step=5)], md=3),
+                dbc.Col([html.Label("Min Window (days)"), dbc.Input(id="bt-rand-wf-min-win", type="number", min=30, max=252, value=126, step=10)], md=3),
+                dbc.Col(dbc.Button("▶ Run Randomized WF", id="bt-rand-wf-run-btn", color="primary", className="mt-4 w-100"), md=3),
+            ], className="g-2 mb-3"),
+            dcc.Loading(html.Div(id="bt-rand-wf-output", children=html.P("Samples contiguous historical start dates and window lengths to verify edge persistence.", className="text-muted small mb-0"))),
+        ]),
+    ], className="mb-4 bg-dark border-primary")
+
+
+def _build_stress_card() -> dbc.Card:
+    return dbc.Card([
+        dbc.CardHeader(html.H5("🔥 Pillar 4: Historical Crisis Replay, Causal HMM Regimes & Cost Stress", className="mb-0 text-danger")),
+        dbc.CardBody([
+            dbc.Row([
+                dbc.Col([html.Label("Cost Multipliers (comma-sep)"), dbc.Input(id="bt-stress-multipliers", type="text", value="1,2,3,5")], md=5),
+                dbc.Col(dbc.Button("▶ Run Crisis & Cost Stress", id="bt-stress-run-btn", color="danger", className="mt-4 w-100"), md=3),
+            ], className="g-2 mb-3"),
+            dcc.Loading(html.Div(id="bt-stress-output", children=html.P("Evaluates 5 named crisis windows, causal 3-state HMM vol regimes, and 1x–5x cost drag.", className="text-muted small mb-0"))),
+        ]),
+    ], className="mb-4 bg-dark border-danger")
+
+
 def render_robustness_panel(default_strategy: str = "fx_opt_straddle") -> html.Div:
-    """Render the Walk-Forward, Sensitivity & Bootstrap robustness tab layout."""
+    """Render the Walk-Forward, Sensitivity, Bootstrap, Randomized WF & Stress tab layout."""
     return html.Div([
         dcc.Store(id="bt-robustness-store", storage_type="session"),
         html.H4("🛡️ Strategy Robustness, Sensitivity & Block Bootstrapping", className="mt-2"),
-        html.P("Institutional walk-forward out-of-sample checks, parameter plateau diagnostics, and block-bootstrap uncertainty bounds over canonical backtest returns.", className="text-muted small mb-3"),
+        html.P("Institutional walk-forward out-of-sample checks, parameter plateau diagnostics, block-bootstrap bounds, randomized window stability, and crisis/cost stress.", className="text-muted small mb-3"),
         _build_wf_card(),
         _build_sensitivity_card(default_strategy),
         _build_bootstrap_card(),
+        _build_randomized_wf_card(),
+        _build_stress_card(),
     ])
 
 
@@ -371,3 +404,112 @@ def render_bootstrap_view(boot_res: Dict[str, Any]) -> html.Div:
         kpis,
         dbc.Row([dbc.Col(dcc.Graph(figure=fig_sh), md=6), dbc.Col(dcc.Graph(figure=fig_dd), md=6)]),
     ])
+
+
+def _dark_datatable(rows: List[Dict[str, Any]], page_size: int = 10) -> dash_table.DataTable:
+    return dash_table.DataTable(
+        data=rows,
+        columns=[{"name": c, "id": c} for c in rows[0]] if rows else [],
+        style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold"},
+        style_cell={"backgroundColor": "#111111", "color": "white", "textAlign": "center", "padding": "5px", "fontSize": "12px"},
+        page_size=page_size,
+    )
+
+
+def render_randomized_wf_view(rand_res: Dict[str, Any]) -> html.Div:
+    """Render Pillar 3 randomized multi-window/asset Sharpe distribution and draw summary."""
+    if not rand_res or rand_res.get("data_status") != "VALID":
+        return render_unavailable_alert("Randomized Walk-Forward", (rand_res or {}).get("warning", "Unavailable."))
+    sh = rand_res.get("sharpe") or {}
+    dd = rand_res.get("max_drawdown") or {}
+    pct_pos = float(rand_res.get("pct_positive_sharpe", 0.0))
+    draws = list(rand_res.get("draws") or [])
+    kpis = dbc.Row([
+        _kpi_col("Median / Mean Sharpe", f"{float(sh.get('median', 0.0)):.2f} / {float(sh.get('mean', 0.0)):.2f}", "text-info"),
+        _kpi_col("Positive Sharpe %", f"{pct_pos:.1%} ({rand_res.get('n_valid_draws', 0)} draws)", "text-success" if pct_pos >= 0.7 else "text-warning"),
+        _kpi_col("Sharpe [P05, P95] / IQR", f"[{float(sh.get('p05', 0.0)):.2f}, {float(sh.get('p95', 0.0)):.2f}] ({float(sh.get('iqr', 0.0)):.2f})", "text-light"),
+        _kpi_col("Worst Draw Max DD", f"{float(dd.get('worst', 0.0)):.2%}", "text-danger"),
+    ], className="g-2 mb-3")
+    sh_vals = [float(d["sharpe"]) for d in draws if math.isfinite(float(d.get("sharpe", float("nan"))))]
+    fig = go.Figure(data=[go.Histogram(x=sh_vals, nbinsx=20, marker_color="#38bdf8", opacity=0.85)])
+    fig.add_vline(x=0.0, line_color="#ff5252", line_dash="dash", line_width=2)
+    fig.update_layout(title="Randomized Sub-Window Sharpe Distribution", xaxis_title="Sharpe Ratio", yaxis_title="Draws", template="plotly_dark", height=300, margin=dict(l=40, r=20, t=45, b=35))
+    tbl_rows = [{
+        "Start": str(d.get("start_date", "")), "End": str(d.get("end_date", "")),
+        "Assets": ",".join(d.get("symbols", [])), "Sharpe": f"{float(d.get('sharpe', 0.0)):.2f}",
+        "Ann. Ret": f"{float(d.get('annualized_return', 0.0)):+.2%}", "Max DD": f"{float(d.get('max_drawdown', 0.0)):.2%}",
+    } for d in draws[:15]]
+    return html.Div([kpis, dcc.Graph(figure=fig), _dark_datatable(tbl_rows, page_size=10)])
+
+
+def _build_stress_tables(crisis_res: Dict[str, Any], cost_res: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    c_rows = []
+    for name, info in (crisis_res.get("crisis_windows") or {}).items():
+        ok = info.get("data_status") == "VALID"
+        c_rows.append({
+            "Crisis Window": name, "Period": f"{info.get('start', '')}..{info.get('end', '')}",
+            "Status": info.get("data_status", "UNAVAILABLE"), "Obs": int(info.get("n_obs", 0)),
+            "Sharpe": f"{float(info['sharpe']):.2f}" if ok else "N/A",
+            "Total Ret": f"{float(info['total_return']):+.2%}" if ok else "N/A",
+            "Max DD": f"{float(info['max_drawdown']):.2%}" if ok else "N/A",
+        })
+    h_rows = []
+    for reg, info in (crisis_res.get("hmm_regimes") or {}).items():
+        ok = info.get("data_status") == "VALID"
+        h_rows.append({
+            "Causal HMM Regime": reg, "Obs": int(info.get("n_obs", 0)),
+            "Sharpe": f"{float(info['sharpe']):.2f}" if ok else "N/A",
+            "Total Ret": f"{float(info['total_return']):+.2%}" if ok else "N/A",
+            "Hit Rate": f"{float(info['hit_rate']):.1%}" if ok else "N/A",
+        })
+    t_rows = [{
+        "Multiplier": f"{float(r['multiplier']):.1f}x", "Comm (bps)": f"{float(r.get('commission_bps', 0.0)):.2f}",
+        "Slip (bps)": f"{float(r.get('slippage_bps', 0.0)):.2f}", "Sharpe": f"{float(r['sharpe']):.2f}",
+        "Total Ret": f"{float(r['total_return']):+.2%}", "Max DD": f"{float(r['max_drawdown']):.2%}",
+        "DSR": f"{float(r.get('dsr', 0.0)):.1%}",
+    } for r in (cost_res.get("rows") or [])]
+    return c_rows, h_rows, t_rows
+
+
+def render_stress_and_crisis_view(crisis_res: Dict[str, Any], cost_res: Dict[str, Any]) -> html.Div:
+    """Render Pillar 4 crisis replay, causal HMM regime table, and 1x-5x cost stress chart."""
+    c_rows, h_rows, t_rows = _build_stress_tables(crisis_res or {}, cost_res or {})
+    surv = bool((cost_res or {}).get("survives_2x", False))
+    be = (cost_res or {}).get("breakeven_cost_multiplier")
+    kpis = dbc.Row([
+        _kpi_col("2x Cost Survival", "PASS" if surv else "FAIL", "text-success" if surv else "text-danger", md=4),
+        _kpi_col("Breakeven Cost Mult.", f"{float(be):.2f}x" if be is not None else "N/A", "text-warning", md=4),
+        _kpi_col("Crisis Windows Tested", f"{len(c_rows)}", "text-info", md=4),
+    ], className="g-2 mb-3")
+    raw_cost = (cost_res or {}).get("rows") or []
+    fig = go.Figure(data=[go.Bar(
+        x=[f"{float(r['multiplier']):.1f}x" for r in raw_cost],
+        y=[float(r["sharpe"]) if math.isfinite(float(r["sharpe"])) else 0.0 for r in raw_cost],
+        marker_color=["#00e676" if float(r["sharpe"]) > 0 else "#ff5252" for r in raw_cost],
+    )])
+    fig.add_hline(y=0.0, line_color="#94a3b8", line_dash="dash")
+    fig.update_layout(title="Sharpe Ratio Under Transaction Cost Multipliers", xaxis_title="Friction Multiplier", yaxis_title="Sharpe", template="plotly_dark", height=290, margin=dict(l=40, r=20, t=45, b=35))
+    return html.Div([
+        kpis, dcc.Graph(figure=fig),
+        html.H6("Named Historical Crisis Replay", className="mt-3 text-warning"),
+        _dark_datatable(c_rows, page_size=8),
+        dbc.Row([
+            dbc.Col([html.H6("Causal 3-State HMM Vol Regimes", className="mt-3 text-info"), _dark_datatable(h_rows, page_size=6)], md=6),
+            dbc.Col([html.H6("Transaction Cost Multiplier Sweep", className="mt-3 text-danger"), _dark_datatable(t_rows, page_size=8)], md=6),
+        ]),
+    ])
+
+
+def render_promotion_decision_banner(decision: Optional[Dict[str, Any]]) -> html.Div:
+    """Render unified APPROVED vs PROMOTION BLOCKED banner with failed gate badges."""
+    if not isinstance(decision, dict):
+        return html.Div()
+    approved = bool(decision.get("approved", False))
+    failed = list(decision.get("failed_gates") or [])
+    badges = [dbc.Badge(g, color="danger", className="ms-2") for g in failed]
+    label = "APPROVED FOR PROMOTION" if approved else "PROMOTION BLOCKED"
+    return dbc.Alert(
+        [html.Strong(label), *badges],
+        color="success" if approved else "danger",
+        className="py-2 px-3 mb-3",
+    )

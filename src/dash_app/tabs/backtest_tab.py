@@ -18,10 +18,15 @@ from src.data import dao, unified_dao
 from src.analytics.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
 from src.backtest.validation import (
     analyze_parameter_sensitivity,
+    bootstrap_input_series_strategy,
     bootstrap_performance_ci,
     deflated_sharpe_ratio,
+    evaluate_strategy_promotion,
     export_html_tearsheet,
     probability_of_backtest_overfitting,
+    run_cost_stress_sweep,
+    run_crisis_and_regime_stress,
+    run_multiple_randomized_backtests,
 )
 from src.dash_app.components.backtest_robustness_panel import (
     compact_bootstrap_summary,
@@ -31,8 +36,11 @@ from src.dash_app.components.backtest_robustness_panel import (
     parse_axis_range,
     parse_wf_grid_text,
     render_bootstrap_view,
+    render_promotion_decision_banner,
+    render_randomized_wf_view,
     render_robustness_panel,
     render_sensitivity_view,
+    render_stress_and_crisis_view,
     render_unavailable_alert,
     render_walk_forward_view,
 )
@@ -148,9 +156,14 @@ def build_trade_ledger_table(res, symbol="USD/KRW", initial_capital=100000.0):
             trades_df[column] = pd.to_numeric(trades_df[column], errors='coerce').map(
                 lambda value: f"${value:+,.2f}" if pd.notna(value) else ''
             )
-    if 'Return (%)' in trades_df:
-        trades_df['Return (%)'] = pd.to_numeric(trades_df['Return (%)'], errors='coerce').map(
+    if 'return_dec' in trades_df.columns:
+        trades_df['Return (%)'] = pd.to_numeric(trades_df['return_dec'], errors='coerce').map(
             lambda value: f"{value:+.2%}" if pd.notna(value) else ''
+        )
+        trades_df = trades_df.drop(columns=['return_dec'])
+    elif 'Return (%)' in trades_df.columns:
+        trades_df['Return (%)'] = pd.to_numeric(trades_df['Return (%)'], errors='coerce').map(
+            lambda value: f"{value:+.2f}%" if pd.notna(value) else ''
         )
     pnl_cols = tuple(c for c in ('Trade PnL ($)', 'Cumulative PnL ($)', 'Return (%)') if c in trades_df.columns)
     status_cols = tuple(c for c in ('Direction', 'Side') if c in trades_df.columns)
@@ -456,7 +469,8 @@ def compute_slippage_adjusted_pnl(
     slippage_bps: float = 2.5,
     borrow_rate_bps: float = 150.0,
     daily_adv: float = 50_000_000.0,
-    initial_capital: float = 100000.0
+    initial_capital: float = 100000.0,
+    slippage_already_applied: bool = False,
 ) -> SlippageAdjustedResult:
     """
     Computes institutional slippage-adjusted and short-borrow-adjusted net PnL,
@@ -555,30 +569,40 @@ def compute_slippage_adjusted_pnl(
     else:
         short_notional = pd.Series(0.0, index=pdf.index)
 
-    # 4. Mandatory transaction slippage and short borrow drag
-    slippage_cost = traded_notional * (float(slippage_bps) / 10000.0)
+    # 4. Mandatory transaction slippage and short borrow drag (never double-deduct engine slippage)
     borrow_drag = short_notional * (float(borrow_rate_bps) / 10000.0) * (1.0 / 252.0)
 
-    # 5. Gross PnL
-    if 'daily_total_pnl' in pdf.columns:
-        gross_pnl = pd.to_numeric(pdf['daily_total_pnl'], errors='coerce').fillna(0.0)
-    elif 'daily_pnl' in pdf.columns:
-        gross_pnl = pd.to_numeric(pdf['daily_pnl'], errors='coerce').fillna(0.0)
-    elif 'pnl' in pdf.columns:
-        gross_pnl = pd.to_numeric(pdf['pnl'], errors='coerce').fillna(0.0)
-    elif 'strategy_return' in pdf.columns:
-        ret = pd.to_numeric(pdf['strategy_return'], errors='coerce').fillna(0.0)
-        gross_pnl = ret * init_cap
-    elif 'returns' in pdf.columns:
-        ret = pd.to_numeric(pdf['returns'], errors='coerce').fillna(0.0)
-        gross_pnl = ret * init_cap
-    elif 'equity' in pdf.columns:
-        gross_pnl = equity_series.diff().fillna(0.0)
+    # 5. Gross & Net PnL
+    if slippage_already_applied and 'daily_total_pnl' in pdf.columns:
+        engine_net = pd.to_numeric(pdf['daily_total_pnl'], errors='coerce').fillna(0.0)
+        engine_tc = (
+            pd.to_numeric(pdf['daily_transaction_cost'], errors='coerce').fillna(0.0)
+            if 'daily_transaction_cost' in pdf.columns
+            else pd.Series(0.0, index=pdf.index)
+        )
+        slippage_cost = (-engine_tc).clip(lower=0.0)
+        gross_pnl = engine_net - engine_tc
+        net_pnl = engine_net - borrow_drag
     else:
-        gross_pnl = pd.Series(0.0, index=pdf.index)
+        slippage_cost = traded_notional * (float(slippage_bps) / 10000.0)
+        if 'daily_total_pnl' in pdf.columns:
+            gross_pnl = pd.to_numeric(pdf['daily_total_pnl'], errors='coerce').fillna(0.0)
+        elif 'daily_pnl' in pdf.columns:
+            gross_pnl = pd.to_numeric(pdf['daily_pnl'], errors='coerce').fillna(0.0)
+        elif 'pnl' in pdf.columns:
+            gross_pnl = pd.to_numeric(pdf['pnl'], errors='coerce').fillna(0.0)
+        elif 'strategy_return' in pdf.columns:
+            ret = pd.to_numeric(pdf['strategy_return'], errors='coerce').fillna(0.0)
+            gross_pnl = ret * init_cap
+        elif 'returns' in pdf.columns:
+            ret = pd.to_numeric(pdf['returns'], errors='coerce').fillna(0.0)
+            gross_pnl = ret * init_cap
+        elif 'equity' in pdf.columns:
+            gross_pnl = equity_series.diff().fillna(0.0)
+        else:
+            gross_pnl = pd.Series(0.0, index=pdf.index)
+        net_pnl = gross_pnl - slippage_cost - borrow_drag
 
-    # 6. Net PnL
-    net_pnl = gross_pnl - slippage_cost - borrow_drag
     cum_gross = gross_pnl.cumsum()
     cum_net = net_pnl.cumsum()
 
@@ -754,12 +778,87 @@ def _build_bootstrap_ci_row(bootstrap_result: dict | None):
     ], className='g-2')
 
 
+def build_multileg_attribution_waterfall(pnl_vector: pd.DataFrame) -> dcc.Graph:
+    """Build Plotly Waterfall over the 9 canonical P&L attribution legs -> Net Total."""
+    pv = pnl_vector if isinstance(pnl_vector, pd.DataFrame) else pd.DataFrame()
+    leg_specs = [
+        ("Spot", "daily_spot_pnl"),
+        ("Carry", "daily_carry_pnl"),
+        ("Curve/Convexity", "daily_curve_pnl"),
+        ("Roll", "daily_roll_pnl"),
+        ("Hedge", "daily_hedge_pnl"),
+        ("Funding", "daily_funding_pnl"),
+        ("FX Translation", "daily_fx_conversion_pnl"),
+        ("Transaction Costs", "daily_transaction_cost"),
+        ("Residual", "daily_residual_pnl"),
+    ]
+    labels, vals, measures = [], [], []
+    for label, col in leg_specs:
+        v = float(pd.to_numeric(pv[col], errors="coerce").fillna(0.0).sum()) if col in pv.columns else 0.0
+        labels.append(label)
+        vals.append(v if np.isfinite(v) else 0.0)
+        measures.append("relative")
+    net_total = float(pd.to_numeric(pv["daily_total_pnl"], errors="coerce").fillna(0.0).sum()) if "daily_total_pnl" in pv.columns else float(sum(vals))
+    labels.append("Net Total")
+    vals.append(net_total if np.isfinite(net_total) else 0.0)
+    measures.append("total")
+    fig = go.Figure(go.Waterfall(
+        x=labels, y=vals, measure=measures,
+        text=[f"${v:+,.0f}" for v in vals], textposition="outside",
+        increasing={"marker": {"color": "#00e676"}},
+        decreasing={"marker": {"color": "#ff5252"}},
+        totals={"marker": {"color": "#00d2ff"}},
+    ))
+    fig.update_layout(
+        title="Multi-Leg P&L Attribution Waterfall ($)", template="plotly_dark",
+        height=320, margin=dict(l=40, r=20, t=45, b=40),
+        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+    )
+    return dcc.Graph(id="bt-attribution-waterfall", figure=fig)
+
+
+def _build_pit_provenance_badges(
+    data_grading: int, data_status: str, knowledge_cutoff, decision_clock, snapshot_ids, pit_warnings
+) -> list:
+    items = []
+    if int(data_grading or 1) >= 2 or str(data_status or "").upper() == "DEGRADED":
+        items.append(dbc.Alert(
+            [dbc.Badge("DEGRADED / GRADING=2 — PROMOTION BLOCKED", color="danger", className="me-2"),
+             html.Span("Dataset contains lag-shifted or unverified PIT vintages; live promotion is hard-blocked.")],
+            color="danger", className="py-2 px-3 mb-2",
+        ))
+    if pit_warnings and "PIT_FALLBACK_NULL_AVAILABLE_AT" in [str(w) for w in pit_warnings]:
+        items.append(dbc.Alert(
+            [dbc.Badge("PIT_FALLBACK_NULL_AVAILABLE_AT", color="warning", className="me-2"),
+             html.Span("Legacy rows without available_at timestamps fell back to trade_date filtering.")],
+            color="warning", className="py-1 px-3 mb-2 small",
+        ))
+    meta_parts = []
+    if decision_clock:
+        meta_parts.append(f"Clock: {decision_clock}")
+    if knowledge_cutoff:
+        meta_parts.append(f"Cutoff: {str(knowledge_cutoff)[:19]}")
+    if snapshot_ids:
+        meta_parts.append(f"Snapshots: {', '.join(str(s) for s in snapshot_ids[:3])}")
+    if meta_parts:
+        items.append(html.Div(" · ".join(meta_parts), className="small text-muted mb-2"))
+    return items
+
+
 def build_institutional_validation_card(
     dsr_result: dict,
     pbo_result: dict | None = None,
     bootstrap_result: dict | None = None,
+    *,
+    data_grading: int = 1,
+    data_status: str = "VALID",
+    knowledge_cutoff: str | None = None,
+    decision_clock: str | None = None,
+    snapshot_ids: list[str] | None = None,
+    pit_warnings: list[str] | None = None,
+    promotion_decision: dict | None = None,
 ):
-    """Render the Institutional Overfitting & Validation Card (PSR, DSR, PBO, Bootstrap CIs)."""
+    """Render the Institutional Overfitting & Validation Card (PSR, DSR, PBO, Bootstrap, PIT Badges)."""
     dsr_data = dsr_result or {}
     gate = str(dsr_data.get('gate_status', 'CAUTION')).upper()
     psr_val = float(dsr_data.get('psr', 0.0))
@@ -769,14 +868,19 @@ def build_institutional_validation_card(
     n_trials = int(dsr_data.get('n_trials', 1))
     e_max_sr = float(dsr_data.get('expected_max_sharpe', 0.0))
 
-    body_children = [
+    body_children = _build_pit_provenance_badges(
+        data_grading, data_status, knowledge_cutoff, decision_clock, snapshot_ids, pit_warnings
+    )
+    if promotion_decision:
+        body_children.append(render_promotion_decision_banner(promotion_decision))
+    body_children.append(
         dbc.Row([
             dbc.Col([html.Small('Probabilistic Sharpe (PSR)', className='text-muted d-block'), html.H5(f'{psr_val:.2%}', className='mb-0 text-info')], md=3),
             dbc.Col([html.Small(f'Deflated Sharpe (DSR, N={n_trials})', className='text-muted d-block'), html.H5(f'{dsr_val:.2%}', className='mb-0 text-light')], md=3),
             dbc.Col([html.Small('Skew / Excess Kurtosis', className='text-muted d-block'), html.H5(f'{skew_val:+.2f} / {kurt_val:+.2f}', className='mb-0')], md=3),
             dbc.Col([html.Small('E[Max SR] Hurdle', className='text-muted d-block'), html.H5(f'{e_max_sr:.2f}', className='mb-0')], md=3),
         ], className='g-2')
-    ]
+    )
 
     if pbo_result:
         pbo_gate = str(pbo_result.get('gate_status', 'CAUTION')).upper()
@@ -834,6 +938,10 @@ def serialize_tearsheet_payload(
     pbo_result: dict | None = None,
     title: str = 'Pikachu Institutional Backtest Tearsheet',
     bootstrap_result: dict | None = None,
+    data_snapshot_ids: list[str] | None = None,
+    data_grading: int | None = None,
+    pit_warnings: list[str] | None = None,
+    promotion_decision: dict | None = None,
 ) -> dict:
     """Serialize real backtest outputs into a JSON-safe dcc.Store session payload."""
     clean_metrics = {
@@ -851,6 +959,10 @@ def serialize_tearsheet_payload(
         'dsr_result': dsr_result,
         'pbo_result': clean_pbo,
         'bootstrap_result': compact_bootstrap_summary(bootstrap_result),
+        'data_snapshot_ids': list(data_snapshot_ids or []),
+        'data_grading': data_grading,
+        'pit_warnings': list(pit_warnings or []),
+        'promotion_decision': promotion_decision,
     }
 
 
@@ -945,6 +1057,20 @@ _single_portfolio_backtest_layout = html.Div([
             dbc.Row([
                 dbc.Col([html.Label('Start Date'), dbc.Input(id='bt-start', type='date', value=(min(date.today(), date(2026, 9, 28)) - timedelta(days=90)).isoformat())]),
                 dbc.Col([html.Label('End Date'), dbc.Input(id='bt-end', type='date', value=min(date.today(), date(2026, 9, 28)).isoformat())])
+            ], className='mb-2'),
+            dbc.Row([
+                dbc.Col([html.Label('PIT Knowledge Cutoff'), dbc.Input(id='bt-knowledge-cutoff', type='date', value=None, placeholder='Optional UTC cutoff')]),
+                dbc.Col([html.Label('Decision Clock'), dcc.Dropdown(
+                    id='bt-decision-clock',
+                    options=[
+                        {'label': 'NY Close (17:00 ET)', 'value': 'NY_CLOSE'},
+                        {'label': 'London Close (16:00 LDN)', 'value': 'LONDON_CLOSE'},
+                        {'label': 'Asia Close (17:00 SGT)', 'value': 'ASIA_CLOSE'},
+                    ],
+                    value='NY_CLOSE',
+                    clearable=False,
+                    className='text-light',
+                )]),
             ], className='mb-2'),
             
             html.Label('Institutional Baseline Templates'),
@@ -1610,10 +1736,11 @@ def build_option_multi_leg_views(strat_inst):
      State('bt-strategy', 'value'), State('bt-mode', 'value'), State('bt-capital', 'value'), State('bt-comm', 'value'),
      State('bt-roll-mode', 'value'), State('bt-roll-value', 'value'),
      State({'type': 'bt-param', 'name': ALL}, 'value'), State({'type': 'bt-param', 'name': ALL}, 'id'),
-     State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id')],
+     State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id'),
+     State('bt-knowledge-cutoff', 'value'), State('bt-decision-clock', 'value')],
     prevent_initial_call=True
 )
-def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, start_d, end_d, strat, mode, cap, comm, roll_mode, roll_value, p_vals, p_ids, ps_vals, ps_ids):
+def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, start_d, end_d, strat, mode, cap, comm, roll_mode, roll_value, p_vals, p_ids, ps_vals, ps_ids, knowledge_cutoff=None, decision_clock='NY_CLOSE'):
     if not single_clicks and not compare_clicks:
         return dash.no_update, dash.no_update
     try:
@@ -1700,7 +1827,7 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
                 line=dict(color=color, width=1.8)
             ))
             
-            slip_res = compute_slippage_adjusted_pnl(res.pnl_vector, slippage_bps=2.5, borrow_rate_bps=150.0, initial_capital=item['capital'])
+            slip_res = compute_slippage_adjusted_pnl(res.pnl_vector, slippage_bps=2.5, borrow_rate_bps=150.0, initial_capital=item['capital'], slippage_already_applied=True)
             scorecard_rows.append({
                 'Strategy / Variant': lbl,
                 'Symbol': item['symbol'],
@@ -1808,8 +1935,9 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             
     try:
         t_start = time.time()
+        kc_dt, dc_obj = _resolve_pit_args(knowledge_cutoff, decision_clock)
         bt_data = BacktestData()
-        bt_data.load_from_sql([symbol], start_d, end_d)
+        bt_data.load_from_sql([symbol], start_d, end_d, knowledge_cutoff=kc_dt, decision_clock=dc_obj)
         strat_inst = create_strategy_with_adapters(strat, params, bt_data=bt_data, symbol=symbol)
         selected_roll_spec = resolve_roll_spec(roll_mode, roll_value, symbol, start_d)
         res = run_backtest(
@@ -1817,7 +1945,7 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             strategy=strat_inst,
             initial_capital=float(cap or 100000),
             commission_rate=float(comm or 2.0) / 10000.0,
-            slippage=0.0,
+            slippage=2.5 / 10000.0,
             mode=mode,
             roll_spec=selected_roll_spec,
             verbose=False,
@@ -1831,10 +1959,13 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             
         pm = res.performance_metrics
         max_dd_dur = getattr(pm, 'max_drawdown_duration', 0) or 0
-        slip_metrics = compute_slippage_adjusted_pnl(res.pnl_vector, slippage_bps=2.5, borrow_rate_bps=150.0, initial_capital=float(cap or 100000))
+        slip_metrics = compute_slippage_adjusted_pnl(
+            res.pnl_vector, slippage_bps=2.5, borrow_rate_bps=150.0,
+            initial_capital=float(cap or 100000), slippage_already_applied=True,
+        )
         gross_sharpe_val = slip_metrics['gross_sharpe'] if slip_metrics['gross_sharpe'] != 0.0 else (getattr(pm, 'sharpe_ratio', 0.0) or 0.0)
         sortino_val = getattr(pm, 'sortino_ratio', 0.0) or 0.0
-        net_sharpe_val = slip_metrics['net_sharpe']
+        net_sharpe_val = float(getattr(pm, 'sharpe_ratio', 0.0) or 0.0)
         turnover_pct = slip_metrics['annualized_turnover_pct']
         capacity_m = slip_metrics['max_capacity_m']
         factor_attribution = compute_factor_attribution(res.returns)
@@ -1866,21 +1997,41 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             {'Component': 'Net Total Realized P&L', 'P&L ($)': f"${tot_sum:+,.2f}", 'Share of |Net|': f"{tot_sum / denom_pnl:+.1%}"},
         ]
         attr_card = dbc.Card([
-            dbc.CardHeader(html.H5('📊 4-Way Realized P&L Attribution Breakdown', className='mb-0 text-info')),
-            dbc.CardBody(create_ag_grid(
-                attr_rows,
-                title='4-Way Realized P&L Attribution',
-                auto_height=True,
-                pagination=False,
-                floating_filter=False,
-                pnl_cols=('P&L ($)', 'Share of |Net|'),
-                csv_filename='pnl_attribution_4way.csv',
-            )),
+            dbc.CardHeader(html.H5('📊 Multi-Leg Realized P&L Attribution Breakdown', className='mb-0 text-info')),
+            dbc.CardBody([
+                build_multileg_attribution_waterfall(pv),
+                create_ag_grid(
+                    attr_rows,
+                    title='4-Way Realized P&L Attribution',
+                    auto_height=True,
+                    pagination=False,
+                    floating_filter=False,
+                    pnl_cols=('P&L ($)', 'Share of |Net|'),
+                    csv_filename='pnl_attribution_4way.csv',
+                ),
+            ]),
         ], className='mb-4 bg-dark border-info shadow-sm')
 
         dsr_res = deflated_sharpe_ratio(res.returns, n_trials=1)
         boot_res = bootstrap_performance_ci(res.returns, method='stationary', n_bootstrap=250, seed=42)
-        validation_card = build_institutional_validation_card(dsr_res, bootstrap_result=boot_res)
+        promo_dec = evaluate_strategy_promotion(
+            data_status=getattr(res, 'data_status', 'VALID'),
+            grading=int(getattr(res, 'data_grading', 1) or 1),
+            n_obs=len(res.returns.dropna()) if res.returns is not None else 0,
+            sharpe=float(pm.sharpe_ratio),
+            dsr=float(dsr_res.get('dsr', 0.0)),
+            bootstrap_p_value=float(boot_res['p_value']) if boot_res.get('data_status') == 'VALID' else None,
+        ).model_dump()
+        validation_card = build_institutional_validation_card(
+            dsr_res, bootstrap_result=boot_res,
+            data_grading=int(getattr(res, 'data_grading', 1) or 1),
+            data_status=str(getattr(res, 'data_status', 'VALID') or 'VALID'),
+            knowledge_cutoff=knowledge_cutoff,
+            decision_clock=decision_clock,
+            snapshot_ids=list(getattr(res, 'data_snapshot_ids', []) or []),
+            pit_warnings=list(getattr(res, 'pit_warnings', []) or []),
+            promotion_decision=promo_dec,
+        )
         tearsheet_payload = serialize_tearsheet_payload(
             returns=res.returns,
             equity_curve=res.equity_curve,
@@ -1888,6 +2039,10 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             dsr_result=dsr_res,
             title=f"{symbol} — {strat} Institutional Tearsheet",
             bootstrap_result=boot_res,
+            data_snapshot_ids=list(getattr(res, 'data_snapshot_ids', []) or []),
+            data_grading=int(getattr(res, 'data_grading', 1) or 1),
+            pit_warnings=list(getattr(res, 'pit_warnings', []) or []),
+            promotion_decision=promo_dec,
         )
 
         metrics_row1 = dbc.Row([
@@ -1989,6 +2144,10 @@ def export_backtest_html_tearsheet(n_clicks, tearsheet_payload):
         pbo_result=tearsheet_payload.get('pbo_result'),
         title=title,
         bootstrap_result=tearsheet_payload.get('bootstrap_result'),
+        data_snapshot_ids=tearsheet_payload.get('data_snapshot_ids'),
+        data_grading=tearsheet_payload.get('data_grading'),
+        promotion_decision=tearsheet_payload.get('promotion_decision'),
+        pit_warnings=tearsheet_payload.get('pit_warnings'),
     )
     slug = re.sub(r'[^A-Za-z0-9_-]+', '_', title).strip('_')[:60] or 'pikachu_tearsheet'
     return dcc.send_string(html_doc, filename=f"{slug}.html")
@@ -2016,7 +2175,25 @@ def update_strategy_from_template(template_key):
     return _TEMPLATE_TO_STRATEGY.get(str(template_key), str(template_key))
 
 
-def render_portfolio_backtest_output(trades=None):
+def _build_pit_carry_frame(
+    cdf: pd.DataFrame, dates: pd.DatetimeIndex, cutoff_date: date
+) -> pd.DataFrame:
+    """Build strictly causal daily FX carry panel (analysis_date <= cutoff_date, bounded ffill)."""
+    if cdf is None or cdf.empty or not {'pair', 'analysis_date', 'carry_bps'}.issubset(cdf.columns):
+        return pd.DataFrame(index=dates)
+    work = cdf.copy()
+    work['analysis_date'] = pd.to_datetime(work['analysis_date'], errors='coerce')
+    work = work.dropna(subset=['analysis_date'])
+    work = work[work['analysis_date'] <= pd.Timestamp(cutoff_date)]
+    if work.empty:
+        return pd.DataFrame(index=dates)
+    work['pair'] = work['pair'].astype(str).str.upper().str.replace('/', '', regex=False)
+    work['carry_bps'] = pd.to_numeric(work['carry_bps'], errors='coerce')
+    piv = work.pivot_table(index='analysis_date', columns='pair', values='carry_bps', aggfunc='last').sort_index()
+    return piv.reindex(dates).ffill(limit=5).fillna(0.0)
+
+
+def render_portfolio_backtest_output(trades=None, knowledge_cutoff=None):
     """Render Multi-Asset Portfolio Backtest KPIs, real market-driven Taylor attribution, and monthly heatmap."""
     from datetime import timezone
     from src.data.access.types import AccessPolicy
@@ -2024,8 +2201,9 @@ def render_portfolio_backtest_output(trades=None):
 
     active_trades = trades if isinstance(trades, list) and trades else DEFAULT_PB_TRADES
     symbols = tuple({str(t.get('symbol') or 'SPX Index') for t in active_trades if t.get('symbol')})
-    end_d = date.today()
+    end_d = pd.to_datetime(knowledge_cutoff).date() if knowledge_cutoff else date.today()
     start_d = end_d - timedelta(days=120)
+    cutoff_utc = datetime(end_d.year, end_d.month, end_d.day, 23, 59, 59, tzinfo=timezone.utc)
 
     px_df = pd.DataFrame()
     try:
@@ -2035,21 +2213,18 @@ def render_portfolio_backtest_output(trades=None):
             end=end_d,
             fields=('close_price',),
             policy=AccessPolicy.BACKTEST,
-            knowledge_cutoff=datetime.now(timezone.utc),
+            knowledge_cutoff=cutoff_utc,
         )
         if res is not None and res.data is not None and not res.data.empty:
             px_df = res.data.sort_index().tail(65)
     except Exception:
         px_df = pd.DataFrame()
 
-    carry_map: dict[str, float] = {}
+    raw_cdf = pd.DataFrame()
     try:
-        cdf = FXCarryEngine.fetch_fx_carry_data()
-        if not cdf.empty:
-            lat_c = cdf.loc[cdf.groupby('pair')['analysis_date'].idxmax()]
-            carry_map = {str(r['pair']): float(r['carry_bps']) for _, r in lat_c.iterrows() if pd.notna(r.get('carry_bps'))}
+        raw_cdf = FXCarryEngine.fetch_fx_carry_data()
     except Exception:
-        carry_map = {}
+        raw_cdf = pd.DataFrame()
 
     if px_df.empty:
         dates = pd.bdate_range(end=end_d, periods=2)
@@ -2063,6 +2238,7 @@ def render_portfolio_backtest_output(trades=None):
     else:
         dates = pd.to_datetime(px_df.index)
         n_obs = len(dates)
+        carry_frame = _build_pit_carry_frame(raw_cdf, dates, end_d)
         spot_s = np.zeros(n_obs)
         carry_s = np.zeros(n_obs)
         shift_s = np.zeros(n_obs)
@@ -2074,35 +2250,35 @@ def render_portfolio_backtest_output(trades=None):
             sym = str(t.get('symbol') or '')
             if sym not in px_df.columns:
                 continue
-            s = pd.to_numeric(px_df[sym], errors='coerce').ffill().bfill()
-            if s.isna().all() or len(s) < 2:
+            s = pd.to_numeric(px_df[sym], errors='coerce').ffill(limit=5)
+            if s.dropna().shape[0] < 2:
                 continue
-            ret = s.pct_change().fillna(0.0).to_numpy(dtype=float)
+            ret = s.pct_change(fill_method=None).fillna(0.0).to_numpy(dtype=float)
             diff_s = s.diff().fillna(0.0).to_numpy(dtype=float)
+            first_valid = float(s.dropna().iloc[0])
             ttype = str(t.get('trade_type') or '').lower()
             direction = str(t.get('direction') or 'Long').lower()
             sign = -1.0 if ('short' in direction or 'rec' in direction) else 1.0
             notional = float(t.get('notional') or 10_000_000.0)
 
             if ttype == 'fx':
-                pair = sym.replace(' Curncy', '').replace('/', '')[:6]
-                cbps = carry_map.get(pair, 0.0)
+                pair = sym.replace(' Curncy', '').replace('/', '')[:6].upper()
+                cbps_vec = carry_frame[pair].to_numpy(dtype=float) if pair in carry_frame.columns else np.zeros(n_obs)
                 spot_s += sign * notional * ret
-                carry_s += sign * notional * (cbps / 10_000.0) / 252.0
+                carry_s += sign * notional * (cbps_vec / 10_000.0) / 252.0
                 slip_s[0] -= abs(notional) * 0.00025
                 slip_s[1:] -= abs(notional * ret[1:]) * 0.0001
             elif ttype in ('swap', 'irs'):
                 tenor = float(t.get('tenor') or 10.0)
                 mod_dur = min(9.5, tenor * 0.85)
-                fixed_r = float(t.get('fixed_rate') or float(s.iloc[0]))
-                # Receive fixed gains when yields drop (sign=-1 -> -diff_s)
+                fixed_r = float(t.get('fixed_rate') or first_valid)
+                s_vals = s.ffill(limit=5).fillna(first_valid).to_numpy(dtype=float)
                 shift_s += sign * notional * mod_dur * (diff_s / 100.0)
-                carry_s += (fixed_r - s.to_numpy(dtype=float)) / 100.0 * (notional * (-sign)) / 252.0
-                roll_s += (s.to_numpy(dtype=float) * 0.025 / 100.0) * notional / 252.0
+                carry_s += (fixed_r - s_vals) / 100.0 * (notional * (-sign)) / 252.0
+                roll_s += (s_vals * 0.025 / 100.0) * notional / 252.0
                 slip_s[0] -= abs(notional) * 0.00015
             else:
-                # Equity / Index option delta-gamma exposure
-                strike = float(t.get('strike') or float(s.iloc[0]))
+                strike = float(t.get('strike') or first_valid)
                 mult = float(t.get('multiplier') or 100.0)
                 opt_notional = strike * mult
                 delta = 0.55 * sign
@@ -2245,11 +2421,34 @@ def update_dnt_barrier_backtest(n_clicks, pair, tenor_days, monitor_mode):
     return render_dnt_backtest_output(pair=pair, tenor_days=tenor_days, monitor_mode=monitor_mode)
 
 
-def _load_bt_data_and_roll(symbol, start_d, end_d, roll_mode, roll_value):
+def _resolve_pit_args(knowledge_cutoff, decision_clock):
+    from datetime import timezone
+    from src.backtest.pit_clock import DecisionClock
+
+    kc_dt = None
+    if knowledge_cutoff:
+        try:
+            d = pd.to_datetime(knowledge_cutoff).date()
+            kc_dt = datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=timezone.utc)
+        except Exception:
+            kc_dt = None
+    dc_obj = None
+    if decision_clock:
+        try:
+            dc_obj = DecisionClock.from_name(str(decision_clock))
+        except Exception:
+            dc_obj = None
+    return kc_dt, dc_obj
+
+
+def _load_bt_data_and_roll(
+    symbol, start_d, end_d, roll_mode, roll_value, knowledge_cutoff=None, decision_clock=None
+):
     sym = symbol[0] if isinstance(symbol, (list, tuple)) and symbol else symbol
     sym_str = str(sym or 'USDKRW Curncy').strip()
+    kc_dt, dc_obj = _resolve_pit_args(knowledge_cutoff, decision_clock)
     bt_data = BacktestData()
-    bt_data.load_from_sql([sym_str], start_d, end_d)
+    bt_data.load_from_sql([sym_str], start_d, end_d, knowledge_cutoff=kc_dt, decision_clock=dc_obj)
     roll_spec = resolve_roll_spec(roll_mode, roll_value, sym_str, start_d)
     return sym_str, bt_data, roll_spec
 
@@ -2281,13 +2480,14 @@ def sync_sensitivity_param_dropdowns(strategy):
         State('bt-roll-mode', 'value'), State('bt-roll-value', 'value'),
         State({'type': 'bt-param', 'name': ALL}, 'value'), State({'type': 'bt-param', 'name': ALL}, 'id'),
         State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id'),
+        State('bt-wf-nested', 'value'), State('bt-knowledge-cutoff', 'value'), State('bt-decision-clock', 'value'),
     ],
     prevent_initial_call=True,
 )
 def run_walk_forward_callback(
     n_clicks, wf_mode, n_splits, purge_gap, embargo_pct, grid_text,
     symbol, start_d, end_d, strat, mode, cap, comm, roll_mode, roll_value,
-    p_vals, p_ids, ps_vals, ps_ids,
+    p_vals, p_ids, ps_vals, ps_ids, wf_nested=None, knowledge_cutoff=None, decision_clock='NY_CLOSE',
 ):
     if not n_clicks:
         return dash.no_update
@@ -2295,7 +2495,7 @@ def run_walk_forward_callback(
         return render_unavailable_alert('Walk-Forward', 'Backtest engine unavailable.')
     try:
         base_params = extract_active_params(p_vals, p_ids, ps_vals, ps_ids)
-        sym, bt_data, roll_spec = _load_bt_data_and_roll(symbol, start_d, end_d, roll_mode, roll_value)
+        sym, bt_data, roll_spec = _load_bt_data_and_roll(symbol, start_d, end_d, roll_mode, roll_value, knowledge_cutoff, decision_clock)
         param_grid = parse_wf_grid_text(grid_text, strat, base_params)
         wf_res = run_walk_forward_backtest(
             data=bt_data, strategy_type=strat, param_grid=param_grid,
@@ -2303,7 +2503,7 @@ def run_walk_forward_callback(
             purge_gap=int(purge_gap or 5), embargo_pct=float(embargo_pct or 0.0) / 100.0,
             initial_capital=float(cap or 100000), commission_rate=float(comm or 2.0) / 10000.0,
             slippage=2.5 / 10000.0, mode=mode or 'vectorized', roll_spec=roll_spec,
-            symbol=sym, base_params=base_params,
+            symbol=sym, base_params=base_params, nested=('nested' in (wf_nested or [])),
         )
         return render_walk_forward_view(wf_res)
     except Exception as exc:
@@ -2323,13 +2523,14 @@ def run_walk_forward_callback(
         State('bt-roll-mode', 'value'), State('bt-roll-value', 'value'),
         State({'type': 'bt-param', 'name': ALL}, 'value'), State({'type': 'bt-param', 'name': ALL}, 'id'),
         State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id'),
+        State('bt-sens-oos', 'value'), State('bt-knowledge-cutoff', 'value'), State('bt-decision-clock', 'value'),
     ],
     prevent_initial_call=True,
 )
 def run_sensitivity_callback(
     n_clicks, px, x_min, x_max, x_steps, py, y_min, y_max, y_steps, metric,
     symbol, start_d, end_d, strat, mode, cap, comm, roll_mode, roll_value,
-    p_vals, p_ids, ps_vals, ps_ids,
+    p_vals, p_ids, ps_vals, ps_ids, sens_oos=None, knowledge_cutoff=None, decision_clock='NY_CLOSE',
 ):
     if not n_clicks:
         return dash.no_update
@@ -2337,7 +2538,7 @@ def run_sensitivity_callback(
         return render_unavailable_alert('Parameter Sensitivity', 'Backtest engine unavailable.')
     try:
         base_params = extract_active_params(p_vals, p_ids, ps_vals, ps_ids)
-        sym, bt_data, roll_spec = _load_bt_data_and_roll(symbol, start_d, end_d, roll_mode, roll_value)
+        sym, bt_data, roll_spec = _load_bt_data_and_roll(symbol, start_d, end_d, roll_mode, roll_value, knowledge_cutoff, decision_clock)
         def_x, int_x = get_param_spec(strat, px)
         x_vals = parse_axis_range(x_min, x_max, x_steps, float(base_params.get(px, def_x)), int_x)
         py_clean = py if (py and py != px) else None
@@ -2348,6 +2549,7 @@ def run_sensitivity_callback(
             param_x=px, x_values=x_vals, param_y=py_clean, y_values=y_vals,
             initial_capital=float(cap or 100000), commission_rate=float(comm or 2.0) / 10000.0,
             slippage=2.5 / 10000.0, mode=mode or 'vectorized', roll_spec=roll_spec, symbol=sym,
+            oos_splits=(3 if 'oos' in (sens_oos or []) else None),
         )
         return render_sensitivity_view(sens_res, metric=metric or 'sharpe_ratio')
     except Exception as exc:
@@ -2366,30 +2568,40 @@ def run_sensitivity_callback(
         State('bt-roll-mode', 'value'), State('bt-roll-value', 'value'),
         State({'type': 'bt-param', 'name': ALL}, 'value'), State({'type': 'bt-param', 'name': ALL}, 'id'),
         State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id'),
+        State('bt-boot-scope', 'value'), State('bt-knowledge-cutoff', 'value'), State('bt-decision-clock', 'value'),
     ],
     prevent_initial_call=True,
 )
 def run_bootstrap_callback(
     n_clicks, method, n_iters, block_len, tearsheet_payload,
     symbol, start_d, end_d, strat, mode, cap, comm, roll_mode, roll_value,
-    p_vals, p_ids, ps_vals, ps_ids,
+    p_vals, p_ids, ps_vals, ps_ids, boot_scope='returns', knowledge_cutoff=None, decision_clock='NY_CLOSE',
 ):
     if not n_clicks:
         return dash.no_update, dash.no_update
     if not HAS_BACKTEST:
         return render_unavailable_alert('Block Bootstrap', 'Backtest engine unavailable.'), dash.no_update
     try:
-        returns = _deserialize_series((tearsheet_payload or {}).get('returns'))
+        blk = int(block_len) if block_len not in (None, '') else None
         new_payload = dict(tearsheet_payload) if isinstance(tearsheet_payload, dict) else None
+        if str(boot_scope or 'returns') == 'input_series':
+            params = extract_active_params(p_vals, p_ids, ps_vals, ps_ids)
+            sym, bt_data, roll_spec = _load_bt_data_and_roll(symbol, start_d, end_d, roll_mode, roll_value, knowledge_cutoff, decision_clock)
+            boot_res = bootstrap_input_series_strategy(
+                bt_data, strat, params, method=method or 'stationary', n_bootstrap=min(200, int(n_iters or 100)),
+                block_size=blk, initial_capital=float(cap or 100000), commission_rate=float(comm or 2.0) / 10000.0,
+                slippage=2.5 / 10000.0, mode=mode or 'vectorized', roll_spec=roll_spec, symbol=sym, seed=42,
+            )
+            return render_bootstrap_view(boot_res), (new_payload if new_payload is not None else dash.no_update)
+        returns = _deserialize_series((tearsheet_payload or {}).get('returns'))
         if returns is None or len(returns) == 0:
             params = extract_active_params(p_vals, p_ids, ps_vals, ps_ids)
-            sym, bt_data, roll_spec = _load_bt_data_and_roll(symbol, start_d, end_d, roll_mode, roll_value)
+            sym, bt_data, roll_spec = _load_bt_data_and_roll(symbol, start_d, end_d, roll_mode, roll_value, knowledge_cutoff, decision_clock)
             strat_inst = create_strategy_with_adapters(strat, params, bt_data=bt_data, symbol=sym)
             res = run_backtest(data=bt_data, strategy=strat_inst, initial_capital=float(cap or 100000), commission_rate=float(comm or 2.0) / 10000.0, slippage=2.5 / 10000.0, mode=mode or 'vectorized', roll_spec=roll_spec, verbose=False)
             returns = res.returns if res is not None else pd.Series(dtype=float)
             if res is not None and res.performance_metrics is not None:
                 new_payload = serialize_tearsheet_payload(res.returns, res.equity_curve, res.performance_metrics.to_dict(), deflated_sharpe_ratio(res.returns, n_trials=1), title=f"{sym} — {strat} Tearsheet")
-        blk = int(block_len) if block_len not in (None, '') else None
         boot_res = bootstrap_performance_ci(returns, method=method or 'stationary', n_bootstrap=int(n_iters or 1000), block_size=blk, seed=42)
         if new_payload is not None:
             new_payload['bootstrap_result'] = compact_bootstrap_summary(boot_res)
@@ -2397,6 +2609,88 @@ def run_bootstrap_callback(
     except Exception as exc:
         logger.warning('Bootstrap callback failed: %s', exc)
         return render_unavailable_alert('Block Bootstrap', str(exc)), dash.no_update
+
+
+@app.callback(
+    Output('bt-rand-wf-output', 'children'),
+    Input('bt-rand-wf-run-btn', 'n_clicks'),
+    [
+        State('bt-rand-wf-draws', 'value'), State('bt-rand-wf-min-win', 'value'),
+        State('bt-symbol', 'value'), State('bt-start', 'value'), State('bt-end', 'value'),
+        State('bt-strategy', 'value'), State('bt-mode', 'value'), State('bt-capital', 'value'), State('bt-comm', 'value'),
+        State('bt-roll-mode', 'value'), State('bt-roll-value', 'value'),
+        State({'type': 'bt-param', 'name': ALL}, 'value'), State({'type': 'bt-param', 'name': ALL}, 'id'),
+        State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id'),
+        State('bt-knowledge-cutoff', 'value'), State('bt-decision-clock', 'value'),
+    ],
+    prevent_initial_call=True,
+)
+def run_randomized_wf_callback(
+    n_clicks, n_draws, min_win, symbol, start_d, end_d, strat, mode, cap, comm, roll_mode, roll_value,
+    p_vals, p_ids, ps_vals, ps_ids, knowledge_cutoff=None, decision_clock='NY_CLOSE',
+):
+    if not n_clicks:
+        return dash.no_update
+    if not HAS_BACKTEST:
+        return render_unavailable_alert('Randomized WF', 'Backtest engine unavailable.')
+    try:
+        params = extract_active_params(p_vals, p_ids, ps_vals, ps_ids)
+        _, bt_data, roll_spec = _load_bt_data_and_roll(symbol, start_d, end_d, roll_mode, roll_value, knowledge_cutoff, decision_clock)
+        mw = max(20, int(min_win or 126))
+        rand_res = run_multiple_randomized_backtests(
+            bt_data, strat, params, n_draws=max(5, int(n_draws or 40)), min_assets=1,
+            min_window_days=mw, max_window_days=max(mw, 252),
+            initial_capital=float(cap or 100000), commission_rate=float(comm or 2.0) / 10000.0,
+            slippage=2.5 / 10000.0, mode=mode or 'vectorized', roll_spec=roll_spec, seed=42,
+        )
+        return render_randomized_wf_view(rand_res)
+    except Exception as exc:
+        logger.warning('Randomized WF callback failed: %s', exc)
+        return render_unavailable_alert('Randomized WF', str(exc))
+
+
+@app.callback(
+    Output('bt-stress-output', 'children'),
+    Input('bt-stress-run-btn', 'n_clicks'),
+    [
+        State('bt-stress-multipliers', 'value'),
+        State('bt-symbol', 'value'), State('bt-start', 'value'), State('bt-end', 'value'),
+        State('bt-strategy', 'value'), State('bt-mode', 'value'), State('bt-capital', 'value'), State('bt-comm', 'value'),
+        State('bt-roll-mode', 'value'), State('bt-roll-value', 'value'),
+        State({'type': 'bt-param', 'name': ALL}, 'value'), State({'type': 'bt-param', 'name': ALL}, 'id'),
+        State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id'),
+        State('bt-knowledge-cutoff', 'value'), State('bt-decision-clock', 'value'),
+    ],
+    prevent_initial_call=True,
+)
+def run_stress_and_crisis_callback(
+    n_clicks, mult_str, symbol, start_d, end_d, strat, mode, cap, comm, roll_mode, roll_value,
+    p_vals, p_ids, ps_vals, ps_ids, knowledge_cutoff=None, decision_clock='NY_CLOSE',
+):
+    if not n_clicks:
+        return dash.no_update
+    if not HAS_BACKTEST:
+        return render_unavailable_alert('Crisis & Cost Stress', 'Backtest engine unavailable.')
+    try:
+        params = extract_active_params(p_vals, p_ids, ps_vals, ps_ids)
+        sym, bt_data, roll_spec = _load_bt_data_and_roll(symbol, start_d, end_d, roll_mode, roll_value, knowledge_cutoff, decision_clock)
+        mults = tuple(float(t.strip()) for t in str(mult_str or '1,2,3,5').split(',') if t.strip()) or (1.0, 2.0, 3.0, 5.0)
+        strat_inst = create_strategy_with_adapters(strat, params, bt_data=bt_data, symbol=sym)
+        res = run_backtest(
+            data=bt_data, strategy=strat_inst, initial_capital=float(cap or 100000),
+            commission_rate=float(comm or 2.0) / 10000.0, slippage=2.5 / 10000.0,
+            mode=mode or 'vectorized', roll_spec=roll_spec, verbose=False,
+        )
+        crisis_res = run_crisis_and_regime_stress(res.returns if res is not None else pd.Series(dtype=float))
+        cost_res = run_cost_stress_sweep(
+            bt_data, strat, params, base_commission_rate=float(comm or 2.0) / 10000.0,
+            base_slippage=2.5 / 10000.0, multipliers=mults, initial_capital=float(cap or 100000),
+            mode=mode or 'vectorized', roll_spec=roll_spec, symbol=sym,
+        )
+        return render_stress_and_crisis_view(crisis_res, cost_res)
+    except Exception as exc:
+        logger.warning('Stress & crisis callback failed: %s', exc)
+        return render_unavailable_alert('Crisis & Cost Stress', str(exc))
 
 
 @app.callback(
