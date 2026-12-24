@@ -302,13 +302,20 @@ def test_upgrade4_single_trade_lifecycle_replay_and_fallback_compat():
     assert grid_inner is not None
     assert {"rowData", "columnDefs", "selectedRows"}.issubset(set(grid_inner.available_properties))
 
+    sync_cb = _find_cb(app, "fxvbt", "_sync_replay_select_from_grid")
     replay_cb = _find_cb(app, "fxvbt", "_update_trade_replay")
 
-    # Helper matching callback signature depending on HAS_AG_GRID
+    # Helper matching strict acyclic DAG: grid click -> dropdown value -> replay container
     def _invoke_replay(sel_rows_ag=None, cell_clicked=None, sel_dropdown=None, sel_rows_dt=None, active_cell=None):
-        if HAS_AG_GRID:
-            return replay_cb(sel_rows_ag, cell_clicked, sel_dropdown, bt_pay, bt_pay["trades"])
-        return replay_cb(sel_rows_ag, cell_clicked, sel_dropdown, sel_rows_dt, active_cell, bt_pay, bt_pay["trades"])
+        if sel_dropdown is not None and sel_rows_ag is None and cell_clicked is None and sel_rows_dt is None and active_cell is None:
+            cid = str(sel_dropdown)
+        else:
+            if HAS_AG_GRID:
+                cid = sync_cb(sel_rows_ag, cell_clicked, bt_pay, bt_pay["trades"], None)
+            else:
+                cid = sync_cb(sel_rows_ag, cell_clicked, sel_rows_dt, active_cell, bt_pay, bt_pay["trades"], None)
+        view = replay_cb(cid, bt_pay) if cid is not dash.no_update else dash.no_update
+        return view, cid
 
     # 1. Native AgGrid selectedRows
     view_ag, out_cid_ag = _invoke_replay(sel_rows_ag=[{"cohort_id": first_cid}])
@@ -374,11 +381,8 @@ def test_adversarial_none_empty_fuzz_and_vollab_handoff():
                     _assert_strict_json(item)
 
     replay_cb = _find_cb(app, "fxvbt", "_update_trade_replay")
-    if HAS_AG_GRID:
-        fuzz_res = replay_cb(None, {}, "", None, [])
-    else:
-        fuzz_res = replay_cb(None, {}, "", [], {}, None, [])
-    _assert_strict_json(fuzz_res[0])
+    fuzz_res = replay_cb("", None)
+    _assert_strict_json(fuzz_res)
 
     # Verify /vol-lab Strategy Builder -> Strategy Backtest (vlbt) custom leg handoff
     vl_legs, vl_handoff, vl_tab = vl.send_strategy_builder_to_backtest(1, "Strangle", 150.0, "USDJPY")

@@ -134,25 +134,28 @@ def test_strategy_matrix_background_cancel_signal_alignment_and_strict_json(monk
     assert backtest_tab._relay_copilot_command_to_backtest(cmd, "/backtest", [{"type": "bt-cmd-relay", "index": "main"}]) == [cmd]
 
 
-def test_fxvol_trade_replay_avoids_dropdown_self_update_loop(monkeypatch):
-    """Verify _update_trade_replay returns dash.no_update for dropdown value when triggered by dropdown."""
+def test_fxvol_trade_replay_avoids_dropdown_self_update_loop():
+    """Verify trade replay callbacks form a strict acyclic DAG (no Input/Output self-cycle on dropdown)."""
     import dash
     from src.dash_app.app import app
     from src.dash_app.components import fx_vol_backtest_panel as fvp
     import src.dash_app.tabs.fxvol_tab  # noqa: F401
+
+    # No registered callback may have fxvbt-replay-trade-select.value as BOTH Input and Output
+    for cid, meta in app.callback_map.items():
+        if "fxvbt-replay-trade-select.value" in cid:
+            in_ids = {f"{i['id']}.{i['property']}" for i in meta.get("inputs", [])}
+            assert "fxvbt-replay-trade-select.value" not in in_ids
 
     cb_fn = next(
         inspect.unwrap(meta["callback"])
         for cid, meta in app.callback_map.items()
         if "fxvbt-trade-replay-container" in cid
     )
-    monkeypatch.setattr(fvp, "_triggered_prop_id", lambda: "fxvbt-replay-trade-select.value")
     bt_data = {
         "data_status": "VALID",
         "trades": [{"cohort_id": "1", "pair": "EURUSD", "structure": "ATM Straddle", "direction": "long", "tenor": "1M"}],
         "trade_paths": {"1": [{"date": "2026-01-02", "spot": 1.08, "survival_weight": 1.0, "iv_atm": 0.08}]},
     }
-    args = (None, None, "1", bt_data, bt_data["trades"]) if fvp.HAS_AG_GRID else (None, None, "1", None, None, bt_data, bt_data["trades"])
-    view, next_sel = cb_fn(*args)
+    view = cb_fn("1", bt_data)
     assert view is not dash.no_update
-    assert next_sel is dash.no_update

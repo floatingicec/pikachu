@@ -1897,33 +1897,36 @@ def build_fx_vol_backtest_panel(
         html.Div(id=f"{p}-sweep-status", className="mt-2 small"),
     ], className="py-2"), className="mb-3 border-secondary")
 
-    subtabs = dbc.Tabs([
-        dbc.Tab(html.Div([
-            scr_action_bar,
-            dcc.Loading(html.Div(id=f"{p}-view-screener", children=_build_screener_view(None, p))),
-            rv_action_bar,
-            dcc.Loading(html.Div(id=f"{p}-view-rv-screeners", children=_build_rv_screeners_view(None, p))),
-        ], className="pt-2"), label="1. Mispricing & RV Screeners", tab_id=f"{p}-sub-screener"),
-        dbc.Tab(dcc.Loading(html.Div(id=f"{p}-view-backtest", children=_build_backtest_view(None, p, ev_default), className="pt-2")),
-                label="2. Backtest & Breakevens", tab_id=f"{p}-sub-backtest"),
-        dbc.Tab(dcc.Loading(html.Div(id=f"{p}-view-greeks", children=_build_greeks_view(None), className="pt-2")),
-                label="3. Greeks PnL Attribution", tab_id=f"{p}-sub-greeks"),
-        dbc.Tab(dcc.Loading(html.Div(id=f"{p}-view-events", children=_build_event_regime_view(None, p), className="pt-2")),
-                label="4. Event Study & Regimes", tab_id=f"{p}-sub-events"),
-        dbc.Tab(html.Div([
-            html.Div(id=f"{p}-view-wf", children=_build_wf_section(None, p), className="mb-3"),
-            html.H6("Async 2D Parameter Sweep (IS vs OOS + BH-FDR q < 0.10 marked * — Click Any Heatmap Cell to Drill Down)", className="mt-2"),
-            sweep_controls,
-            html.Div(id=f"{p}-sweep-summary", className="mb-2"),
-            dbc.Row([
-                dbc.Col(dcc.Graph(id=f"{p}-sweep-is-graph", figure=_empty_figure("In-Sample (IS) Heatmap", "Click 'Run Sweep' to start async grid.", 330)), md=6),
-                dbc.Col(dcc.Graph(id=f"{p}-sweep-oos-graph", figure=_empty_figure("Out-of-Sample (OOS) Heatmap (* BH-FDR q < 0.10)", "Click 'Run Sweep' to start async grid.", 330)), md=6),
-            ], className="g-2 mb-2"),
-            dcc.Loading(html.Div(id=f"{p}-sweep-cell-detail", className="small")),
-        ], className="pt-2"), label="5. IS/OOS Walk-Forward & 2D Sweep", tab_id=f"{p}-sub-wfsweep"),
-        dbc.Tab(dcc.Loading(html.Div(id=f"{p}-view-compare", children=build_comparison_overlay(None, p), className="pt-2")),
-                label="6. Compare Pinned Runs", tab_id=f"{p}-sub-compare"),
-    ], id=f"{p}-subtabs", active_tab=init_subtab)
+    subtabs = dcc.Loading(
+        dbc.Tabs([
+            dbc.Tab(html.Div([
+                scr_action_bar,
+                html.Div(id=f"{p}-view-screener", children=_build_screener_view(None, p)),
+                rv_action_bar,
+                html.Div(id=f"{p}-view-rv-screeners", children=_build_rv_screeners_view(None, p)),
+            ], className="pt-2"), label="1. Mispricing & RV Screeners", tab_id=f"{p}-sub-screener"),
+            dbc.Tab(html.Div(id=f"{p}-view-backtest", children=_build_backtest_view(None, p, ev_default), className="pt-2"),
+                    label="2. Backtest & Breakevens", tab_id=f"{p}-sub-backtest"),
+            dbc.Tab(html.Div(id=f"{p}-view-greeks", children=_build_greeks_view(None), className="pt-2"),
+                    label="3. Greeks PnL Attribution", tab_id=f"{p}-sub-greeks"),
+            dbc.Tab(html.Div(id=f"{p}-view-events", children=_build_event_regime_view(None, p), className="pt-2"),
+                    label="4. Event Study & Regimes", tab_id=f"{p}-sub-events"),
+            dbc.Tab(html.Div([
+                html.Div(id=f"{p}-view-wf", children=_build_wf_section(None, p), className="mb-3"),
+                html.H6("Async 2D Parameter Sweep (IS vs OOS + BH-FDR q < 0.10 marked * — Click Any Heatmap Cell to Drill Down)", className="mt-2"),
+                sweep_controls,
+                html.Div(id=f"{p}-sweep-summary", className="mb-2"),
+                dbc.Row([
+                    dbc.Col(dcc.Graph(id=f"{p}-sweep-is-graph", figure=_empty_figure("In-Sample (IS) Heatmap", "Click 'Run Sweep' to start async grid.", 330)), md=6),
+                    dbc.Col(dcc.Graph(id=f"{p}-sweep-oos-graph", figure=_empty_figure("Out-of-Sample (OOS) Heatmap (* BH-FDR q < 0.10)", "Click 'Run Sweep' to start async grid.", 330)), md=6),
+                ], className="g-2 mb-2"),
+                html.Div(id=f"{p}-sweep-cell-detail", className="small"),
+            ], className="pt-2"), label="5. IS/OOS Walk-Forward & 2D Sweep", tab_id=f"{p}-sub-wfsweep"),
+            dbc.Tab(html.Div(id=f"{p}-view-compare", children=build_comparison_overlay(None, p), className="pt-2"),
+                    label="6. Compare Pinned Runs", tab_id=f"{p}-sub-compare"),
+        ], id=f"{p}-subtabs", active_tab=init_subtab),
+        type="default",
+    )
 
     return html.Div([
         dcc.Store(id=f"{p}-screener-store", storage_type="session"),
@@ -2551,33 +2554,31 @@ def _register_compare_and_replay_callbacks(app: dash.Dash, p: str) -> None:
         pins = pin_run_to_history(current_pins, bt_data, max_pins=_MAX_PINNED_RUNS)
         return pins, build_comparison_overlay(pins, p), dbc.Badge(f"Pinned: {len(pins)}/{_MAX_PINNED_RUNS}", color="warning" if pins else "dark")
 
-    replay_inputs = [
+    grid_inputs = [
         Input(f"{p}-trades-grid", "selectedRows"),
         Input(f"{p}-trades-grid", "cellClicked"),
-        Input(f"{p}-replay-trade-select", "value"),
     ]
     if not HAS_AG_GRID:
-        replay_inputs.extend([
+        grid_inputs.extend([
             Input(f"{p}-trades-grid", "selected_rows"),
             Input(f"{p}-trades-grid", "active_cell"),
         ])
 
     @app.callback(
-        [Output(f"{p}-trade-replay-container", "children"), Output(f"{p}-replay-trade-select", "value")],
-        replay_inputs,
-        [State(f"{p}-bt-store", "data"), State(f"{p}-trades-grid", "rowData")],
+        Output(f"{p}-replay-trade-select", "value"),
+        grid_inputs,
+        [State(f"{p}-bt-store", "data"), State(f"{p}-trades-grid", "rowData"), State(f"{p}-replay-trade-select", "value")],
         prevent_initial_call=True,
     )
-    def _update_trade_replay(*args):
+    def _sync_replay_select_from_grid(*args):
+        """Acyclic Step 1: Blotter row click updates replay dropdown without self-cycle."""
         if HAS_AG_GRID:
-            sel_rows_ag, cell_clicked, select_val, bt_data, grid_rows = args
+            sel_rows_ag, cell_clicked, bt_data, grid_rows, cur_val = args
             sel_rows_dt, active_cell = None, None
         else:
-            sel_rows_ag, cell_clicked, select_val, sel_rows_dt, active_cell, bt_data, grid_rows = args
-
+            sel_rows_ag, cell_clicked, sel_rows_dt, active_cell, bt_data, grid_rows, cur_val = args
         if not isinstance(bt_data, Mapping) or not (bt_data.get("trade_paths") or {}):
-            return _build_trade_replay_view(bt_data, None), dash.no_update
-
+            return dash.no_update
         rows_pool = list(grid_rows or bt_data.get("trades") or [])
         trig = _triggered_prop_id()
 
@@ -2609,18 +2610,23 @@ def _register_compare_and_replay_callbacks(app: dash.Dash, p: str) -> None:
         if chosen_cid is None and (trig.endswith(".active_cell") or (not trig and isinstance(active_cell, Mapping) and active_cell)):
             if isinstance(active_cell, Mapping) and active_cell.get("row") is not None:
                 chosen_cid = _cid_at_idx(active_cell.get("row"))
-        if chosen_cid is None and select_val not in (None, ""):
-            chosen_cid = str(select_val)
+        if chosen_cid is None or str(chosen_cid) == str(cur_val):
+            return dash.no_update
+        return chosen_cid
 
-        if chosen_cid is None:
-            return dash.no_update, dash.no_update
-        # Avoid circular self-update loop (React #185) when dropdown itself triggered or value is unchanged
-        next_select = (
-            dash.no_update
-            if (trig.endswith(".value") or (bool(trig) and str(chosen_cid) == str(select_val)))
-            else chosen_cid
-        )
-        return _build_trade_replay_view(bt_data, chosen_cid), next_select
+    @app.callback(
+        Output(f"{p}-trade-replay-container", "children"),
+        Input(f"{p}-replay-trade-select", "value"),
+        State(f"{p}-bt-store", "data"),
+        prevent_initial_call=True,
+    )
+    def _update_trade_replay(select_val, bt_data):
+        """Acyclic Step 2: Replay dropdown renders lifecycle chart (no Output back to dropdown)."""
+        if not isinstance(bt_data, Mapping) or not (bt_data.get("trade_paths") or {}):
+            return _build_trade_replay_view(bt_data, None)
+        if select_val in (None, ""):
+            return dash.no_update
+        return _build_trade_replay_view(bt_data, str(select_val))
 
 
 def _register_sweep_callbacks(app: dash.Dash, p: str, custom_legs_store_id: str | None) -> None:
