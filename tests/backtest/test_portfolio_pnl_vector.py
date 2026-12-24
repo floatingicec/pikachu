@@ -61,7 +61,7 @@ def test_constant_maturity_rolls_daily_and_exports_reconciled_vector(monkeypatch
     assert len(backtester.trades[0]["_roll_history"]) == 3
     assert vector["daily_roll_pnl"].iloc[:-1].lt(0.0).all()
     assert vector["daily_roll_pnl"].iloc[-1] == 0.0
-    assert vector["data_status"].eq("NATIVE_UNCONVERTED").all()
+    assert vector["data_status"].eq("BASE_CONVERTED").all()
     assert vector["native_currency"].eq("JPY").all()
     components = vector[
         [
