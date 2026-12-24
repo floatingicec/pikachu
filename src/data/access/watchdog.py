@@ -187,6 +187,8 @@ class ProactiveDataWatchdog:
         runs_table: str = "dao_watchdog_runs",
         enable_auto_tier2: bool = False,
         quota_governor: Any = None,
+        demand_store: Any = None,
+        smart_sync: Any = None,
     ) -> None:
         self._engine = engine
         self._query = query
@@ -205,6 +207,8 @@ class ProactiveDataWatchdog:
         self._runs_table = runs_table
         self._enable_auto_tier2 = bool(enable_auto_tier2)
         self._quota_governor = quota_governor
+        self._demand_store = demand_store
+        self._smart_sync = smart_sync
 
         self._sweep_lock = threading.Lock()
         self._daemon_lock = threading.Lock()
@@ -236,8 +240,49 @@ class ProactiveDataWatchdog:
         except Exception as exc:
             logger.warning("Could not initialize %s table: %s", self._runs_table, exc)
 
+    def attach_smart_sync(self, smart_sync: Any) -> None:
+        """Attach a SmartDAOSyncEngine instance for event/close-driven daemon operation."""
+        self._smart_sync = smart_sync
+
+    def smart_sync_status(self) -> dict[str, Any] | None:
+        """Return Smart DAO v2 telemetry snapshot if configured, else None."""
+        if self._smart_sync is None:
+            return None
+        try:
+            return dict(self._smart_sync.status_snapshot())
+        except Exception:
+            return None
+
+    def _quarantined_set(self) -> frozenset[str]:
+        if self._demand_store is None:
+            return frozenset()
+        try:
+            from .smart_sync import is_smart_sync_enabled
+            if not is_smart_sync_enabled():
+                return frozenset()
+            return self._demand_store.get_quarantined_symbols()
+        except Exception:
+            return frozenset()
+
     def _resolve_universe(self, tier: str) -> tuple[str, ...]:
-        tier1 = self._tier1_override if self._tier1_override is not None else default_tier1_universe()
+        quarantined = self._quarantined_set()
+        if self._tier1_override is not None:
+            tier1 = tuple(s for s in self._tier1_override if s not in quarantined)
+        else:
+            base_t1 = list(default_tier1_universe())
+            if self._demand_store is not None:
+                try:
+                    from .smart_sync import is_smart_sync_enabled
+                    if is_smart_sync_enabled():
+                        base_t1.extend(self._demand_store.get_hot_symbols(days=14, limit=250))
+                except Exception:
+                    pass
+            tier1 = tuple(
+                dict.fromkeys(
+                    s for s in base_t1
+                    if s not in quarantined and not _is_non_daily_or_malformed_symbol(s)
+                )
+            )
         if tier == "tier1":
             return tier1
         db_symbols: list[str] = []
@@ -251,6 +296,7 @@ class ProactiveDataWatchdog:
                     for r in rows
                     if r[0] is not None
                     and str(r[0]).strip()
+                    and str(r[0]).strip() not in quarantined
                     and not _is_non_daily_or_malformed_symbol(str(r[0]))
                 ]
         except Exception as exc:
@@ -520,6 +566,11 @@ class ProactiveDataWatchdog:
             # (prevents Tier-2 archive queues beyond max_heal_tier2 from flooding 2,400+ alerts).
             attempted_set = set(heal_targets)
             attempted_unhealed = tuple(s for s in unhealed_syms if s in attempted_set)
+            if self._demand_store is not None:
+                try:
+                    self._demand_store.record_heal_outcome(healed=healed_syms, failed=attempted_unhealed)
+                except Exception:
+                    pass
             for sym in attempted_unhealed:
                 missing_dates = gaps_after[sym]
                 issue_id = uuid.uuid5(
@@ -753,28 +804,37 @@ class ProactiveDataWatchdog:
         if self._stop_event.wait(self._startup_delay):
             return
         while not self._stop_event.is_set():
+            wait_sec = self._tier1_interval
             try:
-                st_pre = self.status()
-                now_pre = self._clock()
-                tier1_due = (
-                    st_pre.last_tier1 is None
-                    or (now_pre - st_pre.last_tier1.completed_at).total_seconds() >= self._tier1_interval
-                )
-                if tier1_due:
-                    self.run_sweep("tier1")
-                if self._enable_auto_tier2 and not self._stop_event.is_set():
-                    st = self.status()
-                    now = self._clock()
-                    tier2_due = (
-                        st.last_tier2 is None
-                        or (now - st.last_tier2.completed_at).total_seconds() >= self._tier2_interval
-                    )
-                    if tier2_due and not self._stop_event.is_set():
-                        self.run_sweep("tier2")
+                from .smart_sync import watchdog_run_mode
+                if watchdog_run_mode() == "smart" and self._smart_sync is not None:
+                    self._smart_sync.tick()
+                    wait_sec = min(60.0, self._tier1_interval)
+                else:
+                    self._run_legacy_interval_tick()
             except Exception as exc:
                 logger.warning("DAO Watchdog loop iteration error: %s", exc)
-            if self._stop_event.wait(self._tier1_interval):
+            if self._stop_event.wait(wait_sec):
                 break
+
+    def _run_legacy_interval_tick(self) -> None:
+        st_pre = self.status()
+        now_pre = self._clock()
+        tier1_due = (
+            st_pre.last_tier1 is None
+            or (now_pre - st_pre.last_tier1.completed_at).total_seconds() >= self._tier1_interval
+        )
+        if tier1_due:
+            self.run_sweep("tier1")
+        if self._enable_auto_tier2 and not self._stop_event.is_set():
+            st = self.status()
+            now = self._clock()
+            tier2_due = (
+                st.last_tier2 is None
+                or (now - st.last_tier2.completed_at).total_seconds() >= self._tier2_interval
+            )
+            if tier2_due and not self._stop_event.is_set():
+                self.run_sweep("tier2")
 
 
 __all__ = [

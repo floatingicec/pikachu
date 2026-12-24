@@ -108,6 +108,7 @@ class QueryCoordinator:
         curve_snapshot_refresh: Callable[[RefreshRequest], RefreshJobResult] | None = None,
         unit_registry: UnitRegistry | None = None,
         ingest_cooldown_seconds: float = 900.0,
+        demand_store: Any = None,
     ) -> None:
         if not isinstance(registry, DatasetRegistry):
             raise TypeError("registry must be a DatasetRegistry")
@@ -140,6 +141,7 @@ class QueryCoordinator:
         self._curve_snapshot_refresh = curve_snapshot_refresh
         self._unit_registry = unit_registry
         self._ingest_cooldown_seconds = max(0.0, float(ingest_cooldown_seconds))
+        self._demand_store = demand_store
         self._lock = RLock()
         self._flights: dict[tuple[object, ...], _Flight] = {}
         self._ensure_flights: dict[tuple[object, ...], _EnsureFlight] = {}
@@ -413,6 +415,17 @@ class QueryCoordinator:
         existing_ver = None if (force_refresh or not has_db_rows) else self._safe_read_canonical(request)
         missing_syms = [s for s in request.symbols if force_refresh or avail[s]["status"] == "missing"]
         stale_syms = [s for s in request.symbols if not force_refresh and avail[s]["status"] == "stale"]
+        if self._demand_store is not None:
+            try:
+                self._demand_store.record_demand(
+                    contract.dataset_id,
+                    request.symbols,
+                    stale_or_missing=tuple((*missing_syms, *stale_syms)) if not allow_ingest else (),
+                    start=request.start,
+                    end=request.end,
+                )
+            except Exception:
+                pass
         ingested_frames: list[pd.DataFrame] = []
         providers_used: list[str] = []
         warnings: list[DataWarning] = []

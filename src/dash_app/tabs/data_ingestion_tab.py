@@ -826,6 +826,32 @@ def _format_sweep_line(label: str, run) -> html.Div:
     ], className="small font-monospace mb-1")
 
 
+def _render_smart_sync_telemetry() -> html.Div | None:
+    """Render compact read-only Smart DAO v2 telemetry (fail-open; never breaks Watchdog UI)."""
+    try:
+        from src.data import dao as _s_dao
+        adm = _s_dao.admin._get_admin() if hasattr(_s_dao.admin, "_get_admin") else _s_dao.admin
+        wd = getattr(adm, "_watchdog", None)
+        snap = wd.smart_sync_status() if (wd is not None and callable(getattr(wd, "smart_sync_status", None))) else None
+        if not isinstance(snap, dict):
+            return None
+        dem = snap.get("demand") or {}
+        mode_lbl = str(snap.get("mode") or "smart").upper()
+        hot_cnt = int(dem.get("hot_demanded", 0) or 0) + int(dem.get("seed_count", 0) or 0)
+        swr_cnt = int(dem.get("swr_pending", 0) or 0)
+        quar_cnt = int(dem.get("quarantined_count", 0) or 0)
+        nxt = str(snap.get("next_window") or "IDLE")
+        return html.Div([
+            dbc.Badge(f"Smart DAO: {mode_lbl}", color="primary", className="me-2"),
+            html.Span(
+                f"Hot Set={hot_cnt} | SWR Queue={swr_cnt} | Quarantined={quar_cnt} | Next Close: {nxt}",
+                style={"color": "#94a3b8"},
+            ),
+        ], className="small font-monospace mt-1")
+    except Exception:
+        return None
+
+
 def _render_watchdog_body(st) -> html.Div:
     if st is None:
         return html.Div("Watchdog service unavailable.", style={"color": "#cbd5e1"}, className="small")
@@ -839,41 +865,33 @@ def _render_watchdog_body(st) -> html.Div:
         )
     )
     issue_cnt = int(getattr(st, "active_issue_count", 0) or 0)
-    lt1 = getattr(st, "last_tier1", None)
-    lt2 = getattr(st, "last_tier2", None)
+    lt1, lt2 = getattr(st, "last_tier1", None), getattr(st, "last_tier2", None)
     t1_ok = lt1 is not None and str(getattr(lt1, "status", "")).upper() in {"HEALTHY", "HEALED"} and int(getattr(lt1, "symbols_unhealed", 0) or 0) == 0
     t2_unhealed = int(getattr(lt2, "symbols_unhealed", 0) or 0) if lt2 is not None else 0
     issue_color = "success" if issue_cnt == 0 else ("info" if (t1_ok and t2_unhealed == 0) else "warning")
-    issue_badge = dbc.Badge(
-        f"Open Alerts: {issue_cnt:,}",
-        color=issue_color,
-        className="me-2",
-    )
-    badges = [daemon_badge, issue_badge]
+    badges = [daemon_badge, dbc.Badge(f"Open Alerts: {issue_cnt:,}", color=issue_color, className="me-2")]
     try:
         from src.data import dao as _q_dao
         if hasattr(_q_dao, "admin") and callable(getattr(_q_dao.admin, "bloomberg_quota_status", None)):
             qst = _q_dao.admin.bloomberg_quota_status()
             if qst is not None:
-                q_color = (
-                    "success"
-                    if qst.status == "HEALTHY"
-                    else ("warning" if qst.status == "WARNING" else "danger")
-                )
-                badges.append(
-                    dbc.Badge(
-                        f"BBG Quota: {qst.daily_points_used:,}/{qst.daily_hit_limit:,} pts/d ({qst.daily_pct:.1f}%) · "
-                        f"{qst.monthly_unique_securities:,}/{qst.monthly_security_limit:,} syms/mo",
-                        color=q_color,
-                    )
-                )
+                q_color = "success" if qst.status == "HEALTHY" else ("warning" if qst.status == "WARNING" else "danger")
+                badges.append(dbc.Badge(
+                    f"BBG Quota: {qst.daily_points_used:,}/{qst.daily_hit_limit:,} pts/d ({qst.daily_pct:.1f}%) · "
+                    f"{qst.monthly_unique_securities:,}/{qst.monthly_security_limit:,} syms/mo",
+                    color=q_color,
+                ))
     except Exception:
         pass
-    return html.Div([
+    rows = [
         html.Div(badges, className="mb-2 d-flex flex-wrap gap-1 align-items-center"),
         _format_sweep_line("Tier 1 (Core Tabs)", lt1),
         _format_sweep_line("Tier 2 (Full DB)", lt2),
-    ], style={"color": "#e2e8f0"})
+    ]
+    smart_row = _render_smart_sync_telemetry()
+    if smart_row is not None:
+        rows.append(smart_row)
+    return html.Div(rows, style={"color": "#e2e8f0"})
 
 
 def _execute_and_render_watchdog(triggered_id: str | None):

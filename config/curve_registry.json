@@ -278,7 +278,8 @@
             "profile": "CAD.OIS",
             "preload": true,
             "refresh_priority": 999,
-            "region": "North America"
+            "region": "North America",
+            "bbg_ticker": "YCSW0147 Index"
         },
         "CHF-1m": {
             "curve_id": 340,
@@ -356,7 +357,8 @@
             "profile": "CHF.OIS",
             "preload": true,
             "refresh_priority": 999,
-            "region": "Europe"
+            "region": "Europe",
+            "bbg_ticker": "YCSW0234 Index"
         },
         "CLP-6m": {
             "curve_id": 193,
@@ -480,7 +482,8 @@
             "profile": "CNY.OIS",
             "preload": true,
             "refresh_priority": 999,
-            "region": "Asia"
+            "region": "Asia",
+            "bbg_ticker": "YCSW0228 Index"
         },
         "CNY-ONSHORE": {
             "curve_id": 181,
@@ -1296,7 +1299,8 @@
             "profile": "NZD.OIS",
             "preload": true,
             "refresh_priority": 999,
-            "region": "Asia"
+            "region": "Asia",
+            "bbg_ticker": "YCSW0198 Index"
         },
         "PEN-OFFSHORE": {
             "curve_id": 374,

@@ -20,6 +20,12 @@ from .facade import DAOComponents, DataAccessConfigurationError
 from .providers import BloombergProvider, KRXProvider, PublicMarketProvider, WindProvider
 from .quality import AlertManager, InMemoryIssueStore, QualityEngine, SQLIssueStore
 from .query import QueryCoordinator
+from .smart_sync import (
+    MarketCloseScheduler,
+    SmartDAOSyncEngine,
+    SmartDemandStore,
+    is_smart_sync_enabled,
+)
 from .watchdog import ProactiveDataWatchdog
 from .reference import ReferenceService, SQLReferenceRepository
 from .storage import (
@@ -162,6 +168,7 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
             publisher=admin_store.publish_curve_snapshot,
             registry_path=_PROJECT_ROOT / "config" / "curve_registry.json",
         )
+        demand_store = SmartDemandStore(engine) if is_smart_sync_enabled() else None
         query = QueryCoordinator(
             registry=registry,
             providers=providers,
@@ -172,6 +179,7 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
             snapshot_store=snapshot_store,
             calendar=_business_calendar,
             curve_snapshot_refresh=curve_snapshot_refresh.refresh,
+            demand_store=demand_store,
         )
         auto_tier2 = str(os.environ.get("PIKACHU_WATCHDOG_AUTO_TIER2", "false")).strip().lower() in {
             "1", "true", "yes", "on",
@@ -186,7 +194,23 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
             tier2_interval_seconds=float(os.environ.get("PIKACHU_WATCHDOG_TIER2_SECONDS", "86400")),
             enable_auto_tier2=auto_tier2,
             quota_governor=quota_governor,
+            demand_store=demand_store,
         )
+        if demand_store is not None:
+            def _refresh_cb_snaps() -> dict:
+                from src.risk.cb_policy_monitor import CBPolicyMonitor
+                return CBPolicyMonitor().refresh_snapshot(force=False)
+
+            watchdog.attach_smart_sync(
+                SmartDAOSyncEngine(
+                    demand_store=demand_store,
+                    scheduler=MarketCloseScheduler(engine),
+                    query=query,
+                    watchdog=watchdog,
+                    quota_governor=quota_governor,
+                    cb_snapshot_refresher=_refresh_cb_snaps,
+                )
+            )
         admin = AdminService(
             store=admin_store,
             alerts=alert_manager,
