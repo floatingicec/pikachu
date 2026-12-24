@@ -242,167 +242,211 @@ class Portfolio:
         self.pending_orders.append(order)
         return order
     
-    def execute_order(self, order: Order, current_price: float, 
+    def execute_order(self, order: Order, current_price: float,
                       current_time: datetime) -> Order:
-        """
-        Execute an order at current price
-        
-        Args:
-            order: Order to execute
-            current_price: Current market price
-            current_time: Current time
-            
-        Returns:
-            Executed order
-        """
-        # Apply slippage
+        """Execute an order at current price with slippage and mid marking."""
         execution_price = current_price
         if order.side == OrderSide.BUY:
             execution_price *= (1 + self.slippage)
         else:
             execution_price *= (1 - self.slippage)
-            
+
         order.filled_price = execution_price
         order.filled_quantity = order.quantity
         order.filled_time = current_time
         order.status = "filled"
-        
-        # Calculate commission
+
         commission = abs(execution_price * order.quantity * self.commission_rate)
         order.commission = commission
-        slippage_cost = abs(execution_price - current_price) * order.quantity
-        self.transaction_cost_by_date[current_time] = (
-            self.transaction_cost_by_date.get(current_time, 0.0)
-            - commission
-            - slippage_cost
-        )
-        
-        # Update positions
+
         if order.is_buy:
-            self._execute_buy(order, commission)
+            self._execute_buy(order, commission, mark_price=current_price)
         else:
-            self._execute_sell(order, commission)
-            
-        # Remove from pending
+            self._execute_sell(order, commission, mark_price=current_price)
+
+        self._record_order_fill(order, current_price, current_time, commission)
+        return order
+
+    def _record_order_fill(
+        self, order: Order, current_price: float, current_time: datetime, commission: float
+    ) -> None:
+        """Record transaction costs, trades, and history for a processed order."""
+        if order.is_filled:
+            slippage_cost = abs(order.filled_price - current_price) * order.filled_quantity
+            self.transaction_cost_by_date[current_time] = (
+                self.transaction_cost_by_date.get(current_time, 0.0)
+                - commission
+                - slippage_cost
+            )
+            self.trades.append({
+                'timestamp': current_time,
+                'symbol': order.symbol,
+                'side': 'BUY' if order.is_buy else 'SELL',
+                'quantity': order.filled_quantity,
+                'price': order.filled_price,
+                'commission': commission,
+                'order_type': order.order_type.value,
+            })
+        else:
+            order.commission = 0.0
+            order.filled_quantity = 0.0
+
         if order in self.pending_orders:
             self.pending_orders.remove(order)
-            
-        # Add to history
         self.order_history.append(order)
-        
-        # Record trade
-        self.trades.append({
-            'timestamp': current_time,
-            'symbol': order.symbol,
-            'side': 'BUY' if order.is_buy else 'SELL',
-            'quantity': order.quantity,
-            'price': execution_price,
-            'commission': commission,
-            'order_type': order.order_type.value
-        })
-        
-        return order
-    
-    def _execute_buy(self, order: Order, commission: float):
-        """Execute a buy order"""
+
+    def _open_or_add_long(
+        self, order: Order, commission: float, mark_price: float, qty: float
+    ) -> None:
+        """Open a new long position or average into an existing long."""
+        if order.symbol in self.positions and self.positions[order.symbol].side == 1:
+            pos = self.positions[order.symbol]
+            total_qty = pos.quantity + qty
+            pos.entry_price = (pos.entry_price * pos.quantity + order.filled_price * qty) / total_qty
+            pos.quantity = total_qty
+            pos.commission += commission
+            pos.update_price(mark_price)
+            return
+        pos = Position(
+            symbol=order.symbol,
+            side=1,
+            quantity=qty,
+            entry_price=order.filled_price,
+            entry_time=order.filled_time,
+            current_price=mark_price,
+            commission=commission,
+        )
+        pos.update_price(mark_price)
+        self.positions[order.symbol] = pos
+
+    def _open_or_add_short(
+        self, order: Order, commission: float, mark_price: float, qty: float
+    ) -> None:
+        """Open a new short position or average into an existing short."""
+        if order.symbol in self.positions and self.positions[order.symbol].side == -1:
+            pos = self.positions[order.symbol]
+            total_qty = pos.quantity + qty
+            pos.entry_price = (pos.entry_price * pos.quantity + order.filled_price * qty) / total_qty
+            pos.quantity = total_qty
+            pos.commission += commission
+            pos.update_price(mark_price)
+            return
+        pos = Position(
+            symbol=order.symbol,
+            side=-1,
+            quantity=qty,
+            entry_price=order.filled_price,
+            entry_time=order.filled_time,
+            current_price=mark_price,
+            commission=commission,
+        )
+        pos.update_price(mark_price)
+        self.positions[order.symbol] = pos
+
+    def _close_partial_position(
+        self,
+        pos: Position,
+        close_qty: float,
+        exit_price: float,
+        exit_time: datetime,
+        close_comm: float,
+        mark_price: float,
+    ) -> None:
+        """Realize a closed slice for a partial fill and retain remaining open quantity."""
+        alloc_open_comm = pos.commission * (close_qty / max(pos.quantity, 1e-12))
+        pos.commission -= alloc_open_comm
+        closed_slice = Position(
+            symbol=pos.symbol,
+            side=pos.side,
+            quantity=close_qty,
+            entry_price=pos.entry_price,
+            entry_time=pos.entry_time,
+            current_price=exit_price,
+            commission=alloc_open_comm,
+            metadata=dict(pos.metadata),
+        )
+        closed_slice.close(exit_price, exit_time, close_comm)
+        self.closed_positions.append(closed_slice)
+        pos.quantity -= close_qty
+        pos.update_price(mark_price)
+
+    def _execute_buy(
+        self, order: Order, commission: float, mark_price: Optional[float] = None
+    ):
+        """Execute a buy order, covering shorts and flipping to long when oversized."""
+        mark = order.filled_price if mark_price is None else float(mark_price)
+        total_cost = order.filled_price * order.filled_quantity + commission
+        if self.cash < total_cost:
+            order.status = "rejected"
+            return
+
+        self.cash -= total_cost
         existing = self.positions.get(order.symbol)
         if existing is not None and existing.side == -1:
             cover_qty = min(order.filled_quantity, existing.quantity)
-            cover_commission = commission * cover_qty / max(order.filled_quantity, 1e-12)
-            cover_cost = order.filled_price * cover_qty + cover_commission
-            if self.cash < cover_cost:
+            excess_qty = max(order.filled_quantity - existing.quantity, 0.0)
+            cover_comm = commission * (cover_qty / max(order.filled_quantity, 1e-12))
+            self._handle_short_cover(order, cover_comm, cover_qty, mark_price=mark)
+            if excess_qty > 1e-12:
+                self._open_or_add_long(order, commission - cover_comm, mark, excess_qty)
+            return
+        self._open_or_add_long(order, commission, mark, order.filled_quantity)
+
+    def _execute_sell(
+        self, order: Order, commission: float, mark_price: Optional[float] = None
+    ):
+        """Execute a sell order: partial close, full close, or flip long to short."""
+        mark = order.filled_price if mark_price is None else float(mark_price)
+        existing = self.positions.get(order.symbol)
+        if existing is None or existing.side == -1:
+            if not self.allow_shorting:
                 order.status = "rejected"
                 return
-            self.cash -= cover_cost
-            self._handle_short_cover(order, cover_commission, cover_qty)
+            self.cash += order.filled_price * order.filled_quantity - commission
+            self._open_or_add_short(order, commission, mark, order.filled_quantity)
             return
 
-        cost = order.filled_price * order.filled_quantity + commission
-        
-        if self.cash < cost:
+        close_qty = min(order.filled_quantity, existing.quantity)
+        excess_qty = max(order.filled_quantity - existing.quantity, 0.0)
+        if excess_qty > 1e-12 and not self.allow_shorting:
             order.status = "rejected"
             return
-            
-        self.cash -= cost
-        
-        # Check if we have existing position
-        if order.symbol in self.positions:
-            pos = self.positions[order.symbol]
-            if pos.side == 1:  # Add to long
-                total_qty = pos.quantity + order.filled_quantity
-                avg_price = (pos.entry_price * pos.quantity + 
-                           order.filled_price * order.filled_quantity) / total_qty
-                pos.quantity = total_qty
-                pos.entry_price = avg_price
-                pos.commission += commission
-            else:  # Guarded above; retained for defensive compatibility.
-                self._handle_short_cover(order, commission, order.filled_quantity)
-        else:
-            # Open new long position
-            self.positions[order.symbol] = Position(
-                symbol=order.symbol,
-                side=1,  # Long
-                quantity=order.filled_quantity,
-                entry_price=order.filled_price,
-                entry_time=order.filled_time,
-                current_price=order.filled_price,
-                commission=commission
+
+        close_comm = commission * (close_qty / max(order.filled_quantity, 1e-12))
+        self.cash += order.filled_price * order.filled_quantity - commission
+        if order.filled_quantity < existing.quantity:
+            self._close_partial_position(
+                existing, close_qty, order.filled_price, order.filled_time, close_comm, mark
             )
-            
-    def _execute_sell(self, order: Order, commission: float):
-        """Execute a sell order"""
-        if order.symbol not in self.positions:
-            # Open new short if allowed
-            if self.allow_shorting:
-                self.cash += order.filled_price * order.filled_quantity - commission
-                self.positions[order.symbol] = Position(
-                    symbol=order.symbol,
-                    side=-1,  # Short
-                    quantity=order.filled_quantity,
-                    entry_price=order.filled_price,
-                    entry_time=order.filled_time,
-                    current_price=order.filled_price,
-                    commission=commission
-                )
             return
-            
-        pos = self.positions[order.symbol]
-        
-        if pos.side == 1:  # Close long
-            pos.close(order.filled_price, order.filled_time, commission)
-            self.closed_positions.append(pos)
-            del self.positions[order.symbol]
-            self.cash += order.filled_price * order.filled_quantity - commission
-        else:  # Add to short
-            total_qty = pos.quantity + order.filled_quantity
-            avg_price = (pos.entry_price * pos.quantity + 
-                       order.filled_price * order.filled_quantity) / total_qty
-            pos.quantity = total_qty
-            pos.entry_price = avg_price
-            pos.commission += commission
-            self.cash += order.filled_price * order.filled_quantity - commission
-            
+
+        existing.close(order.filled_price, order.filled_time, close_comm)
+        self.closed_positions.append(existing)
+        del self.positions[order.symbol]
+        if excess_qty > 1e-12:
+            self._open_or_add_short(order, commission - close_comm, mark, excess_qty)
+
     def _handle_short_cover(
         self,
         order: Order,
         commission: float,
         cover_qty: Optional[float] = None,
+        mark_price: Optional[float] = None,
     ):
-        """Handle covering a short position"""
+        """Handle covering a short position without double-charging commission."""
         pos = self.positions[order.symbol]
         original_qty = pos.quantity
-        cover_qty = min(cover_qty if cover_qty is not None else order.filled_quantity, original_qty)
-        pnl = (pos.entry_price - order.filled_price) * cover_qty - commission
-        pos.commission += commission
+        qty = min(cover_qty if cover_qty is not None else order.filled_quantity, original_qty)
+        mark = order.filled_price if mark_price is None else float(mark_price)
 
-        if cover_qty >= original_qty:
-            pos.quantity = original_qty
+        if qty >= original_qty:
             pos.close(order.filled_price, order.filled_time, commission)
             self.closed_positions.append(pos)
             del self.positions[order.symbol]
         else:
-            pos.realized_pnl += pnl
-            pos.quantity = original_qty - cover_qty
+            self._close_partial_position(
+                pos, qty, order.filled_price, order.filled_time, commission, mark
+            )
         
     def update_prices(self, prices: Dict[str, float], current_time: datetime):
         """

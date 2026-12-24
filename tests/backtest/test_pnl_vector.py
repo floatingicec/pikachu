@@ -35,11 +35,12 @@ def test_vector_applies_next_bar_spot_return_and_turnover_costs():
         roll_spec=RollSpec.none(),
     )
 
-    assert vector.loc[index[0], "daily_transaction_cost"] == pytest.approx(-30.0)
+    assert vector.loc[index[0], "daily_transaction_cost"] == pytest.approx(0.0)
     assert vector.loc[index[0], "daily_spot_pnl"] == pytest.approx(0.0)
-    assert vector.loc[index[1], "daily_spot_pnl"] == pytest.approx(999.7)
-    assert vector.loc[index[1], "daily_total_pnl"] == pytest.approx(999.7)
-    assert vector.loc[index[1], "equity"] == pytest.approx(100_969.7)
+    assert vector.loc[index[1], "daily_transaction_cost"] == pytest.approx(-30.0)
+    assert vector.loc[index[1], "daily_spot_pnl"] == pytest.approx(1000.0)
+    assert vector.loc[index[1], "daily_total_pnl"] == pytest.approx(970.0)
+    assert vector.loc[index[1], "equity"] == pytest.approx(100_970.0)
 
 
 def test_annualized_roll_uses_actual_weekend_calendar_days():

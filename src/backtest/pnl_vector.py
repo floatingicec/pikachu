@@ -62,13 +62,18 @@ def _datetime_series(values: pd.Series, *, name: str) -> pd.Series:
     return series
 
 
-def instructions_to_target_positions(instructions: pd.Series) -> pd.Series:
+def instructions_to_target_positions(
+    instructions: pd.Series,
+    *,
+    allow_direct_flip: bool = False,
+) -> pd.Series:
     """Convert BUY/SELL/CLOSE instructions into persistent signed positions.
 
-    BUY (``1``) opens a long when flat and closes a short. SELL (``-1``)
-    closes a long and opens a short when flat. CLOSE_LONG (``-2``) and
-    CLOSE_SHORT (``2``) only close the matching side. Zero means no new
-    instruction, not a flat target.
+    BUY (``1``) opens a long when flat and closes a short (or flips directly
+    to ``+1`` when ``allow_direct_flip=True``). SELL (``-1``) closes a long
+    and opens a short when flat (or flips directly to ``-1``). CLOSE_LONG
+    (``-2``) and CLOSE_SHORT (``2``) only close the matching side. Zero means
+    no new instruction, not a flat target.
     """
 
     signal = _datetime_series(pd.Series(instructions), name="instruction").fillna(0.0)
@@ -76,9 +81,9 @@ def instructions_to_target_positions(instructions: pd.Series) -> pd.Series:
     targets: list[float] = []
     for raw in signal.to_numpy(dtype=float):
         if raw == 1.0:
-            state = 0.0 if state < 0.0 else 1.0
+            state = 1.0 if allow_direct_flip else (0.0 if state < 0.0 else 1.0)
         elif raw == -1.0:
-            state = 0.0 if state > 0.0 else -1.0
+            state = -1.0 if allow_direct_flip else (0.0 if state > 0.0 else -1.0)
         elif raw == -2.0 and state > 0.0:
             state = 0.0
         elif raw == 2.0 and state < 0.0:
@@ -134,6 +139,74 @@ def interval_roll_bps(
     return result.astype(float)
 
 
+def _compute_return_components(
+    marks: pd.Series,
+    target: pd.Series,
+    held: pd.Series,
+    roll_spec: RollSpec,
+    commission_rate: float,
+    slippage: float,
+    base_returns: Optional[pd.Series],
+    pre_shifted: bool,
+) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """Compute aligned spot, roll, and execution-bar transaction cost returns."""
+    roll_bps = interval_roll_bps(marks.index, target, roll_spec)
+    if base_returns is None:
+        spot_return = marks.pct_change().fillna(0.0).mul(held)
+    else:
+        supplied_returns = pd.Series(base_returns, copy=True)
+        supplied_returns.index = pd.to_datetime(supplied_returns.index)
+        aligned_base = pd.to_numeric(supplied_returns, errors="coerce").reindex(marks.index).fillna(0.0)
+        spot_return = aligned_base if pre_shifted else aligned_base.mul(held)
+    roll_return = roll_bps.div(10_000.0).mul(held)
+    turnover = held.diff().abs()
+    if not turnover.empty:
+        turnover.iloc[0] = abs(float(held.iloc[0]))
+    tc_return = turnover.mul(-(abs(float(commission_rate)) + abs(float(slippage))))
+    return spot_return, roll_return, tc_return
+
+
+def _assemble_return_frame(
+    marks: pd.Series,
+    target: pd.Series,
+    spot_return: pd.Series,
+    roll_return: pd.Series,
+    tc_return: pd.Series,
+    spec: RollSpec,
+    instrument: str,
+    initial_capital: float,
+) -> pd.DataFrame:
+    """Assemble the canonical P&L vector DataFrame from daily return streams."""
+    total_return = spot_return + roll_return + tc_return
+    equity = float(initial_capital) * (1.0 + total_return).cumprod()
+    previous_equity = equity.shift(1).fillna(float(initial_capital))
+    mode = spec.normalized_mode()
+    frame = pd.DataFrame(
+        {
+            "date": marks.index,
+            "instrument": str(instrument),
+            "position": target,
+            "mark": marks,
+            "daily_spot_pnl": previous_equity.mul(spot_return),
+            "daily_carry_pnl": 0.0,
+            "daily_curve_pnl": 0.0,
+            "daily_roll_pnl": previous_equity.mul(roll_return),
+            "daily_transaction_cost": previous_equity.mul(tc_return),
+            "daily_fx_conversion_pnl": 0.0,
+            "daily_residual_pnl": 0.0,
+            "daily_total_pnl": equity.diff().fillna(equity.iloc[0] - float(initial_capital)),
+            "cumulative_total_pnl": equity - float(initial_capital),
+            "equity": equity,
+            "strategy_return": total_return,
+            "data_status": "SPOT_ONLY" if mode == "none" else "COMPLETE",
+            "roll_source": "none" if mode == "none" else str(spec.source or "manual"),
+        },
+        index=marks.index,
+    )
+    frame.index.name = "date_index"
+    return frame
+
+
 def build_return_pnl_vector(
     prices: pd.Series,
     target_positions: pd.Series,
@@ -144,9 +217,9 @@ def build_return_pnl_vector(
     slippage: float = 0.0,
     roll_spec: Optional[RollSpec] = None,
     base_returns: Optional[pd.Series] = None,
+    pre_shifted: bool = False,
 ) -> pd.DataFrame:
     """Build a cash P&L vector from close returns and target positions."""
-
     marks = _datetime_series(prices, name="mark")
     if marks.empty or marks.isna().any():
         raise ValueError("A complete non-empty mark series is required for P&L calculation.")
@@ -160,55 +233,12 @@ def build_return_pnl_vector(
     held = target.shift(1).fillna(0.0)
 
     spec = roll_spec or RollSpec.none()
-    roll_bps = interval_roll_bps(marks.index, target, spec)
-    if base_returns is None:
-        spot_return = marks.pct_change().fillna(0.0).mul(held)
-    else:
-        supplied_returns = pd.Series(base_returns, copy=True)
-        supplied_returns.index = pd.to_datetime(supplied_returns.index)
-        spot_return = pd.to_numeric(supplied_returns, errors="coerce").reindex(marks.index).fillna(0.0)
-    roll_return = roll_bps.div(10_000.0).mul(held)
-    turnover = target.diff().abs()
-    if not turnover.empty:
-        turnover.iloc[0] = abs(float(target.iloc[0]))
-    transaction_cost_return = turnover.mul(-(abs(float(commission_rate)) + abs(float(slippage))))
-    total_return = spot_return + roll_return + transaction_cost_return
-
-    equity = float(initial_capital) * (1.0 + total_return).cumprod()
-    previous_equity = equity.shift(1).fillna(float(initial_capital))
-    spot_pnl = previous_equity.mul(spot_return)
-    roll_pnl = previous_equity.mul(roll_return)
-    transaction_cost = previous_equity.mul(transaction_cost_return)
-    total_pnl = equity.diff().fillna(equity.iloc[0] - float(initial_capital))
-
-    mode = spec.normalized_mode()
-    status = "SPOT_ONLY" if mode == "none" else "COMPLETE"
-    source = "none" if mode == "none" else str(spec.source or "manual")
-
-    frame = pd.DataFrame(
-        {
-            "date": marks.index,
-            "instrument": str(instrument),
-            "position": target,
-            "mark": marks,
-            "daily_spot_pnl": spot_pnl,
-            "daily_carry_pnl": 0.0,
-            "daily_curve_pnl": 0.0,
-            "daily_roll_pnl": roll_pnl,
-            "daily_transaction_cost": transaction_cost,
-            "daily_fx_conversion_pnl": 0.0,
-            "daily_residual_pnl": 0.0,
-            "daily_total_pnl": total_pnl,
-            "cumulative_total_pnl": equity - float(initial_capital),
-            "equity": equity,
-            "strategy_return": total_return,
-            "data_status": status,
-            "roll_source": source,
-        },
-        index=marks.index,
+    spot_return, roll_return, tc_return = _compute_return_components(
+        marks, target, held, spec, commission_rate, slippage, base_returns, pre_shifted
     )
-    frame.index.name = "date_index"
-    return frame
+    return _assemble_return_frame(
+        marks, target, spot_return, roll_return, tc_return, spec, instrument, initial_capital
+    )
 
 
 def build_equity_pnl_vector(
@@ -268,16 +298,64 @@ def build_equity_pnl_vector(
     return frame
 
 
+def _build_trade_record(
+    frame: pd.DataFrame,
+    open_trade: dict,
+    exit_ts: pd.Timestamp,
+    *,
+    trade_num: int,
+    instrument: str,
+    cumulative: float,
+    status: str,
+) -> tuple[dict, float]:
+    """Build a single round-trip trade row from an open trade and exit timestamp."""
+    segment = frame.loc[open_trade["entry"]:exit_ts, "daily_total_pnl"]
+    if open_trade.get("skip_entry_bar", False):
+        segment = segment.iloc[1:]
+    trade_pnl = float(segment.sum())
+    new_cumulative = cumulative + trade_pnl
+    entry_equity = open_trade["entry_equity"]
+    return_dec = trade_pnl / entry_equity if entry_equity else 0.0
+    duration_days = max(0, (pd.Timestamp(exit_ts) - pd.Timestamp(open_trade["entry"])).days)
+    row = {
+        "Trade #": trade_num,
+        "Symbol": instrument,
+        "Side": open_trade["side"],
+        "Entry Date": pd.Timestamp(open_trade["entry"]).date().isoformat(),
+        "Exit Date": pd.Timestamp(exit_ts).date().isoformat(),
+        "Position Sizing ($)": entry_equity * open_trade["position"],
+        "Trade PnL ($)": trade_pnl,
+        "Return (%)": return_dec * 100.0,
+        "return_dec": return_dec,
+        "Duration": f"{duration_days}d",
+        "Cumulative PnL ($)": new_cumulative,
+        "Status": status,
+    }
+    return row, new_cumulative
+
+
+def _open_trade_state(
+    frame: pd.DataFrame, timestamp: pd.Timestamp, current: float, *, skip_entry_bar: bool
+) -> dict:
+    """Create initial tracking state for an opened or flipped round-trip trade."""
+    return {
+        "entry": timestamp,
+        "side": "LONG" if current > 0 else "SHORT",
+        "entry_equity": float(frame.loc[timestamp, "equity"]),
+        "position": abs(float(current)),
+        "skip_entry_bar": skip_entry_bar,
+    }
+
+
 def build_round_trip_trades(
     pnl_vector: pd.DataFrame,
     *,
     instrument: str,
 ) -> pd.DataFrame:
-    """Build truthful round trips from position changes; never invent trades."""
-
+    """Build truthful round trips from position changes including direct flips."""
     columns = [
         "Trade #", "Symbol", "Side", "Entry Date", "Exit Date",
-        "Position Sizing ($)", "Trade PnL ($)", "Return (%)",
+        "Position Sizing ($)", "Trade PnL ($)", "Return (%)", "return_dec",
         "Duration", "Cumulative PnL ($)", "Status",
     ]
     if pnl_vector is None or pnl_vector.empty:
@@ -285,58 +363,36 @@ def build_round_trip_trades(
 
     frame = pnl_vector.sort_index()
     position = pd.to_numeric(frame["position"], errors="coerce").fillna(0.0)
-    rows = []
+    prev_series = position.shift(1).fillna(0.0)
+    rows: list[dict] = []
     open_trade = None
     cumulative = 0.0
 
     for timestamp, current in position.items():
-        previous = float(position.shift(1).fillna(0.0).loc[timestamp])
+        previous = float(prev_series.loc[timestamp])
         if previous == 0.0 and current != 0.0:
-            open_trade = {
-                "entry": timestamp,
-                "side": "LONG" if current > 0 else "SHORT",
-                "entry_equity": float(frame.loc[timestamp, "equity"]),
-                "position": abs(float(current)),
-            }
+            open_trade = _open_trade_state(frame, timestamp, current, skip_entry_bar=False)
+        elif previous * current < 0.0 and open_trade is not None:
+            row, cumulative = _build_trade_record(
+                frame, open_trade, timestamp,
+                trade_num=len(rows) + 1, instrument=instrument, cumulative=cumulative, status="Closed",
+            )
+            rows.append(row)
+            open_trade = _open_trade_state(frame, timestamp, current, skip_entry_bar=True)
         elif previous != 0.0 and current == 0.0 and open_trade is not None:
-            segment = frame.loc[open_trade["entry"]:timestamp, "daily_total_pnl"]
-            trade_pnl = float(segment.sum())
-            cumulative += trade_pnl
-            entry_equity = open_trade["entry_equity"]
-            rows.append({
-                "Trade #": len(rows) + 1,
-                "Symbol": instrument,
-                "Side": open_trade["side"],
-                "Entry Date": pd.Timestamp(open_trade["entry"]).date().isoformat(),
-                "Exit Date": pd.Timestamp(timestamp).date().isoformat(),
-                "Position Sizing ($)": entry_equity * open_trade["position"],
-                "Trade PnL ($)": trade_pnl,
-                "Return (%)": trade_pnl / entry_equity if entry_equity else 0.0,
-                "Duration": f"{max(0, (pd.Timestamp(timestamp) - pd.Timestamp(open_trade['entry'])).days)}d",
-                "Cumulative PnL ($)": cumulative,
-                "Status": "Closed",
-            })
+            row, cumulative = _build_trade_record(
+                frame, open_trade, timestamp,
+                trade_num=len(rows) + 1, instrument=instrument, cumulative=cumulative, status="Closed",
+            )
+            rows.append(row)
             open_trade = None
 
     if open_trade is not None:
-        timestamp = frame.index[-1]
-        segment = frame.loc[open_trade["entry"]:timestamp, "daily_total_pnl"]
-        trade_pnl = float(segment.sum())
-        cumulative += trade_pnl
-        entry_equity = open_trade["entry_equity"]
-        rows.append({
-            "Trade #": len(rows) + 1,
-            "Symbol": instrument,
-            "Side": open_trade["side"],
-            "Entry Date": pd.Timestamp(open_trade["entry"]).date().isoformat(),
-            "Exit Date": pd.Timestamp(timestamp).date().isoformat(),
-            "Position Sizing ($)": entry_equity * open_trade["position"],
-            "Trade PnL ($)": trade_pnl,
-            "Return (%)": trade_pnl / entry_equity if entry_equity else 0.0,
-            "Duration": f"{max(0, (pd.Timestamp(timestamp) - pd.Timestamp(open_trade['entry'])).days)}d",
-            "Cumulative PnL ($)": cumulative,
-            "Status": "Open / Marked",
-        })
+        row, cumulative = _build_trade_record(
+            frame, open_trade, frame.index[-1],
+            trade_num=len(rows) + 1, instrument=instrument, cumulative=cumulative, status="Open / Marked",
+        )
+        rows.append(row)
     return pd.DataFrame(rows, columns=columns)
 
 
