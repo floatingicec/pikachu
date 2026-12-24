@@ -19,6 +19,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from src.backtest.manifest import (
+    CACHE_SCHEMA_VERSION,
+    BacktestRunManifest,
+    build_run_manifest,
+    build_versioned_cache_key,
+    compute_config_hash,
+)
 from src.backtest.matrix.data_loader import (
     _collect_candidate_symbols,
     load_matrix_market_bundle,
@@ -150,39 +157,85 @@ def _resolve_cache_path(cache_key: str, fallback: bool = False) -> Path:
     return PROJECT_ROOT / ".dash_background_cache" / "matrix" / filename
 
 
-def save_matrix_snapshot(result: MatrixRunResult, cache_key: str = "default_snapshot") -> Path:
-    """Save MatrixRunResult to in-memory cache and strict JSON cache with tempdir fallback."""
-    key = _normalize_cache_key(cache_key)
-    _SNAPSHOT_MEMORY_CACHE[key] = result
-    payload = {
+def _write_rows_parquet(path: Path, rows: list[StrategyWindowRow]) -> str | None:
+    """Persist matrix summary rows to companion Parquet beside strict JSON metadata."""
+    if not rows:
+        return None
+    pq_path = path.with_suffix(".rows.parquet")
+    try:
+        pd.DataFrame([r.to_dict() for r in rows]).to_parquet(pq_path, index=False)
+        return pq_path.name
+    except Exception as exc:
+        logger.debug("Companion Parquet write skipped for %s: %s", pq_path, exc)
+        return None
+
+
+def _build_snapshot_payload(result: MatrixRunResult) -> dict[str, Any]:
+    """Serialize MatrixRunResult into versioned strict-JSON snapshot payload."""
+    cfg_hash = (
+        result.manifest.config_hash
+        if isinstance(result.manifest, BacktestRunManifest)
+        else compute_config_hash(result.config)
+    )
+    pub_ts = str(result.generated_at or "")
+    return {
+        "schema_version": CACHE_SCHEMA_VERSION,
+        "config_hash": cfg_hash,
+        "dao_max_publish_ts": pub_ts,
+        "versioned_cache_key": build_versioned_cache_key(cfg_hash, pub_ts, CACHE_SCHEMA_VERSION),
         "config": _serialize_config(result.config),
         "rows": [r.to_dict() for r in result.rows],
         "details": {k: _serialize_detail(v) for k, v in result.details.items()},
         "warnings": list(result.warnings),
         "n_trials": int(result.n_trials),
-        "generated_at": str(result.generated_at),
+        "generated_at": pub_ts,
         "data_status": str(result.data_status),
         "data_snapshot_ids": list(result.data_snapshot_ids),
         "data_grading": int(result.data_grading),
         "pit_warnings": list(result.pit_warnings),
         "validation_report": _sanitize_json_obj(result.validation_report),
+        "manifest": result.manifest.to_dict() if isinstance(result.manifest, BacktestRunManifest) else None,
     }
-    json_str = json.dumps(payload, indent=2, default=str, allow_nan=False)
+
+
+def save_matrix_snapshot(result: MatrixRunResult, cache_key: str = "default_snapshot") -> Path:
+    """Save MatrixRunResult to memory cache, strict JSON metadata, and companion Parquet."""
+    key = _normalize_cache_key(cache_key)
+    _SNAPSHOT_MEMORY_CACHE[key] = result
+    payload = _build_snapshot_payload(result)
     primary_path = _resolve_cache_path(key, fallback=False)
-    try:
-        primary_path.parent.mkdir(parents=True, exist_ok=True)
-        primary_path.write_text(json_str, encoding="utf-8")
-        return primary_path
-    except (OSError, IOError, PermissionError) as exc:
-        logger.warning("Primary cache write failed at %s (%s); trying temp fallback", primary_path, exc)
-        fallback_path = _resolve_cache_path(key, fallback=True)
-        fallback_path.parent.mkdir(parents=True, exist_ok=True)
-        fallback_path.write_text(json_str, encoding="utf-8")
-        return fallback_path
+    for target in (primary_path, _resolve_cache_path(key, fallback=True)):
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            pq_name = _write_rows_parquet(target, result.rows)
+            if pq_name:
+                payload["rows_parquet"] = pq_name
+            json_str = json.dumps(payload, indent=2, default=str, allow_nan=False)
+            target.write_text(json_str, encoding="utf-8")
+            return target
+        except (OSError, IOError, PermissionError) as exc:
+            if target == primary_path:
+                logger.warning("Primary cache write failed at %s (%s); trying temp fallback", target, exc)
+                continue
+            raise
+    return primary_path
+
+
+def _load_rows_from_payload(payload: dict[str, Any], json_path: Path) -> list[StrategyWindowRow]:
+    raw_rows = payload.get("rows")
+    if isinstance(raw_rows, list) and raw_rows:
+        return [StrategyWindowRow(**r) for r in raw_rows]
+    pq_name = payload.get("rows_parquet")
+    if pq_name:
+        pq_path = json_path.parent / str(pq_name)
+        if pq_path.is_file():
+            df_rows = pd.read_parquet(pq_path)
+            return [StrategyWindowRow(**_sanitize_json_obj(r)) for r in df_rows.to_dict(orient="records")]
+    return []
 
 
 def load_matrix_snapshot(cache_key: str = "default_snapshot") -> MatrixRunResult | None:
-    """Load cached MatrixRunResult from memory cache or strict JSON snapshot if valid."""
+    """Load cached MatrixRunResult from memory cache or versioned Parquet+JSON snapshot."""
     key = _normalize_cache_key(cache_key)
     mem_hit = _SNAPSHOT_MEMORY_CACHE.get(key)
     if mem_hit is not None:
@@ -195,8 +248,10 @@ def load_matrix_snapshot(cache_key: str = "default_snapshot") -> MatrixRunResult
             with open(path, "r", encoding="utf-8") as f:
                 payload = json.load(f)
             config = _deserialize_config(payload["config"])
-            rows = [StrategyWindowRow(**r) for r in payload.get("rows", [])]
+            rows = _load_rows_from_payload(payload, path)
             details = {k: _deserialize_detail(v) for k, v in payload.get("details", {}).items()}
+            raw_manifest = payload.get("manifest")
+            manifest = BacktestRunManifest.model_validate(raw_manifest) if isinstance(raw_manifest, dict) else None
             res = MatrixRunResult(
                 config=config,
                 rows=rows,
@@ -209,6 +264,7 @@ def load_matrix_snapshot(cache_key: str = "default_snapshot") -> MatrixRunResult
                 data_grading=int(payload.get("data_grading", 1)),
                 pit_warnings=list(payload.get("pit_warnings", [])),
                 validation_report=payload.get("validation_report"),
+                manifest=manifest,
             )
             _SNAPSHOT_MEMORY_CACHE[key] = res
             return res
@@ -405,6 +461,7 @@ def export_matrix_html_tearsheet(
         data_snapshot_ids=result.data_snapshot_ids, data_grading=result.data_grading,
         promotion_decision=rep.get("promotion_decision"), stress_result=rep.get("crisis_stress"),
         randomized_wf_result=rep.get("randomized_wf"), pit_warnings=result.pit_warnings,
+        manifest=result.manifest,
         output_path=output_path,
     )
 
@@ -525,6 +582,16 @@ def run_strategy_matrix(
     else:
         data_status = "VALID"
 
+    manifest = build_run_manifest(
+        engine_tier="tier2_matrix",
+        config=config,
+        snapshot_ids=bundle.data_snapshot_ids,
+        knowledge_cutoff=config.end_date,
+        pit_warnings=bundle.pit_warnings,
+        data_grading=int(bundle.data_grading),
+        data_status=data_status,
+        metadata={"n_trials": n_trials, "validation_tier": config.validation_tier},
+    )
     result = MatrixRunResult(
         config=config,
         rows=rows,
@@ -535,6 +602,7 @@ def run_strategy_matrix(
         data_snapshot_ids=list(bundle.data_snapshot_ids),
         data_grading=int(bundle.data_grading),
         pit_warnings=list(bundle.pit_warnings),
+        manifest=manifest,
     )
     if config.validation_tier != "none":
         result.validation_report = _run_tiered_matrix_validation(result, config)

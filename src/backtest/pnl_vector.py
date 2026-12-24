@@ -148,6 +148,7 @@ def _compute_return_components(
     slippage: float,
     base_returns: Optional[pd.Series],
     pre_shifted: bool,
+    custom_turnover: Optional[pd.Series] = None,
 ) -> tuple[pd.Series, pd.Series, pd.Series]:
     """Compute aligned spot, roll, and execution-bar transaction cost returns."""
     roll_bps = interval_roll_bps(marks.index, target, roll_spec)
@@ -159,9 +160,14 @@ def _compute_return_components(
         aligned_base = pd.to_numeric(supplied_returns, errors="coerce").reindex(marks.index).fillna(0.0)
         spot_return = aligned_base if pre_shifted else aligned_base.mul(held)
     roll_return = roll_bps.div(10_000.0).mul(held)
-    turnover = held.diff().abs()
-    if not turnover.empty:
-        turnover.iloc[0] = abs(float(held.iloc[0]))
+    if custom_turnover is not None:
+        ct = pd.Series(custom_turnover, copy=True)
+        ct.index = pd.to_datetime(ct.index)
+        turnover = pd.to_numeric(ct, errors="coerce").reindex(marks.index).fillna(0.0).abs()
+    else:
+        turnover = held.diff().abs()
+        if not turnover.empty:
+            turnover.iloc[0] = abs(float(held.iloc[0]))
     tc_return = turnover.mul(-(abs(float(commission_rate)) + abs(float(slippage))))
     return spot_return, roll_return, tc_return
 
@@ -218,6 +224,7 @@ def build_return_pnl_vector(
     roll_spec: Optional[RollSpec] = None,
     base_returns: Optional[pd.Series] = None,
     pre_shifted: bool = False,
+    custom_turnover: Optional[pd.Series] = None,
 ) -> pd.DataFrame:
     """Build a cash P&L vector from close returns and target positions."""
     marks = _datetime_series(prices, name="mark")
@@ -234,7 +241,7 @@ def build_return_pnl_vector(
 
     spec = roll_spec or RollSpec.none()
     spot_return, roll_return, tc_return = _compute_return_components(
-        marks, target, held, spec, commission_rate, slippage, base_returns, pre_shifted
+        marks, target, held, spec, commission_rate, slippage, base_returns, pre_shifted, custom_turnover
     )
     return _assemble_return_frame(
         marks, target, spot_return, roll_return, tc_return, spec, instrument, initial_capital

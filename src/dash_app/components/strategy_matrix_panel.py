@@ -35,6 +35,7 @@ from src.backtest.matrix.types import (
     DEFAULT_RATES_CURVES,
     DEFAULT_WINDOWS,
 )
+from src.backtest.manifest import sanitize_strict_json
 from src.backtest.validation import export_html_tearsheet
 from src.core.copilot_commands import (
     build_matrix_cache_key,
@@ -42,7 +43,7 @@ from src.core.copilot_commands import (
     normalize_backtest_horizon,
     normalize_fx_pair_code,
 )
-from src.dash_app.app import background_callback_manager
+from src.dash_app.background_manager import background_callback_manager
 
 logger = logging.getLogger(__name__)
 
@@ -384,10 +385,10 @@ def render_strategy_matrix_panel(initial_command: dict[str, Any] | None = None) 
 
     selected_row_id = initial_rows[selected_idx]["row_id"] if (initial_rows and selected_idx < len(initial_rows)) else None
     stores = [
-        dcc.Store(id="smx-data-store", storage_type="memory", data={"cache_key": cache_key, "rows": store_rows}),
-        dcc.Store(id="smx-selected-row-store", storage_type="memory", data=selected_row_id),
-        dcc.Store(id="smx-last-cmd-id", storage_type="memory", data=last_cmd_id),
-        dcc.Store(id="smx-tc-overrides", storage_type="memory", data=tc_overrides),
+        dcc.Store(id="smx-data-store", storage_type="memory", data={"cache_key": cache_key, "rows": sanitize_strict_json(store_rows)}),
+        dcc.Store(id="smx-selected-row-store", storage_type="session", data=selected_row_id),
+        dcc.Store(id="smx-last-cmd-id", storage_type="session", data=last_cmd_id),
+        dcc.Store(id="smx-tc-overrides", storage_type="session", data=sanitize_strict_json(tc_overrides)),
         dcc.Download(id="smx-download-tearsheet-csv"),
         dcc.Download(id="smx-download-tearsheet-html"),
     ]
@@ -565,10 +566,17 @@ def smx_toggle_view_mode(view_mode: str) -> tuple[dict[str, str], dict[str, str]
         State("smx-data-store", "data"),
         State("smx-tc-overrides", "data"),
     ],
+    background=True,
+    manager=background_callback_manager,
+    running=[
+        (Output("smx-run-btn", "disabled"), True, False),
+        (Output("smx-cancel-btn", "disabled"), False, True),
+    ],
+    cancel=[Input("smx-cancel-btn", "n_clicks")],
     prevent_initial_call=True,
 )
 def smx_run_matrix_callback(n_clicks, start, end, assets, pairs, rates, windows, strike, roll, money, hedge, fly_w, entry, sig, samp, current_store, tc_overrides=None):
-    """Execute strategy matrix calculation synchronously via BACKTEST cache and update store."""
+    """Execute strategy matrix calculation in background with live cancellation support."""
     if not n_clicks:
         return no_update, no_update
     config = _extract_config_from_inputs(start, end, assets, pairs, rates, windows, strike, roll, money, hedge, fly_w, entry, sig, samp)
@@ -584,11 +592,14 @@ def smx_run_matrix_callback(n_clicks, start, end, assets, pairs, rates, windows,
     try:
         res = run_strategy_matrix(config, use_cache=use_default, cache_key=cache_key)
         _set_memory_cache(cache_key, res)
-        raw_rows = [r.to_dict() for r in res.rows]
+        raw_rows = sanitize_strict_json([r.to_dict() for r in res.rows])
         valid_cnt = sum(1 for r in raw_rows if str(r.get("data_status", "")).upper() != "UNAVAILABLE" and (r.get("n_trades") or 0) > 0)
+        cfg_short = (getattr(res.manifest, "config_hash", "") or "")[:12]
+        pit_note = f" | Grading={res.data_grading}" + (f" | PIT warnings={len(res.pit_warnings)}" if res.pit_warnings else "")
+        manifest_note = f" | Manifest={cfg_short}" if cfg_short else ""
         banner = dbc.Alert(
-            f"✅ Matrix execution complete: {valid_cnt} valid rows ({len(raw_rows)} evaluated across {len(config.windows)} horizons; Status: {res.data_status}).",
-            color="success" if valid_cnt > 0 else "warning",
+            f"✅ Matrix execution complete: {valid_cnt} valid rows ({len(raw_rows)} evaluated across {len(config.windows)} horizons; Status: {res.data_status}{pit_note}{manifest_note}).",
+            color="success" if valid_cnt > 0 and res.data_status == "VALID" else "warning",
             dismissable=True,
         )
         return {"cache_key": cache_key, "rows": raw_rows}, banner
@@ -677,6 +688,7 @@ def smx_export_html_callback(n_clicks, selected_row_id, store_data):
     if not n_clicks or not selected_row_id or not store_data:
         return no_update
     cache_key = store_data.get("cache_key", "default_snapshot")
+    res = _MEMORY_RESULT_CACHE.get(cache_key) or load_matrix_snapshot(cache_key)
     detail = _get_detail_from_cache(cache_key, selected_row_id)
     if detail is None or not detail.daily_returns:
         return no_update
@@ -686,6 +698,10 @@ def smx_export_html_callback(n_clicks, selected_row_id, store_data):
         returns=ret_series,
         equity_curve=eq_series,
         title=f"Strategy Matrix Tearsheet — {selected_row_id}",
+        data_snapshot_ids=res.data_snapshot_ids if res is not None else None,
+        data_grading=res.data_grading if res is not None else None,
+        pit_warnings=res.pit_warnings if res is not None else None,
+        manifest=res.manifest if res is not None else None,
     )
     return dcc.send_string(html_content, filename=f"strategy_matrix_{selected_row_id}_tearsheet.html")
 

@@ -242,6 +242,7 @@ class MatrixRunResult:
     data_grading: int = 1
     pit_warnings: list[str] = field(default_factory=list)
     validation_report: dict[str, Any] | None = None
+    manifest: Any | None = None
 
     def to_frame(self) -> pd.DataFrame:
         """Convert strategy rows into a tabular DataFrame."""

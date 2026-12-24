@@ -448,8 +448,11 @@ class EventStudyEngine:
         if self._custom_dao:
             return None, None
         try:
-            cache_repr = json.dumps(cache_payload, sort_keys=True)
-            cache_key = hashlib.sha256(cache_repr.encode("utf-8")).hexdigest()
+            from src.backtest.manifest import CACHE_SCHEMA_VERSION, build_versioned_cache_key, compute_config_hash
+
+            cfg_hash = compute_config_hash(cache_payload)
+            pub_ts = str(cache_payload.get("simulation_date") or cache_payload.get("cutoff") or "")
+            cache_key = build_versioned_cache_key(cfg_hash, pub_ts, CACHE_SCHEMA_VERSION)
             if cache_key in _MEMORY_CACHE:
                 cached_res, ts = _MEMORY_CACHE[cache_key]
                 if time.time() - ts < 86400:
@@ -469,17 +472,26 @@ class EventStudyEngine:
         if not cache_key:
             return
         try:
+            from src.backtest.manifest import CACHE_SCHEMA_VERSION, sanitize_strict_json
+
             _MEMORY_CACHE[cache_key] = (_clone_study_result(out), time.time())
             os.makedirs(_EVENT_STUDY_CACHE_DIR, exist_ok=True)
             cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.json")
             tmp_file = f"{cache_file}.{os.getpid()}.tmp"
             payload = dict(out)
-            payload["results_df"] = out["results_df"].to_dict(orient="records")
+            payload["schema_version"] = CACHE_SCHEMA_VERSION
+            res_df = out.get("results_df")
+            if isinstance(res_df, pd.DataFrame) and not res_df.empty:
+                try:
+                    res_df.to_parquet(os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.results.parquet"), index=False)
+                except Exception:
+                    pass
+            payload["results_df"] = res_df.to_dict(orient="records") if isinstance(res_df, pd.DataFrame) else []
             payload["pnl_vectors"] = [
                 v.to_dict(orient="records") for v in out.get("pnl_vectors", [])
             ]
             with open(tmp_file, "w", encoding="utf-8") as f:
-                json.dump(payload, f, default=str)
+                json.dump(sanitize_strict_json(payload), f, allow_nan=False)
             os.replace(tmp_file, cache_file)
         except Exception:
             pass

@@ -442,49 +442,58 @@ class ql_rates:
         if not swaps_dict:
             raise ValueError("swaps_dict must contain at least one valid tenor:rate pair")
 
-        ql_val_date = ql_rates._to_ql_date(val_date)
-        ql.Settings.instance().evaluationDate = ql_val_date
+        from src.pricing.common.ql_context import ql_eval_context
 
-        yts_handle = ql.RelinkableYieldTermStructureHandle()
-        spec = ql_rates.resolve_benchmark(benchmark, yts_handle=yts_handle, day_counter=day_counter)
-        index = spec["index"]
-        calendar = spec["calendar"]
-        resolved_dc = spec["day_counter"]
-        settlement_days = spec["settlement_days"]
-        swap_freq = spec["frequency"]
-        is_ois = spec["is_ois"]
+        with ql_eval_context(ql_rates._to_ql_date(val_date)) as ql_val_date:
+            yts_handle = ql.RelinkableYieldTermStructureHandle()
+            spec = ql_rates.resolve_benchmark(benchmark, yts_handle=yts_handle, day_counter=day_counter)
+            index = spec["index"]
+            calendar = spec["calendar"]
+            resolved_dc = spec["day_counter"]
+            settlement_days = spec["settlement_days"]
+            swap_freq = spec["frequency"]
+            is_ois = spec["is_ois"]
 
-        helpers = []
-        for tenor_str, rate in swaps_dict.items():
-            period, lag = ql_rates._resolve_tenor_and_lag(tenor_str, settlement_days)
-            r = rate / 100.0
-            quote = ql.QuoteHandle(ql.SimpleQuote(r))
-            if is_ois:
-                if _is_short_money_market_tenor(tenor_str, period):
-                    helpers.append(ql.OISRateHelper(lag, period, quote, index))
+            helpers = []
+            for tenor_str, rate in swaps_dict.items():
+                period, lag = ql_rates._resolve_tenor_and_lag(tenor_str, settlement_days)
+                r = rate / 100.0
+                quote = ql.QuoteHandle(ql.SimpleQuote(r))
+                if is_ois:
+                    if _is_short_money_market_tenor(tenor_str, period):
+                        helpers.append(ql.OISRateHelper(lag, period, quote, index))
+                    else:
+                        helpers.append(ql.OISRateHelper(lag, period, quote, index, paymentFrequency=swap_freq))
+                elif _is_short_money_market_tenor(tenor_str, period):
+                    helpers.append(ql.DepositRateHelper(
+                        quote, period, lag, calendar, ql.ModifiedFollowing, True, resolved_dc
+                    ))
                 else:
-                    helpers.append(ql.OISRateHelper(lag, period, quote, index, paymentFrequency=swap_freq))
-            elif _is_short_money_market_tenor(tenor_str, period):
-                helpers.append(ql.DepositRateHelper(
-                    quote, period, lag, calendar, ql.ModifiedFollowing, True, resolved_dc
-                ))
+                    helpers.append(ql.SwapRateHelper(
+                        quote, period, calendar, swap_freq, ql.ModifiedFollowing, resolved_dc, index
+                    ))
+
+            # Deduplicate and sort helpers strictly by pillar date to avoid QuantLib SEH crashes
+            unique_helpers = {}
+            for h in helpers:
+                unique_helpers[h.pillarDate()] = h
+            sorted_helpers = [unique_helpers[d] for d in sorted(unique_helpers.keys())]
+            if not sorted_helpers:
+                raise ValueError("No valid rate helpers generated from swaps_dict")
+
+            raw_curve = ql.PiecewiseFlatForward(ql_val_date, sorted_helpers, resolved_dc)
+            raw_curve.enableExtrapolation()
+            # Eagerly bootstrap & freeze inside ql_eval_context so later evaluationDate changes never break lazy curves
+            nodes = list(raw_curve.nodes())
+            node_dates = [n[0] for n in nodes]
+            node_dfs = [float(raw_curve.discount(d)) for d in node_dates]
+            if len(node_dates) >= 2:
+                curve = ql.DiscountCurve(node_dates, node_dfs, resolved_dc)
+                curve.enableExtrapolation()
             else:
-                helpers.append(ql.SwapRateHelper(
-                    quote, period, calendar, swap_freq, ql.ModifiedFollowing, resolved_dc, index
-                ))
-
-        # Deduplicate and sort helpers strictly by pillar date to avoid QuantLib SEH crashes
-        unique_helpers = {}
-        for h in helpers:
-            unique_helpers[h.pillarDate()] = h
-        sorted_helpers = [unique_helpers[d] for d in sorted(unique_helpers.keys())]
-        if not sorted_helpers:
-            raise ValueError("No valid rate helpers generated from swaps_dict")
-
-        curve = ql.PiecewiseFlatForward(ql_val_date, sorted_helpers, resolved_dc)
-        curve.enableExtrapolation()
-        yts_handle.linkTo(curve)
-        return curve, yts_handle
+                curve = raw_curve
+            yts_handle.linkTo(curve)
+            return curve, yts_handle
 
     @staticmethod
     def price_floating_bond(valuation_date, issue_date, maturity_date, spread, curve_handle, benchmark_name='SOFR', frequency='3M', face_val=100.0, fixings=None):
@@ -492,49 +501,45 @@ class ql_rates:
         Prices a floating rate bond linked to an overnight or IBOR benchmark index.
         fixings: Dict or Series of {date: rate} for historical resets.
         """
-        ql_val_date = ql_rates._to_ql_date(valuation_date)
-        ql.Settings.instance().evaluationDate = ql_val_date
+        from src.pricing.common.ql_context import ql_eval_context
 
-        spec = ql_rates.resolve_benchmark(benchmark_name, yts_handle=curve_handle)
-        calendar = spec["calendar"]
-        day_count = spec["day_counter"]
-        settlement_days = spec["settlement_days"]
-        index = spec["index"]
-        ql_freq = ql.Period(frequency)
+        with ql_eval_context(ql_rates._to_ql_date(valuation_date)) as ql_val_date:
+            spec = ql_rates.resolve_benchmark(benchmark_name, yts_handle=curve_handle)
+            calendar = spec["calendar"]
+            day_count = spec["day_counter"]
+            settlement_days = spec["settlement_days"]
+            index = spec["index"]
+            ql_freq = ql.Period(frequency)
 
-        pricing_date = calendar.advance(ql_val_date, settlement_days, ql.Days)
+            pricing_date = calendar.advance(ql_val_date, settlement_days, ql.Days)
 
-        schedule = ql.Schedule(
-            pricing_date,
-            ql_rates._to_ql_date(maturity_date),
-            ql_freq,
-            calendar,
-            ql.Unadjusted,
-            ql.Unadjusted,
-            ql.DateGeneration.Backward,
-            True,
-        )
+            schedule = ql.Schedule(
+                pricing_date,
+                ql_rates._to_ql_date(maturity_date),
+                ql_freq,
+                calendar,
+                ql.Unadjusted,
+                ql.Unadjusted,
+                ql.DateGeneration.Backward,
+                True,
+            )
 
-        # Add fixings if provided
-        if fixings is not None:
-            for d, r in fixings.items():
-                index.addFixing(ql_rates._to_ql_date(d), r / 100.0)
+            if fixings is not None:
+                for d, r in fixings.items():
+                    index.addFixing(ql_rates._to_ql_date(d), r / 100.0)
 
-        bond = ql.FloatingRateBond(settlement_days, face_val, schedule, index, day_count, spreads=[spread])
+            bond = ql.FloatingRateBond(settlement_days, face_val, schedule, index, day_count, spreads=[spread])
+            bond.setPricingEngine(ql.DiscountingBondEngine(curve_handle))
 
-        pricing_engine = ql.DiscountingBondEngine(curve_handle)
-        bond.setPricingEngine(pricing_engine)
-
-        try:
-            return {
-                'clean_price': bond.cleanPrice(),
-                'dirty_price': bond.dirtyPrice(),
-                'accrued': bond.accruedAmount(),
-                'npv': bond.NPV()
-            }
-        except RuntimeError as e:
-            # Handle missing fixings error by showing which date is missing
-            return {'error': str(e)}
+            try:
+                return {
+                    'clean_price': bond.cleanPrice(),
+                    'dirty_price': bond.dirtyPrice(),
+                    'accrued': bond.accruedAmount(),
+                    'npv': bond.NPV()
+                }
+            except RuntimeError as e:
+                return {'error': str(e)}
 
     @staticmethod
     def fetch_curve(curve_ticker: str = "YCSW0490 Index") -> Optional[Dict[str, float]]:

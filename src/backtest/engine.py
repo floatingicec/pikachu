@@ -16,6 +16,7 @@ import warnings
 import copy
 
 from .data import BacktestData, DataIterator
+from .manifest import BacktestRunManifest, build_run_manifest
 from .strategy import Strategy, Signal, SignalType, create_strategy
 from .portfolio import Portfolio, Order, OrderType, OrderSide
 from .metrics import (
@@ -118,6 +119,39 @@ def _extract_data_pit_kwargs(data: Optional[BacktestData]) -> Dict[str, Any]:
     }
 
 
+def _build_engine_manifest(
+    engine_tier: str,
+    strategy_name: str,
+    parameters: Dict[str, Any],
+    initial_capital: float,
+    commission_rate: float,
+    slippage: float,
+    roll_spec: Optional[RollSpec],
+    data: Optional[BacktestData],
+) -> BacktestRunManifest:
+    """Build an immutable BacktestRunManifest for Tier 1 / Tier 2 single-engine runs."""
+    pit = _extract_data_pit_kwargs(data)
+    cfg = {
+        "strategy_name": strategy_name,
+        "parameters": dict(parameters or {}),
+        "initial_capital": float(initial_capital),
+        "commission_rate": float(commission_rate),
+        "slippage": float(slippage),
+        "roll_mode": getattr(roll_spec, "mode", "none") if roll_spec is not None else "none",
+        "decision_clock": pit.get("decision_clock"),
+    }
+    return build_run_manifest(
+        engine_tier=engine_tier,
+        config=cfg,
+        snapshot_ids=pit.get("data_snapshot_ids", ()),
+        knowledge_cutoff=pit.get("knowledge_cutoff"),
+        pit_warnings=pit.get("pit_warnings", ()),
+        data_grading=int(pit.get("data_grading", 1)),
+        data_status=str(pit.get("data_status", "VALID")),
+        metadata={"degraded_datasets": pit.get("degraded_datasets", [])},
+    )
+
+
 @dataclass
 class BacktestResult:
     """
@@ -155,6 +189,7 @@ class BacktestResult:
     pit_warnings: List[str] = field(default_factory=list)
     knowledge_cutoff: Optional[datetime] = None
     decision_clock: Optional[str] = None
+    manifest: Optional[BacktestRunManifest] = None
     
     def __repr__(self) -> str:
         if self.performance_metrics:
@@ -171,6 +206,7 @@ class BacktestResult:
             'data_snapshot_ids': list(self.data_snapshot_ids),
             'data_grading': int(self.data_grading),
             'data_status': str(self.data_status),
+            'manifest': self.manifest.to_dict() if self.manifest is not None else None,
         }
         
         if self.performance_metrics:
@@ -569,6 +605,16 @@ class BacktestEngine:
                 parameters=self.strategy.parameters,
                 initial_capital=self.initial_capital,
                 summary={'error': 'No data'},
+                manifest=_build_engine_manifest(
+                    "tier2_event",
+                    self.strategy.name,
+                    self.strategy.parameters,
+                    self.initial_capital,
+                    self.commission_rate,
+                    self.slippage,
+                    self.roll_spec,
+                    self.data,
+                ),
             )
             return
 
@@ -620,6 +666,16 @@ class BacktestEngine:
             trade_log=self.portfolio.trades,
             order_log=self.portfolio.order_history,
             summary=perf_metrics.to_dict(),
+            manifest=_build_engine_manifest(
+                "tier2_event",
+                self.strategy.name,
+                self.strategy.parameters,
+                self.initial_capital,
+                self.commission_rate,
+                self.slippage,
+                self.roll_spec,
+                self.data,
+            ),
             **_extract_data_pit_kwargs(self.data),
         )
         
@@ -810,6 +866,16 @@ class VectorizedBacktestEngine:
                 asset_class=asset_class,
             ),
             summary=perf_metrics.to_dict(),
+            manifest=_build_engine_manifest(
+                "tier1_vectorized",
+                self.strategy.name,
+                self.strategy.parameters,
+                self.initial_capital,
+                self.commission_rate,
+                self.slippage,
+                self.roll_spec,
+                self.data,
+            ),
             **_extract_data_pit_kwargs(self.data),
         )
 

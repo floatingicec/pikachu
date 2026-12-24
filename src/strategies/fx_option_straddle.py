@@ -1,8 +1,11 @@
+import logging
+import math
+import warnings
+from datetime import timedelta
+
 import numpy as np
 import pandas as pd
 import scipy.stats as stats_sci
-from datetime import timedelta
-import logging
 
 from src.backtest.strategy import Strategy
 from src.data import dao, unified_dao
@@ -46,6 +49,12 @@ class FXOptionStraddleAdapter(Strategy):
 
     def __init__(self, parameters: dict = None, *, data_access=dao):
         super().__init__('FXOptionStraddle', parameters or {})
+        warnings.warn(
+            "FXOptionStraddleAdapter is deprecated on /backtest; use Layer 2 run_fx_vol_backtest "
+            "(/fxvol?tab=tab-vol-backtest) with canonical implied volatility surfaces.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         self._dao = data_access
         p = self.parameters
         self.tenor_str = str(p.get('tenor', '1W'))
@@ -56,6 +65,7 @@ class FXOptionStraddleAdapter(Strategy):
         self.direction = str(p.get('direction', 'short')).lower()
         self.entry_day = int(p.get('entry_day', 4))
         self.implied_vol_override = p.get('implied_vol', None)
+        self.iv_series = p.get('iv_series', None)
         self.hedge_lot_mode = str(p.get('hedge_lot_mode', 'otc_exact')).lower()
         self.custom_lot_size = float(p.get('futures_lot_size', 0.0))
         self.initial_capital = float(p.get('initial_capital', 100000.0))
@@ -149,7 +159,7 @@ class FXOptionStraddleAdapter(Strategy):
         prices = df['close_price'] if 'close_price' in df.columns else df.iloc[:, 0]
         dates = pd.to_datetime(df.index)
         log_ret = np.log(prices / prices.shift(1))
-        rolling_rv = (log_ret.rolling(21).std() * np.sqrt(252)).bfill().fillna(0.08)
+        rolling_rv = log_ret.rolling(21, min_periods=21).std() * np.sqrt(252.0)
 
         signals = pd.DataFrame(index=df.index)
         for col in ['signal', 'target_position', 'option_pnl', 'hedge_pnl', 'total_strat_pnl', 'daily_turnover']:
@@ -163,6 +173,17 @@ class FXOptionStraddleAdapter(Strategy):
             "Residual Delta": 0.0, "Option PnL ($)": 0.0, "Hedge PnL ($)": 0.0, "Total Daily PnL ($)": 0.0,
         }]
         return prices, dates, rolling_rv, signals, daily_records
+
+    def _resolve_bar_vol(self, idx_ts, rv_val: float) -> float:
+        if self.implied_vol_override is not None:
+            iv = float(self.implied_vol_override) / 100.0
+            return iv if (math.isfinite(iv) and iv > 0.0) else float('nan')
+        if isinstance(self.iv_series, pd.Series) and idx_ts in self.iv_series.index:
+            raw = float(self.iv_series.loc[idx_ts])
+            if math.isfinite(raw) and raw > 0.0:
+                return raw / 100.0 if raw > 1.0 else raw
+        rv = float(rv_val) if pd.notna(rv_val) else float('nan')
+        return rv if (math.isfinite(rv) and rv > 0.0) else float('nan')
 
     def _is_roll_due(self, curr_d, curr_expiry) -> bool:
         is_friday = (curr_d.weekday() == self.entry_day)
@@ -209,13 +230,21 @@ class FXOptionStraddleAdapter(Strategy):
 
         roll_records = []
         curr_expiry, kc, kp = None, float(prices.iloc[0]), float(prices.iloc[0])
-        roll_start_idx, iv_at_roll = 0, 0.08
+        roll_start_idx, iv_at_roll = 0, float('nan')
         cum_opt_pnl, cum_hdg_pnl, prev_hdg_usd = 0.0, 0.0, 0.0
 
         for i in range(1, len(df)):
             curr_d, curr_s = dates[i], float(prices.iloc[i])
             spot_ret = (curr_s - float(prices.iloc[i - 1])) / float(prices.iloc[i - 1])
-            iv = float(self.implied_vol_override) / 100.0 if self.implied_vol_override else float(rolling_rv.iloc[i]) * 1.15
+            iv = self._resolve_bar_vol(df.index[i], rolling_rv.iloc[i])
+            if not math.isfinite(iv) or iv <= 0.0:
+                daily_records.append({
+                    "Date": curr_d.strftime("%Y-%m-%d"), "Spot": round(curr_s, 2),
+                    "Straddle Position": "Warmup (No IV)", "Option Delta": 0.0,
+                    "Hedge Contracts": 0, "Hedge Notional ($)": 0.0, "Residual Delta": 0.0,
+                    "Option PnL ($)": 0.0, "Hedge PnL ($)": 0.0, "Total Daily PnL ($)": 0.0,
+                })
+                continue
 
             rolled = self._is_roll_due(curr_d, curr_expiry)
             roll_turnover = 1.0 if rolled else 0.0

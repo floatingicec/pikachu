@@ -247,7 +247,7 @@ class TradeTicket:
         elif "sma" in strat_raw:
             strat = "sma_crossover"
         elif "opt" in strat_raw or "straddle" in strat_raw:
-            strat = "fx_opt_straddle"
+            strat = "vol_risk"
         else:
             strat = "momentum"
         return {

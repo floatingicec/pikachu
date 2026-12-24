@@ -37,34 +37,32 @@ class BondRVEngine:
 
         try:
             import QuantLib as ql
-            val_date = ql.Date.todaysDate()
-            ql.Settings.instance().evaluationDate = val_date
+            from src.pricing.common.ql_context import ql_eval_context
             day_counter = ql.Actual365Fixed()
+            with ql_eval_context(ql.Date.todaysDate()) as val_date:
+                ql_dates = [val_date]
+                ql_zeros = [float(zero_rates[0])]
+                for t, r in zip(times, zero_rates):
+                    days = max(1, int(round(t * 365.25)))
+                    ql_dates.append(val_date + days)
+                    ql_zeros.append(float(r))
 
-            ql_dates = [val_date]
-            ql_zeros = [float(zero_rates[0])]
-            for t, r in zip(times, zero_rates):
-                days = max(1, int(round(t * 365.25)))
-                ql_dates.append(val_date + days)
-                ql_zeros.append(float(r))
+                unique_dates = []
+                unique_zeros = []
+                for d, z in zip(ql_dates, ql_zeros):
+                    if not unique_dates or d > unique_dates[-1]:
+                        unique_dates.append(d)
+                        unique_zeros.append(z)
 
-            # Deduplicate dates if needed
-            unique_dates = []
-            unique_zeros = []
-            for d, z in zip(ql_dates, ql_zeros):
-                if not unique_dates or d > unique_dates[-1]:
-                    unique_dates.append(d)
-                    unique_zeros.append(z)
+                crv = ql.ZeroCurve(unique_dates, unique_zeros, day_counter, ql.NullCalendar(), ql.Linear(), ql.Compounded, ql.Semiannual)
+                leg = ql.Leg()
+                for cf, t in zip(cashflows, times):
+                    days = max(1, int(round(t * 365.25)))
+                    payment_date = val_date + days
+                    leg.append(ql.SimpleCashFlow(float(cf), payment_date))
 
-            crv = ql.ZeroCurve(unique_dates, unique_zeros, day_counter, ql.NullCalendar(), ql.Linear(), ql.Compounded, ql.Semiannual)
-            leg = ql.Leg()
-            for cf, t in zip(cashflows, times):
-                days = max(1, int(round(t * 365.25)))
-                payment_date = val_date + days
-                leg.append(ql.SimpleCashFlow(float(cf), payment_date))
-
-            z_spread_dec = ql.CashFlows.zSpread(leg, crv, float(bond_price), day_counter, ql.Compounded, ql.Semiannual, False, val_date, val_date)
-            return float(z_spread_dec * 10000.0)
+                z_spread_dec = ql.CashFlows.zSpread(leg, crv, float(bond_price), day_counter, ql.Compounded, ql.Semiannual, False, val_date, val_date)
+                return float(z_spread_dec * 10000.0)
         except Exception:
             from scipy.optimize import brentq
             def obj(z):

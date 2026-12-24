@@ -255,7 +255,7 @@ def _build_stress_card() -> dbc.Card:
     ], className="mb-4 bg-dark border-danger")
 
 
-def render_robustness_panel(default_strategy: str = "fx_opt_straddle") -> html.Div:
+def render_robustness_panel(default_strategy: str = "momentum") -> html.Div:
     """Render the Walk-Forward, Sensitivity, Bootstrap, Randomized WF & Stress tab layout."""
     return html.Div([
         dcc.Store(id="bt-robustness-store", storage_type="session"),

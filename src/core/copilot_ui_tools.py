@@ -206,7 +206,7 @@ class ConfigureBacktestPageInput(BaseModel):
     symbol: Optional[str] = Field(default=None, description="Single-strategy ticker e.g. 'USDJPY' or 'USDJPY Curncy'.")
     strategy: Optional[str] = Field(
         default=None,
-        description="Single strategy key: momentum, fx_opt_straddle, vol_risk, mean_reversion, breakout, sma_crossover, rsi_oscillator, cross_fx_vecm, global_rates_pca, krw_flow.",
+        description="Single strategy key: momentum, vol_risk, mean_reversion, breakout, sma_crossover, rsi_oscillator, cross_fx_vecm, global_rates_pca, krw_flow.",
     )
     mode: Optional[Literal["vectorized", "event"]] = Field(default=None, description="Engine execution mode.")
     initial_capital: Optional[float] = Field(default=None, description="Starting capital in USD.")

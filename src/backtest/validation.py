@@ -1320,18 +1320,38 @@ def _render_bootstrap_section_html(bootstrap_result: Optional[Dict[str, Any]]) -
     )
 
 
+def _render_manifest_line_html(manifest: Optional[Any]) -> str:
+    """Format optional BacktestRunManifest metadata line for HTML tearsheet."""
+    if manifest is None:
+        return ""
+    m = manifest.to_dict() if hasattr(manifest, "to_dict") else (dict(manifest) if isinstance(manifest, dict) else None)
+    if not m:
+        return ""
+    cfg_short = escape(str(m.get("config_hash", ""))[:12] or "N/A")
+    sha = escape(str(m.get("git_sha", "unknown")))
+    tier = escape(str(m.get("engine_tier", "unknown")))
+    cutoff = escape(str(m.get("knowledge_cutoff") or "live"))
+    seed_val = m.get("seed")
+    seed_str = f" | Seed={seed_val}" if seed_val is not None else ""
+    return f"<p class='meta'>Run Manifest: Tier={tier} | ConfigHash={cfg_short} | Git={sha} | Cutoff={cutoff}{seed_str}</p>"
+
+
 def _render_provenance_and_promotion_html(
     data_snapshot_ids: Optional[Sequence[str]],
     data_grading: Optional[int],
     promotion_decision: Optional[Dict[str, Any]],
     pit_warnings: Optional[Sequence[str]] = None,
+    manifest: Optional[Any] = None,
 ) -> str:
-    """Render PIT snapshot provenance, grading, PIT warnings, and PromotionDecision banner."""
-    if not data_snapshot_ids and data_grading is None and not promotion_decision and not pit_warnings:
+    """Render PIT snapshot provenance, RunManifest, grading, PIT warnings, and PromotionDecision banner."""
+    if not data_snapshot_ids and data_grading is None and not promotion_decision and not pit_warnings and manifest is None:
         return ""
     snaps = ", ".join(escape(str(s)) for s in (data_snapshot_ids or ())) or "N/A"
     grade_str = f"Grading={int(data_grading)}" if data_grading is not None else "Grading=N/A"
     parts = [f"<section><h2>PIT Provenance &amp; Promotion Governance</h2><p class='meta'>Snapshots: {snaps} | {grade_str}</p>"]
+    manifest_html = _render_manifest_line_html(manifest)
+    if manifest_html:
+        parts.append(manifest_html)
     if pit_warnings:
         w_txt = " | ".join(escape(str(w)) for w in pit_warnings)
         parts.append(f"<p class='meta' style='color:#fde68a;'>PIT Warnings: {w_txt}</p>")
@@ -1394,6 +1414,7 @@ def _assemble_tearsheet_html(
     stress_result: Optional[Dict[str, Any]] = None,
     randomized_wf_result: Optional[Dict[str, Any]] = None,
     pit_warnings: Optional[Sequence[str]] = None,
+    manifest: Optional[Any] = None,
 ) -> str:
     generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     safe_title = escape(str(title))
@@ -1404,7 +1425,7 @@ def _assemble_tearsheet_html(
         f"<body><div class='wrap'><h1>{safe_title}</h1>"
         f"<div class='meta'>Period: {escape(date_span)} | Observations: {n_obs:,} | "
         f"Generated: {generated_at}</div>"
-        + _render_provenance_and_promotion_html(data_snapshot_ids, data_grading, promotion_decision, pit_warnings)
+        + _render_provenance_and_promotion_html(data_snapshot_ids, data_grading, promotion_decision, pit_warnings, manifest=manifest)
         + _render_kpi_grid_html(kpis)
         + _render_validation_section_html(dsr, pbo_result)
         + _render_bootstrap_section_html(bootstrap_result)
@@ -1433,6 +1454,7 @@ def export_html_tearsheet(
     stress_result: Optional[Dict[str, Any]] = None,
     randomized_wf_result: Optional[Dict[str, Any]] = None,
     pit_warnings: Optional[Sequence[str]] = None,
+    manifest: Optional[Any] = None,
 ) -> str:
     """Build a standalone institutional HTML5 tearsheet and optionally write to disk."""
     ret_series = pd.Series(returns, dtype=float) if not isinstance(returns, pd.Series) else returns.astype(float)
@@ -1450,7 +1472,7 @@ def export_html_tearsheet(
         title, date_span, len(ret_clean), kpis, dsr, pbo_result, eq, ret_clean, drawdowns, factor_report,
         bootstrap_result=bootstrap_result, data_snapshot_ids=data_snapshot_ids, data_grading=data_grading,
         promotion_decision=promotion_decision, stress_result=stress_result,
-        randomized_wf_result=randomized_wf_result, pit_warnings=pit_warnings,
+        randomized_wf_result=randomized_wf_result, pit_warnings=pit_warnings, manifest=manifest,
     )
     if output_path is not None:
         dest = Path(output_path)

@@ -397,3 +397,7 @@ class RatesRVBacktester:
         self.backtester.run_backtest()
         results = self.backtester.get_aggregated_results()
         return pd.DataFrame(results) if results else pd.DataFrame()
+
+    def evaluate_legs_via_layer2(self, val_date: dt.date, env=None, prev_env=None) -> Dict[str, Any]:
+        """Value all staged Rates RV swap legs through Layer 1-3 MarketEnvironment & RatesPricerAdapter."""
+        return self.backtester.evaluate_via_layer2(val_date=val_date, env=env, prev_env=prev_env)

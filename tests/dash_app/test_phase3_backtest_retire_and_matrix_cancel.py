@@ -1,0 +1,127 @@
+"""Phase 3 Dash UI tests: FXOptionStraddle retirement, Layer 2 DNT banner, Strategy Matrix background cancel."""
+
+from __future__ import annotations
+
+import inspect
+import json
+
+import numpy as np
+import pandas as pd
+from plotly.utils import PlotlyJSONEncoder
+import pytest
+
+from src.backtest.matrix.signal_regime import SUPPORTED_SIGNALS
+from src.core.trade_ticket import TradeTicket
+from src.dash_app.components import backtest_robustness_panel, strategy_matrix_panel
+from src.dash_app.tabs import backtest_tab
+from src.strategies.fx_option_straddle import FXOptionStraddleAdapter
+
+
+def _find_by_id(comp, target_id: str):
+    if comp is None:
+        return None
+    if getattr(comp, "id", None) == target_id:
+        return comp
+    children = getattr(comp, "children", None)
+    if isinstance(children, (list, tuple)):
+        for ch in children:
+            found = _find_by_id(ch, target_id)
+            if found is not None:
+                return found
+    elif children is not None and not isinstance(children, (str, int, float)):
+        return _find_by_id(children, target_id)
+    return None
+
+
+def test_fx_option_straddle_retired_from_backtest_ui_and_trade_ticket():
+    """Verify fx_opt_straddle is removed from /backtest options, default is momentum, and TradeTicket aligns."""
+    opt_values = {o["value"] for o in backtest_tab.strategy_options}
+    assert "fx_opt_straddle" not in opt_values
+    assert "momentum" in opt_values
+
+    dd = _find_by_id(backtest_tab._single_portfolio_backtest_layout, "bt-strategy")
+    assert dd is not None
+    assert dd.value == "momentum"
+
+    sig = inspect.signature(backtest_robustness_panel.render_robustness_panel)
+    assert sig.parameters["default_strategy"].default == "momentum"
+
+    # TradeTicket option prefill routes to /fxvol with European Digital Call/Put
+    dig_ticket = TradeTicket(
+        symbol="EURUSD",
+        direction="LONG",
+        instrument_type="digital",
+        option_spec={"side": "CALL", "tenor": "1M", "strike": 1.10},
+        source_tab="fx_scanner",
+    )
+    assert dig_ticket.backtest_target == "fx_vol"
+    assert dig_ticket.to_fx_vol_backtest_prefill()["structure"] == "European Digital Call"
+
+    # Strategy prefill never emits retired fx_opt_straddle
+    straddle_ticket = TradeTicket(symbol="USDJPY", direction="SHORT", strategy="fx_opt_straddle")
+    prefill = straddle_ticket.to_strategy_backtest_prefill()
+    assert prefill["strategy"] in opt_values
+    assert prefill["strategy"] != "fx_opt_straddle"
+
+    # Adapter emits DeprecationWarning and contains no 1.15*rv proxy, .bfill(), or .fillna(0.08)
+    src = inspect.getsource(FXOptionStraddleAdapter)
+    assert "1.15" not in src
+    assert ".bfill()" not in src
+    assert ".fillna(0.08)" not in src
+    with pytest.warns(DeprecationWarning):
+        FXOptionStraddleAdapter({"tenor": "1W", "direction": "short"})
+
+
+def test_dnt_ui_output_shows_layer2_status_and_strict_json(monkeypatch):
+    """Verify /backtest DNT output renders Layer 2 status banner and serializes strictly with allow_nan=False."""
+    idx = pd.bdate_range("2026-01-02", periods=60)
+    rng = np.random.default_rng(19)
+    spot = 1.09 * np.exp(np.cumsum(rng.normal(0.0, 0.0025, len(idx))))
+    df = pd.DataFrame({"open": spot, "high": spot * 1.002, "low": spot * 0.998, "close": spot}, index=idx)
+
+    from src.backtest import dnt_barrier_backtester as dnt_mod
+
+    orig_init = dnt_mod.DNTBarrierBacktester.__init__
+
+    def _offline_init(self, *args, **kwargs):
+        kwargs.setdefault("data", df)
+        kwargs.setdefault("r", 0.04)
+        kwargs.setdefault("q", 0.03)
+        orig_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(dnt_mod.DNTBarrierBacktester, "__init__", _offline_init)
+    view = backtest_tab.render_dnt_backtest_output(pair="AUDNZD Curncy", tenor_days=30, monitor_mode="intraday_hl")
+    assert _find_by_id(view, "dnt-matrix-datatable") is not None
+    assert _find_by_id(view, "dnt-histogram-graph") is not None
+    assert _find_by_id(view, "dnt-tunnel-graph") is not None
+    payload = json.dumps(view.to_plotly_json(), cls=PlotlyJSONEncoder, allow_nan=False)
+    assert "Layer 2 DNT Engine" in payload
+
+
+def test_strategy_matrix_background_cancel_signal_alignment_and_strict_json(monkeypatch):
+    """Verify Strategy Matrix wires background=True + cancel, matches SUPPORTED_SIGNALS, and serializes strictly."""
+    src = inspect.getsource(strategy_matrix_panel)
+    assert "background=True" in src
+    assert 'cancel=[Input("smx-cancel-btn", "n_clicks")]' in src
+    assert '(Output("smx-cancel-btn", "disabled"), False, True)' in src
+    assert '(Output("smx-run-btn", "disabled"), True, False)' in src
+
+    # Avoid slow cold-start DB query during layout inspection
+    monkeypatch.setattr(
+        strategy_matrix_panel,
+        "_load_starter_snapshot",
+        lambda: ([], strategy_matrix_panel.go.Figure(), "empty_snap", "Ready"),
+    )
+    layout = strategy_matrix_panel.render_strategy_matrix_panel()
+    sig_dd = _find_by_id(layout, "smx-signal-name")
+    assert sig_dd is not None
+    ui_signals = {o["value"] for o in sig_dd.options}
+    assert ui_signals == set(SUPPORTED_SIGNALS)
+
+    cancel_btn = _find_by_id(layout, "smx-cancel-btn")
+    assert cancel_btn is not None
+    assert cancel_btn.disabled is True
+
+    # Strict allow_nan=False JSON serialization check
+    serialized = json.dumps(layout.to_plotly_json(), cls=PlotlyJSONEncoder, allow_nan=False)
+    assert "smx-cancel-btn" in serialized

@@ -752,32 +752,44 @@ class IRCurve:
         if not QUANTLIB_AVAILABLE:
             raise RuntimeError("QuantLib is required to build curves. Install with: pip install QuantLib")
         
-        ql.Settings.instance().evaluationDate = self._to_ql_date(self.market_data.valuation_date)
-        
-        helpers = self._build_rate_helpers()
-        if not helpers:
-            raise ValueError("No valid market rate instruments provided to build curve")
-        
-        val_date_ql = ql.Settings.instance().evaluationDate
-        if interpolate == "log_linear":
-            self._curve = ql.PiecewiseLogLinearDiscount(
-                val_date_ql, helpers, self.config.day_counter
-            )
-        elif interpolate == "linear":
-            self._curve = ql.PiecewiseLinearDiscount(
-                val_date_ql, helpers, self.config.day_counter
-            )
-        elif interpolate == "cubic":
-            cubic_cls = getattr(ql, "PiecewiseNaturalLogCubicDiscount", getattr(ql, "PiecewiseCubicZero", ql.PiecewiseLogCubicDiscount))
-            self._curve = cubic_cls(
-                val_date_ql, helpers, self.config.day_counter
-            )
-        else:
-            raise ValueError(f"Unknown interpolation: {interpolate}")
-        
-        self._curve.enableExtrapolation()
-        self._handle = ql.YieldTermStructureHandle(self._curve)
-        return self._handle
+        from src.pricing.common.ql_context import ql_eval_context
+
+        with ql_eval_context(self._to_ql_date(self.market_data.valuation_date)) as val_date_ql:
+            helpers = self._build_rate_helpers()
+            if not helpers:
+                raise ValueError("No valid market rate instruments provided to build curve")
+
+            if interpolate == "log_linear":
+                raw_curve = ql.PiecewiseLogLinearDiscount(
+                    val_date_ql, helpers, self.config.day_counter
+                )
+            elif interpolate == "linear":
+                raw_curve = ql.PiecewiseLinearDiscount(
+                    val_date_ql, helpers, self.config.day_counter
+                )
+            elif interpolate == "cubic":
+                cubic_cls = getattr(ql, "PiecewiseNaturalLogCubicDiscount", getattr(ql, "PiecewiseCubicZero", ql.PiecewiseLogCubicDiscount))
+                raw_curve = cubic_cls(
+                    val_date_ql, helpers, self.config.day_counter
+                )
+            else:
+                raise ValueError(f"Unknown interpolation: {interpolate}")
+
+            raw_curve.enableExtrapolation()
+            # Eagerly bootstrap & freeze inside ql_eval_context so cross-thread evaluationDate shifts never corrupt discounts
+            node_dates = [n[0] for n in raw_curve.nodes()]
+            node_dfs = [float(raw_curve.discount(d)) for d in node_dates]
+            if len(node_dates) >= 2:
+                if interpolate == "cubic":
+                    frozen_cls = getattr(ql, "MonotonicLogCubicDiscountCurve", ql.DiscountCurve)
+                    self._curve = frozen_cls(node_dates, node_dfs, self.config.day_counter)
+                else:
+                    self._curve = ql.DiscountCurve(node_dates, node_dfs, self.config.day_counter)
+                self._curve.enableExtrapolation()
+            else:
+                self._curve = raw_curve
+            self._handle = ql.YieldTermStructureHandle(self._curve)
+            return self._handle
 
     def _resolve_tenor_and_lag(self, tenor: str) -> Tuple[Any, int]:
         """Resolve tenor period and spot settlement lag (ON=0, TN=1, else currency settlement lag)."""
@@ -943,7 +955,7 @@ class IRCurve:
         if self._handle is None:
             raise ValueError("Curve not built. Call build_curve() first.")
         
-        val_date = ql.Settings.instance().evaluationDate
+        val_date = self._to_ql_date(self.market_data.valuation_date)
         start_date = self.config.calendar.advance(val_date, _tenor_to_period(start_tenor))
         end_date = self.config.calendar.advance(val_date, _tenor_to_period(end_tenor))
         
@@ -958,7 +970,7 @@ class IRCurve:
         if self._handle is None:
             raise ValueError("Curve not built. Call build_curve() first.")
         
-        val_date = ql.Settings.instance().evaluationDate
+        val_date = self._to_ql_date(self.market_data.valuation_date)
         start_date = self.config.calendar.advance(val_date, _tenor_to_period(start_tenor))
         end_date = self.config.calendar.advance(start_date, _tenor_to_period(swap_tenor))
         
@@ -1024,7 +1036,7 @@ class IRCurve:
             compounding = ql.Continuous
         
         period = _tenor_to_period(tenor)
-        val_date = ql.Settings.instance().evaluationDate
+        val_date = self._to_ql_date(self.market_data.valuation_date)
         end_date = self.config.calendar.advance(val_date, period)
         year_fraction = self.config.day_counter.yearFraction(val_date, end_date)
         
@@ -1038,7 +1050,7 @@ class IRCurve:
         if tenors is None:
             tenors = ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"]
         
-        val_date = ql.Settings.instance().evaluationDate
+        val_date = self._to_ql_date(self.market_data.valuation_date)
         data = []
         
         for tenor in tenors:
@@ -1184,10 +1196,10 @@ class CurveSet:
         if not QUANTLIB_AVAILABLE or not self.curves:
             return pd.DataFrame()
         
-        val_date = ql.Settings.instance().evaluationDate
         data = []
         
         for currency, curve in self.curves.items():
+            val_date = curve._to_ql_date(curve.market_data.valuation_date)
             row = {"Currency": currency.value}
             for tenor in tenors:
                 try:
@@ -1208,10 +1220,10 @@ class CurveSet:
         if not QUANTLIB_AVAILABLE or not self.curves:
             return pd.DataFrame()
         
-        val_date = ql.Settings.instance().evaluationDate
         data = []
         
         for currency, curve in self.curves.items():
+            val_date = curve._to_ql_date(curve.market_data.valuation_date)
             row = {"Currency": currency.value}
             for tenor in tenors:
                 try:

@@ -300,14 +300,13 @@ available_symbols = get_available_symbols()
 default_symbol = 'USDKRW Curncy' if 'USDKRW Curncy' in available_symbols else available_symbols[0]
 
 strategy_options = [
-    {'label': 'FX Gamma Straddle — Delta-Hedged Options (fx_opt_straddle)', 'value': 'fx_opt_straddle'},
+    {'label': 'Price Momentum Trend Filter (momentum)', 'value': 'momentum'},
+    {'label': 'Z-Score Mean Reversion (mean_reversion)', 'value': 'mean_reversion'},
+    {'label': 'Channel Breakout Strategy (breakout)', 'value': 'breakout'},
+    {'label': 'Volatility Risk Premium / Carry (vol_risk)', 'value': 'vol_risk'},
     {'label': 'Cross-FX Cointegration VECM (cross_fx_vecm)', 'value': 'cross_fx_vecm'},
     {'label': 'Global Rates PCA Curve Model (global_rates_pca)', 'value': 'global_rates_pca'},
     {'label': 'KRW Foreign Equity Flow Signal (krw_flow)', 'value': 'krw_flow'},
-    {'label': 'Price Momentum Trend Filter (momentum)', 'value': 'momentum'},
-    {'label': 'Channel Breakout Strategy (breakout)', 'value': 'breakout'},
-    {'label': 'Volatility Risk Premium / Carry (vol_risk)', 'value': 'vol_risk'},
-    {'label': 'Z-Score Mean Reversion (mean_reversion)', 'value': 'mean_reversion'},
     {'label': 'Dual Moving-Average Crossover (sma_crossover)', 'value': 'sma_crossover'},
     {'label': 'RSI Trend Oscillator (rsi_oscillator)', 'value': 'rsi_oscillator'},
 ]
@@ -942,6 +941,7 @@ def serialize_tearsheet_payload(
     data_grading: int | None = None,
     pit_warnings: list[str] | None = None,
     promotion_decision: dict | None = None,
+    manifest: dict | None = None,
 ) -> dict:
     """Serialize real backtest outputs into a JSON-safe dcc.Store session payload."""
     clean_metrics = {
@@ -951,6 +951,7 @@ def serialize_tearsheet_payload(
     clean_pbo = None
     if pbo_result:
         clean_pbo = {k: v for k, v in pbo_result.items() if k != 'logits'}
+    manifest_dict = manifest.to_dict() if hasattr(manifest, 'to_dict') else (dict(manifest) if isinstance(manifest, dict) else None)
     return {
         'title': str(title),
         'returns': _serialize_series(returns),
@@ -963,6 +964,7 @@ def serialize_tearsheet_payload(
         'data_grading': data_grading,
         'pit_warnings': list(pit_warnings or []),
         'promotion_decision': promotion_decision,
+        'manifest': manifest_dict,
     }
 
 
@@ -1077,15 +1079,20 @@ _single_portfolio_backtest_layout = html.Div([
             dcc.Dropdown(
                 id='bt-template',
                 options=[
+                    {'label': 'Cross-Asset Momentum Trend (Canonical)', 'value': 'momentum'},
                     {'label': 'Standard FX Carry (Canonical Roll)', 'value': 'fx_carry_canon'},
-                    {'label': 'Short Gamma Harvest (Tokyo Fix)', 'value': 'short_gamma_tokyo'},
-                    {'label': 'Vol-Hedged Tail Risk (SPX Put Spread)', 'value': 'tail_hedge'}
+                    {'label': 'Vol-Hedged Tail Risk (SPX VRP)', 'value': 'tail_hedge'},
                 ],
                 placeholder="Select a baseline template to pre-fill...",
                 className='text-light mb-3',
             ),
             html.Label('Strategy Template / Type'),
-            dcc.Dropdown(id='bt-strategy', options=strategy_options, value='fx_opt_straddle', className='text-light mb-3'),
+            dcc.Dropdown(id='bt-strategy', options=strategy_options, value='momentum', className='text-light mb-2'),
+            html.Small([
+                'FX Options & Exotics backtesting uses Layer 2 canonical IV surfaces in ',
+                dcc.Link('FX Vol Lab -> Backtest', href='/fxvol?tab=tab-vol-backtest', className='text-info'),
+                '.',
+            ], className='text-muted d-block mb-3'),
             html.Div(id='bt-dynamic-params'),
             
             html.H5('Execution & Costs', className='mt-4'),
@@ -2043,6 +2050,7 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             data_grading=int(getattr(res, 'data_grading', 1) or 1),
             pit_warnings=list(getattr(res, 'pit_warnings', []) or []),
             promotion_decision=promo_dec,
+            manifest=getattr(res, 'manifest', None),
         )
 
         metrics_row1 = dbc.Row([
@@ -2148,13 +2156,15 @@ def export_backtest_html_tearsheet(n_clicks, tearsheet_payload):
         data_grading=tearsheet_payload.get('data_grading'),
         promotion_decision=tearsheet_payload.get('promotion_decision'),
         pit_warnings=tearsheet_payload.get('pit_warnings'),
+        manifest=tearsheet_payload.get('manifest'),
     )
     slug = re.sub(r'[^A-Za-z0-9_-]+', '_', title).strip('_')[:60] or 'pikachu_tearsheet'
     return dcc.send_string(html_doc, filename=f"{slug}.html")
 
 
 _TEMPLATE_TO_STRATEGY = {
-    'short_gamma_tokyo': 'fx_opt_straddle',
+    'short_gamma_tokyo': 'vol_risk',
+    'momentum': 'momentum',
     'tail_hedge': 'vol_risk',
     'fx_carry_canon': 'krw_flow',
     'seasonality_calendar': 'seasonality_calendar',
@@ -2356,29 +2366,37 @@ def update_portfolio_backtest(n_clicks, trades):
     return render_portfolio_backtest_output(trades)
 
 
-def render_dnt_backtest_output(pair='AUDNZD Curncy', tenor_days=30, monitor_mode='intraday_hl'):
-    """Run DNTBarrierBacktester and render survival matrix table, KO day histogram, and tunnel trajectory chart."""
-    from src.backtest.dnt_barrier_backtester import DNTBarrierBacktester
-
-    bt = DNTBarrierBacktester(
-        symbol=pair or 'AUDNZD Curncy',
-        tenor_days=int(tenor_days or 30),
-        monitoring_mode=monitor_mode or 'intraday_hl',
+def _build_dnt_status_banner(res: dict, pair: str) -> dbc.Alert:
+    status_str = str(res.get('status', 'VALID')).upper()
+    vol_src = str(res.get('vol_source', 'causal_realized_vol'))
+    engine_lbl = str(res.get('pricing_engine', 'Layer 2 FX/Exotics DNT'))
+    ann_vol = res.get('annualized_vol')
+    manifest = res.get('manifest')
+    cfg_short = (getattr(manifest, 'config_hash', '') or '')[:12]
+    pit_w = res.get('pit_warnings') or []
+    color = 'danger' if status_str == 'UNAVAILABLE' else ('warning' if status_str == 'DEGRADED' or pit_w else 'info')
+    vol_txt = f"{ann_vol:.2f}%" if isinstance(ann_vol, (int, float)) else "N/A"
+    return dbc.Alert(
+        [
+            html.Strong(f"Layer 2 DNT Engine: {engine_lbl} "),
+            dbc.Badge(status_str, color='success' if status_str == 'VALID' else color, className='me-2'),
+            html.Span(f"Vol Source: {vol_src} ({vol_txt})"),
+            html.Span(f" | Manifest: {cfg_short}", className='text-muted small ms-2') if cfg_short else html.Span(),
+            html.Div(
+                [
+                    html.Small('For multi-structure FX exotics & smile Greek attribution, open ', className='text-muted'),
+                    dcc.Link('FX Vol Lab -> Backtest', href='/fxvol?tab=tab-vol-backtest', className='small text-info'),
+                ],
+                className='mt-1',
+            ),
+        ],
+        color=color,
+        className='py-2 mb-3 small',
     )
-    res = bt.run()
-    mdf = res['matrix_df']
 
-    table = create_ag_grid(
-        mdf,
-        id='dnt-matrix-datatable',
-        title=f'{pair} DNT Barrier Matrix',
-        auto_height=len(mdf) <= 12,
-        height=380,
-        pagination=False,
-        floating_filter=False,
-        csv_filename='dnt_barrier_matrix.csv',
-    )
 
+def _build_dnt_figures(res: dict, pair: str) -> tuple[go.Figure, go.Figure]:
+    """Build DNT knockout day histogram and corridor tunnel trajectory figures."""
     ko_dict = res.get('ko_days_by_corridor', {})
     first_ko = next((vals for vals in ko_dict.values() if vals), [])
     if first_ko:
@@ -2399,8 +2417,37 @@ def render_dnt_backtest_output(pair='AUDNZD Curncy', tenor_days=30, monitor_mode
         fig_tunnel.add_trace(go.Scatter(x=tdata.get('dates', []), y=tdata.get('upper_barrier', []), mode='lines', name='Upper Barrier', line=dict(dash='dash', color='#ff5252')))
         fig_tunnel.add_trace(go.Scatter(x=tdata.get('dates', []), y=tdata.get('lower_barrier', []), mode='lines', name='Lower Barrier', line=dict(dash='dash', color='#00e676')))
     fig_tunnel.update_layout(title=f'{pair} DNT Corridor Tunnel Trajectory', template='plotly_dark', height=300)
+    return fig_hist, fig_tunnel
 
+
+def render_dnt_backtest_output(pair='AUDNZD Curncy', tenor_days=30, monitor_mode='intraday_hl'):
+    """Run Layer 2 DNTBarrierBacktester and render survival matrix, KO histogram, and tunnel chart."""
+    from src.backtest.dnt_barrier_backtester import DNTBarrierBacktester
+
+    bt = DNTBarrierBacktester(
+        symbol=pair or 'AUDNZD Curncy',
+        tenor_days=int(tenor_days or 30),
+        monitoring_mode=monitor_mode or 'intraday_hl',
+    )
+    res = bt.run()
+    banner = _build_dnt_status_banner(res, pair or 'AUDNZD Curncy')
+    mdf = res['matrix_df']
+    if str(res.get('status', '')).upper() == 'UNAVAILABLE' or mdf.empty:
+        return html.Div([banner, dbc.Alert(str(res.get('warning', 'DNT market data unavailable.')), color='danger')])
+
+    table = create_ag_grid(
+        mdf,
+        id='dnt-matrix-datatable',
+        title=f'{pair} DNT Barrier Matrix',
+        auto_height=len(mdf) <= 12,
+        height=380,
+        pagination=False,
+        floating_filter=False,
+        csv_filename='dnt_barrier_matrix.csv',
+    )
+    fig_hist, fig_tunnel = _build_dnt_figures(res, pair or 'AUDNZD Curncy')
     return html.Div([
+        banner,
         table,
         dbc.Row([
             dbc.Col(dcc.Graph(id='dnt-histogram-graph', figure=fig_hist), md=6),

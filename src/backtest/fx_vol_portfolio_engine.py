@@ -58,6 +58,7 @@ from src.backtest.fx_vol_backtest_engine import (
     load_bfix_tn_series,
     resolve_fx_option_expiry,
 )
+from src.backtest.manifest import BacktestRunManifest, build_run_manifest
 from src.backtest.matrix.gk_pricer import interpolate_total_variance_vol
 from src.backtest.matrix.signal_regime import compute_causal_hmm_regimes
 from src.backtest.matrix.types import normalize_fx_pair
@@ -193,6 +194,7 @@ class FXVolPortfolioResult:
     warnings: list[str] = field(default_factory=list)
     provenance: dict[str, Any] = field(default_factory=dict)
     trade_paths: dict[int, pd.DataFrame] = field(default_factory=dict)
+    manifest: BacktestRunManifest | None = None
 
 
 def _resolve_default_sizing_mode(config: FXVolPortfolioConfig) -> str:
@@ -505,8 +507,21 @@ def _cohort_usd_gamma_scaled(ch: _OpenCohort, surf: _SurfaceArrays, t: int, leg_
     return float(opt_gm * s * conv)
 
 
-def _empty_portfolio_result(status: str, warnings: list[str], provenance: dict[str, Any]) -> FXVolPortfolioResult:
+def _empty_portfolio_result(
+    status: str,
+    warnings: list[str],
+    provenance: dict[str, Any],
+    *,
+    config: FXVolPortfolioConfig | None = None,
+) -> FXVolPortfolioResult:
     empty_m = _compute_slice_metrics(pd.Series(dtype=float), pd.Series(dtype=float), pd.DataFrame(), 0.0, 0.0, 1.0)
+    manifest = build_run_manifest(
+        engine_tier="tier2_fx_vol_portfolio",
+        config=config if config is not None else provenance,
+        knowledge_cutoff=getattr(config, "end_date", None),
+        pit_warnings=warnings,
+        data_status=status,
+    )
     return FXVolPortfolioResult(
         daily_df=pd.DataFrame(columns=DEFAULT_PORTFOLIO_DAILY_COLS),
         trades_df=pd.DataFrame(),
@@ -518,6 +533,7 @@ def _empty_portfolio_result(status: str, warnings: list[str], provenance: dict[s
         data_status=status,
         warnings=list(warnings),
         provenance=dict(provenance),
+        manifest=manifest,
     )
 
 
@@ -1138,6 +1154,24 @@ def _execute_portfolio_core(
             "total_net_usd": float(rt.total_gross_usd - rt.total_tc_usd),
         })
 
+    snap_ids: list[str] = []
+    pit_warns: list[str] = []
+    grading = 1
+    for rt in runtimes:
+        bp = rt.surf.bundle_provenance if isinstance(rt.surf.bundle_provenance, dict) else {}
+        snap_ids.extend(bp.get("data_snapshot_ids", ()))
+        pit_warns.extend(bp.get("pit_warnings", ()))
+        grading = max(grading, int(bp.get("data_grading", 1) or 1))
+    manifest = build_run_manifest(
+        engine_tier="tier2_fx_vol_portfolio",
+        config=config,
+        snapshot_ids=snap_ids,
+        knowledge_cutoff=config.end_date,
+        pit_warnings=pit_warns,
+        data_grading=grading,
+        data_status=status,
+        metadata={"mode": config.mode, "n_legs": len(runtimes), "currencies": all_currencies},
+    )
     return FXVolPortfolioResult(
         daily_df=daily_df,
         trades_df=trades_df,
@@ -1160,6 +1194,7 @@ def _execute_portfolio_core(
             "end_date": str(common_dates[-1].date()),
         },
         trade_paths=trade_paths,
+        manifest=manifest,
     )
 
 

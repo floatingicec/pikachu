@@ -21,6 +21,7 @@ from src.pricing.common.contracts import (
     ValuationResult,
 )
 from src.pricing.common.market_env import MarketEnvironment, _parse_tenor_years
+from src.pricing.common.ql_context import ql_eval_context
 
 
 class RatesPricerAdapter:
@@ -84,87 +85,67 @@ class RatesPricerAdapter:
         raw_val_d = ql.Date(env.as_of_date.day, env.as_of_date.month, env.as_of_date.year)
         cal = get_currency_calendar(ccy)
         val_d = cal.adjust(raw_val_d, ql.Following)
-        ql.Settings.instance().evaluationDate = val_d
         dc_curve = ql.Actual365Fixed() if ccy in {"SGD", "GBP", "AUD", "NZD", "HKD", "MYR", "INR"} else ql.Actual360()
 
-        handle = self._build_zero_curve(curve_tenors, val_d, cal, dc_curve)
-        if handle is None:
-            return None, None, None, {"reason": f"Unable to build QuantLib curve for {resolved_key}"}
+        with ql_eval_context(val_d):
+            handle = self._build_zero_curve(curve_tenors, val_d, cal, dc_curve)
+            if handle is None:
+                return None, None, None, {"reason": f"Unable to build QuantLib curve for {resolved_key}"}
 
-        # Standard T+2 spot-starting IRS/OIS (avoids missing historical fixing on valuation date)
-        start_date = cal.advance(val_d, 2, ql.Days, ql.Following)
-        mat_date = cal.advance(start_date, int(instrument.maturity_years), ql.Years, ql.ModifiedFollowing)
+            # Standard T+2 spot-starting IRS/OIS (avoids missing historical fixing on valuation date)
+            start_date = cal.advance(val_d, 2, ql.Days, ql.Following)
+            mat_date = cal.advance(start_date, int(instrument.maturity_years), ql.Years, ql.ModifiedFollowing)
 
-        fixed_freq = ql.Semiannual if ccy in {"USD", "JPY", "SGD", "AUD", "GBP"} else ql.Annual
-        float_freq = ql.Semiannual if ccy in {"SGD", "EUR", "JPY"} else ql.Quarterly
-        fixed_dc = ql.Actual365Fixed() if ccy in {"SGD", "GBP", "AUD"} else ql.Thirty360(ql.Thirty360.BondBasis)
-        float_dc = dc_curve
+            fixed_freq = ql.Semiannual if ccy in {"USD", "JPY", "SGD", "AUD", "GBP"} else ql.Annual
+            float_freq = ql.Semiannual if ccy in {"SGD", "EUR", "JPY"} else ql.Quarterly
+            fixed_dc = ql.Actual365Fixed() if ccy in {"SGD", "GBP", "AUD"} else ql.Thirty360(ql.Thirty360.BondBasis)
+            float_dc = dc_curve
 
-        fixed_sched = ql.Schedule(
-            start_date,
-            mat_date,
-            ql.Period(fixed_freq),
-            cal,
-            ql.ModifiedFollowing,
-            ql.ModifiedFollowing,
-            ql.DateGeneration.Forward,
-            False,
-        )
-        float_sched = ql.Schedule(
-            start_date,
-            mat_date,
-            ql.Period(float_freq),
-            cal,
-            ql.ModifiedFollowing,
-            ql.ModifiedFollowing,
-            ql.DateGeneration.Forward,
-            False,
-        )
+            fixed_sched = ql.Schedule(
+                start_date,
+                mat_date,
+                ql.Period(fixed_freq),
+                cal,
+                ql.ModifiedFollowing,
+                ql.ModifiedFollowing,
+                ql.DateGeneration.Forward,
+                False,
+            )
+            float_sched = ql.Schedule(
+                start_date,
+                mat_date,
+                ql.Period(float_freq),
+                cal,
+                ql.ModifiedFollowing,
+                ql.ModifiedFollowing,
+                ql.DateGeneration.Forward,
+                False,
+            )
 
-        ibor_index = ql.IborIndex(
-            f"{ccy}_RFR",
-            ql.Period(float_freq),
-            2,
-            ql.Currency(),
-            cal,
-            ql.ModifiedFollowing,
-            False,
-            float_dc,
-            handle,
-        )
+            ibor_index = ql.IborIndex(
+                f"{ccy}_RFR",
+                ql.Period(float_freq),
+                2,
+                ql.Currency(),
+                cal,
+                ql.ModifiedFollowing,
+                False,
+                float_dc,
+                handle,
+            )
 
-        # Evaluate fair rate first if fixed_rate not explicitly supplied
-        probe_fixed = (
-            float(fixed_rate_override)
-            if fixed_rate_override is not None
-            else (float(instrument.fixed_rate) if instrument.fixed_rate is not None else 0.02)
-        )
-        swap_type = ql.VanillaSwap.Payer if instrument.payer else ql.VanillaSwap.Receiver
-        swap = ql.VanillaSwap(
-            swap_type,
-            float(instrument.notional),
-            fixed_sched,
-            probe_fixed,
-            fixed_dc,
-            float_sched,
-            ibor_index,
-            0.0,
-            float_dc,
-        )
-        swap.setPricingEngine(ql.DiscountingSwapEngine(handle))
-        fair_rate = float(swap.fairRate())
-
-        fixed_r = (
-            float(fixed_rate_override)
-            if fixed_rate_override is not None
-            else (float(instrument.fixed_rate) if instrument.fixed_rate is not None else fair_rate)
-        )
-        if abs(fixed_r - probe_fixed) > 1e-12:
+            # Evaluate fair rate first if fixed_rate not explicitly supplied
+            probe_fixed = (
+                float(fixed_rate_override)
+                if fixed_rate_override is not None
+                else (float(instrument.fixed_rate) if instrument.fixed_rate is not None else 0.02)
+            )
+            swap_type = ql.VanillaSwap.Payer if instrument.payer else ql.VanillaSwap.Receiver
             swap = ql.VanillaSwap(
                 swap_type,
                 float(instrument.notional),
                 fixed_sched,
-                fixed_r,
+                probe_fixed,
                 fixed_dc,
                 float_sched,
                 ibor_index,
@@ -172,8 +153,28 @@ class RatesPricerAdapter:
                 float_dc,
             )
             swap.setPricingEngine(ql.DiscountingSwapEngine(handle))
+            fair_rate = float(swap.fairRate())
 
-        pv_ccy = float(swap.NPV())
+            fixed_r = (
+                float(fixed_rate_override)
+                if fixed_rate_override is not None
+                else (float(instrument.fixed_rate) if instrument.fixed_rate is not None else fair_rate)
+            )
+            if abs(fixed_r - probe_fixed) > 1e-12:
+                swap = ql.VanillaSwap(
+                    swap_type,
+                    float(instrument.notional),
+                    fixed_sched,
+                    fixed_r,
+                    fixed_dc,
+                    float_sched,
+                    ibor_index,
+                    0.0,
+                    float_dc,
+                )
+                swap.setPricingEngine(ql.DiscountingSwapEngine(handle))
+
+            pv_ccy = float(swap.NPV())
         if not math.isfinite(pv_ccy):
             return None, None, None, {"reason": f"Non-finite swap NPV returned for {instrument.instrument_id}"}
 

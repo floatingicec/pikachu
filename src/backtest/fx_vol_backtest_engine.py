@@ -44,6 +44,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from src.backtest.dnt_barrier_backtester import _analytical_dnt_probability
+from src.backtest.manifest import BacktestRunManifest, build_run_manifest
 from src.backtest.matrix.gk_pricer import (
     DAYS_PER_YEAR,
     EXPIRY_TAU_EPS,
@@ -287,6 +288,7 @@ class FXVolBacktestResult:
     warnings: list[str] = field(default_factory=list)
     provenance: dict[str, Any] = field(default_factory=dict)
     trade_paths: dict[int, pd.DataFrame] = field(default_factory=dict)
+    manifest: BacktestRunManifest | None = None
 
 
 @dataclass
@@ -1026,10 +1028,23 @@ def _get_structure_specs(config: FXVolBacktestConfig) -> list[_LegSpec]:
 # ---------------------------------------------------------------------------
 
 
-def _empty_result(status: str, warnings: list[str], provenance: dict[str, Any]) -> FXVolBacktestResult:
+def _empty_result(
+    status: str,
+    warnings: list[str],
+    provenance: dict[str, Any],
+    *,
+    config: FXVolBacktestConfig | None = None,
+) -> FXVolBacktestResult:
     empty_metrics = _compute_slice_metrics(
         pd.Series(dtype=float), pd.Series(dtype=float), pd.DataFrame(columns=_TRADE_COLS),
         0.0, 0.0, 1.0, n_trials=1,
+    )
+    manifest = build_run_manifest(
+        engine_tier="tier2_fx_vol",
+        config=config if config is not None else provenance,
+        knowledge_cutoff=getattr(config, "end_date", None),
+        pit_warnings=warnings,
+        data_status=status,
     )
     return FXVolBacktestResult(
         daily_df=pd.DataFrame(columns=_DAILY_COLS),
@@ -1043,6 +1058,7 @@ def _empty_result(status: str, warnings: list[str], provenance: dict[str, Any]) 
         data_status=status,
         warnings=list(warnings),
         provenance=dict(provenance),
+        manifest=manifest,
     )
 
 
@@ -2752,6 +2768,17 @@ def _run_backtest_with_surface(
         ),
         "bundle_provenance": surf.bundle_provenance,
     }
+    b_prov = surf.bundle_provenance if isinstance(surf.bundle_provenance, dict) else {}
+    manifest = build_run_manifest(
+        engine_tier="tier2_fx_vol",
+        config=config,
+        snapshot_ids=b_prov.get("data_snapshot_ids", ()),
+        knowledge_cutoff=b_prov.get("knowledge_cutoff") or config.end_date,
+        pit_warnings=list(b_prov.get("pit_warnings", ())) + [w for w in warnings if "PIT" in str(w).upper()],
+        data_grading=int(b_prov.get("data_grading", 1) or 1),
+        data_status=status,
+        metadata={"pair": surf.pair, "structure": config.structure, "tenor": config.tenor},
+    )
     return FXVolBacktestResult(
         daily_df=daily_df,
         trades_df=trades_df,
@@ -2765,6 +2792,7 @@ def _run_backtest_with_surface(
         warnings=warnings,
         provenance=provenance,
         trade_paths=trade_paths,
+        manifest=manifest,
     )
 
 

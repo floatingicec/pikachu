@@ -1,13 +1,23 @@
+from datetime import datetime, timezone
 import pandas as pd
 from src.backtest.strategy import Strategy
 from src.data import dao, unified_dao
 from src.data.access.types import AccessPolicy
 
+
+def _end_of_day_cutoff(df: pd.DataFrame) -> datetime:
+    end_d = pd.to_datetime(df.index.max()).date()
+    return datetime(end_d.year, end_d.month, end_d.day, 23, 59, 59, tzinfo=timezone.utc)
+
+
+def _bounded_ffill(obj, limit: int = 5):
+    return obj.ffill(limit=limit)
+
 class KRWFlowAdapter(Strategy):
     def __init__(self, p, *, data_access=dao, unified_access=unified_dao):
         super().__init__("KRWFlowBasket", p)
         self._dao = data_access
-        self._unified_dao = unified_access
+        self._unified_dao = unified_access if unified_access is not unified_dao else data_access
         from src.strategies.krw_flow_basket import KRWFlowBasketSignal
         self.krw_model = KRWFlowBasketSignal(rolling_window=p.get("rolling_window", 60))
         self.method = p.get("method", "ridge")
@@ -15,15 +25,18 @@ class KRWFlowAdapter(Strategy):
         
     def generate_signals(self, data=None):
         df = data if data is not None else self.data
+        cutoff = _end_of_day_cutoff(df)
+        hist_client = self._unified_dao if hasattr(self._unified_dao, "market") else unified_dao
 
         # --- Fetch the full basket of peer currencies for multi-asset regression ---
         basket_tickers = list(self.krw_model.basket_tickers) + [self.krw_model.target_ticker]
-        basket_data = self._unified_dao.market.history(
+        basket_data = hist_client.market.history(
             symbols=tuple(basket_tickers),
             start=df.index.min().date(),
             end=df.index.max().date(),
             fields=("close_price",),
-            policy=AccessPolicy.INTERACTIVE,
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=cutoff,
         ).require_usable()
 
         # Build a price DataFrame from MultiIndex columns or flat columns
@@ -35,18 +48,19 @@ class KRWFlowAdapter(Strategy):
             }, index=basket_data.index)
         else:
             df_prices = basket_data.copy()
-        df_prices = df_prices.reindex(df.index).ffill()
+        df_prices = _bounded_ffill(df_prices.reindex(df.index))
 
         # --- Fetch KOSPFNET foreign flow data ---
-        flow_data = self._unified_dao.market.history(
+        flow_data = hist_client.market.history(
             symbols=("KOSPFNET Index",),
             start=df.index.min().date(),
             end=df.index.max().date(),
-            policy=AccessPolicy.INTERACTIVE,
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=cutoff,
         ).require_usable()
         if "KOSPFNET Index" not in flow_data.columns:
             raise RuntimeError("Canonical Korean foreign-flow history is incomplete")
-        df_kospfnet = flow_data["KOSPFNET Index"].reindex(df.index).ffill()
+        df_kospfnet = _bounded_ffill(flow_data["KOSPFNET Index"].reindex(df.index))
         if df_kospfnet.isna().any():
             raise RuntimeError(
                 "Canonical Korean foreign-flow history does not cover the "
@@ -59,7 +73,7 @@ class KRWFlowAdapter(Strategy):
         signals = pd.DataFrame(index=df.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
-            pos = pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(df.index).ffill().fillna(0.0)
+            pos = _bounded_ffill(pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(df.index)).fillna(0.0)
             signals['target_position'] = pos
             pos_change = pos.diff().fillna(0.0)
             signals.loc[pos_change > 0, 'signal'] = 1
@@ -71,21 +85,24 @@ class VRPAdapter(Strategy):
     def __init__(self, p, *, data_access=dao, unified_access=unified_dao):
         super().__init__("VolRiskPremium", p)
         self._dao = data_access
-        self._unified_dao = unified_access
+        self._unified_dao = unified_access if unified_access is not unified_dao else data_access
         from src.strategies.vol_risk_premium import VolatilityRiskPremium
         self.vrp_model = VolatilityRiskPremium(rv_window=p.get("rv_window", 20), z_threshold=p.get("z_threshold", 1.5))
         
     def generate_signals(self, data=None):
         df = data if data is not None else self.data
-        vol_data = self._unified_dao.market.history(
+        cutoff = _end_of_day_cutoff(df)
+        hist_client = self._unified_dao if hasattr(self._unified_dao, "market") else unified_dao
+        vol_data = hist_client.market.history(
             symbols=("VIX Index",),
             start=df.index.min().date(),
             end=df.index.max().date(),
-            policy=AccessPolicy.INTERACTIVE,
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=cutoff,
         ).require_usable()
         if "VIX Index" not in vol_data.columns:
             raise RuntimeError("Canonical VIX history is incomplete")
-        df_implied_vol = vol_data["VIX Index"].reindex(df.index).ffill()
+        df_implied_vol = _bounded_ffill(vol_data["VIX Index"].reindex(df.index))
         if df_implied_vol.isna().any():
             raise RuntimeError(
                 "Canonical VIX history does not cover the backtest window"
@@ -95,7 +112,7 @@ class VRPAdapter(Strategy):
         signals = pd.DataFrame(index=df.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
-            pos = pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(df.index).ffill().fillna(0.0)
+            pos = _bounded_ffill(pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(df.index)).fillna(0.0)
             signals['target_position'] = pos
             pos_change = pos.diff().fillna(0.0)
             signals.loc[pos_change > 0, 'signal'] = 1
@@ -107,22 +124,28 @@ class GlobalRatesPCAAdapter(Strategy):
     def __init__(self, p, *, data_access=dao, unified_access=unified_dao):
         super().__init__("GlobalRatesPCA", p)
         self._dao = data_access
-        self._unified_dao = unified_access
+        self._unified_dao = unified_access if unified_access is not unified_dao else data_access
         from src.strategies.global_rates_pca import GlobalRatesPCA
         self.pca_model = GlobalRatesPCA(
             rolling_window=p.get("rolling_window", 120),
             variance_threshold=p.get("variance_threshold", 0.95),
         )
         self.z_window = p.get("z_window", 60)
+        self.dv01_ratio = float(p.get("dv01_ratio", 4.2))
+        self.leg1_weight = float(p.get("leg1_weight", 50.0))
+        self.leg2_weight = float(p.get("leg2_weight", 50.0))
         
     def generate_signals(self, data=None):
         df = data if data is not None else self.data
+        cutoff = _end_of_day_cutoff(df)
+        hist_client = self._unified_dao if hasattr(self._unified_dao, "market") else unified_dao
         tickers = list(self.pca_model.target_rates)
-        yields_data = self._unified_dao.market.history(
+        yields_data = hist_client.market.history(
             symbols=tuple(tickers),
             start=df.index.min().date(),
             end=df.index.max().date(),
             policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=cutoff,
         ).require_usable()
         missing = [ticker for ticker in tickers if ticker not in yields_data.columns]
         if missing:
@@ -130,7 +153,7 @@ class GlobalRatesPCAAdapter(Strategy):
                 "Canonical Treasury curve history is incomplete: "
                 + ", ".join(missing)
             )
-        df_yields = yields_data.loc[:, tickers].reindex(df.index).ffill()
+        df_yields = _bounded_ffill(yields_data.loc[:, tickers].reindex(df.index))
         if df_yields.isna().any().any():
             raise RuntimeError(
                 "Canonical Treasury curve history does not cover the "
@@ -143,7 +166,7 @@ class GlobalRatesPCAAdapter(Strategy):
         signals = pd.DataFrame(index=df.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
-            pos = pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(df.index).ffill().fillna(0.0)
+            pos = _bounded_ffill(pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(df.index)).fillna(0.0)
             signals['target_position'] = pos
             pos_change = pos.diff().fillna(0.0)
             signals.loc[pos_change > 0, 'signal'] = 1
@@ -158,6 +181,9 @@ class CrossFXVECMAdapter(Strategy):
         self.vecm_model = CrossFXCointegration(window=p.get("window", 90), z_threshold=p.get("z_threshold", 2.0))
         self.leg2_symbol = p.get("leg2")
         self.leg1_symbol = p.get("symbol", "DEFAULT")
+        self.leg1_weight = float(p.get("leg1_weight", 50.0))
+        self.leg2_weight = float(p.get("leg2_weight", 50.0))
+        self.dv01_ratio = float(p.get("dv01_ratio", 1.0))
         self._bt_data = p.get("bt_data") 
         
     def generate_signals(self, data=None):
@@ -177,13 +203,13 @@ class CrossFXVECMAdapter(Strategy):
                 f"{self.leg2_symbol}"
             )
             
-        df_aligned = df_aligned.ffill().dropna()
+        df_aligned = _bounded_ffill(df_aligned).dropna()
         df_sig = self.vecm_model.generate_signal(df_aligned, leg1=self.leg1_symbol, leg2=self.leg2_symbol)
         
         signals = pd.DataFrame(index=df_leg1.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
-            pos = pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(signals.index).ffill().fillna(0.0)
+            pos = _bounded_ffill(pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(signals.index)).fillna(0.0)
             signals['target_position'] = pos
             pos_change = pos.diff().fillna(0.0)
             signals.loc[pos_change > 0, 'signal'] = 1

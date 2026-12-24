@@ -24,6 +24,7 @@ import QuantLib as ql
 
 from src.data import unified_dao
 from src.data.access.types import DataStatus
+from src.pricing.common.ql_context import ql_eval_context
 
 logger = logging.getLogger(__name__)
 
@@ -142,19 +143,9 @@ def get_curve_convention(ccy: str) -> CurveConvention:
 
 @contextmanager
 def ql_eval_date(as_of_date: dt.date | ql.Date) -> Iterator[ql.Date]:
-    """Thread-safe QuantLib evaluationDate context manager restoring prior state."""
-    calc_date = (
-        as_of_date
-        if isinstance(as_of_date, ql.Date)
-        else ql.Date(as_of_date.day, as_of_date.month, as_of_date.year)
-    )
-    with _curve_cache_lock:
-        prev_date = ql.Settings.instance().evaluationDate
-        ql.Settings.instance().evaluationDate = calc_date
-        try:
-            yield calc_date
-        finally:
-            ql.Settings.instance().evaluationDate = prev_date
+    """Thread-safe QuantLib evaluationDate context manager backed by canonical ql_eval_context."""
+    with ql_eval_context(as_of_date) as calc_date:
+        yield calc_date
 
 
 def _normalize_curve_type(curve_type: str) -> str:

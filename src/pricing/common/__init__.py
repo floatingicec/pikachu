@@ -25,6 +25,11 @@ from src.pricing.common.pnl_attribution import (
     compute_book_scenario_pnl,
     compute_greek_pnl_attribution,
 )
+from src.pricing.common.ql_context import (
+    get_ql_eval_lock,
+    ql_eval_context,
+    to_ql_date,
+)
 from src.pricing.common.vol_arbitrage import (
     NoArbReport,
     check_smile_butterfly_arbitrage,
@@ -55,6 +60,9 @@ __all__ = [
     "fx_value_dates",
     "get_currency_calendar",
     "get_fx_joint_calendar",
+    "get_ql_eval_lock",
+    "ql_eval_context",
     "split_fx_pair",
+    "to_ql_date",
     "validate_vol_surface_arbitrage",
 ]

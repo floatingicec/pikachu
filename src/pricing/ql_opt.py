@@ -10,6 +10,7 @@ import scipy.stats as stats_sci
 from scipy.optimize import brentq
 from typing import Union, Optional
 from src.backtest.ql_curve_cache import ql_eval_date
+from src.pricing.common.ql_context import ql_eval_context
 from src.data import dao
 from src.core.cfg_base import get_fx_vol_ticker
 from src.pricing.valuation_result import (
@@ -228,19 +229,17 @@ class ql_opt:
 
     @staticmethod
     def _create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter):
-        ql_val_date = ql_opt._to_ql_date(val_date)
-        ql.Settings.instance().evaluationDate = ql_val_date
-        
-        spot_handle = ql.QuoteHandle(ql.SimpleQuote(spot))
-        rf_handle = ql.YieldTermStructureHandle(ql.FlatForward(ql_val_date, rf_rate, day_counter))
-        div_handle = ql.YieldTermStructureHandle(ql.FlatForward(ql_val_date, div_yield, day_counter))
-        
-        if isinstance(vol_structure, (float, int)):
-            vol_handle = ql.BlackVolTermStructureHandle(ql.BlackConstantVol(ql_val_date, ql.NullCalendar(), vol_structure, day_counter))
-        else:
-            vol_handle = ql.BlackVolTermStructureHandle(vol_structure)
-            
-        return ql.BlackScholesMertonProcess(spot_handle, div_handle, rf_handle, vol_handle)
+        with ql_eval_context(val_date) as ql_val_date:
+            spot_handle = ql.QuoteHandle(ql.SimpleQuote(spot))
+            rf_handle = ql.YieldTermStructureHandle(ql.FlatForward(ql_val_date, rf_rate, day_counter))
+            div_handle = ql.YieldTermStructureHandle(ql.FlatForward(ql_val_date, div_yield, day_counter))
+
+            if isinstance(vol_structure, (float, int)):
+                vol_handle = ql.BlackVolTermStructureHandle(ql.BlackConstantVol(ql_val_date, ql.NullCalendar(), vol_structure, day_counter))
+            else:
+                vol_handle = ql.BlackVolTermStructureHandle(vol_structure)
+
+            return ql.BlackScholesMertonProcess(spot_handle, div_handle, rf_handle, vol_handle)
 
     @staticmethod
     def _gk_price(spot, strike, T, rd, rf, vol, is_call):
@@ -417,16 +416,16 @@ class ql_opt:
             sorted_data = sorted(zip(strikes, vols))
             strikes, vols = zip(*sorted_data)
 
-        ql.Settings.instance().evaluationDate = ql_val_date
-        dates = [ql_exp_date]
-        vol_matrix = ql.Matrix(len(strikes), 1)
-        for i in range(len(strikes)):
-            vol_matrix[i][0] = float(max(vols[i], 1e-4))
+        with ql_eval_context(ql_val_date):
+            dates = [ql_exp_date]
+            vol_matrix = ql.Matrix(len(strikes), 1)
+            for i in range(len(strikes)):
+                vol_matrix[i][0] = float(max(vols[i], 1e-4))
 
-        surface = ql.BlackVarianceSurface(ql_val_date, ql.NullCalendar(), dates, list(strikes), vol_matrix, day_counter)
-        surface.setInterpolation("bicubic")
-        surface.enableExtrapolation()
-        return surface
+            surface = ql.BlackVarianceSurface(ql_val_date, ql.NullCalendar(), dates, list(strikes), vol_matrix, day_counter)
+            surface.setInterpolation("bicubic")
+            surface.enableExtrapolation()
+            return surface
 
     @staticmethod
     def create_vol_surface_from_market(pair, tenor, spot, expiry, val_date, rf_rate, div_yield, include_10d=False):
@@ -503,34 +502,35 @@ class ql_opt:
         day_counter = ql.Actual365Fixed()
         ql_type = ql.Option.Call if 'call' in option_type.lower() else ql.Option.Put
         payoff = ql.PlainVanillaPayoff(ql_type, strike)
-        process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter)
-        
-        if exercise.lower() == 'european':
-            exercise_obj = ql.EuropeanExercise(ql_exp_date)
-            option = ql.VanillaOption(payoff, exercise_obj)
-            engine = ql.AnalyticEuropeanEngine(process)
-        else: # American
-            exercise_obj = ql.AmericanExercise(ql_val_date, ql_exp_date)
-            option = ql.VanillaOption(payoff, exercise_obj)
-            engine = ql.BaroneAdesiWhaleyEngine(process)
-            
-        option.setPricingEngine(engine)
-        
-        try:
-            results = {'price': option.NPV()}
-        except Exception:
-            results = {}
-        try:
-            results.update({
-                'delta': option.delta(),
-                'gamma': option.gamma(),
-                'theta': option.theta() / 365.0,
-                'vega': option.vega() / 100.0,
-                'rho': option.rho() / 100.0
-            })
-        except Exception:
-            pass
-        return results
+        with ql_eval_context(ql_val_date):
+            process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, ql_val_date, day_counter)
+
+            if exercise.lower() == 'european':
+                exercise_obj = ql.EuropeanExercise(ql_exp_date)
+                option = ql.VanillaOption(payoff, exercise_obj)
+                engine = ql.AnalyticEuropeanEngine(process)
+            else: # American
+                exercise_obj = ql.AmericanExercise(ql_val_date, ql_exp_date)
+                option = ql.VanillaOption(payoff, exercise_obj)
+                engine = ql.BaroneAdesiWhaleyEngine(process)
+
+            option.setPricingEngine(engine)
+
+            try:
+                results = {'price': option.NPV()}
+            except Exception:
+                results = {}
+            try:
+                results.update({
+                    'delta': option.delta(),
+                    'gamma': option.gamma(),
+                    'theta': option.theta() / 365.0,
+                    'vega': option.vega() / 100.0,
+                    'rho': option.rho() / 100.0
+                })
+            except Exception:
+                pass
+            return results
 
     @staticmethod
     def _digital_fd_greeks(
@@ -627,61 +627,60 @@ class ql_opt:
 
         payoff = ql.PlainVanillaPayoff(ql_type, strike)
         exercise = ql.EuropeanExercise(ql_exp_date)
-        process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter)
-        
-        option = ql.BarrierOption(ql_barrier_type, barrier, rebate, payoff, exercise)
-        # Use a more sophisticated engine for smile if needed, but AnalyticBarrier is standard for BS
-        engine = ql.AnalyticBarrierEngine(process)
-        option.setPricingEngine(engine)
-        
         try:
-            base_price = float(option.NPV())
-            results = {'price': base_price}
-            try:
-                def _price_at(s_val, v_val, val_d):
-                    proc = ql_opt._create_process(s_val, rf_rate, v_val, div_yield, val_d, day_counter)
-                    opt_b = ql.BarrierOption(ql_barrier_type, barrier, rebate, payoff, ql.EuropeanExercise(ql_exp_date))
-                    opt_b.setPricingEngine(ql.AnalyticBarrierEngine(proc))
-                    return float(opt_b.NPV())
+            with ql_eval_context(ql_val_date):
+                process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, ql_val_date, day_counter)
+                option = ql.BarrierOption(ql_barrier_type, barrier, rebate, payoff, exercise)
+                engine = ql.AnalyticBarrierEngine(process)
+                option.setPricingEngine(engine)
 
-                h_s = max(abs(spot) * 0.0005, 1e-5)
-                if barrier_type in ('UpOut', 'UpIn') and spot < barrier:
-                    h_s = min(h_s, 0.45 * (barrier - spot))
-                elif barrier_type in ('DownOut', 'DownIn') and spot > barrier:
-                    h_s = min(h_s, 0.45 * (spot - barrier))
-                h_s = max(h_s, 1e-6)
+                base_price = float(option.NPV())
+                results = {'price': base_price}
+                try:
+                    def _price_at(s_val, v_val, val_d):
+                        with ql_eval_context(val_d) as qd:
+                            proc = ql_opt._create_process(s_val, rf_rate, v_val, div_yield, qd, day_counter)
+                            opt_b = ql.BarrierOption(ql_barrier_type, barrier, rebate, payoff, ql.EuropeanExercise(ql_exp_date))
+                            opt_b.setPricingEngine(ql.AnalyticBarrierEngine(proc))
+                            return float(opt_b.NPV())
 
-                p_up = _price_at(spot + h_s, vol_structure, val_date)
-                p_dn = _price_at(max(spot - h_s, 1e-6), vol_structure, val_date)
-                delta = (p_up - p_dn) / (2.0 * h_s)
-                gamma = (p_up - 2.0 * base_price + p_dn) / (h_s ** 2)
+                    h_s = max(abs(spot) * 0.0005, 1e-5)
+                    if barrier_type in ('UpOut', 'UpIn') and spot < barrier:
+                        h_s = min(h_s, 0.45 * (barrier - spot))
+                    elif barrier_type in ('DownOut', 'DownIn') and spot > barrier:
+                        h_s = min(h_s, 0.45 * (spot - barrier))
+                    h_s = max(h_s, 1e-6)
 
-                if isinstance(vol_structure, (float, int)):
-                    h_v = 0.005
-                    p_vu = _price_at(spot, float(vol_structure) + h_v, val_date)
-                    p_vd = _price_at(spot, max(float(vol_structure) - h_v, 1e-4), val_date)
-                    vega = (p_vu - p_vd) / (2.0 * h_v) / 100.0
-                else:
-                    vega = 0.0
+                    p_up = _price_at(spot + h_s, vol_structure, ql_val_date)
+                    p_dn = _price_at(max(spot - h_s, 1e-6), vol_structure, ql_val_date)
+                    delta = (p_up - p_dn) / (2.0 * h_s)
+                    gamma = (p_up - 2.0 * base_price + p_dn) / (h_s ** 2)
 
-                days_rem = ql_exp_date - ql_val_date
-                if days_rem > 1:
-                    next_val_date = ql_val_date + ql.Period(1, ql.Days)
-                    p_t1 = _price_at(spot, vol_structure, next_val_date)
-                    theta = p_t1 - base_price
-                else:
-                    theta = 0.0
+                    if isinstance(vol_structure, (float, int)):
+                        h_v = 0.005
+                        p_vu = _price_at(spot, float(vol_structure) + h_v, ql_val_date)
+                        p_vd = _price_at(spot, max(float(vol_structure) - h_v, 1e-4), ql_val_date)
+                        vega = (p_vu - p_vd) / (2.0 * h_v) / 100.0
+                    else:
+                        vega = 0.0
 
-                ql.Settings.instance().evaluationDate = ql_val_date
-                results.update({
-                    'delta': float(delta),
-                    'gamma': float(gamma),
-                    'vega': float(vega),
-                    'theta': float(theta),
-                })
-            except Exception:
-                ql.Settings.instance().evaluationDate = ql_val_date
-            return results
+                    days_rem = ql_exp_date - ql_val_date
+                    if days_rem > 1:
+                        next_val_date = ql_val_date + ql.Period(1, ql.Days)
+                        p_t1 = _price_at(spot, vol_structure, next_val_date)
+                        theta = p_t1 - base_price
+                    else:
+                        theta = 0.0
+
+                    results.update({
+                        'delta': float(delta),
+                        'gamma': float(gamma),
+                        'vega': float(vega),
+                        'theta': float(theta),
+                    })
+                except Exception:
+                    pass
+                return results
         except Exception:
             return {}
 
@@ -748,18 +747,14 @@ class ql_opt:
                 return ql_opt.rko_opt(spot, strike, expiry, v_date, option_type, rf_rate, vol_structure, barrier, div_yield)['price']
             return 0.0
 
-        p_initial = _price(val_date)
-        
-        # Advance 30 days or to 1 day before expiry
-        advance_days = min(30, days_to_expiry - 1)
-        if advance_days <= 0:
-            return {'roll_down': 0.0, 'roll_down_pct': 0.0}
-            
-        fwd_date = ql_val + ql.Period(advance_days, ql.Days)
-        p_fwd = _price(fwd_date)
-        
-        ql.Settings.instance().evaluationDate = ql_val # reset
-        
+        with ql_eval_context(ql_val):
+            p_initial = _price(ql_val)
+            advance_days = min(30, days_to_expiry - 1)
+            if advance_days <= 0:
+                return {'roll_down': 0.0, 'roll_down_pct': 0.0}
+            fwd_date = ql_val + ql.Period(advance_days, ql.Days)
+            p_fwd = _price(fwd_date)
+
         roll_down_abs = p_initial - p_fwd
         roll_down_pct = (roll_down_abs / p_initial * 100.0) if p_initial > 0.000001 else 0.0
         
@@ -774,27 +769,21 @@ class ql_opt:
         if np.isnan(spot) or np.isnan(rf_rate):
             return {}
         """Calculate percentage of option premium lost exactly halfway to maturity."""
-        res = ql_opt.van_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield)
-        if "price" not in res:
-            return {}
-        p_initial = res["price"]
-        
-        # Advance valuation date halfway
         ql_val = ql_opt._to_ql_date(val_date)
         ql_exp = ql_opt._to_ql_date(expiry)
         days_to_expiry = ql_exp - ql_val
         half_days = int(days_to_expiry / 2)
-        
-        if half_days <= 0 or p_initial <= 0.0001:
-            return {'halfway_decay_pct': 0.0}
-            
-        half_date = ql_val + ql.Period(half_days, ql.Days)
-        
-        p_half = ql_opt.van_opt(spot, strike, expiry, half_date, option_type, rf_rate, vol_structure, div_yield)['price']
-        
-        # Reset eval date to original to avoid side effects
-        ql.Settings.instance().evaluationDate = ql_val
-        
+
+        with ql_eval_context(ql_val):
+            res = ql_opt.van_opt(spot, strike, expiry, ql_val, option_type, rf_rate, vol_structure, div_yield)
+            if "price" not in res:
+                return {}
+            p_initial = res["price"]
+            if half_days <= 0 or p_initial <= 0.0001:
+                return {'halfway_decay_pct': 0.0}
+            half_date = ql_val + ql.Period(half_days, ql.Days)
+            p_half = ql_opt.van_opt(spot, strike, expiry, half_date, option_type, rf_rate, vol_structure, div_yield)['price']
+
         decay_pct = max(0.0, (p_initial - p_half) / p_initial * 100.0)
         return {'halfway_decay_pct': decay_pct}
 
@@ -813,16 +802,17 @@ class ql_opt:
 
         payoff = ql.PlainVanillaPayoff(ql_type, strike)
         exercise = ql.EuropeanExercise(ql_exp_date)
-        process = ql_opt._create_process(
-            spot=spot,
-            rf_rate=rf_rate,
-            vol_structure=0.2,
-            div_yield=div_yield,
-            val_date=val_date,
-            day_counter=day_counter,
-        )
-        option = ql.VanillaOption(payoff, exercise)
-        return option.impliedVolatility(float(target_price), process)
+        with ql_eval_context(val_date) as ql_val_date:
+            process = ql_opt._create_process(
+                spot=spot,
+                rf_rate=rf_rate,
+                vol_structure=0.2,
+                div_yield=div_yield,
+                val_date=ql_val_date,
+                day_counter=day_counter,
+            )
+            option = ql.VanillaOption(payoff, exercise)
+            return option.impliedVolatility(float(target_price), process)
 
     @staticmethod
     def _extract_vv_vols(spot: float, T: float, vol_structure) -> Optional[tuple[float, float, float]]:

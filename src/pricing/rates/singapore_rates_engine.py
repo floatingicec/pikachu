@@ -231,41 +231,40 @@ class SingaporeRatesEngine:
         """Construct QuantLib ZeroCurve with log-linear discount factor interpolation."""
         dc = day_counter or ql.Actual365Fixed()
         cal = calendar or ql.Singapore()
-        
-        ql_date = ql.Date(as_of_date.day, as_of_date.month, as_of_date.year)
-        ql.Settings.instance().evaluationDate = ql_date
-        
-        # Sort tenors by maturity
-        sorted_items = sorted(tenor_rates.items(), key=lambda x: _tenor_rank(x[0]))
-        
-        curve_dates = [ql_date]
-        zero_rates = [0.0]
-        
-        for tenor_str, rate_val in sorted_items:
-            t_upper = tenor_str.upper()
-            if t_upper in TENOR_PERIOD_MAP:
-                period = TENOR_PERIOD_MAP[t_upper]
-                mat_date = cal.advance(ql_date, period)
-                if mat_date > curve_dates[-1]:
-                    curve_dates.append(mat_date)
-                    zero_rates.append(rate_val / 100.0)  # Convert % to decimal
-        
-        if len(curve_dates) < 2:
-            raise ValueError("Insufficient tenor points to construct zero curve")
-            
-        zero_rates[0] = zero_rates[1]  # Anchor spot date
-        
-        curve = ql.ZeroCurve(
-            curve_dates,
-            zero_rates,
-            dc,
-            cal,
-            ql.Linear(),
-            ql.Continuous,
-            ql.Annual
-        )
-        curve.enableExtrapolation()
-        return ql.YieldTermStructureHandle(curve)
+        from src.pricing.common.ql_context import ql_eval_context
+
+        with ql_eval_context(as_of_date) as ql_date:
+            # Sort tenors by maturity
+            sorted_items = sorted(tenor_rates.items(), key=lambda x: _tenor_rank(x[0]))
+
+            curve_dates = [ql_date]
+            zero_rates = [0.0]
+
+            for tenor_str, rate_val in sorted_items:
+                t_upper = tenor_str.upper()
+                if t_upper in TENOR_PERIOD_MAP:
+                    period = TENOR_PERIOD_MAP[t_upper]
+                    mat_date = cal.advance(ql_date, period)
+                    if mat_date > curve_dates[-1]:
+                        curve_dates.append(mat_date)
+                        zero_rates.append(rate_val / 100.0)  # Convert % to decimal
+
+            if len(curve_dates) < 2:
+                raise ValueError("Insufficient tenor points to construct zero curve")
+
+            zero_rates[0] = zero_rates[1]  # Anchor spot date
+
+            curve = ql.ZeroCurve(
+                curve_dates,
+                zero_rates,
+                dc,
+                cal,
+                ql.Linear(),
+                ql.Continuous,
+                ql.Annual
+            )
+            curve.enableExtrapolation()
+            return ql.YieldTermStructureHandle(curve)
 
     @classmethod
     def compute_forward_slice(

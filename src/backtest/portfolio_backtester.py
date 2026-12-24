@@ -1401,21 +1401,20 @@ class PortfolioBacktester:
                             ql_opt_type = ql.Option.Call if t.get('option_type', 'call').lower() == 'call' else ql.Option.Put
                             
                             base_vol = t.get('base_vol', 0.20) * (1.0 + v_shock)
-                            ql_d = ql.Date(val_date.day, val_date.month, val_date.year)
                             exp_dt = t.get('expiry') or t.get('expiry_date') or (val_date + dt.timedelta(days=90))
                             ql_exp = ql.Date(exp_dt.day, exp_dt.month, exp_dt.year)
                             dc = ql.Actual365Fixed()
-                            ql.Settings.instance().evaluationDate = ql_d
-                            
-                            process = ql.BlackScholesMertonProcess(
-                                ql.QuoteHandle(ql.SimpleQuote(shocked_spot)),
-                                ql.YieldTermStructureHandle(ql.FlatForward(ql_d, t.get('div_yield', 0.0), dc)),
-                                ql.YieldTermStructureHandle(ql.FlatForward(ql_d, 0.04 + r_shock, dc)),
-                                ql.BlackVolTermStructureHandle(ql.BlackConstantVol(ql_d, ql.NullCalendar(), base_vol, dc))
-                            )
-                            option = ql.VanillaOption(ql.PlainVanillaPayoff(ql_opt_type, strike), ql.EuropeanExercise(ql_exp))
-                            option.setPricingEngine(ql.AnalyticEuropeanEngine(process))
-                            opt_npv = option.NPV() * t.get('multiplier', 100.0)
+                            from src.pricing.common.ql_context import ql_eval_context
+                            with ql_eval_context(val_date) as ql_d:
+                                process = ql.BlackScholesMertonProcess(
+                                    ql.QuoteHandle(ql.SimpleQuote(shocked_spot)),
+                                    ql.YieldTermStructureHandle(ql.FlatForward(ql_d, t.get('div_yield', 0.0), dc)),
+                                    ql.YieldTermStructureHandle(ql.FlatForward(ql_d, 0.04 + r_shock, dc)),
+                                    ql.BlackVolTermStructureHandle(ql.BlackConstantVol(ql_d, ql.NullCalendar(), base_vol, dc))
+                                )
+                                option = ql.VanillaOption(ql.PlainVanillaPayoff(ql_opt_type, strike), ql.EuropeanExercise(ql_exp))
+                                option.setPricingEngine(ql.AnalyticEuropeanEngine(process))
+                                opt_npv = option.NPV() * t.get('multiplier', 100.0)
                             total_mtm += opt_npv
                             trade_mtms[t['trade_id']] = opt_npv
 
@@ -1428,6 +1427,80 @@ class PortfolioBacktester:
                     })
 
         return pd.DataFrame(rows)
+
+    def build_layer1_instruments(self) -> list:
+        """Convert supported Swap and FX Option portfolio trades into Layer 1 typed instruments."""
+        from src.pricing.common.contracts import FxVanillaInstrument, InterestRateSwapInstrument
+
+        instruments = []
+        for t in self.trades:
+            t_type = str(t.get("trade_type", "")).strip().lower()
+            tid = str(t.get("trade_id", ""))
+            if t_type == "swap":
+                raw_rate = t.get("fixed_rate")
+                fixed_dec = (float(raw_rate) / 100.0) if (raw_rate is not None and abs(float(raw_rate)) > 0.25) else (float(raw_rate) if raw_rate is not None else None)
+                side = str(t.get("type", t.get("direction", "payer"))).strip().lower()
+                instruments.append(
+                    InterestRateSwapInstrument(
+                        instrument_id=tid,
+                        currency=str(t.get("currency", "USD")).upper()[:3],
+                        maturity_years=max(1, int(round(float(t.get("tenor", 5.0))))),
+                        fixed_rate=fixed_dec,
+                        notional=float(t.get("notional", 10_000_000.0)),
+                        payer=(side in {"payer", "pay", "short"}),
+                        curve_key=t.get("curve_key"),
+                    )
+                )
+            elif t_type == "option":
+                sym = str(t.get("spot_ticker") or t.get("ticker") or "").upper().replace("/", "").split()[0]
+                if len(sym) == 6 and sym.isalpha() and t.get("strike"):
+                    instruments.append(
+                        FxVanillaInstrument(
+                            instrument_id=tid,
+                            pair=sym,
+                            strike=float(t["strike"]),
+                            tenor_months=max(1, int(t.get("tenor_months", 3))),
+                            is_call=(str(t.get("option_type", "call")).lower() == "call"),
+                            notional=float(t.get("notional", 1_000_000.0)),
+                        )
+                    )
+        return instruments
+
+    def evaluate_via_layer2(self, val_date: dt.date, env=None, prev_env=None) -> dict:
+        """Price portfolio trades via Layer 1-3 MarketEnvironment, PricerRegistry, and Greek PnL attribution."""
+        from src.backtest.manifest import build_run_manifest
+        from src.pricing.common.market_env import MarketEnvironment
+        from src.pricing.common.pnl_attribution import compute_greek_pnl_attribution
+        from src.pricing.registry import default_pricer_registry
+
+        mkt_env = env if env is not None else MarketEnvironment.from_dao(as_of_date=val_date, allow_ingest=False)
+        registry = default_pricer_registry()
+        instruments = self.build_layer1_instruments()
+        valuations = [registry.price(inst, mkt_env) for inst in instruments]
+        attributions = []
+        if prev_env is not None:
+            dt_yr = max(0.0, (mkt_env.as_of_date - prev_env.as_of_date).days / 365.0)
+            for inst, val_t1 in zip(instruments, valuations):
+                val_t0 = registry.price(inst, prev_env)
+                if val_t0.is_valid and val_t1.is_valid:
+                    attributions.append(compute_greek_pnl_attribution(val_t0, val_t1, dt_years=dt_yr))
+        valid_pvs = [v.pv_usd for v in valuations if v.is_valid]
+        status = "VALID" if (valuations and len(valid_pvs) == len(valuations)) else ("DEGRADED" if valid_pvs else "UNAVAILABLE")
+        manifest = build_run_manifest(
+            engine_tier="tier2_portfolio",
+            config={"start_date": self.start_date, "end_date": self.end_date, "val_date": val_date, "n_trades": len(self.trades)},
+            knowledge_cutoff=val_date,
+            data_status=status,
+            metadata={"layer2_instrument_count": len(instruments)},
+        )
+        return {
+            "as_of_date": mkt_env.as_of_date,
+            "total_pv_usd": float(sum(valid_pvs)),
+            "valuations": valuations,
+            "attributions": attributions,
+            "data_status": status,
+            "manifest": manifest,
+        }
 
 def run_sample_portfolio():
     # Backtest dates span from swap entry (Mar 31, 2026) to FX spot data end (Jul 3, 2026)

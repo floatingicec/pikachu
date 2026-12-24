@@ -163,7 +163,8 @@ def test_update_dnt_barrier_backtest_callback():
 
 def test_template_selector_callback():
     """Verify canonical baseline templates update bt-strategy dropdown."""
-    assert update_strategy_from_template("short_gamma_tokyo") == "fx_opt_straddle"
+    assert update_strategy_from_template("short_gamma_tokyo") == "vol_risk"
+    assert update_strategy_from_template("momentum") == "momentum"
     assert update_strategy_from_template("tail_hedge") == "vol_risk"
     assert update_strategy_from_template("fx_carry_canon") == "krw_flow"
     assert update_strategy_from_template("seasonality_calendar") == "seasonality_calendar"
