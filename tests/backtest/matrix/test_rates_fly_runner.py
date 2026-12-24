@@ -412,7 +412,8 @@ def test_rates_duration_neutral_slope_parallel_shift_zero_yield_move():
         t1_s=t1_s, t2_s=t2_s, funding=funding, pillar_map=pillar_map,
         legs=("2Y", "10Y"), mode="duration_neutral", direction="Steepener", tc_bps=0.0,
     )
-    yield_move_st = rec_st["gross_pnl"] - rec_st["carry_theta_pnl"]
+    assert rec_st["convexity_pnl"] < 0.0
+    yield_move_st = rec_st["gross_pnl"] - rec_st["carry_theta_pnl"] - rec_st["convexity_pnl"]
     assert abs(yield_move_st) < 1e-10
 
     rec_fl, _, cr_fl = _calc_slope_cohort_trade(
@@ -420,7 +421,8 @@ def test_rates_duration_neutral_slope_parallel_shift_zero_yield_move():
         t1_s=t1_s, t2_s=t2_s, funding=funding, pillar_map=pillar_map,
         legs=("2Y", "10Y"), mode="duration_neutral", direction="Flattener", tc_bps=0.0,
     )
-    yield_move_fl = rec_fl["gross_pnl"] - rec_fl["carry_theta_pnl"]
+    assert rec_fl["convexity_pnl"] > 0.0
+    yield_move_fl = rec_fl["gross_pnl"] - rec_fl["carry_theta_pnl"] - rec_fl["convexity_pnl"]
     assert abs(yield_move_fl) < 1e-10
 
 
