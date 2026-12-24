@@ -6,8 +6,10 @@ try:
     from enum import StrEnum
 except ImportError:
     from enum import Enum
+
     class StrEnum(str, Enum):
-        pass
+        def __str__(self) -> str:
+            return str(self.value)
 from types import MappingProxyType
 from typing import Generic, Literal, Mapping, TypeVar
 import uuid

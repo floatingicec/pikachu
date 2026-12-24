@@ -151,7 +151,8 @@ class QueryCoordinator:
             raise TypeError("request must be a HistoryRequest")
         contract = self._registry.for_history(request)
         if (
-            str(request.policy) == "BACKTEST"
+            request.policy == AccessPolicy.BACKTEST
+            or str(request.policy) == "BACKTEST"
             or request.snapshot_id is not None
             or request.knowledge_cutoff is not None
         ):
@@ -1350,7 +1351,10 @@ class QueryCoordinator:
         now = self._now()
         if request.snapshot_id is None:
             # Under BACKTEST policy, strictly require an explicitly pinned snapshot_id or knowledge_cutoff
-            if str(request.policy) == "BACKTEST" and request.knowledge_cutoff is None:
+            if (
+                request.policy == AccessPolicy.BACKTEST
+                or str(request.policy) == "BACKTEST"
+            ) and request.knowledge_cutoff is None:
                 return self._snapshot_failure(
                     request, contract, "BACKTEST_SNAPSHOT_REQUIRED",
                     "point-in-time backtest requires an explicitly pinned snapshot_id or knowledge_cutoff to prevent lookahead bias",
