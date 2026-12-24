@@ -163,6 +163,8 @@ class BacktestEngine:
             self.strategy = create_strategy(strategy, parameters)
         else:
             self.strategy = strategy
+            if parameters:
+                self.strategy.parameters.update(parameters)
             
         # Create portfolio
         self.portfolio = Portfolio(
@@ -222,8 +224,13 @@ class BacktestEngine:
                 if end_date and pd.Timestamp(end_date) > last_date:
                      raise ValueError(f"Backtest end date {end_date} is beyond available data for {symbol} ({last_date})")
         
-        # Prepare data iterator
-        data_iter = DataIterator(self.data, symbols)
+        # Prepare data iterator bounded strictly to [start_date, end_date]
+        data_iter = DataIterator(
+            self.data,
+            symbols,
+            start_date=start_date,
+            end_date=end_date,
+        )
         
         # Set strategy data
         self.strategy.set_data(self.data)
@@ -589,6 +596,7 @@ class VectorizedBacktestEngine:
                  initial_capital: float = 100000.0,
                  commission_rate: float = 0.0,
                  slippage: float = 0.0,
+                 parameters: Dict[str, Any] = None,
                  roll_spec: RollSpec = None):
         """
         Initialize vectorized backtest engine
@@ -598,6 +606,8 @@ class VectorizedBacktestEngine:
             strategy: Strategy instance or type string
             initial_capital: Starting capital
             commission_rate: Commission rate
+            slippage: Slippage rate
+            parameters: Optional strategy parameter overrides
         """
         self.data = data
         self.initial_capital = initial_capital
@@ -607,24 +617,38 @@ class VectorizedBacktestEngine:
         
         # Setup strategy
         if isinstance(strategy, str):
-            self.strategy = create_strategy(strategy)
+            self.strategy = create_strategy(strategy, parameters)
         else:
             self.strategy = strategy
+            if parameters:
+                self.strategy.parameters.update(parameters)
             
         self.results: Optional[BacktestResult] = None
         
-    def run(self, symbol: str = None, verbose: bool = True) -> BacktestResult:
+    def run(
+        self,
+        symbol: str = None,
+        start_date: datetime = None,
+        end_date: datetime = None,
+        symbols: List[str] = None,
+        verbose: bool = True,
+    ) -> BacktestResult:
         """
         Run vectorized backtest
         
         Args:
             symbol: Symbol to backtest (uses first if not specified)
+            start_date: Optional inclusive start date
+            end_date: Optional inclusive end date
+            symbols: Optional symbol list (first element used when symbol is None)
             verbose: Print progress
             
         Returns:
             BacktestResult
         """
         # Get data for symbol
+        if not symbol and symbols:
+            symbol = symbols[0]
         if symbol:
             df = self.data.get_symbol_data(symbol)
         else:
@@ -633,8 +657,17 @@ class VectorizedBacktestEngine:
             
         if df.empty:
             raise ValueError(f"No data found for {symbol}")
+
+        if start_date is not None and pd.Timestamp(start_date) < pd.Timestamp(df.index.min()):
+            raise ValueError(
+                f"Backtest start date {start_date} is before available data for {symbol} ({df.index.min()})"
+            )
+        if end_date is not None and pd.Timestamp(end_date) > pd.Timestamp(df.index.max()):
+            raise ValueError(
+                f"Backtest end date {end_date} is beyond available data for {symbol} ({df.index.max()})"
+            )
             
-        # Set strategy data
+        # Set strategy data (full history for indicator warmup before window slicing)
         self.strategy.set_data(df)
         
         # Generate signals
@@ -657,6 +690,19 @@ class VectorizedBacktestEngine:
                 base_returns = signals['total_strat_pnl']
             if 'daily_turnover' in signals.columns:
                 custom_turnover = signals['daily_turnover']
+
+        if start_date is not None or end_date is not None:
+            mask = pd.Series(True, index=df.index)
+            if start_date is not None:
+                mask &= pd.DatetimeIndex(df.index) >= pd.Timestamp(start_date)
+            if end_date is not None:
+                mask &= pd.DatetimeIndex(df.index) <= pd.Timestamp(end_date)
+            df = df.loc[mask]
+            target_positions = target_positions.loc[df.index]
+            if base_returns is not None:
+                base_returns = base_returns.reindex(df.index)
+            if custom_turnover is not None:
+                custom_turnover = custom_turnover.reindex(df.index)
 
         close_series = df['close_price'] if 'close_price' in df.columns else (df['close'] if 'close' in df.columns else df.iloc[:, 0])
         pnl_vector = build_return_pnl_vector(
@@ -784,6 +830,7 @@ def run_backtest(data: BacktestData,
             initial_capital=initial_capital,
             commission_rate=commission_rate,
             slippage=slippage,
+            parameters=strategy_params or None,
             roll_spec=roll_spec,
         )
     else:
@@ -793,6 +840,7 @@ def run_backtest(data: BacktestData,
             initial_capital=initial_capital,
             commission_rate=commission_rate,
             slippage=slippage,
+            parameters=strategy_params or None,
             roll_spec=roll_spec,
             **kwargs
         )

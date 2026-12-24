@@ -114,3 +114,39 @@ def test_p0_2_align_opt_array_preserves_leading_nan_and_no_synthetic_ohlc():
     src_text = open("src/backtest/matrix/fx_option_runner.py", encoding="utf-8").read()
     assert "spot * 1.002" not in src_text
     assert "spot * 0.998" not in src_text
+
+
+def test_p0_3_4_11_run_backtest_params_dates_and_open_interest():
+    from src.backtest.data import BacktestData
+    from src.backtest.engine import run_backtest
+
+    idx = pd.bdate_range("2024-01-01", periods=120)
+    t = np.arange(len(idx), dtype=float)
+    close = 100.0 + 4.0 * np.sin(t / 5.0) + 0.05 * t
+    raw = pd.DataFrame(
+        {"open": close, "high": close + 1.0, "low": close - 1.0, "close": close, "open_interest": 1000.0},
+        index=idx,
+    )
+    bd = BacktestData()
+    bd.load_from_dataframe(raw, "TEST")
+    std_df = bd.get_symbol_data("TEST")
+    assert "open_interest" in std_df.columns
+    assert list(std_df.columns).count("open_price") == 1
+
+    r_fast_vec = run_backtest(bd, "sma", strategy_params={"fast_period": 5, "slow_period": 15}, mode="vectorized", verbose=False)
+    r_slow_vec = run_backtest(bd, "sma", strategy_params={"fast_period": 20, "slow_period": 50}, mode="vectorized", verbose=False)
+    assert r_fast_vec.parameters["fast_period"] == 5
+    assert r_slow_vec.parameters["fast_period"] == 20
+    assert r_fast_vec.performance_metrics.total_return != r_slow_vec.performance_metrics.total_return
+
+    r_ev = run_backtest(
+        bd, "sma", strategy_params={"fast_period": 5, "slow_period": 15},
+        start_date=idx[30], end_date=idx[70], mode="event", verbose=False,
+    )
+    r_vec = run_backtest(
+        bd, "sma", strategy_params={"fast_period": 5, "slow_period": 15},
+        start_date=idx[30], end_date=idx[70], mode="vectorized", verbose=False,
+    )
+    assert len(r_ev.equity_curve) == 41
+    assert len(r_vec.equity_curve) == 41
+    assert r_ev.parameters["fast_period"] == 5

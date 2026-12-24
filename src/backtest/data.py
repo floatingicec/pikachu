@@ -389,7 +389,9 @@ class BacktestData:
         col_map = {}
         for col in df.columns:
             col_lower = col.lower()
-            if 'open' in col_lower and 'high' not in col_lower and 'low' not in col_lower:
+            if 'open_int' in col_lower or 'interest' in col_lower:
+                col_map[col] = OHLCVColumns.OPEN_INTEREST
+            elif 'open' in col_lower and 'high' not in col_lower and 'low' not in col_lower:
                 col_map[col] = OHLCVColumns.OPEN
             elif 'high' in col_lower:
                 col_map[col] = OHLCVColumns.HIGH
@@ -399,8 +401,6 @@ class BacktestData:
                 col_map[col] = OHLCVColumns.CLOSE
             elif 'volume' in col_lower or 'vol' in col_lower:
                 col_map[col] = OHLCVColumns.VOLUME
-            elif 'open_int' in col_lower or 'interest' in col_lower:
-                col_map[col] = OHLCVColumns.OPEN_INTEREST
                 
         if col_map:
             df = df.rename(columns=col_map)
@@ -557,13 +557,21 @@ class DataIterator:
     Provides event-driven access to data for the backtesting engine
     """
     
-    def __init__(self, data: BacktestData, symbols: List[str] = None):
+    def __init__(
+        self,
+        data: BacktestData,
+        symbols: List[str] = None,
+        start_date: datetime = None,
+        end_date: datetime = None,
+    ):
         """
         Initialize DataIterator
         
         Args:
             data: BacktestData object
             symbols: Optional list of symbols to iterate (default: all)
+            start_date: Optional inclusive lower bound for iteration dates
+            end_date: Optional inclusive upper bound for iteration dates
         """
         self.data = data
         self.symbols = symbols or list(data.data.keys())
@@ -572,7 +580,14 @@ class DataIterator:
         self._prepare_aligned_data()
         
         self._index = 0
-        self._dates = sorted(self._aligned.index)
+        dates = sorted(self._aligned.index)
+        if start_date is not None:
+            start_ts = pd.Timestamp(start_date)
+            dates = [d for d in dates if pd.Timestamp(d) >= start_ts]
+        if end_date is not None:
+            end_ts = pd.Timestamp(end_date)
+            dates = [d for d in dates if pd.Timestamp(d) <= end_ts]
+        self._dates = dates
         
     def _prepare_aligned_data(self):
         """Prepare aligned data across all symbols"""
