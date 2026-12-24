@@ -366,6 +366,7 @@ class _OpenCohort:
     atm_strike: float
     strikes_label: str
     survival_weight: float = 1.0
+    entry_vega_abs_q: float = 0.0
     legs: list[_OpenLeg] = field(default_factory=list)
     path_rows: list[dict[str, Any]] = field(default_factory=list)
 
@@ -1558,8 +1559,8 @@ def _open_cohort(
     entry_date = surf.dates[t]
     base_tenor = str(config.tenor).strip().upper()
     cal_days = TENOR_CAL_DAYS.get(base_tenor, 30)
-    base_expiry = entry_date + pd.Timedelta(days=cal_days)
-    tau0 = cal_days / DAYS_PER_YEAR
+    base_expiry = resolve_fx_option_expiry(surf.pair, entry_date, base_tenor)
+    tau0 = max(1.0, float((base_expiry - entry_date).days)) / DAYS_PER_YEAR
 
     atm0, _, _, _, _ = _surface_quotes_at(surf, t, tau0)
     if not math.isfinite(atm0):
@@ -1576,8 +1577,8 @@ def _open_cohort(
 
     for sp in specs:
         l_tenor = sp.tenor_override or base_tenor
-        l_days = TENOR_CAL_DAYS.get(l_tenor, cal_days)
-        l_expiry = entry_date + pd.Timedelta(days=l_days)
+        l_expiry = resolve_fx_option_expiry(surf.pair, entry_date, l_tenor)
+        l_days = max(1, int((l_expiry - entry_date).days))
         l_tau = l_days / DAYS_PER_YEAR
         la, lrr25, lbf25, lrr10, lbf10 = _surface_quotes_at(surf, t, l_tau)
         if not math.isfinite(la):
@@ -1761,6 +1762,7 @@ def _open_cohort(
         atm_strike=atm_ref,
         strikes_label=" ".join(strike_tokens),
         survival_weight=1.0,
+        entry_vega_abs_q=abs(vega_total_q),
         legs=open_legs,
     )
 
@@ -1853,6 +1855,16 @@ def _update_leg_barrier_survival(
         return leg.knocked_out, (1 if ev["used_ohlc"] else 0), (0 if ev["used_ohlc"] else 1)
 
     return False, 0, 0
+
+
+def _resolve_sl_tp_denom_usd(cohort: _OpenCohort, conv: float, notional_usd: float) -> float:
+    """Resolve stop-loss / take-profit USD denominator safely for near-zero-cost structures."""
+    prem_usd = cohort.entry_prem_abs_q * conv
+    if cohort.entry_spot > 0.0 and (cohort.entry_prem_abs_q / cohort.entry_spot) >= 5e-4:
+        return max(prem_usd, 1e-12)
+    vega_floor = abs(getattr(cohort, "entry_vega_abs_q", 0.0)) * conv
+    notional_floor = 0.005 * max(float(notional_usd), 0.0) * cohort.scale
+    return max(prem_usd, vega_floor, notional_floor, 1e-12)
 
 
 def _step_cohort(
@@ -1960,8 +1972,9 @@ def _step_cohort(
         leg.last_state = st_new
 
     if getattr(config, "use_bfix_tn_funding", False) and bfix_tn_pips is not None and math.isfinite(bfix_tn_pips):
-        # F - S = pts_pips / pip_scale = S * (exp((rd - rf)*dt) - 1) => carry on hedge = -H * (pts_pips / pip_scale)
-        hedge_carry_only_q = -cohort.hedge_pos * (float(bfix_tn_pips) / max(surf.pip_scale, 1.0)) * max(dt_days, 1.0)
+        # Market BFIX T/N swap points already price the full spot-roll calendar span (incl. 3-day weekends);
+        # never multiply by dt_days or weekend carry gets triple-counted on Mondays.
+        hedge_carry_only_q = -cohort.hedge_pos * (float(bfix_tn_pips) / max(surf.pip_scale, 1.0))
     else:
         hedge_carry_only_q = cohort.hedge_pos * s_prev * (rf_prev - rd_prev) * dt_yr
 
@@ -1974,9 +1987,9 @@ def _step_cohort(
     conv = _quote_to_usd_factor(surf.base_ccy, surf.quote_ccy, s_curr, cohort.entry_spot, config.notional_usd, cohort.scale)
     cohort.cum_gross_usd += gross_q * conv
 
-    # Determine exit trigger
+    # Determine exit trigger (near-zero-cost structures like RRs/Seagulls floor SL/TP denominator at vega risk or 50bps notional)
     exit_reason = ""
-    prem_denom = max(cohort.entry_prem_abs_q * conv, 1e-6 * max(float(config.notional_usd), 0.0) * cohort.scale, 1e-12)
+    prem_denom = _resolve_sl_tp_denom_usd(cohort, conv, config.notional_usd)
     cum_net_pct_prem = ((cohort.cum_gross_usd - cohort.cum_tc_usd) / prem_denom) * 100.0
     if knocked_out_exit:
         exit_reason = "knocked_out"
@@ -2459,7 +2472,16 @@ def _run_backtest_with_surface(
         regimes_ser = compute_causal_hmm_regimes(iv_ser * 100.0, min_history=60, refit_step=21)
     regimes_arr = regimes_ser.astype(str).to_numpy()
 
-    sig_arr = _compute_signal_series(config.signal_gate, iv_ser, hv21_sig, rr25_ser, bf25_ser, regimes_ser)
+    # Strict 1-bar causal lag across ALL surface & regime inputs so bar-t entry decisions
+    # depend exclusively on information observed at bar t-1 close (zero same-bar lookahead).
+    sig_arr = _compute_signal_series(
+        config.signal_gate,
+        iv_ser.shift(1),
+        hv21_sig,
+        rr25_ser.shift(1),
+        bf25_ser.shift(1),
+        regimes_ser.shift(1),
+    )
     active_events, ev_entry_map, ev_idx_list = _build_event_maps(
         surf.dates, config.event_types, config.event_pre_days, config.event_post_days
     )
@@ -2549,7 +2571,7 @@ def _run_backtest_with_surface(
                     can_enter = True
             elif hold_mode == "ex_event":
                 if not open_cohorts and not active_events[t]:
-                    exp_ord = surf.date_ordinals[t] + cal_days
+                    exp_ord = resolve_fx_option_expiry(surf.pair, surf.dates[t], tenor_key).toordinal()
                     exp_pos = int(np.searchsorted(surf.date_ordinals, exp_ord, side="left"))
                     planned_exit = min(n - 1, exp_pos)
                     has_ev = any(j in ev_ord_set for j in range(t, planned_exit + 1))
@@ -2560,7 +2582,7 @@ def _run_backtest_with_surface(
                     planned_exit = min(n - 1, t + hold_bars)
             else:  # "expiry"
                 if not open_cohorts:
-                    exp_ord = surf.date_ordinals[t] + cal_days
+                    exp_ord = resolve_fx_option_expiry(surf.pair, surf.dates[t], tenor_key).toordinal()
                     exp_pos = int(np.searchsorted(surf.date_ordinals, exp_ord, side="left"))
                     planned_exit = min(n - 1, max(t + 1, exp_pos))
                     can_enter = True

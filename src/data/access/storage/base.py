@@ -14,7 +14,7 @@ import pandas as pd
 
 from ..providers.base import ProviderBatch
 from ..requests import HistoryRequest
-from ..types import DataStatus
+from ..types import DataStatus, DataWarning
 
 
 _HEX_HASH = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -137,6 +137,7 @@ class CanonicalVersion:
     content_hash: str
     is_manual_override: bool
     published: bool
+    warnings: tuple[DataWarning, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.request, HistoryRequest):

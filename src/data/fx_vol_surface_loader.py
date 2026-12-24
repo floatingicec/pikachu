@@ -22,7 +22,7 @@ from typing import Any, Sequence
 import numpy as np
 import pandas as pd
 
-from src.data.access.types import DataStatus
+from src.data.access.types import AccessPolicy, DataStatus
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +117,8 @@ class FXVolSurfaceBundle:
     cut_used: str = "BGN"
     timestamp_matched: bool = True
     ohlc_coverage_pct: float = 0.0
+    pit_warnings: list[str] = field(default_factory=list)
+    snapshot_ids: list[str] = field(default_factory=list)
 
 
 def normalize_fx_pair(pair: str) -> str:
@@ -262,6 +264,80 @@ def _empty_bundle(
     )
 
 
+def _resolve_utc_cutoff(end_dt: dt.date, knowledge_cutoff: dt.datetime | None) -> dt.datetime:
+    if knowledge_cutoff is not None:
+        if knowledge_cutoff.tzinfo is None or knowledge_cutoff.utcoffset() is None:
+            return knowledge_cutoff.replace(tzinfo=dt.timezone.utc)
+        return knowledge_cutoff.astimezone(dt.timezone.utc)
+    return dt.datetime(end_dt.year, end_dt.month, end_dt.day, 23, 59, 59, tzinfo=dt.timezone.utc)
+
+
+def _capture_dao_pit(res: Any, pit_sink: dict[str, list[str]] | None) -> None:
+    if pit_sink is None or res is None:
+        return
+    snap = getattr(res, "snapshot_id", None)
+    if snap and str(snap) not in pit_sink["snapshot_ids"]:
+        pit_sink["snapshot_ids"].append(str(snap))
+    for w in getattr(res, "warnings", ()) or ():
+        code = str(getattr(w, "code", w) or "").strip()
+        if code and code not in pit_sink["pit_warnings"]:
+            pit_sink["pit_warnings"].append(code)
+
+
+def _filter_existing_symbols(
+    dao_client: Any,
+    symbols: tuple[str, ...],
+    start_dt: dt.date,
+    end_dt: dt.date,
+    *,
+    knowledge_cutoff: dt.datetime | None = None,
+) -> tuple[str, ...]:
+    """Filter candidate aliases to tickers with PIT-visible rows inside ``[start_dt, end_dt]``."""
+    cov: dict[str, Any] | None = None
+    get_comps = getattr(dao_client, "_get_components", None)
+    if callable(get_comps):
+        try:
+            store = getattr(getattr(get_comps(), "query", None), "_canonical_store", None)
+            cov_fn = getattr(store, "symbol_coverage", None)
+            if callable(cov_fn):
+                cov = cov_fn(symbols, start=start_dt, end=end_dt, knowledge_cutoff=knowledge_cutoff)
+        except Exception:
+            cov = None
+    if cov is None:
+        avail_fn = getattr(getattr(dao_client, "market", None), "availability", None)
+        if not callable(avail_fn):
+            return symbols
+        try:
+            cov = avail_fn(symbols, start=start_dt, end=end_dt)
+        except Exception:
+            return symbols
+    if not isinstance(cov, dict) or not cov:
+        return symbols
+    present: list[str] = []
+    for s in symbols:
+        info = cov.get(s) or {}
+        if int(info.get("row_count", 0) or 0) <= 0:
+            continue
+        mx = info.get("max_date")
+        mn = info.get("min_date")
+        if mx is not None and mx < start_dt:
+            continue
+        if mn is not None and mn > end_dt:
+            continue
+        present.append(s)
+    return tuple(present)
+
+
+def _extract_close_frame(raw: Any) -> pd.DataFrame:
+    if raw is None or getattr(raw, "empty", True):
+        return pd.DataFrame()
+    out = raw.copy()
+    if isinstance(out.columns, pd.MultiIndex) and "close_price" in out.columns.get_level_values(1):
+        out = out.xs("close_price", axis=1, level=1)
+    out.index = pd.to_datetime(out.index, errors="coerce")
+    return out[~out.index.isna()].sort_index()
+
+
 def _query_close_wide(
     dao_client: Any,
     symbols: Sequence[str],
@@ -269,31 +345,65 @@ def _query_close_wide(
     end_dt: dt.date,
     *,
     allow_ingest: bool,
+    knowledge_cutoff: dt.datetime | None = None,
+    pit_sink: dict[str, list[str]] | None = None,
 ) -> pd.DataFrame:
     uniq = tuple(dict.fromkeys(s for s in symbols if s))
     if not uniq:
         return pd.DataFrame()
+    cutoff_utc = _resolve_utc_cutoff(end_dt, knowledge_cutoff)
+    if (not allow_ingest) and hasattr(dao_client.market, "history"):
+        existing = _filter_existing_symbols(dao_client, uniq, start_dt, end_dt, knowledge_cutoff=cutoff_utc)
+        if not existing:
+            return pd.DataFrame()
+
+        def _fetch_res(chunk: tuple[str, ...]) -> tuple[pd.DataFrame, tuple[str, ...]]:
+            try:
+                res = dao_client.market.history(
+                    symbols=chunk, start=start_dt, end=end_dt, fields=("close_price",),
+                    policy=AccessPolicy.BACKTEST, knowledge_cutoff=cutoff_utc,
+                )
+                _capture_dao_pit(res, pit_sink)
+                return _extract_close_frame(getattr(res, "data", None)), tuple(getattr(res, "missing", ()) or ())
+            except Exception:
+                return pd.DataFrame(), ()
+
+        raw_df, missing_syms = _fetch_res(existing)
+        if not raw_df.empty:
+            return raw_df
+        if missing_syms:
+            miss_set = set(missing_syms)
+            pruned = tuple(s for s in existing if s not in miss_set)
+            if pruned and len(pruned) < len(existing):
+                raw_df, _ = _fetch_res(pruned)
+                if not raw_df.empty:
+                    return raw_df
+            existing = pruned
+        if len(existing) <= 1:
+            return raw_df
+
+        def _salvage(chunk: tuple[str, ...]) -> list[pd.DataFrame]:
+            sub, _ = _fetch_res(chunk)
+            if not sub.empty:
+                return [sub]
+            if len(chunk) <= 1:
+                return []
+            mid = len(chunk) // 2
+            return _salvage(chunk[:mid]) + _salvage(chunk[mid:])
+
+        parts = _salvage(existing)
+        return pd.concat(parts, axis=1) if parts else pd.DataFrame()
+
     try:
         res = dao_client.market.ensure_history(
-            uniq,
-            start=start_dt,
-            end=end_dt,
-            fields=("close_price",),
-            allow_ingest=allow_ingest,
-            fresh_as_of=end_dt,
+            uniq, start=start_dt, end=end_dt, fields=("close_price",),
+            allow_ingest=allow_ingest, fresh_as_of=end_dt,
         )
-        df = getattr(res, "data", None)
+        _capture_dao_pit(res, pit_sink)
+        return _extract_close_frame(getattr(res, "data", None))
     except Exception as exc:
-        logger.warning("DAO ensure_history failed (%d symbols): %s", len(uniq), exc)
+        logger.warning("DAO market read failed (%d symbols): %s", len(uniq), exc)
         return pd.DataFrame()
-    if df is None or getattr(df, "empty", True):
-        return pd.DataFrame()
-    out = df.copy()
-    if isinstance(out.columns, pd.MultiIndex) and "close_price" in out.columns.get_level_values(1):
-        out = out.xs("close_price", axis=1, level=1)
-    out.index = pd.to_datetime(out.index, errors="coerce")
-    out = out[~out.index.isna()].sort_index()
-    return out
 
 
 def _load_spot_ohlc_from_db(
@@ -301,33 +411,45 @@ def _load_spot_ohlc_from_db(
     spot_sym: str,
     start_dt: dt.date,
     end_dt: dt.date,
+    *,
+    knowledge_cutoff: dt.datetime | None = None,
+    pit_sink: dict[str, list[str]] | None = None,
 ) -> pd.DataFrame | None:
-    """Load real positive OHLC rows for ``spot_sym`` when high/low exist (never fabricate)."""
+    """Load real positive OHLC rows for ``spot_sym`` strictly via UnifiedDAO (AccessPolicy.BACKTEST)."""
+    if not hasattr(dao_client, "market") or not hasattr(dao_client.market, "history"):
+        return None
+    cutoff_utc = _resolve_utc_cutoff(end_dt, knowledge_cutoff)
     try:
-        from sqlalchemy import text
-
-        with dao_client.canonical_connection() as conn:
-            rows = conn.execute(
-                text(
-                    "SELECT trade_date, open_price, high_price, low_price, close_price "
-                    "FROM daily_prices "
-                    "WHERE symbol = :sym AND trade_date BETWEEN :s AND :e "
-                    "AND high_price IS NOT NULL AND low_price IS NOT NULL "
-                    "ORDER BY trade_date ASC"
-                ),
-                {"sym": spot_sym, "s": start_dt, "e": end_dt},
-            ).fetchall()
+        res = dao_client.market.history(
+            symbols=(spot_sym,),
+            start=start_dt,
+            end=end_dt,
+            fields=("open_price", "high_price", "low_price", "close_price"),
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=cutoff_utc,
+        )
+        _capture_dao_pit(res, pit_sink)
+        raw = getattr(res, "data", None)
     except Exception:
         return None
-    if not rows:
+    if raw is None or getattr(raw, "empty", True):
         return None
-    df = pd.DataFrame(rows, columns=["trade_date", "open", "high", "low", "close"])
-    df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
+    sym_df = raw[spot_sym].copy() if (isinstance(raw.columns, pd.MultiIndex) and spot_sym in raw.columns.get_level_values(0)) else raw.copy()
+    rename_map = {"open_price": "open", "high_price": "high", "low_price": "low", "close_price": "close"}
+    sym_df = sym_df.rename(columns=rename_map)
+    if not {"high", "low", "close"}.issubset(sym_df.columns):
+        return None
+    if "open" not in sym_df.columns:
+        sym_df["open"] = sym_df["close"]
+    df = sym_df[["open", "high", "low", "close"]].copy()
+    df.index = pd.to_datetime(df.index, errors="coerce")
     for col in ("open", "high", "low", "close"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
-    df = df.dropna(subset=["trade_date", "high", "low", "close"]).drop_duplicates("trade_date", keep="last")
+    df = df.loc[~df.index.isna()].dropna(subset=["high", "low", "close"])
+    df = df[~df.index.duplicated(keep="last")].sort_index()
     valid = (df["high"] > 0.0) & (df["low"] > 0.0) & (df["close"] > 0.0) & (df["high"] >= df["low"])
-    df = df.loc[valid].set_index("trade_date").sort_index()
+    df = df.loc[valid]
+    df.index.name = "trade_date"
     return df if not df.empty else None
 
 
@@ -456,31 +578,39 @@ def _supplement_from_vol_surfaces(
     end_dt: dt.date,
     index: pd.DatetimeIndex,
     grids: dict[str, pd.DataFrame],
+    *,
+    knowledge_cutoff: dt.datetime | None = None,
+    pit_sink: dict[str, list[str]] | None = None,
 ) -> list[str]:
-    """Fill missing decimal vol gaps from canonical ``vol_surfaces`` (skipping zero-placeholder skew)."""
+    """Fill missing decimal vol gaps strictly via UnifiedDAO ``fx.vol_surfaces.history``."""
+    if not hasattr(dao_client, "datasets") or not hasattr(dao_client.datasets, "load"):
+        return []
+    cutoff_utc = _resolve_utc_cutoff(end_dt, knowledge_cutoff)
     try:
-        from sqlalchemy import text
-
-        with dao_client.canonical_connection() as conn:
-            rows = conn.execute(
-                text(
-                    "SELECT surface_date, tenor, atm_vol, rr_25_vol, bf_25_vol "
-                    "FROM vol_surfaces "
-                    "WHERE pair = :pair AND surface_date BETWEEN :s AND :e "
-                    "ORDER BY surface_date ASC"
-                ),
-                {"pair": pair, "s": start_dt, "e": end_dt},
-            ).fetchall()
+        res = dao_client.datasets.load(
+            "fx.vol_surfaces.history",
+            filters={"tenor": None, "start_date": start_dt.isoformat()},
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=cutoff_utc,
+        )
+        _capture_dao_pit(res, pit_sink)
+        raw = getattr(res, "data", None)
     except Exception:
         return []
-    if not rows:
+    if raw is None or getattr(raw, "empty", True):
         return []
-
-    df = pd.DataFrame(rows, columns=["surface_date", "tenor", "atm_vol", "rr_25_vol", "bf_25_vol"])
+    req_cols = {"pair", "surface_date", "tenor", "atm_vol"}
+    if not req_cols.issubset(raw.columns):
+        return []
+    df = raw.copy()
+    df = df[df["pair"].astype(str).map(normalize_fx_pair) == pair]
     df["surface_date"] = pd.to_datetime(df["surface_date"], errors="coerce")
+    df = df[(df["surface_date"] >= pd.Timestamp(start_dt)) & (df["surface_date"] <= pd.Timestamp(end_dt))]
+    if df.empty:
+        return []
     df["tenor"] = df["tenor"].astype(str).str.strip().str.upper()
     for col in ("atm_vol", "rr_25_vol", "bf_25_vol"):
-        df[col] = pd.to_numeric(df[col], errors="coerce")
+        df[col] = pd.to_numeric(df[col], errors="coerce") if col in df.columns else np.nan
 
     supplemented: list[str] = []
     for tenor in tenors:
@@ -511,30 +641,36 @@ def _load_fx_forwards_table(
     start_dt: dt.date,
     end_dt: dt.date,
     pip_scale: float,
+    *,
+    knowledge_cutoff: dt.datetime | None = None,
+    pit_sink: dict[str, list[str]] | None = None,
 ) -> dict[str, pd.Series]:
-    """Read forward points (in pips) from canonical ``fx_forwards`` table if present."""
+    """Read forward points (in pips) strictly via UnifiedDAO ``fx_forwards.history``."""
+    if not hasattr(dao_client, "datasets") or not hasattr(dao_client.datasets, "load"):
+        return {}
+    cutoff_utc = _resolve_utc_cutoff(end_dt, knowledge_cutoff)
     try:
-        from sqlalchemy import text
-
-        with dao_client.canonical_connection() as conn:
-            rows = conn.execute(
-                text(
-                    "SELECT quote_date, tenor, fwd_points FROM fx_forwards "
-                    "WHERE pair = :pair AND quote_date BETWEEN :s AND :e "
-                    "AND tenor IN ('1W', '1M', '3M') ORDER BY quote_date ASC"
-                ),
-                {"pair": pair, "s": start_dt, "e": end_dt},
-            ).fetchall()
+        res = dao_client.datasets.load(
+            "fx_forwards.history",
+            filters={"pair": pair, "start_date": start_dt.isoformat()},
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=cutoff_utc,
+        )
+        _capture_dao_pit(res, pit_sink)
+        raw = getattr(res, "data", None)
     except Exception:
         return {}
-    if not rows:
+    if raw is None or getattr(raw, "empty", True) or not {"quote_date", "tenor", "fwd_points"}.issubset(raw.columns):
         return {}
-    df = pd.DataFrame(rows, columns=["quote_date", "tenor", "fwd_points"])
+    df = raw.copy()
     df["quote_date"] = pd.to_datetime(df["quote_date"], errors="coerce")
     df["fwd_points"] = pd.to_numeric(df["fwd_points"], errors="coerce")
+    df["tenor_u"] = df["tenor"].astype(str).str.strip().str.upper()
     df = df.dropna(subset=["quote_date", "fwd_points"])
+    df = df[(df["quote_date"] >= pd.Timestamp(start_dt)) & (df["quote_date"] <= pd.Timestamp(end_dt))]
+    df = df[df["tenor_u"].isin({"1W", "1M", "3M"})]
     out: dict[str, pd.Series] = {}
-    for tenor, grp in df.groupby(df["tenor"].astype(str).str.upper()):
+    for tenor, grp in df.groupby("tenor_u"):
         ser = grp.drop_duplicates("quote_date", keep="last").set_index("quote_date")["fwd_points"].sort_index()
         out[str(tenor)] = ser * pip_scale
     return out
@@ -668,6 +804,8 @@ def _try_load_session_cut(
     fwd_cands: Sequence[str],
     *,
     allow_ingest: bool,
+    knowledge_cutoff: dt.datetime | None = None,
+    pit_sink: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """Attempt strictly timestamp-matched spot + vol loading for ``target_cut`` (TKY_1500 / NYC_1000)."""
     from src.data.fx_vol_cuts import build_spot_cut_candidates, build_vol_cut_candidates
@@ -680,7 +818,10 @@ def _try_load_session_cut(
         for sym in build_vol_cut_candidates(clean_pair, t, qk, target_cut)
     ]
     cut_syms = list(dict.fromkeys([*cut_spot_cands, *cut_vol_cands, *fwd_cands, *rate_syms]))
-    wide_cut = _query_close_wide(dao_client, cut_syms, query_start, end_dt, allow_ingest=allow_ingest)
+    wide_cut = _query_close_wide(
+        dao_client, cut_syms, query_start, end_dt,
+        allow_ingest=allow_ingest, knowledge_cutoff=knowledge_cutoff, pit_sink=pit_sink,
+    )
 
     ts_start, ts_end = pd.Timestamp(start_dt), pd.Timestamp(end_dt)
     cut_spot = pd.Series(dtype=float)
@@ -732,6 +873,7 @@ def load_fx_vol_surface_history(
     allow_ingest: bool = False,
     val_cut: str = "BGN",
     strict_cut: bool = False,
+    knowledge_cutoff: dt.datetime | None = None,
 ) -> FXVolSurfaceBundle:
     """Load an aligned, fail-closed FX vol surface history bundle via ``UnifiedDAO``.
 
@@ -781,6 +923,8 @@ def load_fx_vol_surface_history(
 
     pip_scale = get_fx_pip_scale(clean_pair)
     warnings_list: list[str] = []
+    pit_sink: dict[str, list[str]] = {"pit_warnings": [], "snapshot_ids": []}
+    eff_cutoff = _resolve_utc_cutoff(end_dt, knowledge_cutoff)
     resolved: dict[str, Any] = {}
 
     base_ccy = clean_pair[:3] if len(clean_pair) == 6 else clean_pair
@@ -818,6 +962,8 @@ def load_fx_vol_surface_history(
             rate_syms,
             fwd_cands,
             allow_ingest=allow_ingest,
+            knowledge_cutoff=eff_cutoff,
+            pit_sink=pit_sink,
         )
         if cut_attempt["matched"]:
             spot = cut_attempt["spot"]
@@ -870,7 +1016,10 @@ def load_fx_vol_surface_history(
             for sym in _vol_node_candidates(clean_pair, t, qk)
         ]
         all_syms = list(dict.fromkeys([*spot_cands, *fwd_cands, *vol_cands, *rate_syms]))
-        wide = _query_close_wide(dao, all_syms, query_start, end_dt, allow_ingest=allow_ingest)
+        wide = _query_close_wide(
+            dao, all_syms, query_start, end_dt,
+            allow_ingest=allow_ingest, knowledge_cutoff=eff_cutoff, pit_sink=pit_sink,
+        )
 
         bfix_spot = pd.Series(dtype=float)
         bfix_requested = bool(use_asia_bfix) or (
@@ -939,13 +1088,20 @@ def load_fx_vol_surface_history(
                         grids[qk][tenor] = ser_pct / 100.0
                         resolved[f"{qk}:{tenor}"] = used_syms
 
-        vs_supp = _supplement_from_vol_surfaces(dao, clean_pair, tenor_tuple, start_dt, end_dt, idx, grids)
+        vs_supp = _supplement_from_vol_surfaces(
+            dao, clean_pair, tenor_tuple, start_dt, end_dt, idx, grids,
+            knowledge_cutoff=eff_cutoff, pit_sink=pit_sink,
+        )
         if vs_supp:
             warnings_list.append(f"{clean_pair}: supplemented ATM gaps from vol_surfaces for tenors {vs_supp}.")
 
     spot.name = clean_pair
     idx = spot.index
-    ohlc_df = _load_spot_ohlc_from_db(dao, primary_spot_sym, start_dt, end_dt) if primary_spot_sym else None
+    ohlc_df = (
+        _load_spot_ohlc_from_db(dao, primary_spot_sym, start_dt, end_dt, knowledge_cutoff=eff_cutoff, pit_sink=pit_sink)
+        if primary_spot_sym
+        else None
+    )
     if ohlc_df is not None:
         ohlc_df = ohlc_df.reindex(idx)
         if ohlc_df[["high", "low"]].dropna().empty:
@@ -963,7 +1119,10 @@ def load_fx_vol_surface_history(
                 fwd_points[t] = f_ser.dropna()
                 resolved[f"fwd:{t}"] = f_used
     if not fwd_points:
-        tbl_fwds = _load_fx_forwards_table(dao, clean_pair, query_start, end_dt, pip_scale)
+        tbl_fwds = _load_fx_forwards_table(
+            dao, clean_pair, query_start, end_dt, pip_scale,
+            knowledge_cutoff=eff_cutoff, pit_sink=pit_sink,
+        )
         if tbl_fwds:
             fwd_points.update(tbl_fwds)
             resolved["fwd:table"] = "fx_forwards"
@@ -1051,6 +1210,8 @@ def load_fx_vol_surface_history(
         cut_used=cut_used,
         timestamp_matched=timestamp_matched,
         ohlc_coverage_pct=ohlc_coverage_pct,
+        pit_warnings=list(pit_sink["pit_warnings"]),
+        snapshot_ids=list(pit_sink["snapshot_ids"]),
     )
 
 

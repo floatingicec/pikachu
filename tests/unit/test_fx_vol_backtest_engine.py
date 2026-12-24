@@ -234,9 +234,12 @@ def test_usdjpy_atm_straddle_breakeven_identity_and_tc_drag():
     s0 = 150.0
     sigma = 0.10
     rd = rf = 0.0  # zero-rate clean closed-form check: F = S_0, DNS K = S_0 * exp(0.5 * sigma^2 * tau)
+    from src.backtest.fx_vol_backtest_engine import resolve_fx_option_expiry
+
     idx = pd.bdate_range("2026-01-05", periods=45)
-    # Determine exact entry strike & premium using the engine's tenor year fraction (1M = 30/365)
-    tau_1m = 30.0 / 365.0
+    # Determine exact entry strike & premium using the engine's QuantLib JointCalendar 1M expiry
+    exp_1m = resolve_fx_option_expiry("USDJPY", idx[0], "1M")
+    tau_1m = max(1.0, float((exp_1m - idx[0]).days)) / 365.0
     k_dns = s0 * math.exp(0.5 * sigma * sigma * tau_1m)
     p_call = float(gk_price_and_greeks(s0, k_dns, tau_1m, rd, rf, sigma, True)["price"])
     p_put = float(gk_price_and_greeks(s0, k_dns, tau_1m, rd, rf, sigma, False)["price"])

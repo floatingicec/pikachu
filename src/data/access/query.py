@@ -1349,6 +1349,7 @@ class QueryCoordinator:
     ) -> DataResult[pd.DataFrame]:
         correlation_id = uuid.uuid4().hex
         now = self._now()
+        canonical_warnings: tuple[DataWarning, ...] = ()
         if request.snapshot_id is None:
             # Under BACKTEST policy, strictly require an explicitly pinned snapshot_id or knowledge_cutoff
             if (
@@ -1364,6 +1365,7 @@ class QueryCoordinator:
                 try:
                     canonical = self._canonical_store.read_history(request)
                     if canonical is not None and canonical.published:
+                        canonical_warnings = tuple(getattr(canonical, "warnings", ()) or ())
                         if (
                             request.knowledge_cutoff is not None
                             and canonical.available_at > request.knowledge_cutoff
@@ -1439,7 +1441,7 @@ class QueryCoordinator:
                 correlation_id, now,
             )
 
-        warnings = _issue_warnings(report)
+        warnings = _issue_warnings(report) + canonical_warnings
         lineage = DataLineage(
             dataset_id=manifest.dataset_id,
             dataset_version=manifest.dataset_version,
@@ -1597,7 +1599,9 @@ class QueryCoordinator:
             raw_uri=version.raw_uri,
             content_hash=version.content_hash,
         )
-        warnings = _issue_warnings(report) if report is not None else ()
+        warnings = (_issue_warnings(report) if report is not None else ()) + tuple(
+            getattr(version, "warnings", ()) or ()
+        )
         # A version-level status describes the broad publication that first
         # carried this data.  The request-level validation below is more
         # specific: a clean slice must be reported as usable instead of

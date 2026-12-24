@@ -71,6 +71,7 @@ class HistoryRequest:
     policy: AccessPolicy = AccessPolicy.INTERACTIVE
     snapshot_id: str | None = None
     knowledge_cutoff: datetime | None = None
+    require_verified_pit: bool = False
 
     def __post_init__(self) -> None:
         _require_dataset_id(self.dataset_id)
@@ -103,6 +104,7 @@ class DatasetRequest:
     policy: AccessPolicy = AccessPolicy.INTERACTIVE
     snapshot_id: str | None = None
     knowledge_cutoff: datetime | None = None
+    require_verified_pit: bool = False
 
     def __post_init__(self) -> None:
         _require_dataset_id(self.dataset_id)

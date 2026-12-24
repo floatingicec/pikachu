@@ -56,6 +56,7 @@ from src.backtest.fx_vol_backtest_engine import (
     _step_cohort,
     compute_whalley_wilmott_band,
     load_bfix_tn_series,
+    resolve_fx_option_expiry,
 )
 from src.backtest.matrix.gk_pricer import interpolate_total_variance_vol
 from src.backtest.matrix.signal_regime import compute_causal_hmm_regimes
@@ -256,6 +257,62 @@ def build_pair_rv_config(
     )
 
 
+def select_rolling_vrp_pairs(
+    pairs: Sequence[str],
+    bundles: Mapping[str, Any] | None,
+    *,
+    as_of_date: dt.date | pd.Timestamp | None = None,
+    top_k: int = 3,
+    bottom_k: int = 3,
+    tenor: str = "1M",
+    hv_window: int = 21,
+    lookback_idx: int | None = None,
+) -> tuple[list[str], list[str], list[tuple[float, str]]]:
+    """Select long-cheap / short-rich VRP pairs strictly causally up to ``as_of_date``."""
+    clean_pairs = [normalize_fx_pair(p) for p in pairs if p]
+    vrp_scores: list[tuple[float, str]] = []
+    tau_t = TENOR_TO_YEARS.get(str(tenor).strip().upper(), 30.0 / 365.0)
+    as_of_ts = pd.Timestamp(as_of_date) if as_of_date is not None else None
+    if bundles:
+        for p in clean_pairs:
+            b = bundles.get(p)
+            if b is None or getattr(b, "spot", None) is None or getattr(b, "atm", None) is None:
+                continue
+            spot = pd.to_numeric(b.spot, errors="coerce").dropna().sort_index()
+            if as_of_ts is not None:
+                spot_sub = spot.loc[spot.index <= as_of_ts]
+            else:
+                if len(spot) < max(5, hv_window + 1):
+                    continue
+                cut_pos = lookback_idx if lookback_idx is not None else max(hv_window + 2, len(spot) // 3)
+                spot_sub = spot.iloc[: min(len(spot), max(hv_window + 1, cut_pos))]
+            if len(spot_sub) < max(5, hv_window + 1):
+                continue
+            rv_ser = np.log(spot_sub / spot_sub.shift(1)).rolling(hv_window).std(ddof=1) * _SQRT_252
+            rv_val = float(rv_ser.dropna().iloc[-1]) if not rv_ser.dropna().empty else float("nan")
+            atm_df = b.atm.loc[b.atm.index <= spot_sub.index[-1]]
+            if atm_df.empty:
+                continue
+            row = atm_df.iloc[-1]
+            p_taus = np.array([TENOR_TO_YEARS[c.upper()] for c in atm_df.columns if c.upper() in TENOR_TO_YEARS], dtype=float)
+            p_vols = np.array([float(row[c]) for c in atm_df.columns if c.upper() in TENOR_TO_YEARS], dtype=float)
+            iv_val = float(interpolate_total_variance_vol(tau_t, p_taus, p_vols))
+            if math.isfinite(iv_val) and math.isfinite(rv_val):
+                vrp_scores.append((iv_val - rv_val, p))
+    if len(vrp_scores) >= 2:
+        vrp_scores.sort(key=lambda x: x[0])
+        n_avail = len(vrp_scores)
+        k_long = min(max(1, int(bottom_k)), n_avail // 2 or 1)
+        k_short = min(max(1, int(top_k)), max(1, n_avail - k_long))
+        long_picks = [p for _, p in vrp_scores[:k_long]]
+        short_picks = [p for _, p in vrp_scores[-k_short:] if p not in long_picks]
+    else:
+        half = max(1, len(clean_pairs) // 2)
+        long_picks = clean_pairs[: min(int(bottom_k), half)]
+        short_picks = [p for p in clean_pairs[half:] if p not in long_picks][: int(top_k)]
+    return long_picks, short_picks, vrp_scores
+
+
 def build_vrp_basket_config(
     pairs: Sequence[str],
     *,
@@ -268,54 +325,18 @@ def build_vrp_basket_config(
     target_vega_usd: float = 25_000.0,
     hv_window: int = 21,
     lookback_idx: int | None = None,
+    as_of_date: dt.date | pd.Timestamp | None = None,
     **kwargs: Any,
 ) -> FXVolPortfolioConfig:
-    """Build a causal VRP cross-sectional basket (long ``bottom_k`` cheapest VRP, short ``top_k`` richest).
-
-    Ranks pairs causally using ``bundles`` if supplied (strictly truncated at ``lookback_idx``
-    or first 25% of sample to avoid future look-ahead), otherwise assigns balanced long-carry/short-rich
-    basket alternating weights across sorted pairs.
-    """
+    """Build a causal VRP cross-sectional basket (long ``bottom_k`` cheapest VRP, short ``top_k`` richest)."""
     clean_pairs = [normalize_fx_pair(p) for p in pairs if p]
     if not clean_pairs:
         raise ValueError("pairs must contain at least one FX pair")
 
-    vrp_scores: list[tuple[float, str]] = []
-    tau_t = TENOR_TO_YEARS.get(str(tenor).strip().upper(), 30.0 / 365.0)
-    if bundles:
-        for p in clean_pairs:
-            b = bundles.get(p)
-            if b is None or getattr(b, "spot", None) is None or getattr(b, "atm", None) is None:
-                continue
-            spot = pd.to_numeric(b.spot, errors="coerce").dropna()
-            if len(spot) < max(5, hv_window + 1):
-                continue
-            cut_pos = lookback_idx if lookback_idx is not None else max(hv_window + 2, len(spot) // 3)
-            cut_pos = min(len(spot), max(hv_window + 1, cut_pos))
-            spot_sub = spot.iloc[:cut_pos]
-            rv_ser = np.log(spot_sub / spot_sub.shift(1)).rolling(hv_window).std(ddof=1) * _SQRT_252
-            rv_val = float(rv_ser.dropna().iloc[-1]) if not rv_ser.dropna().empty else float("nan")
-            atm_df = b.atm.loc[b.atm.index <= spot_sub.index[-1]]
-            if atm_df.empty:
-                continue
-            row = atm_df.iloc[-1]
-            p_taus = np.array([TENOR_TO_YEARS[c.upper()] for c in atm_df.columns if c.upper() in TENOR_TO_YEARS], dtype=float)
-            p_vols = np.array([float(row[c]) for c in atm_df.columns if c.upper() in TENOR_TO_YEARS], dtype=float)
-            iv_val = float(interpolate_total_variance_vol(tau_t, p_taus, p_vols))
-            if math.isfinite(iv_val) and math.isfinite(rv_val):
-                vrp_scores.append((iv_val - rv_val, p))
-
-    if len(vrp_scores) >= 2:
-        vrp_scores.sort(key=lambda x: x[0])  # ascending: lowest VRP (cheapest) first
-        n_avail = len(vrp_scores)
-        k_long = min(max(1, int(bottom_k)), n_avail // 2 or 1)
-        k_short = min(max(1, int(top_k)), max(1, n_avail - k_long))
-        long_picks = [p for _, p in vrp_scores[:k_long]]
-        short_picks = [p for _, p in vrp_scores[-k_short:] if p not in long_picks]
-    else:
-        half = max(1, len(clean_pairs) // 2)
-        long_picks = clean_pairs[: min(int(bottom_k), half)]
-        short_picks = [p for p in clean_pairs[half:] if p not in long_picks][: int(top_k)]
+    long_picks, short_picks, _ = select_rolling_vrp_pairs(
+        clean_pairs, bundles, as_of_date=as_of_date, top_k=top_k, bottom_k=bottom_k,
+        tenor=tenor, hv_window=hv_window, lookback_idx=lookback_idx,
+    )
 
     legs: list[FXVolPortfolioLeg] = []
     w_l = 1.0 / max(1, len(long_picks))
@@ -643,7 +664,9 @@ def _execute_portfolio_core(
         bf25_ser = pd.Series(bf25_arr, index=surf.dates, dtype=float)
         hv21_ser = _compute_causal_rv(spot_ser, getattr(b, "ohlc", None), int(l_cfg.hv_window), l_cfg.hv_estimator)
         regimes_ser = compute_causal_hmm_regimes(iv_ser * 100.0, min_history=60, refit_step=21)
-        sig_arr = _compute_signal_series(l_cfg.signal_gate, iv_ser, hv21_ser.shift(1), rr25_ser, bf25_ser, regimes_ser)
+        sig_arr = _compute_signal_series(
+            l_cfg.signal_gate, iv_ser.shift(1), hv21_ser.shift(1), rr25_ser.shift(1), bf25_ser.shift(1), regimes_ser.shift(1)
+        )
         ev_act, ev_map, ev_list = _build_event_maps(surf.dates, l_cfg.event_types, l_cfg.event_pre_days, l_cfg.event_post_days)
 
         bfix_arr: np.ndarray | None = None
@@ -827,7 +850,7 @@ def _execute_portfolio_core(
                         can_enter = True
                 elif rt.hold_mode == "ex_event":
                     if not rt.open_cohorts and not rt.active_events[t]:
-                        exp_ord = rt.surf.date_ordinals[t] + rt.cal_days
+                        exp_ord = resolve_fx_option_expiry(rt.surf.pair, rt.surf.dates[t], str(rt.config.tenor).upper()).toordinal()
                         exp_pos = int(np.searchsorted(rt.surf.date_ordinals, exp_ord, side="left"))
                         planned_exit = min(n - 1, exp_pos)
                         can_enter = not any(j in rt.ev_ord_set for j in range(t, planned_exit + 1))
@@ -837,7 +860,7 @@ def _execute_portfolio_core(
                         planned_exit = min(n - 1, t + rt.hold_bars)
                 else:
                     if not rt.open_cohorts:
-                        exp_ord = rt.surf.date_ordinals[t] + rt.cal_days
+                        exp_ord = resolve_fx_option_expiry(rt.surf.pair, rt.surf.dates[t], str(rt.config.tenor).upper()).toordinal()
                         exp_pos = int(np.searchsorted(rt.surf.date_ordinals, exp_ord, side="left"))
                         planned_exit = min(n - 1, max(t + 1, exp_pos))
                         can_enter = True
@@ -1282,13 +1305,33 @@ def run_nested_walk_forward(
             if bfix_tn_map is not None
             else None
         )
+        fold_base_cfg = base_config
+        if str(base_config.mode or "").lower() == "vrp_basket" and len(aligned_bundles) >= 2:
+            n_long = max(1, sum(1 for l in base_config.legs if str(l.direction).lower() == "long"))
+            n_short = max(1, sum(1 for l in base_config.legs if str(l.direction).lower() == "short"))
+            l_picks, s_picks, _ = select_rolling_vrp_pairs(
+                list(aligned_bundles.keys()), is_bundles, as_of_date=ts_is_e,
+                top_k=n_short, bottom_k=n_long,
+                tenor=base_config.legs[0].tenor if base_config.legs else "1M",
+                hv_window=base_config.hv_window,
+            )
+            tpl_struct = base_config.legs[0].structure if base_config.legs else "ATM Straddle"
+            tpl_tenor = base_config.legs[0].tenor if base_config.legs else "1M"
+            rolled_legs = [
+                FXVolPortfolioLeg(pair=p, structure=tpl_struct, direction="long", tenor=tpl_tenor, weight=1.0 / max(1, len(l_picks)), leg_id=f"VRP_L_{p}")
+                for p in l_picks
+            ] + [
+                FXVolPortfolioLeg(pair=p, structure=tpl_struct, direction="short", tenor=tpl_tenor, weight=1.0 / max(1, len(s_picks)), leg_id=f"VRP_S_{p}")
+                for p in s_picks
+            ]
+            fold_base_cfg = replace(base_config, legs=rolled_legs)
 
         best_score = -math.inf
         best_params: dict[str, Any] = dict(param_grid[0])
         best_is_metrics: dict[str, Any] = {}
 
         for cand in param_grid:
-            cand_cfg = _apply_portfolio_params(base_config, cand)
+            cand_cfg = _apply_portfolio_params(fold_base_cfg, cand)
             cand_res = _execute_portfolio_core(cand_cfg, is_bundles, is_dates, is_tn, [])
             is_slice_df = cand_res.daily_df.iloc[is_s : is_e + 1]
             tr_is = (
@@ -1320,7 +1363,7 @@ def run_nested_walk_forward(
             if bfix_tn_map is not None
             else None
         )
-        locked_cfg = _apply_portfolio_params(base_config, best_params)
+        locked_cfg = _apply_portfolio_params(fold_base_cfg, best_params)
         oos_res = _execute_portfolio_core(locked_cfg, oos_bundles, oos_dates_full, oos_tn, [])
         sub_oos = oos_res.daily_df.iloc[oos_s : oos_e + 1].copy()
         sub_oos["fold"] = f_idx
@@ -1390,4 +1433,5 @@ __all__ = [
     "decompose_pair_delta_by_currency",
     "run_fx_vol_portfolio_backtest",
     "run_nested_walk_forward",
+    "select_rolling_vrp_pairs",
 ]

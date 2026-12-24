@@ -321,10 +321,12 @@ def test_bfix_tn_funding_parity_and_missing_fallback_warning():
         "USDJPY", n_days=n_days, s0=s0, atm_1m=0.10, rd=rd, rf=rf, spot_series=spot_flat
     )
 
-    # Exact CIP theoretical daily T/N pips: F_1d - S = S * (exp((rd - rf)/365) - 1) * pip_scale
+    # Market BFIX T/N swap points price each bar's actual spot-roll calendar gap (3d over weekends, 1d weekdays)
     pip_scale = get_fx_pip_scale("USDJPY")  # 100.0
-    cip_tn_pips = s0 * (math.exp((rd - rf) / 365.0) - 1.0) * pip_scale
-    tn_ser = pd.Series(cip_tn_pips, index=idx)
+    step_days = np.ones(n_days, dtype=float)
+    step_days[:-1] = np.maximum(1.0, (idx[1:] - idx[:-1]).days.to_numpy(dtype=float))
+    cip_tn_vals = s0 * (np.exp((rd - rf) * (step_days / 365.0)) - 1.0) * pip_scale
+    tn_ser = pd.Series(cip_tn_vals, index=idx)
 
     # 1. With CIP-exact BFIX T/N points, hedge carry matches (rd - rf) carry closely
     cfg_cip = FXVolBacktestConfig(

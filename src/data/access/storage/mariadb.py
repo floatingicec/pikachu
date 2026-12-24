@@ -17,7 +17,7 @@ from sqlalchemy import inspect, text
 
 from ..pit_vintages import PIT_GRADE_AUTHENTIC, compute_eop_lag_bdays, record_pit_vintages
 from ..requests import HistoryRequest
-from ..types import AccessPolicy, DataStatus
+from ..types import AccessPolicy, DataStatus, DataWarning
 from .base import (
     CanonicalBatch,
     CanonicalVersion,
@@ -494,6 +494,7 @@ class MariaDBMarketStore:
         target_table = self._resolve_table_name(target_dataset_id)
         frame = pd.DataFrame()
         is_manual_override = False
+        pit_warnings: tuple[DataWarning, ...] = ()
         metadata = None
         try:
             with self.engine.connect() as connection:
@@ -508,7 +509,7 @@ class MariaDBMarketStore:
                 )
                 if metadata is None:
                     return None
-                frame, is_manual_override = self._read_rows(
+                frame, is_manual_override, pit_warnings = self._read_rows(
                     connection,
                     request,
                     str(metadata["version_id"]),
@@ -527,7 +528,7 @@ class MariaDBMarketStore:
             )
             return None
 
-        return _version_from_metadata(metadata, request, frame, is_manual_override)
+        return _version_from_metadata(metadata, request, frame, is_manual_override, warnings=pit_warnings)
 
     def _ensure_sqlite_tables(self, connection: Any, target_table: str) -> None:
         """Ensure standard canonical and version tables exist on a SQLite engine."""
@@ -724,6 +725,7 @@ class MariaDBMarketStore:
         *,
         filter_version: bool = False,
         filter_cutoff: bool = False,
+        require_verified_pit: bool = False,
     ) -> str:
         cols = ", ".join(f"dp.{c}" for c in _ROW_COLUMNS)
         pit_dp: list[str] = []
@@ -732,14 +734,18 @@ class MariaDBMarketStore:
             pit_dp.append("AND dp.dataset_version = :version_id")
             pit_sub.append("AND dataset_version = :version_id")
         if filter_cutoff:
-            pit_dp.append(
-                "AND (dp.available_at <= :knowledge_cutoff "
-                "OR (dp.available_at IS NULL AND dp.trade_date <= :knowledge_cutoff_date))"
-            )
-            pit_sub.append(
-                "AND (available_at <= :knowledge_cutoff "
-                "OR (available_at IS NULL AND trade_date <= :knowledge_cutoff_date))"
-            )
+            if require_verified_pit:
+                pit_dp.append("AND dp.available_at IS NOT NULL AND dp.available_at <= :knowledge_cutoff")
+                pit_sub.append("AND available_at IS NOT NULL AND available_at <= :knowledge_cutoff")
+            else:
+                pit_dp.append(
+                    "AND (dp.available_at <= :knowledge_cutoff "
+                    "OR (dp.available_at IS NULL AND dp.trade_date <= :knowledge_cutoff_date))"
+                )
+                pit_sub.append(
+                    "AND (available_at <= :knowledge_cutoff "
+                    "OR (available_at IS NULL AND trade_date <= :knowledge_cutoff_date))"
+                )
         dp_extra = (" " + " ".join(pit_dp)) if pit_dp else ""
         sub_extra = (" " + " ".join(pit_sub)) if pit_sub else ""
         if dialect != "sqlite" and target_table.split(".")[-1] == "daily_prices":
@@ -764,24 +770,37 @@ class MariaDBMarketStore:
             f"ON dp.{id_col} = m.max_id ORDER BY dp.trade_date, dp.symbol, dp.{id_col}"
         )
 
-    def _warn_backtest_null_available_at(self, frame: pd.DataFrame, request: HistoryRequest) -> None:
+    def _warn_backtest_null_available_at(self, frame: pd.DataFrame, request: HistoryRequest) -> tuple[DataWarning, ...]:
         if getattr(request, "policy", None) != AccessPolicy.BACKTEST or "available_at" not in frame.columns:
-            return
+            return ()
         null_count = int(frame["available_at"].isna().sum())
-        if null_count > 0:
-            logger.warning(
-                "BACKTEST read_history returned %d row(s) with NULL available_at "
-                "(dataset=%s, symbols=%s); fell back to trade_date PIT filter.",
-                null_count,
-                getattr(request, "dataset_id", None) or self.dataset_id,
-                request.symbols[:5],
-            )
+        if null_count <= 0:
+            return ()
+        ds_id = getattr(request, "dataset_id", None) or self.dataset_id
+        logger.warning(
+            "BACKTEST read_history returned %d row(s) with NULL available_at "
+            "(dataset=%s, symbols=%s); fell back to trade_date PIT filter.",
+            null_count, ds_id, request.symbols[:5],
+        )
+        return (
+            DataWarning(
+                code="PIT_FALLBACK_NULL_AVAILABLE_AT",
+                message=(
+                    f"BACKTEST read returned {null_count} legacy row(s) with NULL available_at "
+                    f"(dataset={ds_id}); fell back to trade_date PIT filter."
+                ),
+                severity="warning",
+                details={"null_row_count": null_count, "dataset_id": ds_id, "symbols": tuple(request.symbols[:5])},
+            ),
+        )
 
-    def _finalize_read_frame(self, rows: Sequence[Mapping[str, object]], request: HistoryRequest) -> tuple[pd.DataFrame, bool]:
+    def _finalize_read_frame(
+        self, rows: Sequence[Mapping[str, object]], request: HistoryRequest
+    ) -> tuple[pd.DataFrame, bool, tuple[DataWarning, ...]]:
         if not rows:
-            return pd.DataFrame(columns=_PRICE_COLUMNS), False
+            return pd.DataFrame(columns=_PRICE_COLUMNS), False, ()
         frame = pd.DataFrame(rows)
-        self._warn_backtest_null_available_at(frame, request)
+        pit_warnings = self._warn_backtest_null_available_at(frame, request)
         is_manual_override = _single_manual_override(frame["is_manual_override"])
         frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="raise")
         for column in _PRICE_COLUMNS[3:8]:
@@ -795,7 +814,7 @@ class MariaDBMarketStore:
         for requested_field in request.fields:
             if requested_field not in ret_frame.columns and requested_field in ("value", "price", "net_position") and "close_price" in ret_frame.columns:
                 ret_frame[requested_field] = ret_frame["close_price"]
-        return ret_frame, is_manual_override
+        return ret_frame, is_manual_override, pit_warnings
 
     def _read_rows(
         self,
@@ -806,7 +825,7 @@ class MariaDBMarketStore:
         *,
         filter_version: bool = False,
         knowledge_cutoff: datetime | None = None,
-    ) -> tuple[pd.DataFrame, bool]:
+    ) -> tuple[pd.DataFrame, bool, tuple[DataWarning, ...]]:
         raw_table = table_name or self._table_name
         dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
         if dialect == "sqlite" and "." in raw_table:
@@ -815,6 +834,7 @@ class MariaDBMarketStore:
         eff_cutoff = knowledge_cutoff if knowledge_cutoff is not None else getattr(request, "knowledge_cutoff", None)
         eff_filter_version = bool(filter_version or getattr(request, "snapshot_id", None))
         eff_version_id = str(getattr(request, "snapshot_id", None) or version_id)
+        require_verified = bool(getattr(request, "require_verified_pit", False))
         parameters: dict[str, object] = {
             "version_id": eff_version_id,
             "start": request.start,
@@ -829,6 +849,7 @@ class MariaDBMarketStore:
         query = self._build_read_rows_sql(
             dialect, target_table, symbols, fields,
             filter_version=eff_filter_version, filter_cutoff=eff_cutoff is not None,
+            require_verified_pit=require_verified,
         )
         if dialect == "sqlite":
             parameters = _sqlite_bind_params(parameters)
@@ -852,6 +873,7 @@ class MariaDBMarketStore:
         start: date | None = None,
         end: date | None = None,
         dataset_id: str | None = None,
+        knowledge_cutoff: datetime | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Return lightweight per-symbol row counts and min/max trade dates in canonical DB."""
         clean_syms = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
@@ -870,6 +892,11 @@ class MariaDBMarketStore:
         if end is not None:
             params["end_dt"] = end
             date_filters.append("AND trade_date <= :end_dt")
+        if knowledge_cutoff is not None:
+            cutoff_db = _database_datetime(knowledge_cutoff)
+            params["kc_ts"] = cutoff_db
+            params["kc_date"] = cutoff_db.date() if cutoff_db is not None else (end or date.today())
+            date_filters.append("AND (available_at <= :kc_ts OR (available_at IS NULL AND trade_date <= :kc_date))")
         filter_sql = " ".join(date_filters)
         try:
             with self.engine.connect() as connection:
@@ -995,6 +1022,7 @@ def _version_from_metadata(
     request: HistoryRequest,
     frame: pd.DataFrame,
     is_manual_override: bool,
+    warnings: tuple[DataWarning, ...] = (),
 ) -> CanonicalVersion:
     try:
         quality_status = DataStatus(str(metadata["quality_status"]))
@@ -1016,6 +1044,7 @@ def _version_from_metadata(
         content_hash=str(metadata["content_hash"]),
         is_manual_override=is_manual_override,
         published=bool(metadata["published"]),
+        warnings=tuple(warnings),
     )
 
 
