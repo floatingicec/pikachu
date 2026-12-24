@@ -101,7 +101,20 @@ def _build_controls_row3(defaults: dict[str, Any] | None = None) -> dbc.Row:
     d = defaults or {}
     c_fw = dcc.Dropdown(id="smx-fly-weights", options=[{"label": "Duration-Neutral (DV01)", "value": "duration_neutral"}, {"label": "Equal (50/50)", "value": "equal_50_50"}], value=d.get("fly_weight_mode", "duration_neutral"), clearable=False, className="text-dark")
     c_em = dcc.Dropdown(id="smx-entry-mode", options=[{"label": "Unconditional", "value": "unconditional"}, {"label": "Signal-Gated", "value": "signal"}], value=d.get("entry_mode", "unconditional"), clearable=False, className="text-dark")
-    c_sn = dcc.Dropdown(id="smx-signal-name", options=[{"label": "TSMOM", "value": "tsmom"}, {"label": "Carry Diff", "value": "carry"}, {"label": "Mean-Rev Z", "value": "zscore"}, {"label": "25D Skew", "value": "skew_25d"}, {"label": "25D Fly", "value": "fly_25d"}, {"label": "Rates Fly Z", "value": "fly_z"}], value=d.get("signal_name", "tsmom"), clearable=False, className="text-dark")
+    c_sn = dcc.Dropdown(
+        id="smx-signal-name",
+        options=[
+            {"label": "TSMOM", "value": "tsmom"},
+            {"label": "Carry Z", "value": "carry_z"},
+            {"label": "Mean-Rev Z", "value": "mean_reversion"},
+            {"label": "VRP", "value": "vrp"},
+            {"label": "25D Skew Z", "value": "skew_z"},
+            {"label": "25D / Rates Fly Z", "value": "fly_z"},
+        ],
+        value=d.get("signal_name", "tsmom"),
+        clearable=False,
+        className="text-dark",
+    )
     c_sm = dcc.Dropdown(id="smx-sampling-mode", options=[{"label": "Non-Overlapping", "value": "non_overlapping"}, {"label": "Overlapping (Daily)", "value": "overlapping"}], value=d.get("sampling_mode", "non_overlapping"), clearable=False, className="text-dark")
     btns = dbc.ButtonGroup([dbc.Button("🚀 Run Matrix", id="smx-run-btn", color="primary", size="sm"), dbc.Button("🛑 Cancel", id="smx-cancel-btn", color="danger", size="sm", disabled=True)], className="w-100")
     return dbc.Row([_col("Fly Weights", c_fw, 2), _col("Entry Mode", c_em, 2), _col("Signal", c_sn, 2), _col("Sampling", c_sm, 3), _col("Execute", btns, 3)], className="g-2")

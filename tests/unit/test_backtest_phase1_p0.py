@@ -196,3 +196,57 @@ def test_p0_5_rates_matrix_zero_phantom_rolldown_and_duration_scaled_carry():
     spot_src = open("src/backtest/matrix/fx_spot_runner.py", encoding="utf-8").read()
     assert "fillna(10.0)" not in rates_src
     assert "fillna(10.0)" not in spot_src
+
+
+def test_p0_6_10_strategy_matrix_dropdown_and_trade_ticket_contracts():
+    from src.backtest.matrix.signal_regime import SUPPORTED_SIGNALS
+    from src.dash_app.components.strategy_matrix_panel import _build_controls_row3
+    from src.core.trade_ticket import TradeTicket
+    from src.backtest.fx_vol_backtest_engine import SUPPORTED_STRUCTURES
+    from src.dash_app.tabs.backtest_tab import strategy_options
+
+    row3 = _build_controls_row3()
+    stack = [row3]
+    sig_opts = None
+    while stack:
+        node = stack.pop()
+        if getattr(node, "id", None) == "smx-signal-name":
+            sig_opts = [o["value"] for o in node.options]
+            break
+        ch = getattr(node, "children", None)
+        if isinstance(ch, (list, tuple)):
+            stack.extend(ch)
+        elif ch is not None and not isinstance(ch, (str, bytes)):
+            stack.append(ch)
+    assert sig_opts and set(sig_opts).issubset(set(SUPPORTED_SIGNALS))
+
+    for side in ("CALL", "PUT"):
+        tk_dig = TradeTicket(symbol="EURUSD", direction="LONG", instrument_type="digital", option_spec={"side": side, "tenor": "1M"})
+        assert tk_dig.to_fx_vol_backtest_prefill()["structure"] in SUPPORTED_STRUCTURES
+
+    valid_bt_strats = {o["value"] for o in strategy_options}
+    for strat_label in ("FX Carry", "Trend Momentum", "Rates RV Mean Rev", "Seasonality"):
+        tk = TradeTicket(symbol="USDJPY", direction="LONG", strategy=strat_label)
+        pf_bt = tk.to_strategy_backtest_prefill()
+        assert pf_bt["strategy"] in valid_bt_strats, f"Invalid /backtest strategy {pf_bt['strategy']!r}"
+
+
+def test_p0_7_backtest_tab_no_artificial_094_haircut_or_mock_ko_hist():
+    from src.dash_app.tabs.backtest_tab import compute_slippage_adjusted_pnl
+
+    idx = pd.bdate_range("2025-01-01", periods=60)
+    pnl_df = pd.DataFrame(
+        {
+            "position": np.ones(60),
+            "mark": 100.0 * np.cumprod(1.0 + np.full(60, 0.001)),
+            "daily_total_pnl": np.full(60, 100.0),
+            "returns": np.full(60, 0.001) + np.sin(np.arange(60)) * 0.0002,
+        },
+        index=idx,
+    )
+    out = compute_slippage_adjusted_pnl(pnl_df, slippage_bps=0.0, borrow_rate_bps=0.0, initial_capital=100_000.0)
+    assert out["net_sharpe"] == pytest.approx(out["gross_sharpe"], rel=1e-9)
+
+    src_text = open("src/dash_app/tabs/backtest_tab.py", encoding="utf-8").read()
+    assert "* 0.94" not in src_text
+    assert "[5, 10, 15]" not in src_text

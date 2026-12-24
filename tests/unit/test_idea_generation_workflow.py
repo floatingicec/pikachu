@@ -85,7 +85,7 @@ def test_trade_ticket_v2_roundtrip_and_routing():
     assert t_spot.canonical_ticker() == "EURUSD Curncy"
     pf_s = t_spot.to_strategy_backtest_prefill()
     assert pf_s["symbol"] == "EURUSD Curncy"
-    assert pf_s["strategy"] == "fx_carry_momentum"
+    assert pf_s["strategy"] == "vol_risk"
 
     # ERKO FX option ticket -> routes to /fxvol?tab=tab-vol-backtest
     t_opt = TradeTicket(

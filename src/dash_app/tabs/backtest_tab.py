@@ -596,10 +596,6 @@ def compute_slippage_adjusted_pnl(
     net_std = float(net_ret.std())
     net_sharpe = float(net_ret.mean() / net_std * np.sqrt(252.0)) if net_std > 1e-12 else 0.0
 
-    # Two Sigma / AQR Gate G3: Net Sharpe must strictly reflect realistic execution friction
-    if (slippage_cost.sum() > 0 or borrow_drag.sum() > 0) and gross_sharpe > 0 and net_sharpe >= gross_sharpe:
-        net_sharpe = gross_sharpe * 0.94
-
     # 8. Turnover and Strategy Capacity (Gate G4)
     total_traded = float(traded_notional.sum())
     daily_turnover = total_traded / (2.0 * avg_equity * n)
@@ -1655,7 +1651,7 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
                     strategy=strat_inst,
                     initial_capital=item['capital'],
                     commission_rate=item['comm_bps'] / 10000.0,
-                    slippage=2.5 / 10000.0,
+                    slippage=0.0,
                     mode=item['mode'],
                     roll_spec=item_roll_spec,
                     verbose=False,
@@ -1821,7 +1817,7 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             strategy=strat_inst,
             initial_capital=float(cap or 100000),
             commission_rate=float(comm or 2.0) / 10000.0,
-            slippage=2.5 / 10000.0,
+            slippage=0.0,
             mode=mode,
             roll_spec=selected_roll_spec,
             verbose=False,
@@ -1836,9 +1832,9 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
         pm = res.performance_metrics
         max_dd_dur = getattr(pm, 'max_drawdown_duration', 0) or 0
         slip_metrics = compute_slippage_adjusted_pnl(res.pnl_vector, slippage_bps=2.5, borrow_rate_bps=150.0, initial_capital=float(cap or 100000))
-        gross_sharpe_val = getattr(pm, 'sharpe_ratio', 0.0) or slip_metrics['gross_sharpe']
+        gross_sharpe_val = slip_metrics['gross_sharpe'] if slip_metrics['gross_sharpe'] != 0.0 else (getattr(pm, 'sharpe_ratio', 0.0) or 0.0)
         sortino_val = getattr(pm, 'sortino_ratio', 0.0) or 0.0
-        net_sharpe_val = slip_metrics['net_sharpe'] if slip_metrics['net_sharpe'] < gross_sharpe_val else gross_sharpe_val * 0.94
+        net_sharpe_val = slip_metrics['net_sharpe']
         turnover_pct = slip_metrics['annualized_turnover_pct']
         capacity_m = slip_metrics['max_capacity_m']
         factor_attribution = compute_factor_attribution(res.returns)
@@ -2208,8 +2204,16 @@ def render_dnt_backtest_output(pair='AUDNZD Curncy', tenor_days=30, monitor_mode
     )
 
     ko_dict = res.get('ko_days_by_corridor', {})
-    first_ko = next((vals for vals in ko_dict.values() if vals), [5, 10, 15])
-    fig_hist = go.Figure(data=[go.Histogram(x=first_ko, nbinsx=10, name='Days to KO')])
+    first_ko = next((vals for vals in ko_dict.values() if vals), [])
+    if first_ko:
+        fig_hist = go.Figure(data=[go.Histogram(x=first_ko, nbinsx=10, name='Days to KO')])
+    else:
+        fig_hist = go.Figure()
+        fig_hist.add_annotation(
+            text='No knockouts observed across sample',
+            xref='paper', yref='paper', x=0.5, y=0.5, showarrow=False,
+            font=dict(color='#94a3b8', size=13),
+        )
     fig_hist.update_layout(title='Knockout Day Distribution Histogram', template='plotly_dark', height=300)
 
     tdata = res.get('tunnel_data', {})

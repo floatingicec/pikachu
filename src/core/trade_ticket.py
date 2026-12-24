@@ -210,7 +210,7 @@ class TradeTicket:
         pair6 = self.symbol.upper().replace(" CURNCY", "").replace("/", "").replace(" ", "")[:6] or "EURUSD"
         spec = self.option_spec or {}
         struct_map = {
-            "digital": "Digital Call" if str(spec.get("side", "CALL")).upper() == "CALL" else "Digital Put",
+            "digital": "European Digital Call" if str(spec.get("side", "CALL")).upper() == "CALL" else "European Digital Put",
             "erko": "RKO Call" if str(spec.get("side", "CALL")).upper() == "CALL" else "RKO Put",
             "rko": "RKO Call" if str(spec.get("side", "CALL")).upper() == "CALL" else "RKO Put",
             "dnt": "DNT Barrier",
@@ -236,18 +236,20 @@ class TradeTicket:
     def to_strategy_backtest_prefill(self) -> Dict[str, Any]:
         """Build prefill dict for `/backtest` Single-Asset Strategy Backtester."""
         strat_raw = str(self.backtest_params.get("strategy_name") or self.strategy or "").lower()
-        if "carry" in strat_raw:
-            strat = "fx_carry_momentum"
-        elif "season" in strat_raw:
-            strat = "seasonality"
+        if "carry" in strat_raw or "vrp" in strat_raw:
+            strat = "vol_risk"
         elif "mean" in strat_raw or "rv" in strat_raw or "revert" in strat_raw or "z" in strat_raw:
             strat = "mean_reversion"
-        elif "trend" in strat_raw or "mom" in strat_raw or "cta" in strat_raw:
-            strat = "trend_following"
+        elif "breakout" in strat_raw:
+            strat = "breakout"
+        elif "rsi" in strat_raw:
+            strat = "rsi_oscillator"
+        elif "sma" in strat_raw:
+            strat = "sma_crossover"
         elif "opt" in strat_raw or "straddle" in strat_raw:
             strat = "fx_opt_straddle"
         else:
-            strat = "trend_following"
+            strat = "momentum"
         return {
             "ticket_id": self.ticket_id,
             "symbol": self.canonical_ticker(),
