@@ -126,3 +126,25 @@ def test_backtest_engine_multi_symbol_finalize_and_equity_sizing():
     # Short proceeds must NOT inflate sizing above equity
     short_qty = abs(res.position_history["SYM_B"].iloc[-1])
     assert short_qty * 100.0 <= 100_000.0
+
+
+def test_rejected_order_clears_fill_fields_and_engine_run_respects_symbols_subset():
+    pf = Portfolio(initial_cash=1_000.0, allow_shorting=False)
+    t0 = pd.Timestamp("2026-06-01")
+    rejected_buy = pf.execute_order(Order(symbol="AAPL", side=OrderSide.BUY, quantity=100.0), 100.0, t0)
+    assert rejected_buy.status == "rejected"
+    assert rejected_buy.filled_price is None
+    assert rejected_buy.filled_time is None
+    assert rejected_buy.filled_quantity == 0.0
+    assert rejected_buy.commission == 0.0
+
+    idx = pd.bdate_range("2026-06-01", periods=4)
+    bd = BacktestData()
+    bd.load_from_dataframe(pd.DataFrame({"close_price": [100.0, 100.0, 105.0, 110.0]}, index=idx), "SYM_A")
+    bd.load_from_dataframe(pd.DataFrame({"close_price": [100.0, 100.0, 95.0, 90.0]}, index=idx), "SYM_B")
+    eng = BacktestEngine(bd, _MultiSymStrategy("Subset"), initial_capital=100_000.0, roll_spec=RollSpec.none())
+    res = eng.run(symbols=["SYM_A"], verbose=False)
+    assert list(res.position_history.columns) == ["SYM_A"]
+    assert res.pnl_vector["instrument"].iloc[0] == "SYM_A"
+    # Equal-weight sizing with 1 active symbol sizes ~95% (950 shares at $100), not 47.5%
+    assert abs(res.position_history["SYM_A"].iloc[-1] - 950.0) < 1e-6

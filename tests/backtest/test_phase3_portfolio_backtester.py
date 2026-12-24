@@ -306,3 +306,85 @@ def test_seasoned_ois_swap_uses_full_historical_fixing_schedule():
     v_high = pb_high._value_swap(dict(trade), end)
     # Receiver pays floating SOFR: lower historical SOFR fixings yield strictly higher NPV!
     assert v_low["npv"] > v_high["npv"] + 10_000.0
+
+
+def test_option_entry_tc_conserved_across_multiday_backtest():
+    start, end = dt.date(2026, 6, 1), dt.date(2026, 6, 5)
+    pb = PortfolioBacktester(start, end, data_access=_EmptyDAO())
+    spots = {
+        dt.date(2026, 6, 1): 100.0,
+        dt.date(2026, 6, 2): 102.0,
+        dt.date(2026, 6, 3): 101.0,
+        dt.date(2026, 6, 4): 104.0,
+        dt.date(2026, 6, 5): 103.5,
+    }
+    pb.get_historical_price = lambda tk, d: spots[d] if tk == "SPX Index" else None
+    pb.add_trade("opt_tc", "Option", {
+        "spot_ticker": "SPX Index",
+        "entry_date": start,
+        "expiry": dt.date(2026, 7, 15),
+        "strike": 100.0,
+        "option_type": "call",
+        "multiplier": 100.0,
+        "direction": "long",
+        "vol": 0.20,
+        "rf": 0.04,
+        "slippage_bps": 50.0,
+        "bid_ask_spread_bps": 20.0,
+    })
+    pb.run_backtest()
+
+    hist = pb.trades[0]["history"]
+    entry_tc = hist[0]["transaction_cost"]
+    assert entry_tc > 0.0
+    assert hist[0]["daily_pnl"] == pytest.approx(-entry_tc, abs=1e-9)
+    assert hist[0]["pnl_tc"] == pytest.approx(-entry_tc, abs=1e-9)
+    assert sum(h["daily_pnl"] for h in hist) == pytest.approx(
+        (hist[-1]["npv"] - hist[0]["npv"]) - entry_tc, abs=1e-9
+    )
+
+
+def test_resolve_fx_discount_factor_restricts_usso3z_fallback_to_usd(monkeypatch):
+    import src.backtest.portfolio_backtester as pb_mod
+
+    d = dt.date(2026, 6, 1)
+    expiry = dt.date(2026, 7, 1)
+    pb = PortfolioBacktester(d, expiry, data_access=_EmptyDAO())
+    pb.data_cache = {"USSO3Z Curncy": {d: 4.50}}
+    monkeypatch.setattr(
+        pb_mod,
+        "get_discount_factor",
+        lambda *a, **k: (_ for _ in ()).throw(LookupError("no curve in DB")),
+    )
+
+    # Non-USD quote currencies must fail closed (None), never borrow USSO3Z Curncy
+    assert pb._resolve_fx_discount_factor({}, "JPY", d, expiry, 30) is None
+    assert pb._resolve_fx_discount_factor({}, "CNH", d, expiry, 30) is None
+    # USD quote currency may still fall back to USSO3Z Curncy
+    df_usd = pb._resolve_fx_discount_factor({}, "USD", d, expiry, 30)
+    assert df_usd is not None and 0.99 < df_usd < 1.0
+
+
+def test_fx_forward_spread_preserves_zero_par_entry_points():
+    entry_d = dt.date(2026, 6, 1)
+    val_d = dt.date(2026, 6, 4)
+    pb = PortfolioBacktester(entry_d, val_d, data_access=_EmptyDAO())
+    pb.data_cache = {
+        "USDSGD Curncy": {entry_d: 1.35, val_d: 1.35},
+        "USDSGD3M Curncy": {entry_d: 0.0, val_d: 10.0},
+        "USDSGD6M Curncy": {entry_d: 0.0, val_d: 30.0},
+    }
+    pb.add_trade("zero_entry_sp", "fx_forward_spread", {
+        "spot_ticker": "USDSGD Curncy",
+        "near_points_ticker": "USDSGD3M Curncy",
+        "far_points_ticker": "USDSGD6M Curncy",
+        "notional_usd": 10_000_000.0,
+        "entry_date": entry_d,
+        "pip_scale": 10000.0,
+        "quote_rate": 0.03,
+        "direction": "long",
+    })
+    res = pb._value_fx_forward_spread(pb.trades[0], val_d)
+    assert res is not None
+    # Spread moved from (0 - 0) = 0 pts to (30 - 10) = 20 pts -> +$20,000 native SGD roll gain
+    assert res["pnl_curve_roll_native"] == pytest.approx(20_000.0, abs=1e-9)

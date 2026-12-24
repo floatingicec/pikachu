@@ -321,3 +321,47 @@ def test_fx_option_runner_uses_pair_ds_is_em_and_dnt_tc_reconciliation():
     dnt_det = det_dnt[dnt_row.row_id]
     assert dnt_det.trades_df["tc_cost"].iloc[0] > 0.0
     assert sum(dnt_det.daily_returns) == pytest.approx(dnt_det.trades_df["net_pnl"].sum(), abs=1e-6)
+
+
+def test_fx_option_runner_usdjpy_finances_usd_cash_at_rf():
+    spots = np.full(25, 150.0, dtype=float)
+    # USDJPY: rd = JPY = 0.5%, rf = USD = 5.0% -> USD option premium cash MUST finance at rf = 5.0%!
+    ds = _make_usdjpy_dataset(spots, rd=0.005, rf=0.05)
+    cfg = MatrixConfig(
+        start_date=ds.spot.index[0].date(),
+        end_date=ds.spot.index[-1].date(),
+        fx_pairs=["USDJPY"],
+        windows=["1M"],
+        strike_mode="fixed",
+        hedge_mode="unhedged",
+        option_tc_vol_pts=0.0,
+        include_dnt=False,
+    )
+    rows, details = run_fx_option_matrix(ds, cfg)
+    long_call = next(r for r in rows if r.strategy == "ATM Call" and r.direction == "Long")
+    t_vec = details[long_call.row_id].trades_df.iloc[0]
+
+    struct = OptionStructure("ATM Call", "ATM", (OptionLeg(True, 0.50, None, 1.0),))
+    h_bars, tau_0 = HORIZON_SPECS["1M"]
+    regimes = pd.Series("Normal", index=ds.spot.index)
+    _, trades_c = simulate_option_cohort(
+        struct, "Long", "Unhedged", "Fixed", h_bars, tau_0, None,
+        ds.spot, ds.rd, ds.rf, ds.vols["1M"], cfg, regimes, None, pair="USDJPY", is_em=False,
+    )
+    t_coh = trades_c.iloc[0]
+
+    # Exact expected funding across 1M bars with r_usd = rf = 5.0% (10x larger than JPY rd = 0.5%)
+    t_en = 1
+    k = float(solve_strike_from_delta(150.0, tau_0, 0.005, 0.05, 0.10, -0.01, 0.004, 0.50, True))
+    expected_fund = 0.0
+    for d in range(1, h_bars + 1):
+        tau_prev = max(0.0, tau_0 * (h_bars - (d - 1)) / h_bars)
+        v_prev = float(
+            reprice_fixed_strike_mtm(150.0, k, tau_prev, 0.005, 0.05, 0.10, -0.01, 0.004, True)["price"]
+        ) / 150.0 * 100.0
+        cal_d = float((ds.spot.index[t_en + d] - ds.spot.index[t_en + d - 1]).days)
+        expected_fund += -0.05 * v_prev * (cal_d / 365.0)
+
+    assert t_vec["funding_pnl"] == pytest.approx(expected_fund, abs=1e-9)
+    assert t_coh["funding_pnl"] == pytest.approx(expected_fund, abs=1e-9)
+    assert abs(t_vec["funding_pnl"]) > 5.0 * abs(expected_fund * (0.005 / 0.05))

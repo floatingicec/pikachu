@@ -361,6 +361,18 @@ class PortfolioBacktester:
         else:
             self._run_backtest_internal()
 
+    @staticmethod
+    def _is_trade_active(t: dict, d: dt.date) -> bool:
+        """Return True if trade ``t`` should be valued on ``d`` (unwinds at expiry unless rolling FX)."""
+        if d < t["entry_date"]:
+            return False
+        t_type = str(t.get("trade_type", "")).lower()
+        roll_policy = str(t.get("roll_policy", "hold_to_expiry")).lower()
+        if t_type == "fx" and roll_policy in {"auto_roll", "constant_maturity"}:
+            return True
+        active_expiry = t.get("_active_expiry", t.get("expiry"))
+        return active_expiry is None or d <= active_expiry
+
     def _run_backtest_internal(self) -> None:
         all_dates = [
             self.start_date + dt.timedelta(days=i)
@@ -374,7 +386,7 @@ class PortfolioBacktester:
             t["_roll_history"] = []
         for d in all_dates:
             for t in self.trades:
-                if d >= t["entry_date"]:
+                if self._is_trade_active(t, d):
                     val = self._value_trade(t, d)
                     if val is not None:
                         self.results[t["trade_id"]][d] = val
@@ -444,7 +456,7 @@ class PortfolioBacktester:
             try:
                 return float(get_discount_factor(quote_ccy, d, days_to_expiry, curve_type="OIS_DISCOUNT"))
             except (LookupError, ValueError):
-                if "USSO3Z Curncy" in self.data_cache or "get_historical_price" in self.__dict__:
+                if quote_ccy == "USD" and ("USSO3Z Curncy" in self.data_cache or "get_historical_price" in self.__dict__):
                     ois_raw = self.get_historical_price("USSO3Z Curncy", d)
                     if ois_raw is not None:
                         unit = str(t.get("rate_unit", "pct")).strip().lower()
@@ -553,8 +565,13 @@ class PortfolioBacktester:
         pip_scale = float(t.get("pip_scale") or FXForwardPricer.pip_scale(t["spot_ticker"]))
         notional_usd = float(t.get("notional_usd", 50_000_000.0))
         direction = 1.0 if str(t.get("direction", "long")).lower() in ("long", "buy") else -1.0
-        entry_near = t.setdefault("entry_near_points", self.get_historical_price(t["near_points_ticker"], t["entry_date"]) or near_pts)
-        entry_far = t.setdefault("entry_far_points", self.get_historical_price(t["far_points_ticker"], t["entry_date"]) or far_pts)
+        if "entry_near_points" not in t:
+            raw_near = self.get_historical_price(t["near_points_ticker"], t["entry_date"])
+            t["entry_near_points"] = near_pts if raw_near is None else raw_near
+        if "entry_far_points" not in t:
+            raw_far = self.get_historical_price(t["far_points_ticker"], t["entry_date"])
+            t["entry_far_points"] = far_pts if raw_far is None else raw_far
+        entry_near, entry_far = t["entry_near_points"], t["entry_far_points"]
         curr_spread_pts = float(far_pts) - float(near_pts)
         pts_change = (curr_spread_pts - (float(entry_far) - float(entry_near))) * direction
         pnl_curve_roll_native = notional_usd * (pts_change / pip_scale)
@@ -846,7 +863,7 @@ class PortfolioBacktester:
         ccy = str(t.get("currency", "USD")).upper()
         return {
             "spot": float(spot), "rf": rf_rate, "vol": vol, "price": price, "multiplier": mult,
-            "direction_sign": dir_sign, "npv": dir_sign * price * mult - tc_cost,
+            "direction_sign": dir_sign, "npv": dir_sign * price * mult,
             "transaction_cost": tc_cost, "delta": dir_sign * delta, "gamma": dir_sign * gamma,
             "vega": dir_sign * vega, "theta": dir_sign * theta, "rho": dir_sign * rho,
             "native_currency": ccy, "base_currency": self.reporting_currency,
@@ -897,7 +914,7 @@ class PortfolioBacktester:
             "native_currencies": leg_ccys,
             "native_currency": ml_val.base_currency,
             "base_currency": ml_val.base_currency,
-            "base_converted": True,
+            "base_converted": (ml_val.base_currency == self.reporting_currency),
             "fx_to_base": 1.0,
             "pricing_model": vr.pricing_model,
             "_market_ctx": market_ctx,
@@ -980,7 +997,8 @@ class PortfolioBacktester:
         })
 
     def _attribute_option_pnl(self, t: dict, prev_d: dt.date, d: dt.date, prev: dict, curr: dict) -> None:
-        total_pnl = curr["npv"] - prev["npv"]
+        tc = float(curr.get("transaction_cost", 0.0))
+        total_pnl = (curr["npv"] - prev["npv"]) - tc
         mult = float(curr.get("multiplier", t.get("multiplier", t.get("notional", 100.0))))
         d_s, d_vol, d_r = curr["spot"] - prev["spot"], curr["vol"] - prev["vol"], curr["rf"] - prev["rf"]
         pnl_delta = prev["delta"] * d_s * mult
@@ -988,10 +1006,12 @@ class PortfolioBacktester:
         pnl_vega = prev["vega"] * d_vol * mult
         pnl_theta = prev["theta"] * (d - prev_d).days * mult / 365.25
         pnl_rho = prev["rho"] * d_r * mult
+        pnl_tc = -tc
         curr.update({
             "daily_pnl": total_pnl, "pnl_delta": pnl_delta, "pnl_gamma": pnl_gamma,
             "pnl_vega": pnl_vega, "pnl_theta": pnl_theta, "pnl_rho": pnl_rho,
-            "pnl_residual": total_pnl - (pnl_delta + pnl_gamma + pnl_vega + pnl_theta + pnl_rho),
+            "pnl_tc": pnl_tc,
+            "pnl_residual": total_pnl - (pnl_delta + pnl_gamma + pnl_vega + pnl_theta + pnl_rho + pnl_tc),
         })
 
     def _multileg_step_decomposition(

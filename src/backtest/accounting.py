@@ -272,7 +272,7 @@ class AccountingLedger:
             hedge_pnl=components["hedge_pnl"],
             funding_pnl=total_funding,
             fx_translation_pnl=components["fx_translation_pnl"],
-            transaction_cost=-total_tc,
+            transaction_cost=0.0 if total_tc == 0.0 else -total_tc,
             residual_pnl=residual,
             equity_base=self._equity_base,
             cash_collateral_base=self._cash_collateral_base,

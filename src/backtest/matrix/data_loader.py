@@ -668,7 +668,7 @@ def _build_rates_dataset(
 
 
 def _extract_usd_ois_decimal(available: set[str], close_df: pd.DataFrame) -> pd.Series:
-    """Splice USD OIS anchor candidates via combine_first (USOSFR1 preferred, USGG3M fills gaps)."""
+    """Splice USD OIS anchor candidates in _USD_OIS_CANDIDATES order (SOFRRATE Index first, USGG3M fallback)."""
     spliced: pd.Series | None = None
     for sym in _USD_OIS_CANDIDATES:
         if sym in available and sym in close_df.columns:

@@ -201,3 +201,95 @@ def test_rates_rv_business_day_schedule_rolls_weekend_start_and_end():
         assert s["expiry"] > s["entry_date"]
     assert submitted[0]["entry_date"] == dt.date(2026, 6, 8)
     assert {s["tenor"]: s["type"] for s in submitted[:2]} == {5.0: "payer", 30.0: "receiver"}
+
+
+def test_rates_rv_unwinds_batches_at_expiry_and_preserves_cumulative_realized_pnl():
+    start, end = dt.date(2026, 6, 1), dt.date(2026, 7, 15)
+    bt = RatesRVBacktester(start, end, ccy="USD", sizing_mode="dv01_target", target_dv01=10_000.0)
+    bt.engine.generate_trade_ideas = lambda *a, **k: pd.DataFrame(
+        [
+            {
+                "Currency": "USD",
+                "Tenor": "10Y",
+                "Strategy": "Outright",
+                "Direction": "RECEIVE",
+                "Conviction": 5,
+                "Rationale": "Test unwind",
+            }
+        ]
+    )
+
+    # Batch 1 enters 2026-06-01 at 4.50%; curve rallies to 4.00% during Batch 1, then stays flat at 4.00%
+    def _px(tk, d):
+        if d <= dt.date(2026, 6, 1):
+            return 4.50
+        return 4.00
+
+    bt.backtester.get_historical_price = _px
+    df = bt.run(rebalance_days=14)
+    assert not df.empty
+
+    trades = bt.backtester.trades
+    assert len(trades) >= 2
+    batch1 = trades[0]
+    tid1 = batch1["trade_id"]
+    results_1 = bt.backtester.results[tid1]
+    assert max(results_1.keys()) <= batch1["expiry"]
+    assert batch1["expiry"] < end
+
+    realized_1 = sum(v["daily_pnl"] for v in results_1.values())
+    assert realized_1 > 100_000.0
+    other_pnl = sum(
+        v["daily_pnl"]
+        for tid, res_map in bt.backtester.results.items()
+        if tid != tid1
+        for v in res_map.values()
+    )
+
+    # Post-expiry dates must NOT revalue Batch 1 and cumulative PnL must preserve Batch 1's realized gain
+    pnl_vec = bt.backtester.get_pnl_vector(initial_capital=1_000_000.0, reporting_currency="USD")
+    post_expiry = df[df["date"] > batch1["expiry"]]
+    assert not post_expiry.empty
+    assert all(tid1 not in row["details"] for _, row in post_expiry.iterrows())
+    assert float(pnl_vec["cumulative_total_pnl"].iloc[-1]) == pytest.approx(realized_1 + other_pnl, abs=1e-6)
+    assert float(df["portfolio_pnl"].sum()) == pytest.approx(realized_1 + other_pnl, abs=1e-6)
+    assert float(pnl_vec["cumulative_total_pnl"].iloc[-1]) > 100_000.0
+
+
+def test_rates_rv_2s5s10s_proportional_max_notional_preserves_dv01_neutrality():
+    start, end = dt.date(2026, 6, 1), dt.date(2026, 6, 10)
+    bt = RatesRVBacktester(
+        start,
+        end,
+        ccy="USD",
+        sizing_mode="dv01_target",
+        target_dv01=100_000.0,
+        max_notional=100_000_000.0,
+    )
+    bt.engine.generate_trade_ideas = lambda *a, **k: pd.DataFrame(
+        [
+            {
+                "Currency": "USD",
+                "Tenor": "2s5s10s",
+                "Strategy": "Butterfly",
+                "Direction": "RECEIVE_BELLY",
+                "Conviction": 5,
+                "Rationale": "Capped fly neutrality",
+            }
+        ]
+    )
+    curve_map = {"USOSFR2 Curncy": 4.00, "USOSFR5 Curncy": 4.20, "USOSFR10 Curncy": 4.50}
+    bt.backtester.get_historical_price = lambda tk, d: curve_map.get(tk, 4.20)
+    submitted = []
+    bt.backtester.add_trade = lambda tid, ttype, specs: submitted.append(dict(specs))
+    bt.run(rebalance_days=20)
+
+    assert len(submitted) == 3
+    by_tenor = {s["tenor"]: s for s in submitted}
+    assert max(s["notional"] for s in submitted) == pytest.approx(100_000_000.0, rel=1e-9)
+    assert by_tenor[2.0]["notional"] == pytest.approx(100_000_000.0, rel=1e-9)
+
+    dv_w1 = calculate_swap_dv01(2.0, by_tenor[2.0]["notional"], by_tenor[2.0]["fixed_rate"])
+    dv_b = calculate_swap_dv01(5.0, by_tenor[5.0]["notional"], by_tenor[5.0]["fixed_rate"])
+    dv_w2 = calculate_swap_dv01(10.0, by_tenor[10.0]["notional"], by_tenor[10.0]["fixed_rate"])
+    assert abs((dv_w1 + dv_w2) - dv_b) < 1e-6

@@ -290,6 +290,8 @@ class Portfolio:
         else:
             order.commission = 0.0
             order.filled_quantity = 0.0
+            order.filled_price = None
+            order.filled_time = None
 
         if order in self.pending_orders:
             self.pending_orders.remove(order)

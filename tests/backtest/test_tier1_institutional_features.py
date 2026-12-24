@@ -23,6 +23,7 @@ def test_almgren_chriss_market_impact():
         'spot_ticker': 'USDCNH Curncy',
         'p1m_ticker': 'CNH1M Curncy',
         'p3m_ticker': 'CNH3M Curncy',
+        'ois_ticker': 'USSO3Z Curncy',
         'entry_date': d,
         'adv': 500_000_000.0,
         'daily_vol': 0.005,
@@ -36,6 +37,7 @@ def test_almgren_chriss_market_impact():
         'spot_ticker': 'USDCNH Curncy',
         'p1m_ticker': 'CNH1M Curncy',
         'p3m_ticker': 'CNH3M Curncy',
+        'ois_ticker': 'USSO3Z Curncy',
         'entry_date': d,
         'adv': 500_000_000.0,
         'daily_vol': 0.005,
@@ -74,6 +76,7 @@ def test_full_revaluation_stress_grid():
         'spot_ticker': 'USDCNH Curncy',
         'p1m_ticker': 'CNH1M Curncy',
         'p3m_ticker': 'CNH3M Curncy',
+        'ois_ticker': 'USSO3Z Curncy',
         'entry_date': d
     })
     

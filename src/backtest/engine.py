@@ -122,7 +122,7 @@ class BacktestResult:
     
     # Trade log
     trade_log: List[Dict] = field(default_factory=list)
-    order_log: List[Dict] = field(default_factory=list)
+    order_log: List[Order] = field(default_factory=list)
     
     # Summary
     summary: Dict[str, Any] = field(default_factory=dict)
@@ -161,7 +161,9 @@ class BacktestEngine:
     - Risk metrics
     - Transaction costs
     """
-    
+
+    _active_symbols: Optional[List[str]] = None
+
     def __init__(self,
                  data: BacktestData,
                  strategy: Union[Strategy, str],
@@ -231,6 +233,7 @@ class BacktestEngine:
         self.portfolio.reset()
         self._pending_signals = {}
         symbols = symbols or list(self.data.data.keys())
+        self._active_symbols = list(symbols)
         self._validate_run_dates(symbols, start_date, end_date)
         data_iter = DataIterator(self.data, symbols)
         self._prepare_signals_and_roll(data_iter)
@@ -471,7 +474,7 @@ class BacktestEngine:
             return 0.0
         capital_base = max(float(self.portfolio.equity), 0.0)
         if self.position_sizing == "equal":
-            num_positions = len(self.data.symbols)
+            num_positions = len(self._active_symbols or self.data.symbols)
             if num_positions == 0:
                 return 0.0
             return (capital_base * 0.95) / num_positions / price
@@ -485,7 +488,7 @@ class BacktestEngine:
         self, equity: pd.Series
     ) -> tuple[str, pd.DataFrame, pd.DataFrame]:
         """Aggregate per-symbol position histories and build canonical P&L vector."""
-        symbols = list(self.data.data.keys())
+        symbols = list(self._active_symbols or self.data.data.keys())
         instrument = symbols[0] if len(symbols) == 1 else "+".join(symbols)
         raw_positions = self.portfolio.get_position_history_df().reindex(equity.index).fillna(0.0)
 

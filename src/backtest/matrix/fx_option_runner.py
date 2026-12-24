@@ -331,7 +331,7 @@ def _simulate_cohort_slice(
             t_curr, tau_curr, s0, is_usd_base, struct, strikes, w_eff, spot, rd, rf, v_dict, opt_tc_pts, d == n_days
         )
         cal_d = float(cal_arr[t_curr])
-        fund_d = -rdp * v_prev * (cal_d / 365.0)
+        fund_d = -(rfp if is_usd_base else rdp) * v_prev * (cal_d / 365.0)
         opt_tc_d = (open_tc if d == 1 else 0.0) + (close_tc if d == n_days else 0.0)
         h_pnl, h_tc = (0.0, 0.0)
         if is_hedged:
@@ -564,12 +564,13 @@ def _evaluate_dnt_item(
     corridor: float, strat_dir: str, window: str, pair_ds: FXPairDataset,
     spot: pd.Series, high: pd.Series, low: pd.Series, rd: pd.Series, rf: pd.Series,
     v_dict: dict[str, pd.Series], regimes: pd.Series, config: MatrixConfig,
-    gate_signal: pd.Series | None, n_trials: int,
+    gate_signal: pd.Series | None, n_trials: int, mon_mode: str = "continuous",
 ) -> tuple[StrategyWindowRow, StrategyDetail]:
     """Evaluate one DNT corridor on one window and return row and detail artifacts."""
     h_bars, tau_0 = HORIZON_SPECS[window]
     daily_pnl, trades_df = _simulate_dnt_strategy(
-        corridor, strat_dir, h_bars, tau_0, spot, high, low, rd, rf, v_dict, config, regimes, gate_signal
+        corridor, strat_dir, h_bars, tau_0, spot, high, low, rd, rf, v_dict, config, regimes, gate_signal,
+        pair=pair_ds.pair, is_em=pair_ds.is_em, mon_mode=mon_mode,
     )
     strat_name = f"DNT ±{corridor * 100:.1f}%"
     row_id = f"FX_Opt_{pair_ds.pair}_{strat_name}_{strat_dir}_Barrier_Unhedged_{window}_{config.sampling_mode}_{config.entry_mode}".replace(" ", "_")
@@ -799,7 +800,8 @@ def _eval_struct_from_cache(
         v_mat, theta_mat, d_mat, open_tc, close_tc, leg_strikes = _accumulate_cached_legs(
             struct, idx_m, t_en_act, t_mat, slice_len, h_bars, dir_mult, opt_tc, is_usd_base, spot_arr, leg_cache
         )
-        fund_mat = -rd_arr[t_mat[:, :-1]] * v_mat[:, :-1] * (cal_arr[t_mat[:, 1:]] / 365.0)
+        r_usd_arr = rf_arr if is_usd_base else rd_arr
+        fund_mat = -r_usd_arr[t_mat[:, :-1]] * v_mat[:, :-1] * (cal_arr[t_mat[:, 1:]] / 365.0)
         day_tc = np.zeros((len(t_en_act), slice_len), dtype=float)
         day_tc[:, 0], day_tc[:, -1] = open_tc, day_tc[:, -1] + close_tc
         if hedge_label == "Delta-Hedged":

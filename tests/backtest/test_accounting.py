@@ -21,6 +21,11 @@ def test_accounting_ledger_preserves_entry_tc_on_day_zero_and_reconciles_to_1e6(
         pv_base=0.0,
         transaction_cost=250.0,
     )
+    # Zero TC must emit positive +0.0 (no -0.0)
+    z_ledger = AccountingLedger(initial_capital=1_000.0)
+    rz = z_ledger.record_day(dt.date(2026, 6, 1), pv_base=0.0)
+    import math
+    assert rz.transaction_cost == 0.0 and math.copysign(1.0, rz.transaction_cost) == 1.0
     assert isinstance(r0, DailyAttributionRow)
     assert r0.delta_equity_base == pytest.approx(-250.0)
     assert r0.transaction_cost == pytest.approx(-250.0)

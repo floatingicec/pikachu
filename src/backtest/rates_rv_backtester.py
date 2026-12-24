@@ -171,19 +171,36 @@ class RatesRVBacktester:
             return float(min(notional, self.max_notional))
         return float(notional)
 
+    def _compute_uncapped_notional(
+        self, tenor: float, fixed_rate: float, conviction: Optional[float] = None
+    ) -> float:
+        """Compute uncapped trade notional before optional max_notional scaling."""
+        if self.sizing_mode == "fixed_notional":
+            return float(self.fixed_notional)
+        effective_target_dv01 = self.target_dv01
+        if self.conviction_weighted and conviction is not None and conviction > 0:
+            effective_target_dv01 *= float(conviction) / 5.0
+        return float(
+            calculate_notional_for_target_dv01(
+                tenor, effective_target_dv01, fixed_rate, self._fixed_frequency()
+            )
+        )
+
     def _compute_trade_notional(
         self, tenor: float, fixed_rate: float, conviction: Optional[float] = None
     ) -> float:
         """Compute trade notional according to sizing_mode, conviction, and max_notional."""
-        if self.sizing_mode == "fixed_notional":
-            return self._cap_notional(self.fixed_notional)
-        effective_target_dv01 = self.target_dv01
-        if self.conviction_weighted and conviction is not None and conviction > 0:
-            effective_target_dv01 *= float(conviction) / 5.0
-        notional = calculate_notional_for_target_dv01(
-            tenor, effective_target_dv01, fixed_rate, self._fixed_frequency()
-        )
-        return self._cap_notional(notional)
+        return self._cap_notional(self._compute_uncapped_notional(tenor, fixed_rate, conviction))
+
+    def _scale_leg_notionals(self, notionals: Tuple[float, ...]) -> Tuple[float, ...]:
+        """Scale all multi-leg notionals proportionally so the largest leg respects max_notional."""
+        if not notionals or self.max_notional is None or self.max_notional <= 0:
+            return tuple(float(n) for n in notionals)
+        peak = max(abs(float(n)) for n in notionals)
+        if peak <= 0.0:
+            return tuple(float(n) for n in notionals)
+        scale = min(1.0, float(self.max_notional) / peak)
+        return tuple(float(n) * scale for n in notionals)
 
     def _resolve_entry_par_rate(self, ticker: str, as_of_date: dt.date) -> Optional[float]:
         """Resolve actual historical entry par rate from backtester data; fail closed if missing."""
@@ -191,13 +208,13 @@ class RatesRVBacktester:
             return None
         try:
             raw = self.backtester.get_historical_price(ticker, as_of_date)
+            if raw is None:
+                logger.warning("Missing entry par rate for %s on %s; failing closed.", ticker, as_of_date)
+                return None
+            val = float(raw)
         except (LookupError, ValueError, KeyError, TypeError) as exc:
             logger.warning("Entry par rate lookup failed for %s on %s: %s", ticker, as_of_date, exc)
             return None
-        if raw is None:
-            logger.warning("Missing entry par rate for %s on %s; failing closed.", ticker, as_of_date)
-            return None
-        val = float(raw)
         return val if math.isfinite(val) else None
 
     def _resolve_leg_ticker(self, tickers: dict, tenor_years: float) -> str:
@@ -288,12 +305,13 @@ class RatesRVBacktester:
         type1, type2 = ("receiver", "payer") if is_steepener else ("payer", "receiver")
         if self.sizing_mode == "fixed_notional":
             freq = self._fixed_frequency()
-            n1 = self._cap_notional(self.fixed_notional)
-            dv1 = calculate_swap_dv01(t1, n1, r1, freq)
-            n2 = self._cap_notional(calculate_notional_for_target_dv01(t2, dv1, r2, freq))
+            n1_raw = float(self.fixed_notional)
+            dv1 = calculate_swap_dv01(t1, n1_raw, r1, freq)
+            n2_raw = calculate_notional_for_target_dv01(t2, dv1, r2, freq)
         else:
-            n1 = self._compute_trade_notional(t1, r1, conviction)
-            n2 = self._compute_trade_notional(t2, r2, conviction)
+            n1_raw = self._compute_uncapped_notional(t1, r1, conviction)
+            n2_raw = self._compute_uncapped_notional(t2, r2, conviction)
+        n1, n2 = self._scale_leg_notionals((n1_raw, n2_raw))
         s1 = self._build_swap_specs(tickers, t1, r1, n1, type1, entry_date, expiry_date)
         s2 = self._build_swap_specs(tickers, t2, r2, n2, type2, entry_date, expiry_date)
         self.backtester.add_trade(f"{trade_id_base}_leg1", "Swap", s1)
@@ -321,10 +339,11 @@ class RatesRVBacktester:
         t_w1, t_b, t_w2 = float(leg_tenors[0]), float(leg_tenors[1]), float(leg_tenors[2])
         r_w1, r_b, r_w2 = rates[0], rates[1], rates[2]
         freq = self._fixed_frequency()
-        n_b = self._compute_trade_notional(t_b, r_b, conviction)
-        wing_dv01 = 0.5 * calculate_swap_dv01(t_b, n_b, r_b, freq)
-        n_w1 = self._cap_notional(calculate_notional_for_target_dv01(t_w1, wing_dv01, r_w1, freq))
-        n_w2 = self._cap_notional(calculate_notional_for_target_dv01(t_w2, wing_dv01, r_w2, freq))
+        n_b_raw = self._compute_uncapped_notional(t_b, r_b, conviction)
+        wing_dv01 = 0.5 * calculate_swap_dv01(t_b, n_b_raw, r_b, freq)
+        n_w1_raw = calculate_notional_for_target_dv01(t_w1, wing_dv01, r_w1, freq)
+        n_w2_raw = calculate_notional_for_target_dv01(t_w2, wing_dv01, r_w2, freq)
+        n_w1, n_b, n_w2 = self._scale_leg_notionals((n_w1_raw, n_b_raw, n_w2_raw))
         dir_u = str(direction).strip().upper()
         rec_belly = dir_u in {"RECEIVE_BELLY", "RECEIVE_BODY", "RECEIVE", "LONG", "BUY"}
         belly_type, wing_type = ("receiver", "payer") if rec_belly else ("payer", "receiver")
