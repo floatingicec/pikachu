@@ -23,6 +23,7 @@ import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 import numpy as np
 import pandas as pd
+from src.backtest.ql_curve_cache import get_curve, ql_eval_date
 from src.data import dao, unified_dao
 from src.pricing.multileg import InstrumentType, MultiLegTrade, MultiLegValuation, value_multileg_trade
 from src.pricing.valuation_result import ValuationResult
@@ -72,7 +73,7 @@ def _compute_fx_position_mtm(
     acost: float,
     cp: float,
     reporting_ccy: str = "USD",
-    quote_to_usd: Optional[float] = None,
+    quote_to_reporting: Optional[float] = None,
 ) -> Optional[Tuple[float, float]]:
     """Compute (market_value, unrealized_pnl) in reporting_ccy for an FX spot position."""
     if cp <= 0.0 or not math.isfinite(cp):
@@ -82,9 +83,9 @@ def _compute_fx_position_mtm(
         return (qty + pnl, pnl)
     if quote_ccy == reporting_ccy:
         return (qty * cp, qty * (cp - acost))
-    if quote_to_usd is None or quote_to_usd <= 0.0:
+    if quote_to_reporting is None or quote_to_reporting <= 0.0:
         return None
-    return (qty * cp * quote_to_usd, qty * (cp - acost) * quote_to_usd)
+    return (qty * cp * quote_to_reporting, qty * (cp - acost) * quote_to_reporting)
 
 
 def parse_option_ticker(ticker: str) -> Optional[dict]:
@@ -190,12 +191,14 @@ class PortfolioEngine:
             logger.info('get_positions unavailable for portfolio %s: %s', portfolio_id, exc)
         return pd.DataFrame(columns=['position_id', 'portfolio_id', 'ticker', 'asset_class', 'quantity', 'average_cost'])
 
-    def _get_latest_price(self, ticker: str) -> Optional[float]:
-        """Fetch latest available close price for a single ticker via unified DAO."""
-        end_d = dt.datetime.now()
-        start_d = end_d - dt.timedelta(days=10)
+    def _get_price_as_of(self, ticker: str, as_of_date: Optional[dt.date] = None) -> Optional[float]:
+        """Fetch close price on/before as_of_date, honoring 1-arg _get_latest_price overrides."""
+        has_override = "_get_latest_price" in self.__dict__ or type(self)._get_latest_price is not PortfolioEngine._get_latest_price
+        if has_override:
+            return self._get_latest_price(ticker)
+        end_d = dt.datetime.combine(as_of_date, dt.time.max) if as_of_date else dt.datetime.now()
         try:
-            px_df = self._history([ticker], start_d, end_d)
+            px_df = self._history([ticker], end_d - dt.timedelta(days=10), end_d)
         except Exception:
             return None
         if px_df is not None and not px_df.empty and ticker in px_df.columns:
@@ -204,28 +207,38 @@ class PortfolioEngine:
                 return float(s.iloc[-1])
         return None
 
-    def _lookup_price_safe(self, ticker: str, cur_prices: Dict[str, float]) -> Optional[float]:
-        """Resolve latest price from batch cache or _get_latest_price without raising."""
+    def _get_latest_price(self, ticker: str) -> Optional[float]:
+        """Fetch latest available close price for a single ticker via unified DAO."""
+        return self._get_price_as_of(ticker, as_of_date=None)
+
+    def _lookup_price_safe(
+        self, ticker: str, cur_prices: Dict[str, float], as_of_date: Optional[dt.date] = None
+    ) -> Optional[float]:
+        """Resolve price from batch cache or as-of DAO lookup without raising."""
         if ticker in cur_prices:
             return cur_prices[ticker]
         try:
-            val = self._get_latest_price(ticker)
+            val = self._get_price_as_of(ticker, as_of_date=as_of_date)
         except Exception:
             return None
         return float(val) if val is not None and math.isfinite(float(val)) else None
 
     def _resolve_cross_usd_rate(
-        self, ccy: str, cur_prices: Dict[str, float], reporting_ccy: str = "USD"
+        self,
+        ccy: str,
+        cur_prices: Dict[str, float],
+        reporting_ccy: str = "USD",
+        as_of_date: Optional[dt.date] = None,
     ) -> Optional[float]:
-        """Resolve units of reporting_ccy per 1 unit of ccy from live spot tickers."""
+        """Resolve units of reporting_ccy per 1 unit of ccy from spot tickers at as_of_date."""
         if ccy == reporting_ccy:
             return 1.0
         for tk in (f"{ccy}{reporting_ccy}", f"{ccy}{reporting_ccy} Curncy"):
-            px = self._lookup_price_safe(tk, cur_prices)
+            px = self._lookup_price_safe(tk, cur_prices, as_of_date=as_of_date)
             if px is not None and px > 0.0:
                 return px
         for tk in (f"{reporting_ccy}{ccy}", f"{reporting_ccy}{ccy} Curncy"):
-            px = self._lookup_price_safe(tk, cur_prices)
+            px = self._lookup_price_safe(tk, cur_prices, as_of_date=as_of_date)
             if px is not None and px > 0.0:
                 return 1.0 / px
         return None
@@ -236,7 +249,6 @@ class PortfolioEngine:
         if self._dao is dao:
             try:
                 import QuantLib as ql
-                from src.backtest.ql_curve_cache import get_curve, ql_eval_date
 
                 handle = get_curve(ccy_u, as_of_date, curve_type="OIS_DISCOUNT")
                 with ql_eval_date(as_of_date) as ql_d:
@@ -288,16 +300,22 @@ class PortfolioEngine:
         return cur_prices, price_dates
 
     def _mtm_linear_row(
-        self, tk: str, acost: float, qty: float, cur_prices: Dict[str, float], price_dates: Dict[str, object]
+        self,
+        tk: str,
+        acost: float,
+        qty: float,
+        cur_prices: Dict[str, float],
+        price_dates: Dict[str, object],
+        eval_date: Optional[dt.date] = None,
     ) -> Tuple[float, float, float, str, object]:
-        """Mark a non-structural spot equity or FX position into USD."""
+        """Mark a non-structural spot equity or FX position into USD at eval_date."""
         cp = cur_prices.get(tk)
         if cp is None:
-            cp = self._lookup_price_safe(tk, cur_prices) or 0.0
+            cp = self._lookup_price_safe(tk, cur_prices, as_of_date=eval_date) or 0.0
         pair = parse_fx_pair(tk)
         if pair is not None:
             base_ccy, quote_ccy = pair
-            q_usd = self._resolve_cross_usd_rate(quote_ccy, cur_prices) if base_ccy != "USD" and quote_ccy != "USD" else None
+            q_usd = self._resolve_cross_usd_rate(quote_ccy, cur_prices, as_of_date=eval_date) if base_ccy != "USD" and quote_ccy != "USD" else None
             fx_res = _compute_fx_position_mtm(base_ccy, quote_ccy, qty, acost, cp, "USD", q_usd)
             if fx_res is None:
                 return (cp, 0.0, 0.0, 'Missing FX', price_dates.get(tk, None))
@@ -325,7 +343,7 @@ class PortfolioEngine:
                 sources.append(struct_val['price_source'])
                 dates_val.append(eval_date)
             else:
-                cp, mv, pnl, src, pdt = self._mtm_linear_row(tk, acost, qty, cur_prices, price_dates)
+                cp, mv, pnl, src, pdt = self._mtm_linear_row(tk, acost, qty, cur_prices, price_dates, eval_date=eval_date)
                 prices.append(cp)
                 mv_vals.append(mv)
                 pnl_vals.append(pnl)
@@ -776,11 +794,12 @@ class PortfolioEngine:
             rf_rate = self._resolve_risk_free_rate('USD', val_date)
             if rf_rate is None:
                 raise LookupError(f'Missing risk-free rate for USD on {val_date}')
-            res = ql_opt.van_opt(
-                spot=spot, strike=opt_data['strike'], expiry=opt_data['expiry'],
-                val_date=val_date, option_type=opt_data['type'],
-                rf_rate=rf_rate, vol_structure=vol, div_yield=0.0, exercise='european',
-            )
+            with ql_eval_date(val_date):
+                res = ql_opt.van_opt(
+                    spot=spot, strike=opt_data['strike'], expiry=opt_data['expiry'],
+                    val_date=val_date, option_type=opt_data['type'],
+                    rf_rate=rf_rate, vol_structure=vol, div_yield=0.0, exercise='european',
+                )
             delta_val, theta_val, vega_val = res.get('delta', 0.0), res.get('theta', 0.0), res.get('vega', 0.0)
             mult = 100.0
             delta_d, theta_d, vega = delta_val * spot * qty * mult, theta_val * qty * mult, vega_val * qty * mult
@@ -844,8 +863,8 @@ class PortfolioEngine:
         return pd.DataFrame(out_rows)
 
     def _populate_multileg_ctx(self, trade: MultiLegTrade, eval_date: dt.date) -> Dict[str, Any]:
-        """Assemble live market_ctx for a MultiLegTrade from PortfolioEngine DAO and curves."""
-        ctx: Dict[str, Any] = {"fx_spots": {}, "prices": {}, "rates": {}}
+        """Assemble as-of market_ctx for a MultiLegTrade from PortfolioEngine DAO and curves."""
+        ctx: Dict[str, Any] = {"fx_spots": {}, "fx_rates": {}, "prices": {}, "rates": {}}
         if hasattr(self._unified_dao, "market"):
             ctx["data_access"] = self._unified_dao
         ccys = {trade.base_currency}
@@ -854,17 +873,22 @@ class PortfolioEngine:
             pair = parse_fx_pair(leg.symbol)
             if pair is not None:
                 ccys.update(pair)
-                px = self._lookup_price_safe(leg.symbol, {}) or self._lookup_price_safe(f"{pair[0]}{pair[1]} Curncy", {})
+                px = self._lookup_price_safe(leg.symbol, {}, as_of_date=eval_date) or self._lookup_price_safe(f"{pair[0]}{pair[1]} Curncy", {}, as_of_date=eval_date)
                 if px is not None and px > 0.0:
                     ctx["fx_spots"][f"{pair[0]}{pair[1]}"] = px
             elif leg.instrument_type in (InstrumentType.EQUITY, InstrumentType.FUTURE):
-                px = self._lookup_price_safe(leg.symbol, {})
+                px = self._lookup_price_safe(leg.symbol, {}, as_of_date=eval_date)
                 if px is not None:
                     ctx["prices"][leg.symbol] = px
         for ccy in ccys:
             r = self._resolve_risk_free_rate(ccy, eval_date)
             if r is not None:
                 ctx["rates"][ccy] = r
+            if ccy != trade.base_currency:
+                fx_r = self._resolve_cross_usd_rate(ccy, ctx["fx_spots"], reporting_ccy=trade.base_currency, as_of_date=eval_date)
+                if fx_r is not None:
+                    ctx["fx_rates"][ccy] = fx_r
+                    ctx["fx_rates"][f"{ccy}{trade.base_currency}"] = fx_r
         return ctx
 
     def value_multileg_group(

@@ -242,3 +242,98 @@ def test_value_multileg_group_conserves_base_currency_and_fails_closed():
     vr_fail = eng.value_multileg_group(trade, as_of_date=as_of, market_ctx={})
     assert vr_fail.status == ValuationStatus.UNAVAILABLE
     assert vr_fail.value is None
+
+
+def test_compute_greeks_preserves_ql_evaluation_date(monkeypatch):
+    import QuantLib as ql
+
+    sentinel = ql.Date(15, 1, 2025)
+    ql.Settings.instance().evaluationDate = sentinel
+    try:
+        eng = PortfolioEngine()
+        eval_date = dt.date(2026, 6, 15)
+        dates = pd.bdate_range(end=eval_date, periods=40)
+        und_prices = [100.0 * (1.0 + (0.01 if i % 2 == 0 else -0.008)) for i in range(len(dates))]
+        und_prices[-1] = 100.0
+        hist_df = pd.DataFrame({"SPY US Equity": und_prices}, index=dates)
+        positions = pd.DataFrame(
+            [{"position_id": 1, "ticker": "SPY 20261218 C 100", "quantity": 5.0, "average_cost": 5.0, "asset_class": "Option"}]
+        )
+        monkeypatch.setattr(eng, "get_positions", lambda pid: positions)
+        monkeypatch.setattr(eng, "_history", lambda tickers, start, end: hist_df)
+        monkeypatch.setattr(eng, "_get_latest_price", lambda tk: 100.0)
+        monkeypatch.setattr(eng, "_resolve_risk_free_rate", lambda ccy, d: 0.04)
+
+        greeks = eng.compute_greeks(1, as_of_date=eval_date)
+        assert not greeks.empty
+        assert ql.Settings.instance().evaluationDate == sentinel
+    finally:
+        ql.Settings.instance().evaluationDate = sentinel
+
+
+def test_historical_as_of_date_propagates_to_cross_fx_mtm_and_multileg(monkeypatch):
+    hist_date = dt.date(2025, 11, 14)
+    recorded_ends: list[dt.date] = []
+
+    class _HistDAO:
+        class _Market:
+            def history(self, **kwargs):
+                return None
+
+        market = _Market()
+
+    eng = PortfolioEngine(data_access=_HistDAO())
+    positions = pd.DataFrame(
+        [{"position_id": 1, "ticker": "EURGBP", "quantity": 1_000_000.0, "average_cost": 0.85, "asset_class": "FX"}]
+    )
+    hist_series = {
+        "EURGBP": 0.86,
+        "GBPUSD": 1.30,
+        "EURGBP Curncy": 0.86,
+        "GBPUSD Curncy": 1.30,
+        "ESTR Index": 2.5,
+        "SONIA Index": 4.5,
+        "USGG3M Index": 4.0,
+    }
+
+    def _fake_history(tickers, start, end):
+        end_dt = end.date() if hasattr(end, "date") else end
+        recorded_ends.append(end_dt)
+        assert end_dt == hist_date, f"Expected historical end_date {hist_date}, got {end_dt}"
+        cols = {tk: [hist_series[tk]] for tk in tickers if tk in hist_series}
+        if not cols:
+            return pd.DataFrame()
+        return pd.DataFrame(cols, index=[pd.Timestamp(hist_date)])
+
+    monkeypatch.setattr(eng, "get_positions", lambda pid: positions)
+    monkeypatch.setattr(eng, "_history", _fake_history)
+    monkeypatch.setattr(eng, "_value_position_structurally", lambda *a, **k: None)
+
+    mtm = eng.mark_to_market(1, as_of_date=hist_date).set_index("ticker")
+    assert mtm.loc["EURGBP", "market_value"] == pytest.approx(1_000_000.0 * 0.86 * 1.30, rel=1e-6)
+    assert mtm.loc["EURGBP", "unrealized_pnl"] == pytest.approx(1_000_000.0 * 0.01 * 1.30, rel=1e-6)
+
+    recorded_ends.clear()
+    cross_trade = MultiLegTrade(
+        leg_group_id="EURGBP_CROSS_SPOT",
+        structure_type=StructureType.OUTRIGHT,
+        base_currency="USD",
+        entry_date=hist_date,
+        legs=[
+            TradeLeg(
+                leg_id="eurgbp_leg",
+                instrument_type=InstrumentType.FX_SPOT,
+                symbol="EURGBP",
+                direction=1.0,
+                notional=1_000_000.0,
+                notional_currency="EUR",
+                quote_currency="GBP",
+                contract_terms={"entry_price": 0.85},
+            )
+        ],
+    )
+    vr = eng.value_multileg_group(cross_trade, as_of_date=hist_date, market_ctx=None)
+    assert vr.status == ValuationStatus.OK
+    assert vr.value is not None
+    assert vr.value.total_pv_base == pytest.approx(1_000_000.0 * (0.86 - 0.85) * 1.30, rel=1e-6)
+    assert recorded_ends and all(d == hist_date for d in recorded_ends)
