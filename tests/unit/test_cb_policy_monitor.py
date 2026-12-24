@@ -270,3 +270,37 @@ def test_fomc_path_comparison_calendar_aligned_across_1w_1m_3m():
     assert any("3M Ago (2026-09-16)" == t.name for t in f_fig.data)
     json.dumps(p_fig.to_plotly_json(), allow_nan=False)
     json.dumps(f_fig.to_plotly_json(), allow_nan=False)
+
+
+def test_global_cb_snapshots_2027_calendars_and_ois_date_guard():
+    """Verify 2027 non-US CB calendars, stale OIS date guard, and live 9-CB snapshot table."""
+    import pandas as pd
+    from src.risk.cb_policy_monitor import _compute_non_us_ois_probs, get_global_cb_snapshots
+
+    ref = date(2026, 12, 25)
+    expected_2027 = {
+        "ECB": "2027-02-04", "BOJ": "2027-01-22", "BOE": "2027-02-04", "BOC": "2027-01-27",
+        "RBA": "2027-02-09", "BOK": "2027-01-14", "PBOC": "2027-01-20", "RBNZ": "2027-02-10",
+    }
+    for cb, exp in expected_2027.items():
+        assert get_next_cb_meeting(cb, as_of=ref) == exp
+
+    # Stale OIS quoted BEFORE a newer policy hike date must not emit misleading cut probabilities
+    stale_wide = pd.DataFrame({"JYSOC Curncy": [1.4775]}, index=pd.to_datetime(["2026-12-16"]))
+    stale_probs, stale_lbl = _compute_non_us_ois_probs(stale_wide, "JYSOC Curncy", 1.50, date(2026, 12, 18))
+    assert stale_lbl is None and all(v is None for v in stale_probs.values())
+
+    fresh_wide = pd.DataFrame({"BPSWSC Curncy": [4.10]}, index=pd.to_datetime(["2026-12-18"]))
+    fresh_probs, fresh_lbl = _compute_non_us_ois_probs(fresh_wide, "BPSWSC Curncy", 4.00, date(2026, 12, 18))
+    assert fresh_lbl == "BPSWSC" and fresh_probs["hike_25bp_prob"] == pytest.approx(40.0)
+    assert fresh_probs["hold_prob"] == pytest.approx(60.0)
+
+    df = get_global_cb_snapshots(as_of=ref, include_fed=True)
+    by_cb = df.set_index("central_bank")
+    assert {"FED", "ECB", "BOJ", "BOE", "BOC", "RBA", "BOK", "PBOC", "RBNZ"}.issubset(set(by_cb.index))
+    assert float(by_cb.loc["BOJ", "current_rate"]) == pytest.approx(1.50)
+    assert float(by_cb.loc["ECB", "current_rate"]) == pytest.approx(2.75)
+
+    sec = cb_policy_tab._build_global_cb_snapshots_section(type("_M", (), {"get_global_cb_snapshots": lambda s: df})())
+    payload = json.dumps(sec, cls=PlotlyJSONEncoder, allow_nan=False)
+    assert "BOJ" in payload and "ECB" in payload and "2027-01-22" in payload

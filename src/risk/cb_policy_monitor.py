@@ -1044,6 +1044,149 @@ def get_latest_yield_comparison() -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values("yield_2Y_pct", ascending=False).reset_index(drop=True)
 
 
+_NON_US_CB_SPECS: tuple[tuple[str, str, str, str | None], ...] = (
+    ("ECB", "EZ", "EUR", None),
+    ("BOJ", "JP", "JPY", "JYSOC Curncy"),
+    ("BOE", "GB", "GBP", "BPSWSC Curncy"),
+    ("BOC", "CA", "CAD", None),
+    ("RBA", "AU", "AUD", None),
+    ("BOK", "KR", "KRW", None),
+    ("PBOC", "CN", "CNY", "CCSWNIC Curncy"),
+    ("RBNZ", "NZ", "NZD", None),
+)
+
+
+def _compute_non_us_ois_probs(
+    wide: pd.DataFrame,
+    ois_sym: str | None,
+    curr_rate: float,
+    rate_dt: date | None,
+) -> tuple[dict[str, float | None], str | None]:
+    """Derive 25bp implied probabilities from 3M OIS only when quote date >= policy rate date."""
+    empty = {"hold_prob": None, "cut_25bp_prob": None, "cut_50bp_prob": None, "hike_25bp_prob": None}
+    if not ois_sym:
+        return empty, None
+    ois_val, ois_dt = _latest_scalar(wide, ois_sym)
+    if ois_val is None or ois_dt is None:
+        return empty, None
+    if rate_dt is not None and ois_dt < rate_dt:
+        return empty, None
+    probs = _bucket_probabilities_from_bps((float(ois_val) - float(curr_rate)) * 100.0)
+    return (
+        {
+            "hold_prob": round(float(probs["hold_prob"]), 2),
+            "cut_25bp_prob": round(float(probs["cut_25bp_prob"]), 2),
+            "cut_50bp_prob": round(float(probs["cut_50bp_prob"]), 2),
+            "hike_25bp_prob": round(float(probs["hike_25bp_prob"]), 2),
+        },
+        ois_sym.replace(" Curncy", ""),
+    )
+
+
+def _compute_non_us_taylor_fields(
+    country_code: str,
+    cpi: float | None,
+    unemp: float | None,
+    gdp: float | None,
+) -> tuple[float | None, float | None]:
+    """Compute canonical NAIRU/Okun output gap and Taylor (1993) implied policy rate."""
+    from src.data.ingestion.taylor_inputs_sync import NAIRU_ESTIMATES, OKUN_FACTORS, POTENTIAL_GDP_GROWTH
+    from src.risk.taylor_rule_engine import TAYLOR_COUNTRY_CONFIG
+
+    ogap: float | None = None
+    if unemp is not None and country_code in NAIRU_ESTIMATES:
+        raw_gap = OKUN_FACTORS.get(country_code, 2.0) * (NAIRU_ESTIMATES[country_code] - unemp)
+        ogap = round(float(np.clip(raw_gap, -3.0, 3.0)), 2)
+    elif gdp is not None:
+        raw_gap = 0.5 * (gdp - POTENTIAL_GDP_GROWTH.get(country_code, 2.0))
+        ogap = round(float(np.clip(raw_gap, -3.0, 3.0)), 2)
+    if cpi is None or ogap is None:
+        return ogap, None
+    tcfg = TAYLOR_COUNTRY_CONFIG.get(country_code, {})
+    r_star = float(tcfg.get("neutral_real_rate", 1.0))
+    pi_star = float(tcfg.get("inflation_target", 2.0))
+    return ogap, round(r_star + cpi + 0.5 * (cpi - pi_star) + 0.5 * ogap, 2)
+
+
+def _build_non_us_cb_snapshot(
+    cb_code: str,
+    country_code: str,
+    ccy: str,
+    ois_sym: str | None,
+    wide: pd.DataFrame,
+    ref_date: date,
+) -> dict[str, Any] | None:
+    """Build a strictly live Zero-Mock policy snapshot for a non-US central bank."""
+    from src.data.ingestion.taylor_inputs_sync import TAYLOR_LIVE_TICKER_MAP, _latest_point
+
+    cfg = TAYLOR_LIVE_TICKER_MAP.get(country_code, {})
+    rate, rate_dt = _latest_point(wide, cfg.get("policy", ()))
+    if rate is None:
+        return None
+    cpi, cpi_dt = _latest_point(wide, cfg.get("cpi", ()))
+    unemp, _ = _latest_point(wide, cfg.get("unemp", ()))
+    gdp, _ = _latest_point(wide, cfg.get("gdp", ()))
+    ogap, taylor = _compute_non_us_taylor_fields(country_code, cpi, unemp, gdp)
+    probs, ois_used = _compute_non_us_ois_probs(wide, ois_sym, float(rate), rate_dt)
+    as_of_dt = rate_dt or cpi_dt or ref_date
+    src = f"Live DAO ({cfg['policy'][0]}" + (f" + {ois_used}" if ois_used else "") + ")"
+    return {
+        "central_bank": cb_code,
+        "country_code": country_code,
+        "currency": ccy,
+        "as_of_date": as_of_dt.isoformat(),
+        "current_rate": round(float(rate), 4),
+        "current_range": f"{float(rate):.2f}%",
+        "next_meeting": get_next_cb_meeting(cb_code, as_of=ref_date),
+        **probs,
+        "taylor_rule_estimate": taylor,
+        "output_gap": ogap,
+        "unemployment": round(float(unemp), 2) if unemp is not None else None,
+        "gdp_nowcast": round(float(gdp), 2) if gdp is not None else None,
+        "cpi_yoy": round(float(cpi), 2) if cpi is not None else None,
+        "source": src,
+        "data_status": "VALID" if taylor is not None else "DEGRADED",
+    }
+
+
+def get_global_cb_snapshots(
+    as_of: date | None = None,
+    *,
+    include_fed: bool = True,
+) -> pd.DataFrame:
+    """Compute live policy & Taylor Rule snapshots across FED + 8 major non-US central banks."""
+    from src.data.ingestion.taylor_inputs_sync import TAYLOR_LIVE_TICKER_MAP
+
+    ref_date = as_of or date.today()
+    rows: list[dict[str, Any]] = []
+    if include_fed:
+        try:
+            fed = get_fed_rate_snapshot(skip_db_fallback=True)
+            if fed and fed.get("current_rate") is not None:
+                fed_row = dict(fed)
+                fed_row["central_bank"] = "FED"
+                fed_row["country_code"] = "US"
+                fed_row["currency"] = "USD"
+                rows.append(fed_row)
+        except Exception as exc:
+            logger.warning("FED snapshot failed during global CB load: %s", exc)
+
+    syms: set[str] = set()
+    for _, cc, _, ois_sym in _NON_US_CB_SPECS:
+        cfg = TAYLOR_LIVE_TICKER_MAP.get(cc, {})
+        for k in ("policy", "cpi", "gdp", "unemp"):
+            syms.update(cfg.get(k, ()))
+        if ois_sym:
+            syms.add(ois_sym)
+
+    wide = _read_daily_prices_latest(tuple(sorted(syms)), lookback_days=450, allow_ingest=False)
+    for cb_code, cc, ccy, ois_sym in _NON_US_CB_SPECS:
+        snap = _build_non_us_cb_snapshot(cb_code, cc, ccy, ois_sym, wide, ref_date)
+        if snap is not None:
+            rows.append(snap)
+    return pd.DataFrame(rows)
+
+
 class CBPolicyMonitor:
     """High-level interface for the Central Bank Policy Divergence system."""
 
@@ -1054,6 +1197,7 @@ class CBPolicyMonitor:
         """Fetch all policy components with per-component isolation."""
         for key, loader in (
             ("fed_snapshot", get_fed_rate_snapshot),
+            ("global_cb_snapshots", get_global_cb_snapshots),
             ("fomc_path", get_fomc_meeting_path),
             ("ff_curve", lambda: fetch_ff_curve()[0]),
             ("ff_curve_snapshots", fetch_ff_curve_snapshots),
@@ -1082,6 +1226,11 @@ class CBPolicyMonitor:
         if "fed_snapshot" not in self._cache:
             self.refresh()
         return self._cache.get("fed_snapshot", {})  # type: ignore[return-value]
+
+    def get_global_cb_snapshots(self) -> pd.DataFrame:
+        if "global_cb_snapshots" not in self._cache:
+            self.refresh()
+        return self._cache.get("global_cb_snapshots", pd.DataFrame())  # type: ignore[return-value]
 
     def get_fomc_meeting_path(self) -> pd.DataFrame:
         if "fomc_path" not in self._cache:
@@ -1137,35 +1286,39 @@ class CBPolicyMonitor:
         raw_next = snap.get("next_meeting")
         next_dt = date.fromisoformat(str(raw_next)[:10]) if raw_next else None
         now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
-        f_opt = lambda k: float(snap[k]) if snap.get(k) is not None else None
+
+        def _f_opt(key: str) -> float | None:
+            val = snap.get(key)
+            if val is None or pd.isna(val):
+                return None
+            return float(val)
+
         return {
-            "central_bank": "FED",
+            "central_bank": str(snap.get("central_bank") or "FED").upper()[:16],
             "as_of_date": as_of_dt,
             "current_rate": float(snap["current_rate"]),
             "current_range": str(snap.get("current_range") or "")[:32] or None,
             "next_meeting": next_dt,
-            "hold_prob": f_opt("hold_prob"),
-            "cut_25bp_prob": f_opt("cut_25bp_prob"),
-            "cut_50bp_prob": f_opt("cut_50bp_prob"),
-            "hike_25bp_prob": f_opt("hike_25bp_prob"),
-            "taylor_rule_estimate": f_opt("taylor_rule_estimate"),
-            "output_gap": f_opt("output_gap"),
-            "unemployment": f_opt("unemployment"),
-            "gdp_nowcast": f_opt("gdp_nowcast"),
-            "source": str(snap.get("source") or "DAO_LIVE_CME_FEDWATCH")[:128],
+            "hold_prob": _f_opt("hold_prob"),
+            "cut_25bp_prob": _f_opt("cut_25bp_prob"),
+            "cut_50bp_prob": _f_opt("cut_50bp_prob"),
+            "hike_25bp_prob": _f_opt("hike_25bp_prob"),
+            "taylor_rule_estimate": _f_opt("taylor_rule_estimate"),
+            "output_gap": _f_opt("output_gap"),
+            "unemployment": _f_opt("unemployment"),
+            "gdp_nowcast": _f_opt("gdp_nowcast"),
+            "source": str(snap.get("source") or "DAO_LIVE_CB_POLICY")[:128],
             "provider_timestamp": now_utc,
         }
 
     def refresh_snapshot(self, force: bool = False) -> Dict[str, Any]:
-        """Compute live Fed policy snapshot and idempotently persist into central_bank_policy_snapshots."""
+        """Compute live FED + non-US CB snapshots and idempotently persist into central_bank_policy_snapshots."""
         from sqlalchemy import text as _sql_text
 
-        snap = get_fed_rate_snapshot(skip_db_fallback=True)
-        if not snap or snap.get("current_rate") is None:
-            return {"status": "FAILED", "records_updated": 0, "as_of": None, "message": "Live Fed snapshot unavailable."}
-        raw_as_of = snap.get("as_of_date")
-        as_of_dt = date.fromisoformat(str(raw_as_of)[:10]) if raw_as_of else date.today()
-        params = self._build_cb_snapshot_params(snap, as_of_dt)
+        df_all = get_global_cb_snapshots(include_fed=True)
+        if df_all.empty:
+            return {"status": "FAILED", "records_updated": 0, "as_of": None, "message": "Live CB snapshots unavailable."}
+
         del_sql = _sql_text(
             "DELETE FROM central_bank_policy_snapshots WHERE central_bank = :central_bank AND as_of_date = :as_of_date"
         )
@@ -1178,11 +1331,28 @@ class CBPolicyMonitor:
             ":cut_25bp_prob, :cut_50bp_prob, :hike_25bp_prob, :taylor_rule_estimate, :output_gap, "
             ":unemployment, :gdp_nowcast, :source, :provider_timestamp)"
         )
+        updated: list[str] = []
+        latest_dates: list[date] = []
         with dao.canonical_transaction() as conn:
-            conn.execute(del_sql, {"central_bank": "FED", "as_of_date": as_of_dt})
-            conn.execute(ins_sql, params)
-        self._cache["fed_snapshot"] = snap
-        return {"status": "SUCCESS", "records_updated": 1, "as_of": as_of_dt.isoformat()}
+            for rec in df_all.to_dict("records"):
+                if rec.get("current_rate") is None or pd.isna(rec.get("current_rate")):
+                    continue
+                raw_as_of = rec.get("as_of_date")
+                as_of_dt = date.fromisoformat(str(raw_as_of)[:10]) if raw_as_of else date.today()
+                params = self._build_cb_snapshot_params(rec, as_of_dt)
+                conn.execute(del_sql, {"central_bank": params["central_bank"], "as_of_date": as_of_dt})
+                conn.execute(ins_sql, params)
+                updated.append(params["central_bank"])
+                latest_dates.append(as_of_dt)
+                if params["central_bank"] == "FED":
+                    self._cache["fed_snapshot"] = rec
+        self._cache["global_cb_snapshots"] = df_all
+        return {
+            "status": "SUCCESS" if updated else "FAILED",
+            "records_updated": len(updated),
+            "central_banks": updated,
+            "as_of": max(latest_dates).isoformat() if latest_dates else None,
+        }
 
 
 __all__ = [
@@ -1198,6 +1368,7 @@ __all__ = [
     "fetch_breakeven_rates",
     "fetch_ff_curve",
     "fetch_ff_curve_snapshots",
+    "get_global_cb_snapshots",
     "fetch_government_yields",
     "fetch_ois_curve",
     "fetch_real_yields",

@@ -490,6 +490,63 @@ def _build_fomc_path_section(monitor, snap: dict | None, compare_offsets: list[s
     return html.Div(children)
 
 
+def _format_global_cb_row(r: dict) -> dict[str, str]:
+    rate = _finite_float(r.get("current_rate"))
+    taylor = _finite_float(r.get("taylor_rule_estimate"))
+    ogap = _finite_float(r.get("output_gap"))
+    unemp = _finite_float(r.get("unemployment"))
+    hike_p, cut_p, hold_p = _finite_float(r.get("hike_25bp_prob")), _finite_float(r.get("cut_25bp_prob")), _finite_float(r.get("hold_prob"))
+    if hike_p is not None and hold_p is not None:
+        imp = f"Hike {hike_p:.0f}% / Hold {hold_p:.0f}%" if hike_p >= (cut_p or 0.0) else f"Cut {cut_p:.0f}% / Hold {hold_p:.0f}%"
+    else:
+        imp = "N/A"
+    u_gap = (
+        f"{unemp:.1f}% / {ogap:+.2f}pp" if (unemp is not None and ogap is not None)
+        else (f"N/A / {ogap:+.2f}pp" if ogap is not None else "N/A")
+    )
+    return {
+        "Central Bank": str(r.get("central_bank") or ""),
+        "CCY": str(r.get("currency") or ""),
+        "As-Of": str(r.get("as_of_date") or "")[:10],
+        "Policy Rate": f"{rate:.2f}%" if rate is not None else "N/A",
+        "Next Meeting": str(r.get("next_meeting") or "TBD")[:10],
+        "Market Implied": imp,
+        "Taylor Rule": f"{taylor:.2f}%" if taylor is not None else "N/A",
+        "Gap (Taylor − Rate)": f"{taylor - rate:+.2f}%" if (taylor is not None and rate is not None) else "N/A",
+        "Unemp / Gap": u_gap,
+        "Source": str(r.get("source") or "Live DAO"),
+    }
+
+
+def _build_global_cb_snapshots_section(monitor):
+    """Render live global central bank policy rates, next meetings, and Taylor gaps."""
+    df = pd.DataFrame()
+    if monitor is not None and hasattr(monitor, "get_global_cb_snapshots"):
+        try:
+            df = monitor.get_global_cb_snapshots()
+        except Exception:
+            df = pd.DataFrame()
+    if df is None or df.empty:
+        return html.Div([
+            html.H4("Global Central Bank Policy Snapshots (Live DAO)", className="mt-4"),
+            _unavailable_alert("Global central bank policy snapshots"),
+        ])
+    rows = [_format_global_cb_row(r) for r in df.to_dict("records")]
+    tbl = PerspectiveDataTable(
+        data=rows,
+        columns=[{"name": k, "id": k} for k in rows[0].keys()],
+        style_table={"overflowX": "auto"},
+        style_cell={"textAlign": "left"},
+        style_header={"backgroundColor": "rgb(30, 30, 30)", "color": "white"},
+        style_data={"backgroundColor": "rgb(50, 50, 50)", "color": "white"},
+    )
+    return html.Div([
+        html.H4("Global Central Bank Policy Snapshots (Live DAO)", className="mt-4"),
+        html.P("Live policy rates, 2027 meeting dates, NAIRU/Okun Taylor Rule gaps, and date-aligned OIS probabilities.", className="text-muted mb-2"),
+        tbl,
+    ])
+
+
 def _clean_ts_frame(df: pd.DataFrame | None) -> pd.DataFrame:
     if df is None or df.empty:
         return pd.DataFrame()
@@ -707,8 +764,11 @@ def _build_policy_view(monitor=None):
 
     div_div = html.Div(div_children)
 
+    global_cb_div = _build_global_cb_snapshots_section(monitor)
+
     return html.Div([
         dbc.Row([dbc.Col(fed_div, width=12)], className="mb-4"),
+        dbc.Row([dbc.Col(global_cb_div, width=12)], className="mb-4"),
         dbc.Row([dbc.Col(fomc_path_div, width=12)], className="mb-4"),
         dbc.Row([dbc.Col(be_div, md=6), dbc.Col(ry_div, md=6)], className="mb-4"),
         dbc.Row([dbc.Col(div_div, width=12)], className="mb-4"),
@@ -765,6 +825,8 @@ def fetch_cb_policy(n_clicks):
     monitor = None
     try:
         monitor = cached_fetch_all()
+        if hasattr(monitor, "refresh_snapshot"):
+            monitor.refresh_snapshot(force=True)
     except Exception:
         monitor = None
     return _build_policy_view(monitor)
@@ -774,6 +836,8 @@ def _render_market_rates_view():
     monitor = None
     try:
         monitor = cached_fetch_all()
+        if hasattr(monitor, "refresh_snapshot"):
+            monitor.refresh_snapshot(force=True)
     except Exception:
         monitor = None
     return html.Div([
