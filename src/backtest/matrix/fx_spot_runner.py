@@ -71,15 +71,15 @@ def _resolve_carry_series(pair_ds: FXPairDataset, idx: pd.Index) -> pd.Series:
 
 
 def _resolve_vol_series(pair_ds: FXPairDataset, spot: pd.Series) -> pd.Series:
-    """Return volatility series in percentage points for HMM regime tagging."""
+    """Return volatility series in percentage points for HMM regime tagging (causal, no synthetic 10.0 fill)."""
     if "1M" in pair_ds.vols and "ATM" in pair_ds.vols["1M"]:
         atm = pair_ds.vols["1M"]["ATM"]
         if atm is not None and not atm.dropna().empty:
-            return atm.reindex(spot.index).ffill().fillna(10.0)
+            return pd.to_numeric(atm, errors="coerce").reindex(spot.index).ffill()
     pos_spot = spot.where(spot > 0.0)
     log_ret = np.log(pos_spot / pos_spot.shift(1))
     rv = log_ret.rolling(window=20, min_periods=2).std(ddof=1) * math.sqrt(252.0) * 100.0
-    return rv.ffill().fillna(10.0)
+    return rv.ffill()
 
 
 def _compute_raw_position(strat: str, t0: int, horizon: int, spot: pd.Series, carry: pd.Series) -> float:

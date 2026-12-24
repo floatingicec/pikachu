@@ -150,3 +150,49 @@ def test_p0_3_4_11_run_backtest_params_dates_and_open_interest():
     assert len(r_ev.equity_curve) == 41
     assert len(r_vec.equity_curve) == 41
     assert r_ev.parameters["fast_period"] == 5
+
+
+def test_p0_5_rates_matrix_zero_phantom_rolldown_and_duration_scaled_carry():
+    from src.backtest.matrix.rates_fly_runner import (
+        _calc_pillar_rolldown_carry,
+        _calc_slope_cohort_trade,
+        _extract_funding_series,
+        _simulate_rates_structure,
+    )
+    from src.backtest.matrix.types import MatrixConfig, RatesCurveDataset
+
+    idx = pd.bdate_range("2025-01-01", periods=60)
+    pillars = {
+        "2Y": pd.Series(3.2, index=idx),
+        "5Y": pd.Series(3.5, index=idx),
+        "10Y": pd.Series(4.0, index=idx),
+    }
+    fund_raw = pd.Series([np.nan] * 20 + [3.0] * 40, index=idx)
+    ds = RatesCurveDataset(curve_id="USD_UST", currency="USD", pillars=pillars, funding_rate=fund_raw, data_status="VALID")
+    fund_aligned = _extract_funding_series(ds, idx)
+    assert fund_aligned.iloc[0] == 0.0
+
+    rd10, c10 = _calc_pillar_rolldown_carry(4.0, 10.0, 21.0 / 252.0, [0.0, 2.0, 5.0, 10.0], [3.0, 3.2, 3.5, 4.0], 3.0)
+    d10 = 10.0 / 1.04
+    assert c10 == pytest.approx((4.0 - 3.0) * (21.0 / 252.0) * 100.0 / d10, rel=1e-4)
+
+    fund_const = pd.Series(3.0, index=idx)
+    rec, _w1, cr = _calc_slope_cohort_trade(
+        0, 21, 21, pillars["2Y"], pillars["10Y"], fund_const, pillars,
+        ("2Y", "10Y"), "duration_neutral", "Steepener", tc_bps=0.0,
+    )
+    assert abs(cr) < 0.25, f"Expected near-zero carry+roll on linear curve, got {cr:.2f} bps"
+    assert abs(rec["gross_pnl"]) < 0.25
+
+    cfg = MatrixConfig(windows=("1M",), fly_weight_mode="duration_neutral", rates_tc_bps=0.0)
+    reg = pd.Series("Normal", index=idx)
+    _daily, trades_df = _simulate_rates_structure(
+        False, ("2Y", "10Y"), "Steepener", 21, pillars, fund_const, reg, cfg, None
+    )
+    assert not trades_df.empty
+    assert abs(float(trades_df["gross_pnl"].iloc[0])) < 0.25
+
+    rates_src = open("src/backtest/matrix/rates_fly_runner.py", encoding="utf-8").read()
+    spot_src = open("src/backtest/matrix/fx_spot_runner.py", encoding="utf-8").read()
+    assert "fillna(10.0)" not in rates_src
+    assert "fillna(10.0)" not in spot_src

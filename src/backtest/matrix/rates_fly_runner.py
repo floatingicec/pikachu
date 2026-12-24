@@ -94,10 +94,10 @@ def _extract_pillar_series(curve_ds: RatesCurveDataset) -> dict[str, pd.Series]:
 
 
 def _extract_funding_series(curve_ds: RatesCurveDataset, idx: pd.Index) -> pd.Series:
-    """Resolve funding rate series in percentage points aligned to index."""
+    """Resolve funding rate series in percentage points aligned causally to index (no .bfill() lookahead)."""
     fund = getattr(curve_ds, "funding_rate", None)
     if fund is not None and isinstance(fund, pd.Series) and not fund.dropna().empty:
-        return pd.to_numeric(fund, errors="coerce").reindex(idx).ffill().bfill().fillna(0.0)
+        return pd.to_numeric(fund, errors="coerce").reindex(idx).ffill().fillna(0.0)
     return pd.Series(0.0, index=idx, dtype=float)
 
 
@@ -116,11 +116,12 @@ def _calc_pillar_rolldown_carry(
     yields: list[float],
     fund_rate: float,
 ) -> tuple[float, float]:
-    """Return (rolldown_bps, carry_bps) for one pillar over dt_yrs."""
+    """Return (rolldown_bps, carry_bps) in running yield-bps per unit DV01 over dt_yrs."""
     rolled_t = max(0.0, t_mat - dt_yrs)
     rolled_y = _interpolate_curve_rate(maturities, yields, rolled_t)
     rolldown_bps = (y_val - rolled_y) * 100.0
-    carry_bps = (y_val - fund_rate) * dt_yrs * 100.0
+    mod_dur = max(0.05, t_mat / max(0.001, 1.0 + (y_val / 100.0)))
+    carry_bps = ((y_val - fund_rate) * dt_yrs * 100.0) / mod_dur
     return rolldown_bps, carry_bps
 
 
@@ -272,7 +273,14 @@ def _calc_slope_cohort_trade(
     t_1, t_2 = TENOR_YEARS[legs[0]], TENOR_YEARS[legs[1]]
     y1_0, y2_0 = float(t1_s.iloc[t0]), float(t2_s.iloc[t0])
     y1_1, y2_1 = float(t1_s.iloc[t1]), float(t2_s.iloc[t1])
-    w1, _ = _compute_slope_weights(t_1, t_2, y1_0, y2_0, mode)
+    notional_w1, _ = _compute_slope_weights(t_1, t_2, y1_0, y2_0, mode)
+    if mode == "duration_neutral":
+        # DV01-neutral slope holds 1 DV01 of leg 1 vs 1 DV01 of leg 2 (notional ratio is d2/d1)
+        dv01_w1 = 1.0
+    else:
+        d1 = t_1 / max(0.001, 1.0 + (y1_0 / 100.0))
+        d2 = max(1e-4, t_2 / max(0.001, 1.0 + (y2_0 / 100.0)))
+        dv01_w1 = d1 / d2
 
     dt_yrs = h_bars / 252.0
     mats, yields = _build_curve_points(t0, pillar_map, funding)
@@ -280,15 +288,15 @@ def _calc_slope_cohort_trade(
     rd_1, c_1 = _calc_pillar_rolldown_carry(y1_0, t_1, dt_yrs, mats, yields, f0)
     rd_2, c_2 = _calc_pillar_rolldown_carry(y2_0, t_2, dt_yrs, mats, yields, f0)
 
-    carry_roll = -(rd_2 - w1 * rd_1) - (c_2 - w1 * c_1)
-    ym_steep = ((y2_1 - y2_0) - (y1_1 - y1_0)) * 100.0
+    carry_roll = -(rd_2 - dv01_w1 * rd_1) - (c_2 - dv01_w1 * c_1)
+    ym_steep = ((y2_1 - y2_0) - dv01_w1 * (y1_1 - y1_0)) * 100.0
     mult = 1.0 if direction == "Steepener" else -1.0
     gross = mult * (ym_steep + carry_roll)
     rec = _make_trade_record(
         t2_s.index[t0].strftime("%Y-%m-%d"), t2_s.index[t1].strftime("%Y-%m-%d"),
         direction, gross, mult * carry_roll, tc_bps,
     )
-    return rec, w1, mult * carry_roll
+    return rec, notional_w1, mult * carry_roll
 
 
 def _calc_fly_weights_vec(
@@ -400,7 +408,8 @@ def _simulate_rates_structure(
                     mats_i.append(ten_yr)
                     vals_i.append(yv)
             rolled_y[i] = float(np.interp(rolled_t, mats_i, vals_i)) if mats_i else 0.0
-        return (y0_vec - rolled_y) * 100.0, (y0_vec - fund0_vec) * dt_yrs * 100.0
+        mod_dur = np.maximum(0.05, t_mat / np.maximum(0.001, 1.0 + (y0_vec / 100.0)))
+        return (y0_vec - rolled_y) * 100.0, ((y0_vec - fund0_vec) * dt_yrs * 100.0) / mod_dur
 
     fund0 = fund_arr[t0_list]
     trades: list[dict[str, Any]] = []
@@ -434,11 +443,16 @@ def _simulate_rates_structure(
         t_1, t_2 = TENOR_YEARS[legs[0]], TENOR_YEARS[legs[1]]
         y1_0, y2_0 = t1_arr[t0_list], t2_arr[t0_list]
         y1_1, y2_1 = t1_arr[t1_list], t2_arr[t1_list]
-        w1_v = _calc_slope_weights_vec(t_1, t_2, y1_0, y2_0, config.fly_weight_mode)
+        if config.fly_weight_mode == "duration_neutral":
+            dv01_w1_v = np.ones_like(y1_0, dtype=float)
+        else:
+            d1_v = t_1 / np.maximum(0.001, 1.0 + (y1_0 / 100.0))
+            d2_v = np.maximum(1e-4, t_2 / np.maximum(0.001, 1.0 + (y2_0 / 100.0)))
+            dv01_w1_v = d1_v / d2_v
         rd_1, c_1 = _rolldown_carry_batch(t_1, y1_0, fund0)
         rd_2, c_2 = _rolldown_carry_batch(t_2, y2_0, fund0)
-        cr_raw = -(rd_2 - w1_v * rd_1) - (c_2 - w1_v * c_1)
-        ym_steep = ((y2_1 - y2_0) - (y1_1 - y1_0)) * 100.0
+        cr_raw = -(rd_2 - dv01_w1_v * rd_1) - (c_2 - dv01_w1_v * c_1)
+        ym_steep = ((y2_1 - y2_0) - dv01_w1_v * (y1_1 - y1_0)) * 100.0
         mult = 1.0 if direction == "Steepener" else -1.0
         cr_signed = mult * cr_raw
         gross_arr = mult * (ym_steep + cr_raw)
@@ -447,7 +461,7 @@ def _simulate_rates_structure(
         dt2 = np.diff(t2_arr, prepend=t2_arr[0]) * 100.0
         offsets = np.arange(1, h_bars + 1)
         idx_mat = t0_list[:, None] + offsets[None, :]
-        ym_mat = mult * (dt2[idx_mat] - dt1[idx_mat])
+        ym_mat = mult * (dt2[idx_mat] - dv01_w1_v[:, None] * dt1[idx_mat])
         day_mat = ym_mat + (cr_signed / h_bars)[:, None]
         day_mat = np.where(np.isfinite(day_mat), day_mat, 0.0)
         day_mat[:, 0] -= tc_bps
@@ -610,7 +624,7 @@ def run_rates_fly_matrix(
     if curve_ds.data_status == "VALID" and n_obs >= min_required and pillar_map:
         ref_ser = _resolve_reference_pillar(pillar_map)
         funding = _extract_funding_series(curve_ds, ref_ser.index)
-        body_vol = ref_ser.diff().fillna(0.0).rolling(20, min_periods=5).std().fillna(10.0)
+        body_vol = ref_ser.diff().rolling(20, min_periods=5).std().ffill()
         regimes = compute_causal_hmm_regimes(body_vol, min_history=20, refit_step=63)
         for _, w1_k, b_k, w2_k in active_flies:
             legs = (w1_k, b_k, w2_k)
