@@ -304,3 +304,14 @@ def test_global_cb_snapshots_2027_calendars_and_ois_date_guard():
     sec = cb_policy_tab._build_global_cb_snapshots_section(type("_M", (), {"get_global_cb_snapshots": lambda s: df})())
     payload = json.dumps(sec, cls=PlotlyJSONEncoder, allow_nan=False)
     assert "BOJ" in payload and "ECB" in payload and "2027-01-22" in payload
+    for bench in ("SOFR", "EFFR", "SONIA", "TONAR", "CORRA", "SORA", "DR007"):
+        assert bench in payload, f"Expected market benchmark {bench} in global CB table"
+    # Verify date-aligned TONAR spread (Dec 17 1.228% vs Dec 17 1.25% = -2.2bp, not vs Dec 18 1.50%)
+    assert abs(float(by_cb.loc["BOJ", "market_spread_bps"])) < 10.0
+
+    from src.risk.cb_policy_monitor import fetch_policy_market_rates
+    mkt_ts = fetch_policy_market_rates(days=90)
+    assert not mkt_ts.empty and {"USD SOFR", "GBP SONIA", "EUR €STR", "JPY TONAR"}.issubset(set(mkt_ts.columns))
+    chart = cb_policy_tab._build_policy_market_rates_chart(type("_M", (), {"get_policy_market_rates": lambda s: mkt_ts})())
+    assert chart is not None
+    json.dumps(chart.to_plotly_json(), cls=PlotlyJSONEncoder, allow_nan=False)

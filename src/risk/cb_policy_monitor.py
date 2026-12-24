@@ -1044,6 +1044,95 @@ def get_latest_yield_comparison() -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values("yield_2Y_pct", ascending=False).reset_index(drop=True)
 
 
+_CB_MARKET_BENCHMARKS: dict[str, tuple[tuple[str, str], ...]] = {
+    "FED": (("SOFR", "SOFRRATE Index"), ("EFFR", "FEDL01 Index")),
+    "ECB": (("€STR", "ESTRON Index"), ("3M Euribor", "EUR003M Index")),
+    "BOE": (("SONIA", "SONIO/N Index"),),
+    "BOJ": (("TONAR", "MUTKCALM Index"),),
+    "BOC": (("CORRA", "CAONREPO Index"),),
+    "RBA": (("3M BBSW", "BBSW3M Index"),),
+    "BOK": (("CD 91D", "KWCDC Index"), ("3M Koribor", "KRBO3M Index")),
+    "PBOC": (("DR007", "CNRR007 Index"), ("1M SHIBOR", "SHIF1M Index")),
+    "MAS": (("SORA", "SIBCSORA Index"),),
+    "RBNZ": (),
+}
+
+_POLICY_MARKET_RATE_SERIES: tuple[tuple[str, str], ...] = (
+    ("USD SOFR", "SOFRRATE Index"),
+    ("USD EFFR", "FEDL01 Index"),
+    ("GBP SONIA", "SONIO/N Index"),
+    ("EUR €STR", "ESTRON Index"),
+    ("JPY TONAR", "MUTKCALM Index"),
+    ("CAD CORRA", "CAONREPO Index"),
+    ("AUD 3M BBSW", "BBSW3M Index"),
+    ("KRW CD 91D", "KWCDC Index"),
+    ("CNY DR007", "CNRR007 Index"),
+    ("SGD SORA", "SIBCSORA Index"),
+)
+
+
+def _extract_market_benchmark(
+    wide: pd.DataFrame,
+    cb_code: str,
+    policy_syms: Sequence[str],
+    curr_rate: float | None,
+) -> dict[str, Any]:
+    """Resolve live policy-linked market benchmark(s) and date-aligned spread to policy rate."""
+    specs = _CB_MARKET_BENCHMARKS.get(cb_code, ())
+    parts: list[str] = []
+    primary_label: str | None = None
+    primary_rate: float | None = None
+    primary_dt: date | None = None
+    for idx, (lbl, sym) in enumerate(specs):
+        val, dt_val = _latest_scalar(wide, sym)
+        if val is None:
+            continue
+        parts.append(f"{lbl} {val:.2f}%")
+        if idx == 0 or primary_rate is None:
+            primary_label, primary_rate, primary_dt = lbl, round(float(val), 4), dt_val
+
+    spread_bps: float | None = None
+    if primary_rate is not None and primary_dt is not None and policy_syms:
+        pol_at_dt: float | None = None
+        for psym in policy_syms:
+            if psym in wide.columns:
+                s = pd.to_numeric(wide[psym], errors="coerce").dropna()
+                s = s.loc[s.index <= pd.Timestamp(primary_dt)]
+                if not s.empty:
+                    pol_at_dt = float(s.iloc[-1])
+                    break
+        ref_pol = pol_at_dt if pol_at_dt is not None else curr_rate
+        if ref_pol is not None:
+            spread_bps = round((primary_rate - float(ref_pol)) * 100.0, 1)
+
+    return {
+        "market_rate_label": primary_label,
+        "market_rate": primary_rate,
+        "market_rate_as_of": primary_dt.isoformat() if primary_dt is not None else None,
+        "market_rate_display": " / ".join(parts) if parts else None,
+        "market_spread_bps": spread_bps,
+    }
+
+
+def fetch_policy_market_rates(days: int = 180) -> pd.DataFrame:
+    """Fetch trailing daily time series of policy-linked overnight/money-market benchmarks."""
+    syms = tuple(sym for _, sym in _POLICY_MARKET_RATE_SERIES)
+    wide = _read_daily_prices_latest(syms, lookback_days=max(30, int(days)), allow_ingest=False)
+    if wide.empty:
+        return pd.DataFrame()
+    out: dict[str, pd.Series] = {}
+    for label, sym in _POLICY_MARKET_RATE_SERIES:
+        if sym in wide.columns:
+            s = pd.to_numeric(wide[sym], errors="coerce").dropna()
+            if not s.empty:
+                out[label] = s
+    if not out:
+        return pd.DataFrame()
+    df = pd.DataFrame(out).sort_index()
+    cutoff = pd.Timestamp(date.today() - timedelta(days=days))
+    return df.loc[df.index >= cutoff]
+
+
 _NON_US_CB_SPECS: tuple[tuple[str, str, str, str | None], ...] = (
     ("ECB", "EZ", "EUR", None),
     ("BOJ", "JP", "JPY", "JYSOC Curncy"),
@@ -1128,6 +1217,7 @@ def _build_non_us_cb_snapshot(
     gdp, _ = _latest_point(wide, cfg.get("gdp", ()))
     ogap, taylor = _compute_non_us_taylor_fields(country_code, cpi, unemp, gdp)
     probs, ois_used = _compute_non_us_ois_probs(wide, ois_sym, float(rate), rate_dt)
+    mkt_info = _extract_market_benchmark(wide, cb_code, cfg.get("policy", ()), float(rate))
     as_of_dt = rate_dt or cpi_dt or ref_date
     src = f"Live DAO ({cfg['policy'][0]}" + (f" + {ois_used}" if ois_used else "") + ")"
     return {
@@ -1138,6 +1228,7 @@ def _build_non_us_cb_snapshot(
         "current_rate": round(float(rate), 4),
         "current_range": f"{float(rate):.2f}%",
         "next_meeting": get_next_cb_meeting(cb_code, as_of=ref_date),
+        **mkt_info,
         **probs,
         "taylor_rule_estimate": taylor,
         "output_gap": ogap,
@@ -1149,41 +1240,66 @@ def _build_non_us_cb_snapshot(
     }
 
 
+def _build_mas_snapshot(wide: pd.DataFrame, ref_date: date) -> dict[str, Any] | None:
+    """Build live MAS (SGD) snapshot anchored by SORA market benchmark (S$NEER policy regime)."""
+    mkt_info = _extract_market_benchmark(wide, "MAS", (), None)
+    if mkt_info["market_rate"] is None:
+        return None
+    return {
+        "central_bank": "MAS",
+        "country_code": "SG",
+        "currency": "SGD",
+        "as_of_date": mkt_info["market_rate_as_of"] or ref_date.isoformat(),
+        "current_rate": None,
+        "current_range": "S$NEER Band",
+        "next_meeting": get_next_cb_meeting("MAS", as_of=ref_date),
+        **mkt_info,
+        "hold_prob": None, "cut_25bp_prob": None, "cut_50bp_prob": None, "hike_25bp_prob": None,
+        "taylor_rule_estimate": None, "output_gap": None, "unemployment": None, "gdp_nowcast": None, "cpi_yoy": None,
+        "source": "Live DAO (SIBCSORA Index)",
+        "data_status": "VALID",
+    }
+
+
 def get_global_cb_snapshots(
     as_of: date | None = None,
     *,
     include_fed: bool = True,
 ) -> pd.DataFrame:
-    """Compute live policy & Taylor Rule snapshots across FED + 8 major non-US central banks."""
+    """Compute live policy, market benchmark & Taylor snapshots across major global CBs."""
     from src.data.ingestion.taylor_inputs_sync import TAYLOR_LIVE_TICKER_MAP
 
     ref_date = as_of or date.today()
-    rows: list[dict[str, Any]] = []
-    if include_fed:
-        try:
-            fed = get_fed_rate_snapshot(skip_db_fallback=True)
-            if fed and fed.get("current_rate") is not None:
-                fed_row = dict(fed)
-                fed_row["central_bank"] = "FED"
-                fed_row["country_code"] = "US"
-                fed_row["currency"] = "USD"
-                rows.append(fed_row)
-        except Exception as exc:
-            logger.warning("FED snapshot failed during global CB load: %s", exc)
-
-    syms: set[str] = set()
+    syms: set[str] = {"FDTR Index", "FDTRMID Index", "FEDL01 Index", "SOFRRATE Index"}
     for _, cc, _, ois_sym in _NON_US_CB_SPECS:
         cfg = TAYLOR_LIVE_TICKER_MAP.get(cc, {})
         for k in ("policy", "cpi", "gdp", "unemp"):
             syms.update(cfg.get(k, ()))
         if ois_sym:
             syms.add(ois_sym)
+    for specs in _CB_MARKET_BENCHMARKS.values():
+        syms.update(s for _, s in specs)
 
     wide = _read_daily_prices_latest(tuple(sorted(syms)), lookback_days=450, allow_ingest=False)
+    rows: list[dict[str, Any]] = []
+    if include_fed:
+        try:
+            fed = get_fed_rate_snapshot(skip_db_fallback=True)
+            if fed and fed.get("current_rate") is not None:
+                fed_row = dict(fed)
+                fed_row.update({"central_bank": "FED", "country_code": "US", "currency": "USD"})
+                fed_row.update(_extract_market_benchmark(wide, "FED", ("FDTRMID Index", "FDTR Index"), float(fed["current_rate"])))
+                rows.append(fed_row)
+        except Exception as exc:
+            logger.warning("FED snapshot failed during global CB load: %s", exc)
+
     for cb_code, cc, ccy, ois_sym in _NON_US_CB_SPECS:
         snap = _build_non_us_cb_snapshot(cb_code, cc, ccy, ois_sym, wide, ref_date)
         if snap is not None:
             rows.append(snap)
+    mas_snap = _build_mas_snapshot(wide, ref_date)
+    if mas_snap is not None:
+        rows.append(mas_snap)
     return pd.DataFrame(rows)
 
 
@@ -1198,6 +1314,7 @@ class CBPolicyMonitor:
         for key, loader in (
             ("fed_snapshot", get_fed_rate_snapshot),
             ("global_cb_snapshots", get_global_cb_snapshots),
+            ("policy_market_rates", fetch_policy_market_rates),
             ("fomc_path", get_fomc_meeting_path),
             ("ff_curve", lambda: fetch_ff_curve()[0]),
             ("ff_curve_snapshots", fetch_ff_curve_snapshots),
@@ -1231,6 +1348,11 @@ class CBPolicyMonitor:
         if "global_cb_snapshots" not in self._cache:
             self.refresh()
         return self._cache.get("global_cb_snapshots", pd.DataFrame())  # type: ignore[return-value]
+
+    def get_policy_market_rates(self) -> pd.DataFrame:
+        if "policy_market_rates" not in self._cache:
+            self.refresh()
+        return self._cache.get("policy_market_rates", pd.DataFrame())  # type: ignore[return-value]
 
     def get_fomc_meeting_path(self) -> pd.DataFrame:
         if "fomc_path" not in self._cache:
@@ -1368,6 +1490,7 @@ __all__ = [
     "fetch_breakeven_rates",
     "fetch_ff_curve",
     "fetch_ff_curve_snapshots",
+    "fetch_policy_market_rates",
     "get_global_cb_snapshots",
     "fetch_government_yields",
     "fetch_ois_curve",

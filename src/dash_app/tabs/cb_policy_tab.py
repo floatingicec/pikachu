@@ -147,11 +147,18 @@ def _build_fed_snapshot_view(snap: dict | None):
 
     gdp_val_str = f"{gdp_now:.1f}%" if gdp_now is not None else "N/A"
 
+    sofr_rate = _finite_float(snap.get("sofr_rate"))
+    sofr_line = (
+        f" | SOFR: {sofr_rate:.2f}% ({(sofr_rate - curr_rate) * 100:+.1f}bp)"
+        if sofr_rate is not None
+        else ""
+    )
+
     kpi_cards = dbc.Row([
         dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("Fed Funds Rate (EFFR)", className="text-muted"),
+            html.Small("Fed Funds (EFFR) / SOFR", className="text-muted"),
             html.H4(f"{curr_rate:.2f}%", className="text-primary mb-1"),
-            html.Small(f"Target range: {rng_str}", className="text-muted"),
+            html.Small(f"Target: {rng_str}{sofr_line}", className="text-muted"),
         ])), md=3, sm=6, className="mb-2"),
         dbc.Col(dbc.Card(dbc.CardBody([
             html.Small("Next FOMC Meeting", className="text-muted"),
@@ -495,6 +502,7 @@ def _format_global_cb_row(r: dict) -> dict[str, str]:
     taylor = _finite_float(r.get("taylor_rule_estimate"))
     ogap = _finite_float(r.get("output_gap"))
     unemp = _finite_float(r.get("unemployment"))
+    mkt_spread = _finite_float(r.get("market_spread_bps"))
     hike_p, cut_p, hold_p = _finite_float(r.get("hike_25bp_prob")), _finite_float(r.get("cut_25bp_prob")), _finite_float(r.get("hold_prob"))
     if hike_p is not None and hold_p is not None:
         imp = f"Hike {hike_p:.0f}% / Hold {hold_p:.0f}%" if hike_p >= (cut_p or 0.0) else f"Cut {cut_p:.0f}% / Hold {hold_p:.0f}%"
@@ -504,22 +512,57 @@ def _format_global_cb_row(r: dict) -> dict[str, str]:
         f"{unemp:.1f}% / {ogap:+.2f}pp" if (unemp is not None and ogap is not None)
         else (f"N/A / {ogap:+.2f}pp" if ogap is not None else "N/A")
     )
+    pol_disp = f"{rate:.2f}%" if rate is not None else str(r.get("current_range") or "N/A")
+    mkt_disp = str(r.get("market_rate_display") or "N/A")
+    mkt_dt = str(r.get("market_rate_as_of") or "")[:10]
+    if mkt_disp != "N/A" and mkt_dt:
+        mkt_disp = f"{mkt_disp} ({mkt_dt[5:]})"
     return {
         "Central Bank": str(r.get("central_bank") or ""),
         "CCY": str(r.get("currency") or ""),
         "As-Of": str(r.get("as_of_date") or "")[:10],
-        "Policy Rate": f"{rate:.2f}%" if rate is not None else "N/A",
+        "Policy Rate": pol_disp,
+        "Market Rate (O/N / Bench)": mkt_disp,
+        "Mkt − Pol (bps)": f"{mkt_spread:+.1f}" if mkt_spread is not None else "N/A",
         "Next Meeting": str(r.get("next_meeting") or "TBD")[:10],
         "Market Implied": imp,
         "Taylor Rule": f"{taylor:.2f}%" if taylor is not None else "N/A",
-        "Gap (Taylor − Rate)": f"{taylor - rate:+.2f}%" if (taylor is not None and rate is not None) else "N/A",
+        "Gap (Taylor − Pol)": f"{taylor - rate:+.2f}%" if (taylor is not None and rate is not None) else "N/A",
         "Unemp / Gap": u_gap,
-        "Source": str(r.get("source") or "Live DAO"),
     }
 
 
+def _build_policy_market_rates_chart(monitor):
+    """Build trailing 180D line chart of policy-linked overnight/money-market rates."""
+    mkt_df = pd.DataFrame()
+    if monitor is not None and hasattr(monitor, "get_policy_market_rates"):
+        try:
+            mkt_df = _clean_ts_frame(monitor.get_policy_market_rates())
+        except Exception:
+            mkt_df = pd.DataFrame()
+    if mkt_df.empty:
+        return None
+    fig = go.Figure()
+    for col in mkt_df.columns:
+        s = mkt_df[col].dropna()
+        if not s.empty:
+            fig.add_trace(go.Scatter(
+                x=[pd.Timestamp(t).strftime("%Y-%m-%d") for t in s.index],
+                y=s.astype(float).tolist(),
+                mode="lines",
+                name=str(col),
+            ))
+    fig.update_layout(
+        title="Policy-Linked Money Market Benchmark Rates (SOFR, EFFR, SONIA, €STR, TONAR, CORRA, SORA, DR007, BBSW, CD)",
+        height=340,
+        yaxis_title="Rate (%)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0),
+    )
+    return dcc.Graph(id="cb-policy-market-rates-graph", figure=apply_plotly_theme(fig), className="mt-3")
+
+
 def _build_global_cb_snapshots_section(monitor):
-    """Render live global central bank policy rates, next meetings, and Taylor gaps."""
+    """Render live global central bank policy rates, market benchmarks, next meetings, and Taylor gaps."""
     df = pd.DataFrame()
     if monitor is not None and hasattr(monitor, "get_global_cb_snapshots"):
         try:
@@ -528,7 +571,7 @@ def _build_global_cb_snapshots_section(monitor):
             df = pd.DataFrame()
     if df is None or df.empty:
         return html.Div([
-            html.H4("Global Central Bank Policy Snapshots (Live DAO)", className="mt-4"),
+            html.H4("Global Central Bank Policy & Money Market Benchmarks (Live DAO)", className="mt-4"),
             _unavailable_alert("Global central bank policy snapshots"),
         ])
     rows = [_format_global_cb_row(r) for r in df.to_dict("records")]
@@ -540,11 +583,15 @@ def _build_global_cb_snapshots_section(monitor):
         style_header={"backgroundColor": "rgb(30, 30, 30)", "color": "white"},
         style_data={"backgroundColor": "rgb(50, 50, 50)", "color": "white"},
     )
-    return html.Div([
-        html.H4("Global Central Bank Policy Snapshots (Live DAO)", className="mt-4"),
-        html.P("Live policy rates, 2027 meeting dates, NAIRU/Okun Taylor Rule gaps, and date-aligned OIS probabilities.", className="text-muted mb-2"),
+    children = [
+        html.H4("Global Central Bank Policy & Money Market Benchmarks (Live DAO)", className="mt-4"),
+        html.P("Official policy rates paired with live overnight/short-term market benchmarks (SOFR, EFFR, €STR, SONIA, TONAR, CORRA, 3M BBSW, CD 91D, DR007/SHIBOR, SORA) and date-aligned spreads.", className="text-muted mb-2"),
         tbl,
-    ])
+    ]
+    mkt_chart = _build_policy_market_rates_chart(monitor)
+    if mkt_chart is not None:
+        children.append(mkt_chart)
+    return html.Div(children)
 
 
 def _clean_ts_frame(df: pd.DataFrame | None) -> pd.DataFrame:
