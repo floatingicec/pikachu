@@ -553,10 +553,11 @@ def _build_policy_market_rates_chart(monitor):
                 name=str(col),
             ))
     fig.update_layout(
-        title="Policy-Linked Money Market Benchmark Rates (SOFR, EFFR, SONIA, €STR, TONAR, CORRA, SORA, DR007, BBSW, CD)",
-        height=340,
+        title="Policy-Linked Money Market Benchmark Rates (180D)",
+        height=390,
+        margin=dict(t=48, b=95, l=50, r=20),
         yaxis_title="Rate (%)",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0),
+        legend=dict(orientation="h", yanchor="top", y=-0.18, xanchor="left", x=0.0),
     )
     return dcc.Graph(id="cb-policy-market-rates-graph", figure=apply_plotly_theme(fig), className="mt-3")
 

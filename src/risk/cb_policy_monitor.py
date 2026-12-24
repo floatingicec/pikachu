@@ -676,7 +676,11 @@ def get_fed_rate_snapshot(
 
     target_upper = float(fdtr_up) if fdtr_up is not None else (round(float(fdtr_mid) + 0.125, 4) if fdtr_mid is not None else round((effr or 4.14) + 0.11, 2))
     target_mid = float(fdtr_mid) if fdtr_mid is not None else round(target_upper - 0.125, 4)
-    target_lower = round(2.0 * target_mid - target_upper, 4)
+    if target_mid >= target_upper - 1e-6:
+        target_lower = round(target_upper - 0.25, 4)
+        target_mid = round(target_upper - 0.125, 4)
+    else:
+        target_lower = round(2.0 * target_mid - target_upper, 4)
     curr_rate = float(effr) if effr is not None else target_mid
 
     taylor_info = _compute_live_taylor_rule(
@@ -1092,15 +1096,16 @@ def _extract_market_benchmark(
             primary_label, primary_rate, primary_dt = lbl, round(float(val), 4), dt_val
 
     spread_bps: float | None = None
-    if primary_rate is not None and primary_dt is not None and policy_syms:
+    if primary_rate is not None and (policy_syms or curr_rate is not None):
         pol_at_dt: float | None = None
-        for psym in policy_syms:
-            if psym in wide.columns:
-                s = pd.to_numeric(wide[psym], errors="coerce").dropna()
-                s = s.loc[s.index <= pd.Timestamp(primary_dt)]
-                if not s.empty:
-                    pol_at_dt = float(s.iloc[-1])
-                    break
+        if primary_dt is not None and policy_syms:
+            for psym in policy_syms:
+                if psym in wide.columns:
+                    s = pd.to_numeric(wide[psym], errors="coerce").dropna()
+                    s = s.loc[s.index <= pd.Timestamp(primary_dt)]
+                    if not s.empty:
+                        pol_at_dt = float(s.iloc[-1])
+                        break
         ref_pol = pol_at_dt if pol_at_dt is not None else curr_rate
         if ref_pol is not None:
             spread_bps = round((primary_rate - float(ref_pol)) * 100.0, 1)
@@ -1288,7 +1293,8 @@ def get_global_cb_snapshots(
             if fed and fed.get("current_rate") is not None:
                 fed_row = dict(fed)
                 fed_row.update({"central_bank": "FED", "country_code": "US", "currency": "USD"})
-                fed_row.update(_extract_market_benchmark(wide, "FED", ("FDTRMID Index", "FDTR Index"), float(fed["current_rate"])))
+                fed_ref = float(fed["current_rate"])
+                fed_row.update(_extract_market_benchmark(wide, "FED", (), fed_ref))
                 rows.append(fed_row)
         except Exception as exc:
             logger.warning("FED snapshot failed during global CB load: %s", exc)
