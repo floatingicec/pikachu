@@ -561,10 +561,11 @@ def _build_global_ois_curves_chart(monitor):
             continue
         ccy, lbl = str(entry.get("currency") or cb_code), str(entry.get("curve_label") or "OIS")
         dt_s = str(entry.get("as_of_date") or "")[:10]
+        trace_name = lbl if lbl.upper().startswith(ccy.upper()) else f"{ccy} {lbl}"
         fig.add_trace(go.Scatter(
             x=[p[0] for p in pts], y=[p[1] for p in pts], text=[p[2] for p in pts],
-            mode="lines+markers", marker=dict(size=5), name=f"{ccy} {lbl}",
-            hovertemplate=f"{ccy} {lbl} ({dt_s})<br>Tenor: %{{text}} (%{{x:.2f}}Y)<br>Rate: %{{y:.2f}}%<extra></extra>",
+            mode="lines+markers", marker=dict(size=5), name=trace_name,
+            hovertemplate=f"{trace_name} ({dt_s})<br>Tenor: %{{text}} (%{{x:.2f}}Y)<br>Rate: %{{y:.2f}}%<extra></extra>",
         ))
     if not fig.data:
         return None
@@ -573,12 +574,12 @@ def _build_global_ois_curves_chart(monitor):
         height=410,
         margin=dict(t=48, b=115, l=50, r=20),
         xaxis=dict(
-            title="Maturity (Years)", type="linear",
-            tickvals=[1.0 / 12.0, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0],
-            ticktext=["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y"],
+            type="linear",
+            tickvals=[0.25, 0.5, 1.0, 2.0, 3.0, 5.0],
+            ticktext=["3M", "6M", "1Y", "2Y", "3Y", "5Y"],
         ),
         yaxis_title="Rate (%)",
-        legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="left", x=0.0),
+        legend=dict(orientation="h", yanchor="top", y=-0.18, xanchor="left", x=0.0),
     )
     return dcc.Graph(id="cb-global-ois-curves-graph", figure=apply_plotly_theme(fig), className="mt-3")
 
@@ -608,7 +609,7 @@ def _build_policy_market_rates_chart(monitor):
         height=410,
         margin=dict(t=48, b=115, l=50, r=20),
         yaxis_title="Rate (%)",
-        legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="left", x=0.0),
+        legend=dict(orientation="h", yanchor="top", y=-0.18, xanchor="left", x=0.0),
     )
     return dcc.Graph(id="cb-policy-market-rates-graph", figure=apply_plotly_theme(fig), className="mt-3")
 
