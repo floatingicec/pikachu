@@ -27,7 +27,13 @@ logger = logging.getLogger(__name__)
 _VOL_TENORS: tuple[str, ...] = ("1W", "2W", "1M", "3M")
 _VOL_QUOTE_TYPES: tuple[str, ...] = ("ATM", "25R", "25B", "10R", "10B")
 _FWD_TENORS: tuple[str, ...] = ("1W", "1M", "3M")
-_USD_OIS_CANDIDATES: tuple[str, ...] = ("USOSFR1 Curncy", "USGG3M Index")
+_USD_OIS_CANDIDATES: tuple[str, ...] = (
+    "SOFRRATE Index",
+    "USOSFR1Z Curncy",
+    "USOSFR1M Curncy",
+    "USOSFR1 Curncy",
+    "USGG3M Index",
+)
 _MIN_SERIES_OBS: int = 20
 
 _PIP_SCALE_1: frozenset[str] = frozenset({"KRW", "IDR", "TWD", "PHP", "CLP", "COP", "VND", "ARS"})
@@ -493,24 +499,21 @@ def _compute_implied_rates(
     """Compute decimal (carry_diff = rd - rf, rd, rf) satisfying F = S * exp((rd - rf) * T)."""
     idx = spot.index
     r_usd = _align_causal_rate(usd_ois_dec, idx)
+    clean = normalize_fx_pair(pair)
+    is_usd_quote = len(clean) == 6 and clean[3:] == "USD"
     chosen_tenor = next((t for t in ("1M", "3M", "1W") if t in fwd_points and not fwd_points[t].dropna().empty), None)
     if chosen_tenor is None:
-        return pd.Series(0.0, index=idx), r_usd.copy(), r_usd.copy(), f"{pair}: no forward points found; carry set to 0.0"
+        nan_ser = pd.Series(np.nan, index=idx, dtype=float)
+        rd, rf = (r_usd.copy(), nan_ser.copy()) if is_usd_quote else (nan_ser.copy(), r_usd.copy())
+        return nan_ser, rd, rf, f"{pair}: no forward points found; carry_diff marked NaN (carry UNAVAILABLE)"
 
     t_yr = HORIZON_SPECS[chosen_tenor][1]
     pts = fwd_points[chosen_tenor].reindex(idx).ffill()
     fwd = spot + pts / pip_scale
     valid = (spot > 0.0) & (fwd > 0.0) & np.isfinite(fwd)
-    carry_vals = np.where(valid, np.log(fwd / spot) / t_yr, 0.0)
+    carry_vals = np.where(valid, np.log(fwd / spot) / t_yr, np.nan)
     carry_diff = pd.Series(carry_vals, index=idx, dtype=float)
-
-    clean = normalize_fx_pair(pair)
-    if len(clean) == 6 and clean[3:] == "USD":
-        rd = r_usd.copy()
-        rf = rd - carry_diff
-    else:
-        rf = r_usd.copy()
-        rd = rf + carry_diff
+    rd, rf = (r_usd.copy(), r_usd - carry_diff) if is_usd_quote else (r_usd + carry_diff, r_usd.copy())
     return carry_diff, rd, rf, None
 
 
@@ -563,14 +566,27 @@ def _assemble_fx_vols(
     return vols, clamped_2w, used_2w_interp
 
 
+def _extract_pair_forwards(
+    pair: str, available: set[str], close_df: pd.DataFrame, fwd_fallback: dict[str, dict[str, pd.Series]],
+) -> tuple[dict[str, pd.Series], dict[str, str]]:
+    """Extract available forward point series for one FX pair with fallback."""
+    fwd_points: dict[str, pd.Series] = {}
+    resolved: dict[str, str] = {}
+    for tenor in _FWD_TENORS:
+        fsym = next((c for c in _fx_fwd_candidates(pair, tenor) if c in available), None)
+        if fsym and fsym in close_df.columns:
+            ser = pd.to_numeric(close_df[fsym], errors="coerce").dropna()
+            if not ser.empty:
+                fwd_points[tenor], resolved[f"fwd:{tenor}"] = ser, fsym
+    if not fwd_points and pair in fwd_fallback:
+        fwd_points, resolved["fwd:source"] = dict(fwd_fallback[pair]), "fx_forwards.history_all"
+    return fwd_points, resolved
+
+
 def _build_fx_dataset(
-    pair: str,
-    available: set[str],
-    spot_ohlc: dict[str, dict[str, pd.Series]],
-    close_df: pd.DataFrame,
-    fwd_fallback: dict[str, dict[str, pd.Series]],
-    usd_ois_dec: pd.Series,
-    end_date: dt.date | None = None,
+    pair: str, available: set[str], spot_ohlc: dict[str, dict[str, pd.Series]],
+    close_df: pd.DataFrame, fwd_fallback: dict[str, dict[str, pd.Series]],
+    usd_ois_dec: pd.Series, end_date: dt.date | None = None,
 ) -> FXPairDataset:
     """Assemble one FXPairDataset with strict Zero-Mock UNAVAILABLE semantics."""
     pip_scale = get_fx_pip_scale(pair)
@@ -584,24 +600,13 @@ def _build_fx_dataset(
             data_status="UNAVAILABLE", data_provenance="Missing Spot", warnings=[msg],
         )
 
-    resolved: dict[str, str] = {"spot": spot_sym or ""}
-    fwd_points: dict[str, pd.Series] = {}
-    for tenor in _FWD_TENORS:
-        fsym = next((c for c in _fx_fwd_candidates(pair, tenor) if c in available), None)
-        if fsym and fsym in close_df.columns:
-            ser = pd.to_numeric(close_df[fsym], errors="coerce").dropna()
-            if not ser.empty:
-                fwd_points[tenor] = ser
-                resolved[f"fwd:{tenor}"] = fsym
-    if not fwd_points and pair in fwd_fallback:
-        fwd_points = dict(fwd_fallback[pair])
-        resolved["fwd:source"] = "fx_forwards.history_all"
-
+    fwd_points, fwd_res = _extract_pair_forwards(pair, available, close_df, fwd_fallback)
     carry_diff, rd, rf, carry_warn = _compute_implied_rates(pair, spot, fwd_points, pip_scale, usd_ois_dec)
     vol_map = resolve_fx_vol_aliases(pair, available, close_df=close_df, end_date=end_date)
-    resolved.update({f"vol:{k}": v for k, v in vol_map.items()})
+    resolved: dict[str, str] = {"spot": spot_sym or "", **fwd_res, **{f"vol:{k}": v for k, v in vol_map.items()}}
     vols, clamped_2w, used_2w = _assemble_fx_vols(vol_map, close_df, spot.index)
-    provenance = _classify_smile_provenance(vols, used_2w)
+    base_prov = _classify_smile_provenance(vols, used_2w)
+    provenance = f"{base_prov} [No Forwards]" if carry_warn else base_prov
     warnings_list = [carry_warn] if carry_warn else []
     if int(clamped_2w.sum()) > 0:
         warnings_list.append(f"{pair}: 2W total variance clamped on {int(clamped_2w.sum())} inverted days")
