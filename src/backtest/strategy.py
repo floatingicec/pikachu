@@ -306,26 +306,18 @@ class MomentumStrategy(Strategy):
         )
         
     def generate_signals(self, data: pd.DataFrame = None) -> pd.DataFrame:
-        """Generate momentum signals"""
+        """Generate percentage-return momentum signals aligned with VectorizedSweepEngine."""
         if data is not None:
             self.data = data
-            
         if self.data is None:
             return pd.DataFrame()
-            
-        mom_period = self.parameters.get('mom_period', 10)
-        threshold = self.parameters.get('threshold', 0.02)
-        
-        momentum = ta.MOM(self.data['close_price'].values, mom_period)
-        
+        mom_period = max(1, int(self.parameters.get('mom_period', 10)))
+        threshold = float(self.parameters.get('threshold', 0.02))
+        close = pd.to_numeric(self.data['close_price'], errors='coerce')
+        pct_mom = close.pct_change(periods=mom_period)
         signals = pd.Series(0, index=self.data.index, name='signal')
-        
-        # Buy when momentum exceeds threshold
-        signals[momentum > threshold * 100] = SignalType.BUY.value
-        
-        # Sell when momentum below negative threshold
-        signals[momentum < -threshold * 100] = SignalType.SELL.value
-        
+        signals[pct_mom > threshold] = SignalType.BUY.value
+        signals[pct_mom < -threshold] = SignalType.SELL.value
         self.signals = signals
         return signals
 

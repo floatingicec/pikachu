@@ -6,6 +6,7 @@ import hashlib
 import inspect
 import json
 import os
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 import logging
@@ -37,6 +38,50 @@ logger = logging.getLogger(__name__)
 
 _EVENT_STUDY_CACHE_DIR = os.path.abspath(os.path.join(".dash_cache", "event_study"))
 _MEMORY_CACHE: dict[str, tuple[dict, float]] = {}
+_TENOR_RE = re.compile(r"(\d+(?:\.\d+)?)\s*Y|GT(\d+)|(\d+)YR", re.IGNORECASE)
+_INDEXER_TOLERANCE = pd.Timedelta(days=10)
+
+
+def _infer_rates_tenor_years(ticker: str) -> float:
+    """Infer benchmark maturity in years from rates ticker symbol."""
+    t_up = str(ticker or "").upper()
+    match = _TENOR_RE.search(t_up)
+    if match:
+        for grp in match.groups():
+            if grp is not None:
+                val = float(grp)
+                if 0.25 <= val <= 50.0:
+                    return val
+    return 5.0
+
+
+def _resolve_rates_duration_convexity(
+    ticker: str, entry_yield_pct: float
+) -> tuple[float, float]:
+    """Compute exact semi-annual par-bond modified duration and convexity."""
+    tenor = _infer_rates_tenor_years(ticker)
+    y = max(1e-4, float(entry_yield_pct) / 100.0)
+    n_periods = max(1.0, tenor * 2.0)
+    half_y = y / 2.0
+    disc_n = (1.0 + half_y) ** (-n_periods)
+    mod_dur = (1.0 - disc_n) / y
+    convexity = (2.0 / (y * y)) * (1.0 - disc_n) - (2.0 * tenor) / (
+        y * ((1.0 + half_y) ** (n_periods + 1.0))
+    )
+    return float(max(0.1, mod_dur)), float(max(0.0, convexity))
+
+
+def _rates_price_return_bps(
+    curr_yield_pct: float,
+    entry_yield_pct: float,
+    mod_dur: float,
+    convexity: float,
+    dir_coef: float,
+) -> float:
+    """Convert yield move (percentage points) into DV01 + convexity price return in bps."""
+    dy = (float(curr_yield_pct) - float(entry_yield_pct)) / 100.0
+    price_ret = (-mod_dur * dy + 0.5 * convexity * (dy ** 2)) * float(dir_coef)
+    return float(price_ret * 10000.0)
 
 _ROLL_CLOCK_PRESETS: dict[str, DecisionClock] = {
     "9am_london": DecisionClock("LONDON_9AM", 9, 0, "Europe/London"),
@@ -562,13 +607,14 @@ class EventStudyEngine:
     def _build_path_metrics(
         holding_dates: pd.DatetimeIndex, spot_path: np.ndarray, path_roll_bps: pd.Series,
         entry_spot: float, is_rates: bool, mod_dur: float, dir_coef: float,
+        convexity: float = 0.0,
     ) -> tuple[list[float], list[float], list[float], float]:
         path_returns, cumulative_spot_path, cumulative_roll_path = [], [], []
         cum_carry_bps = 0.0
         for k in range(len(holding_dates)):
             curr_spot = spot_path[k]
             if is_rates:
-                spot_ret_bps = -(curr_spot - entry_spot) * 100.0 * mod_dur * dir_coef
+                spot_ret_bps = _rates_price_return_bps(curr_spot, entry_spot, mod_dur, convexity, dir_coef)
             else:
                 spot_ret_bps = ((curr_spot - entry_spot) / entry_spot) * 10000.0 * dir_coef
             if k > 0:
@@ -605,12 +651,13 @@ class EventStudyEngine:
     def _build_symmetric_trajectory(
         trig_dt: pd.Timestamp, spot_df: pd.DataFrame, entry_idx: int, entry_spot: float,
         path_returns: list[float], pre_steps: int, max_len: int, is_rates: bool, mod_dur: float, dir_coef: float,
+        convexity: float = 0.0,
     ) -> dict:
         if pre_steps > 0:
             pre_start_idx = max(0, entry_idx - pre_steps)
             pre_prices = spot_df.iloc[pre_start_idx:entry_idx]["close"].values
             if is_rates:
-                pre_bps = [-(p - entry_spot) * 100.0 * mod_dur * dir_coef for p in pre_prices]
+                pre_bps = [_rates_price_return_bps(p, entry_spot, mod_dur, convexity, dir_coef) for p in pre_prices]
             else:
                 pre_bps = [((p - entry_spot) / entry_spot) * 10000.0 * dir_coef for p in pre_prices]
             if len(pre_bps) < pre_steps:
@@ -636,12 +683,12 @@ class EventStudyEngine:
             if msg not in warnings:
                 warnings.append(msg)
         try:
-            entry_idx = spot_df.index.get_indexer([effective_dt], method="bfill")[0]
+            entry_idx = spot_df.index.get_indexer([effective_dt], method="bfill", tolerance=_INDEXER_TOLERANCE)[0]
             if entry_idx < 0 or entry_idx >= len(spot_df):
                 return None
             entry_date = spot_df.index[entry_idx]
             target_exit = entry_date + timedelta(days=holding_months * 30)
-            exit_idx = spot_df.index.get_indexer([target_exit], method="ffill")[0]
+            exit_idx = spot_df.index.get_indexer([target_exit], method="ffill", tolerance=_INDEXER_TOLERANCE)[0]
         except Exception:
             return None
         if exit_idx <= entry_idx:
@@ -668,21 +715,20 @@ class EventStudyEngine:
         except RollDataRequiredError as exc:
             return None, {"success": False, "msg": str(exc)}
         is_rates = (asset_class or "").lower() == "rates"
-        t_up = str(ticker or "").upper()
-        mod_dur = 1.9 if "2Y" in t_up else (8.0 if ("10Y" in t_up or "GT10" in t_up) else 5.0)
+        mod_dur, convexity = _resolve_rates_duration_convexity(ticker, entry_spot) if is_rates else (0.0, 0.0)
         if is_rates and not any("ModDur" in w for w in warnings):
-            warnings.append(f"Rates P&L for {ticker} approximated via yield-change (bps) × Est. ModDur ({mod_dur:.1f}y).")
+            warnings.append(f"Rates P&L for {ticker} computed via analytical ModDur ({mod_dur:.2f}y) + Convexity ({convexity:.1f}).")
         path_returns, cum_spot, cum_roll, cum_carry_bps = self._build_path_metrics(
-            holding_dates, spot_path, path_roll_bps, entry_spot, is_rates, mod_dur, dir_coef
+            holding_dates, spot_path, path_roll_bps, entry_spot, is_rates, mod_dur, dir_coef, convexity=convexity
         )
-        spot_ret_bps = -(exit_spot - entry_spot) * 100.0 * mod_dur * dir_coef if is_rates else ((exit_spot - entry_spot) / entry_spot) * 10000.0 * dir_coef
+        spot_ret_bps = _rates_price_return_bps(exit_spot, entry_spot, mod_dur, convexity, dir_coef) if is_rates else ((exit_spot - entry_spot) / entry_spot) * 10000.0 * dir_coef
         arr_p = np.asarray(path_returns, dtype=float)
         trade_max_dd = float(np.min(arr_p - np.maximum.accumulate(arr_p))) if len(arr_p) else 0.0
         total_ret_bps = spot_ret_bps + cum_carry_bps
         return {
             "path_returns": path_returns, "cum_spot": cum_spot, "cum_roll": cum_roll, "final_ret": total_ret_bps / 10000.0,
             "pnl_vector": self._build_pnl_vector(holding_dates, ticker, dir_coef, spot_path, cum_spot, cum_roll, path_returns, roll_spec),
-            "trajectory": self._build_symmetric_trajectory(trig_dt, spot_df, entry_idx, entry_spot, path_returns, pre_steps, max_len, is_rates, mod_dur, dir_coef),
+            "trajectory": self._build_symmetric_trajectory(trig_dt, spot_df, entry_idx, entry_spot, path_returns, pre_steps, max_len, is_rates, mod_dur, dir_coef, convexity=convexity),
             "result_row": {
                 "Trigger Date": trig_dt.strftime("%Y-%m-%d"), "Entry Date": entry_date.strftime("%Y-%m-%d"),
                 "Exit Date": exit_date.strftime("%Y-%m-%d"), "Entry Spot": round(entry_spot, 4),
@@ -694,20 +740,23 @@ class EventStudyEngine:
 
     @staticmethod
     def _compute_risk_stats(returns_series: pd.Series, max_len: int) -> tuple[float, float, float, float, float, float]:
-        var_95 = float(np.percentile(returns_series, 5)) if len(returns_series) > 0 else 0.0
-        tail = returns_series[returns_series <= var_95]
-        cvar_95 = float(tail.mean()) if not tail.empty else var_95
-        if HAS_QS and len(returns_series) > 1:
-            try:
-                return var_95, cvar_95, qs.stats.sharpe(returns_series, rf=0.0), qs.stats.sortino(returns_series, rf=0.0), qs.stats.win_rate(returns_series) * 100.0, qs.stats.profit_factor(returns_series)
-            except Exception:
-                pass
-        avg_r, std_r = returns_series.mean(), returns_series.std()
-        sharpe = (avg_r / std_r) * (252 / max_len) ** 0.5 if std_r > 0 else 0.0
-        win_rate = (returns_series > 0).mean() * 100.0 if len(returns_series) > 0 else 0.0
-        neg_sum = returns_series[returns_series < 0].sum()
-        pf = abs(returns_series[returns_series > 0].sum() / neg_sum) if neg_sum != 0 else 1.0
-        return var_95, cvar_95, sharpe, sharpe, win_rate, pf
+        arr = pd.to_numeric(returns_series, errors="coerce").dropna().to_numpy(dtype=float)
+        if len(arr) == 0:
+            return 0.0, 0.0, 0.0, 0.0, 0.0, 1.0
+        var_95 = float(np.percentile(arr, 5))
+        tail = arr[arr <= var_95]
+        cvar_95 = float(np.mean(tail)) if len(tail) > 0 else var_95
+        avg_r = float(np.mean(arr))
+        std_r = float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0
+        ann_scale = float(np.sqrt(252.0 / float(max(1, int(max_len)))))
+        sharpe = (avg_r / std_r) * ann_scale if std_r > 1e-12 else 0.0
+        down_semi = float(np.sqrt(np.mean(np.minimum(arr, 0.0) ** 2)))
+        sortino = (avg_r / down_semi) * ann_scale if down_semi > 1e-12 else 0.0
+        win_rate = float(np.mean(arr > 0.0) * 100.0)
+        pos_sum = float(np.sum(arr[arr > 0.0]))
+        neg_sum = float(np.sum(arr[arr < 0.0]))
+        pf = abs(pos_sum / neg_sum) if abs(neg_sum) > 1e-12 else (float("inf") if pos_sum > 0 else 1.0)
+        return var_95, cvar_95, float(sharpe), float(sortino), win_rate, float(pf)
 
     def _aggregate_study_results(
         self, trades: list[dict], roll_spec: RollSpec, roll_time_cut: str,
@@ -894,7 +943,7 @@ class EventStudyEngine:
         for event_dt in parsed_dates:
             # Find the closest trading day to the event date
             try:
-                event_idx = spot_df.index.get_indexer([event_dt], method="nearest")[0]
+                event_idx = spot_df.index.get_indexer([event_dt], method="nearest", tolerance=_INDEXER_TOLERANCE)[0]
             except Exception:
                 warnings.append(f"Could not locate {event_dt.date()} in price data, skipping.")
                 continue

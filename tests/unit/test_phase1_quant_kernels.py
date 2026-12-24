@@ -331,7 +331,7 @@ def test_metrics_negative_calmar_and_full_n_sortino():
     pm2 = PerformanceMetrics(returns=r2, equity_curve=eq2, risk_free_rate=0.0)
     m2 = pm2.calculate_all()
     expected_dd_ann = math.sqrt(((-0.01) ** 2) / 200.0) * math.sqrt(252.0)
-    expected_sortino = pm2.annualized_return / expected_dd_ann
+    expected_sortino = (float(r2.mean()) * 252.0) / expected_dd_ann
     assert m2["sortino_ratio"] == pytest.approx(expected_sortino, rel=1e-6)
 
 

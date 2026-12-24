@@ -70,11 +70,13 @@ class PerformanceMetrics:
     
     # Risk metrics
     sharpe_ratio: float = 0.0
+    sharpe_hac_se: float = 0.0
     probabilistic_sharpe: float = 0.0
     deflated_sharpe: float = 0.0
     sortino_ratio: float = 0.0
     max_drawdown: float = 0.0
     max_drawdown_duration: int = 0
+    ulcer_index: float = 0.0
     calmar_ratio: float = 0.0
     
     # Trade metrics
@@ -125,82 +127,87 @@ class PerformanceMetrics:
         return infer_periods_per_year(idx, asset_class=self.asset_class, default=252.0)
 
     def _calculate_return_metrics(self):
-        """Calculate return-based metrics"""
-        # Total return
-        self.total_return = (1 + self.returns).prod() - 1
-        
+        """Calculate return-based metrics with total-loss guard."""
+        self.total_return = float((1.0 + self.returns).prod() - 1.0)
         ppy = self._resolve_periods_per_year()
         self.effective_periods_per_year = ppy
         self.num_periods = len(self.returns)
-        # Keep trading_days populated for backward compatibility; equals bar count on daily data.
         self.trading_days = self.num_periods
         if self.num_periods > 0:
             years = self.num_periods / ppy
+            wealth = 1.0 + self.total_return
             if years > 0:
-                self.annualized_return = (1 + self.total_return) ** (1 / years) - 1
-                
+                self.annualized_return = (
+                    float(wealth ** (1.0 / years) - 1.0) if wealth > 1e-12 else -1.0
+                )
+
+    @staticmethod
+    def _compute_sharpe_hac_se(excess: np.ndarray, std_p: float, ppy: float) -> float:
+        """Compute Lo (2002) Newey-West Bartlett HAC standard error of annualized Sharpe."""
+        n = len(excess)
+        if n < 5 or std_p <= 1e-12:
+            return 0.0
+        z = (excess - float(np.mean(excess))) / std_p
+        max_lag = min(n - 1, max(1, int(round(4.0 * ((n / 100.0) ** (2.0 / 9.0))))))
+        q_hat = 1.0
+        for lag in range(1, max_lag + 1):
+            w = 1.0 - lag / (max_lag + 1.0)
+            rho = float(np.dot(z[lag:], z[:-lag])) / float(n)
+            q_hat += 2.0 * w * rho
+        q_hat = max(0.05, q_hat)
+        sr_p = float(np.mean(excess)) / std_p
+        var_p = (q_hat + 0.5 * sr_p * sr_p) / float(n)
+        return float(np.sqrt(max(var_p, 0.0) * ppy))
+
     def _calculate_risk_metrics(self):
-        """Calculate risk metrics"""
+        """Calculate arithmetic Sharpe, HAC SE, target semi-dev Sortino, DD, Ulcer, Calmar."""
         if len(self.returns) == 0:
             return
         ppy = self.effective_periods_per_year or self._resolve_periods_per_year()
-            
-        # Volatility (annualized)
-        self.volatility = self.returns.std() * np.sqrt(ppy)
-        
-        # Sharpe Ratio
-        if self.volatility > 0:
-            excess_return = self.annualized_return - self.risk_free_rate
-            self.sharpe_ratio = excess_return / self.volatility
-            
-        # Sortino Ratio: target downside deviation over ALL N observations
-        #   DD = sqrt( (1/N) * sum_t min(r_t - MAR, 0)^2 ) * sqrt(ppy)
-        # with MAR = per-period risk-free rate (Sortino & Price 1994). Using the
-        # std of only the negative subset understates downside risk.
-        mar_per_period = self.risk_free_rate / ppy
-        shortfall = np.minimum(self.returns.to_numpy(dtype=float) - mar_per_period, 0.0)
-        n_obs = len(shortfall)
-        if n_obs > 0:
-            downside_dev = float(np.sqrt(np.mean(shortfall ** 2)) * np.sqrt(ppy))
-            if downside_dev > 0:
-                excess_return = self.annualized_return - self.risk_free_rate
-                self.sortino_ratio = excess_return / downside_dev
-                
-        # Maximum Drawdown
+        arr = pd.to_numeric(self.returns, errors="coerce").dropna().to_numpy(dtype=float)
+        if len(arr) == 0:
+            return
+        rf_p = float(self.risk_free_rate) / ppy
+        excess = arr - rf_p
+        std_p = float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0
+        sqrt_ppy = float(np.sqrt(ppy))
+        self.volatility = std_p * sqrt_ppy
+        self.sharpe_ratio = float(np.mean(excess) / std_p * sqrt_ppy) if std_p > 1e-12 else 0.0
+        self.sharpe_hac_se = self._compute_sharpe_hac_se(excess, std_p, ppy)
+
+        down_semi = float(np.sqrt(np.mean(np.minimum(excess, 0.0) ** 2)))
+        self.sortino_ratio = float(np.mean(excess) / down_semi * sqrt_ppy) if down_semi > 1e-12 else 0.0
+
         if self.equity_curve is not None:
             self._calculate_drawdown()
         else:
-            # Calculate from returns
-            cumulative = (1 + self.returns).cumprod()
-            running_max = cumulative.expanding().max()
-            drawdown = (cumulative - running_max) / running_max
-            self.max_drawdown = drawdown.min()
-            
-            # Drawdown duration
-            in_dd = drawdown < 0
-            if in_dd.any():
-                dd_groups = in_dd.groupby((~in_dd).cumsum())
-                self.max_drawdown_duration = dd_groups.size().max()
-                
-        # Calmar Ratio = annualized return / |max drawdown|. The sign of the
-        # return is preserved: a losing strategy must report a negative Calmar.
+            cumulative = (1.0 + self.returns).cumprod()
+            self._update_drawdown_stats(cumulative, initial_peak=1.0)
+
         if self.max_drawdown != 0:
-            self.calmar_ratio = self.annualized_return / abs(self.max_drawdown)
-            
-    def _calculate_drawdown(self):
-        """Calculate drawdown from equity curve"""
-        if self.equity_curve is None:
-            return
-            
-        running_max = self.equity_curve.expanding().max()
-        drawdown = (self.equity_curve - running_max) / running_max
-        self.max_drawdown = drawdown.min()
-        
-        # Duration
-        in_dd = drawdown < 0
+            self.calmar_ratio = float(self.annualized_return / abs(self.max_drawdown))
+
+    def _update_drawdown_stats(self, series: pd.Series, initial_peak: Optional[float] = None) -> None:
+        """Compute exact max drawdown, underwater duration (excluding peak bar), and Ulcer Index."""
+        running_max = series.expanding().max()
+        if initial_peak is not None:
+            running_max = running_max.clip(lower=float(initial_peak))
+        drawdown = (series - running_max) / running_max.replace(0.0, np.nan)
+        dd_clean = drawdown.fillna(0.0)
+        self.max_drawdown = float(dd_clean.min())
+        self.ulcer_index = float(np.sqrt(np.mean(np.square(dd_clean.to_numpy(dtype=float) * 100.0))))
+        in_dd = dd_clean < 0.0
         if in_dd.any():
-            dd_groups = in_dd.groupby((~in_dd).cumsum())
-            self.max_drawdown_duration = dd_groups.size().max()
+            run_lengths = in_dd.groupby((~in_dd).cumsum()).sum()
+            self.max_drawdown_duration = int(run_lengths.max())
+        else:
+            self.max_drawdown_duration = 0
+
+    def _calculate_drawdown(self):
+        """Calculate drawdown from equity curve."""
+        if self.equity_curve is None or len(self.equity_curve) == 0:
+            return
+        self._update_drawdown_stats(self.equity_curve)
             
     def _calculate_trade_metrics(self):
         """Calculate trade-level metrics"""
@@ -229,9 +236,11 @@ class PerformanceMetrics:
             self.avg_loss = losing.mean()
             self.largest_loss = losing.min()
             
-        # Profit Factor
-        if abs(self.avg_loss) > 0:
-            self.profit_factor = abs(self.avg_win / self.avg_loss) * (self.winning_trades / max(1, self.losing_trades))
+        # Profit Factor (explicit +inf for 100% win rate with zero losses)
+        if abs(self.avg_loss) > 0 and self.losing_trades > 0:
+            self.profit_factor = abs(self.avg_win / self.avg_loss) * (self.winning_trades / self.losing_trades)
+        elif self.winning_trades > 0 and self.losing_trades == 0:
+            self.profit_factor = float("inf")
             
         # Average trade return
         self.avg_trade_return = observations.mean()
@@ -304,11 +313,13 @@ class PerformanceMetrics:
             'losing_trades': self.losing_trades,
             'win_rate': self.win_rate,
             'sharpe_ratio': self.sharpe_ratio,
+            'sharpe_hac_se': self.sharpe_hac_se,
             'probabilistic_sharpe': self.probabilistic_sharpe,
             'deflated_sharpe': self.deflated_sharpe,
             'sortino_ratio': self.sortino_ratio,
             'max_drawdown': self.max_drawdown,
             'max_drawdown_duration': self.max_drawdown_duration,
+            'ulcer_index': self.ulcer_index,
             'calmar_ratio': self.calmar_ratio,
             'avg_win': self.avg_win,
             'avg_loss': self.avg_loss,
