@@ -108,6 +108,8 @@ def _scaled_norm_diff(log_scale: float, z_lo: float, z_hi: float) -> float:
         tot = log_scale + lp_hi
         if tot < _LOG_ZERO_CUTOFF:
             return 0.0
+        if tot > 700.0:
+            return 1.0
         return math.exp(tot) * (-math.expm1(lp_lo - lp_hi))
     if z_lo >= 0.0:
         # Symmetry: N(z_hi) - N(z_lo) == N(-z_lo) - N(-z_hi)
@@ -116,12 +118,16 @@ def _scaled_norm_diff(log_scale: float, z_lo: float, z_hi: float) -> float:
         tot = log_scale + lp_a
         if tot < _LOG_ZERO_CUTOFF:
             return 0.0
+        if tot > 700.0:
+            return 1.0
         return math.exp(tot) * (-math.expm1(lp_b - lp_a))
     diff = _norm_cdf_s(z_hi) - _norm_cdf_s(z_lo)
     if diff <= 0.0:
         return 0.0
     if log_scale < _LOG_ZERO_CUTOFF:
         return 0.0
+    if log_scale > 700.0:
+        return 1.0
     return math.exp(log_scale) * diff
 
 

@@ -502,10 +502,17 @@ def _emit_unavailable_window(
 
 
 def _align_opt_array(ser: pd.Series | None, idx: pd.Index, scale: float = 1.0, default: float = 0.0) -> np.ndarray:
-    """Align a series to idx as a 1D float NumPy array with finite fallback."""
+    """Align a series to idx as a 1D float NumPy array.
+
+    When *default* is ``np.nan``, leading missing observations remain ``NaN`` (fail-closed)
+    rather than being filled with synthetic values.
+    """
     if ser is None or ser.dropna().empty:
         return np.full(len(idx), default, dtype=float)
-    return pd.to_numeric(ser, errors="coerce").reindex(idx).ffill().fillna(default).to_numpy(dtype=float) * scale
+    aligned = pd.to_numeric(ser, errors="coerce").reindex(idx).ffill().to_numpy(dtype=float) * scale
+    if not math.isnan(default):
+        aligned = np.where(np.isfinite(aligned), aligned, float(default))
+    return aligned
 
 
 def _precompute_leg_tables(
@@ -746,7 +753,7 @@ def _run_single_window_options(
     spot_arr = spot.to_numpy(dtype=float)
     rd_arr = _align_opt_array(pair_ds.rd, spot.index, scale=1.0, default=0.0)
     rf_arr = _align_opt_array(pair_ds.rf, spot.index, scale=1.0, default=0.0)
-    atm_arr = _align_opt_array(w_vols.get("ATM"), spot.index, scale=0.01, default=0.10)
+    atm_arr = _align_opt_array(w_vols.get("ATM"), spot.index, scale=0.01, default=np.nan)
     rr25_arr = _align_opt_array(w_vols.get("25R"), spot.index, scale=0.01, default=0.0)
     bf25_arr = _align_opt_array(w_vols.get("25B"), spot.index, scale=0.01, default=0.0)
     rr10_raw = w_vols.get("10R")
@@ -754,6 +761,18 @@ def _run_single_window_options(
     rr10_arr = pd.to_numeric(rr10_raw, errors="coerce").reindex(spot.index).to_numpy(dtype=float) * 0.01 if rr10_raw is not None and not rr10_raw.dropna().empty else None
     bf10_arr = pd.to_numeric(bf10_raw, errors="coerce").reindex(spot.index).to_numpy(dtype=float) * 0.01 if bf10_raw is not None and not bf10_raw.dropna().empty else None
     reg_arr = regimes.astype(str).to_numpy()
+
+    valid_opt_mask = (
+        np.isfinite(atm_arr[t0_all])
+        & (atm_arr[t0_all] > 1e-4)
+        & np.isfinite(atm_arr[t0_all + slice_len])
+        & (atm_arr[t0_all + slice_len] > 1e-4)
+    ) if len(t0_all) > 0 else np.array([], dtype=bool)
+    t0_all = t0_all[valid_opt_mask]
+    if len(t0_all) == 0:
+        prov = pair_ds.data_provenance or f"Insufficient valid {window} ATM vol observations"
+        _emit_unavailable_window(pair_ds, structs, hedge_modes, strike_label, window, config, prov, rows, details)
+        return
 
     opt_tc = float(config.option_tc_vol_pts)
     spot_tc = _resolve_tc_pct(pair_ds.pair, False, config)
@@ -784,7 +803,11 @@ def _run_single_window_options(
 
     if config.include_dnt:
         dnt_step = 1 if is_over else h_bars
-        dnt_t0_all = np.arange(0, max(0, n_bars - h_bars), dnt_step, dtype=int)
+        dnt_t0_raw = np.arange(0, max(0, n_bars - h_bars), dnt_step, dtype=int)
+        dnt_valid = (
+            np.isfinite(atm_arr[dnt_t0_raw]) & (atm_arr[dnt_t0_raw] > 1e-4)
+        ) if len(dnt_t0_raw) > 0 else np.array([], dtype=bool)
+        dnt_t0_all = dnt_t0_raw[dnt_valid]
         high_arr = high.to_numpy(dtype=float)
         low_arr = low.to_numpy(dtype=float)
         dnt_weight = (1.0 / h_bars) if is_over else 1.0
@@ -806,12 +829,11 @@ def _run_single_window_options(
                     ko_steps[idx_k] = int(breach[0]) + 1
 
             for strat_dir in ("Long", "Short"):
-                d_mask = long_mask if (strat_dir == "Long" and not is_floating) else (
-                    short_mask if (strat_dir == "Short" and not is_floating) else np.ones(len(dnt_t0_all), dtype=bool)
-                )
-                if is_floating and config.entry_mode == "signal" and gate_sig is not None and len(dnt_t0_all) > 0:
+                if config.entry_mode == "signal" and gate_sig is not None and len(dnt_t0_all) > 0:
                     gv = gate_sig.reindex(spot.index).to_numpy(dtype=float)[dnt_t0_all]
                     d_mask = np.isfinite(gv) & (gv > config.signal_threshold if strat_dir == "Long" else gv < -config.signal_threshold)
+                else:
+                    d_mask = np.ones(len(dnt_t0_all), dtype=bool)
                 dnt_pnl_arr = np.zeros(n_bars, dtype=float)
                 dnt_trades: list[dict[str, Any]] = []
                 for idx_k in np.flatnonzero(d_mask):
@@ -863,8 +885,9 @@ def run_fx_option_matrix(
     rows: list[StrategyWindowRow] = []
     details: dict[str, StrategyDetail] = {}
     spot = pair_ds.spot.dropna()
-    high = pair_ds.high.reindex(spot.index).fillna(spot * 1.002) if pair_ds.high is not None and not pair_ds.high.empty else spot * 1.002
-    low = pair_ds.low.reindex(spot.index).fillna(spot * 0.998) if pair_ds.low is not None and not pair_ds.low.empty else spot * 0.998
+    # Zero-Mock Policy: never fabricate synthetic +-20 bps intraday offsets when OHLC is absent
+    high = pair_ds.high.reindex(spot.index).fillna(spot) if pair_ds.high is not None and not pair_ds.high.empty else spot.copy()
+    low = pair_ds.low.reindex(spot.index).fillna(spot) if pair_ds.low is not None and not pair_ds.low.empty else spot.copy()
 
     structs = _build_delta_structures(config.delta_grid) if config.moneyness_mode == "delta" else _build_pct_otm_structures(config.pct_otm_grid)
     hedge_modes = ("Unhedged", "Delta-Hedged") if config.hedge_mode == "both" else (("Unhedged",) if config.hedge_mode == "unhedged" else ("Delta-Hedged",))

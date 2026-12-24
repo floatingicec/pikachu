@@ -54,6 +54,69 @@ def _format_corridor_label(r_lower: float, r_upper: float) -> str:
     return f"{r_lower * 100:+.1f}% / {r_upper * 100:+.1f}%"
 
 
+def _dnt_scaled_norm_diff(log_scale: float, z_lo: float, z_hi: float) -> float:
+    """Safely evaluate ``exp(log_scale) * (N(z_hi) - N(z_lo))`` in log-space without overflow."""
+    if z_hi <= z_lo:
+        return 0.0
+    from scipy.special import log_ndtr, ndtr
+
+    if z_hi <= 0.0:
+        lp_hi = float(log_ndtr(z_hi))
+        lp_lo = float(log_ndtr(z_lo))
+        tot = log_scale + lp_hi
+        if tot < -745.0:
+            return 0.0
+        if tot > 700.0:
+            return 1.0
+        return math.exp(tot) * (-math.expm1(lp_lo - lp_hi))
+    if z_lo >= 0.0:
+        lp_a = float(log_ndtr(-z_lo))
+        lp_b = float(log_ndtr(-z_hi))
+        tot = log_scale + lp_a
+        if tot < -745.0:
+            return 0.0
+        if tot > 700.0:
+            return 1.0
+        return math.exp(tot) * (-math.expm1(lp_b - lp_a))
+    diff = float(ndtr(z_hi) - ndtr(z_lo))
+    if diff <= 0.0 or log_scale < -745.0:
+        return 0.0
+    if log_scale > 700.0:
+        return 1.0
+    return math.exp(log_scale) * diff
+
+
+def _dnt_method_of_images_prob(
+    x0: float,
+    H: float,
+    mu: float,
+    vol: float,
+    tenor_years: float,
+) -> float:
+    """Exact undiscounted double-barrier survival probability via Kunitomo-Ikeda method of images."""
+    s2T = (vol ** 2) * tenor_years
+    st = math.sqrt(s2T)
+    if st <= 0.0:
+        x_end = x0 + mu * tenor_years
+        return 1.0 if (0.0 < x_end < H) else 0.0
+    alpha = mu / (vol ** 2)
+    n_max = min(80, max(12, int(math.ceil(8.0 * st / H)) + 4))
+    drift_t = mu * tenor_years
+    total = 0.0
+    for n in range(-n_max, n_max + 1):
+        c1 = x0 + 2.0 * n * H
+        z1_lo = (-c1 - drift_t) / st
+        z1_hi = (H - c1 - drift_t) / st
+        t1 = _dnt_scaled_norm_diff(2.0 * n * alpha * H, z1_lo, z1_hi)
+
+        c2 = -x0 + 2.0 * n * H
+        z2_lo = (-c2 - drift_t) / st
+        z2_hi = (H - c2 - drift_t) / st
+        t2 = _dnt_scaled_norm_diff(2.0 * alpha * (n * H - x0), z2_lo, z2_hi)
+        total += t1 - t2
+    return float(np.clip(total, 0.0, 1.0))
+
+
 def _analytical_dnt_probability(
     spot: float,
     lower_barrier: float,
@@ -67,12 +130,10 @@ def _analytical_dnt_probability(
     discrete_monitoring: bool = False,
     dt_years: float = 1.0 / 252.0,
 ) -> float:
-    """Exact Sturm-Liouville / Girsanov eigenfunction expansion for double-barrier survival.
+    """Exact double-barrier survival probability using hybrid method-of-images & Sturm-Liouville expansion.
 
-    Includes all eigenmodes n >= 1 (both odd and even modes required when drift mu != 0)
-    with exact Girsanov exponential transform alpha = mu / sigma^2.
-    When discounted=False, returns undiscounted Q(survive); when discounted=True,
-    returns e^{-rT} * Q(survive).
+    Routes short-time / low-vol / high-Peclet regimes (`s2T / H^2 <= 0.5` or `|alpha| * H > 25`)
+    to the log-space method-of-images series to avoid exponential overflow and cancellation.
     """
     if discrete_monitoring:
         lower_barrier, upper_barrier = apply_bgk_barrier_shift(
@@ -91,27 +152,31 @@ def _analytical_dnt_probability(
     x0 = math.log(spot / lower_barrier)
     s2T = (vol ** 2) * tenor_years
 
-    prob = 0.0
-    for n in range(1, n_terms + 1):
-        n_pi = n * math.pi
-        lambda_n = n_pi / H
-        denom = (n_pi ** 2) + ((alpha * H) ** 2)
-        coeff = (2.0 * n_pi) / denom
-        decay_exp = -0.5 * ((alpha ** 2) + (lambda_n ** 2)) * s2T
+    if (s2T / (H * H)) <= 0.5 or abs(alpha) * H > 25.0:
+        prob = _dnt_method_of_images_prob(x0, H, mu, vol, tenor_years)
+    else:
+        prob = 0.0
+        for n in range(1, n_terms + 1):
+            n_pi = n * math.pi
+            lambda_n = n_pi / H
+            denom = (n_pi ** 2) + ((alpha * H) ** 2)
+            coeff = (2.0 * n_pi) / denom
+            decay_exp = -0.5 * ((alpha ** 2) + (lambda_n ** 2)) * s2T
 
-        e1 = -alpha * x0 + decay_exp
-        e2 = alpha * (H - x0) + decay_exp
-        t1 = math.exp(e1) if e1 > -700.0 else 0.0
-        t2 = math.exp(e2) if e2 > -700.0 else 0.0
-        sign_n = -1.0 if (n % 2 == 1) else 1.0  # (-1)^n
-        prob += coeff * math.sin(lambda_n * x0) * (t1 - sign_n * t2)
+            e1 = -alpha * x0 + decay_exp
+            e2 = alpha * (H - x0) + decay_exp
+            t1 = math.exp(min(e1, 700.0)) if e1 > -700.0 else 0.0
+            t2 = math.exp(min(e2, 700.0)) if e2 > -700.0 else 0.0
+            sign_n = -1.0 if (n % 2 == 1) else 1.0  # (-1)^n
+            prob += coeff * math.sin(lambda_n * x0) * (t1 - sign_n * t2)
 
-    prob = float(np.clip(prob, 0.0, 1.0))
+        prob = float(np.clip(prob, 0.0, 1.0))
+
     if not discounted:
         return prob
 
     discount = math.exp(-r * tenor_years)
-    return float(np.clip(discount * prob, 0.0, 1.0))
+    return float(np.clip(discount * prob, 0.0, max(1.0, discount)))
 
 
 def compute_ql_dnt_fair_value(

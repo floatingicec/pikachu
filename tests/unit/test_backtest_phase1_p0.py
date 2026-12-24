@@ -52,3 +52,65 @@ def test_p0_1_strenum_str_and_backtest_policy_fail_closed():
     res = qc.history(req)
     assert res.status == DataStatus.UNAVAILABLE
     assert any(w.code == "BACKTEST_SNAPSHOT_REQUIRED" for w in res.warnings)
+
+
+def test_p0_2_dnt_analytical_and_ql_handle_low_vol_without_overflow():
+    from src.backtest.dnt_barrier_backtester import (
+        _analytical_dnt_probability,
+        compute_ql_dnt_fair_value,
+    )
+    from src.pricing.vanna_volga_exotics import bs_dnt_probability
+
+    p_ana = _analytical_dnt_probability(
+        spot=144.88,
+        lower_barrier=142.7068,
+        upper_barrier=147.0532,
+        vol=0.001,
+        tenor_years=14.0 / 365.0,
+        r=-0.0121789,
+        q=0.046385,
+        discounted=True,
+    )
+    p_ql = compute_ql_dnt_fair_value(
+        spot=144.88,
+        lower_barrier=142.7068,
+        upper_barrier=147.0532,
+        vol=0.001,
+        tenor_years=14.0 / 365.0,
+        r=-0.0121789,
+        q=0.046385,
+    )
+    p_vv = bs_dnt_probability(144.88, 142.7068, 147.0532, 14.0 / 365.0, -0.0121789, 0.046385, 0.001)
+    assert math.isfinite(p_ana) and 0.0 <= p_ana <= 1.05
+    assert math.isfinite(p_ql) and 0.0 <= p_ql <= 1.05
+    assert math.isfinite(p_vv) and 0.0 <= p_vv <= 1.0
+
+
+def test_p0_2_align_opt_array_preserves_leading_nan_and_no_synthetic_ohlc():
+    from src.backtest.matrix.fx_option_runner import _align_opt_array, run_fx_option_matrix
+    from src.backtest.matrix.types import FXPairDataset, MatrixConfig
+
+    idx = pd.bdate_range("2026-01-01", periods=40)
+    sparse_atm = pd.Series([9.5], index=[idx[-1]])
+    arr = _align_opt_array(sparse_atm, idx, scale=0.01, default=np.nan)
+    assert np.isnan(arr[:-1]).all()
+    assert arr[-1] == pytest.approx(0.095)
+
+    spot = pd.Series(np.linspace(145.0, 146.0, len(idx)), index=idx)
+    pair_ds = FXPairDataset(
+        pair="USDJPY",
+        spot=spot,
+        high=None,
+        low=None,
+        rd=pd.Series(0.005, index=idx),
+        rf=pd.Series(0.045, index=idx),
+        vols={"2W": {"ATM": sparse_atm}},
+        data_status="VALID",
+    )
+    cfg = MatrixConfig(fx_pairs=("USDJPY",), windows=("2W",), include_dnt=True)
+    rows, _ = run_fx_option_matrix(pair_ds, cfg)
+    assert rows and all(r.data_status == "UNAVAILABLE" for r in rows)
+
+    src_text = open("src/backtest/matrix/fx_option_runner.py", encoding="utf-8").read()
+    assert "spot * 1.002" not in src_text
+    assert "spot * 0.998" not in src_text
