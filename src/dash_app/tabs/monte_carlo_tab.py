@@ -34,7 +34,7 @@ def _default_mc_dist_fig(title="Return Distribution & VaR Thresholds"):
         yaxis_title="Frequency",
         annotations=[
             dict(
-                text="DataStatus.UNAVAILABLE — Click 'Run' to generate empirical simulation distribution from live DAO history",
+                text="Ready — Click 'Run' to generate empirical simulation distribution from live DAO history",
                 xref="paper",
                 yref="paper",
                 x=0.5,

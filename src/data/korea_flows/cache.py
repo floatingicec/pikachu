@@ -63,19 +63,38 @@ def get_duckdb_connection(read_only: bool = False) -> duckdb.DuckDBPyConnection:
                     except Exception:
                         pass
                 if _shared_conn is None:
-                    # Clone to a per-PID temp file or fall back to in-memory (ephemeral!)
+                    # Clone to a per-PID temp file (trying canonical DB first, then local mirror) before falling back to :memory:
                     tmp_db = Path(tempfile.gettempdir()) / f"pikachu_korea_flows_{os.getpid()}.duckdb"
-                    try:
-                        if KOREA_FLOWS_DB.exists():
-                            shutil.copy2(KOREA_FLOWS_DB, tmp_db)
-                        _shared_conn = duckdb.connect(str(tmp_db), read_only=False)
-                        _shared_is_read_only = False
-                        _shared_is_ephemeral = True
-                        logger.warning(
-                            "korea_flows.duckdb is locked; opened EPHEMERAL copy at %s — writes will NOT persist to canonical store.",
-                            tmp_db,
-                        )
-                    except Exception:
+                    tmp_wal = Path(f"{tmp_db}.wal")
+                    local_mirror = PROJECT_ROOT / "data" / "db" / "korea_flows.duckdb"
+                    candidates = [KOREA_FLOWS_DB]
+                    if local_mirror.resolve() != KOREA_FLOWS_DB.resolve() and local_mirror.exists():
+                        candidates.append(local_mirror)
+                    copied_from: Optional[Path] = None
+                    for src_path in candidates:
+                        if not src_path.exists():
+                            continue
+                        try:
+                            if tmp_wal.exists():
+                                tmp_wal.unlink()
+                            shutil.copy2(src_path, tmp_db)
+                            copied_from = src_path
+                            break
+                        except Exception:
+                            continue
+                    if copied_from is not None:
+                        try:
+                            _shared_conn = duckdb.connect(str(tmp_db), read_only=False)
+                            _shared_is_read_only = False
+                            _shared_is_ephemeral = True
+                            logger.warning(
+                                "korea_flows.duckdb is locked; opened EPHEMERAL copy of %s at %s — writes will NOT persist to canonical store.",
+                                copied_from,
+                                tmp_db,
+                            )
+                        except Exception:
+                            _shared_conn = None
+                    if _shared_conn is None:
                         _shared_conn = duckdb.connect(":memory:")
                         _shared_is_read_only = False
                         _shared_is_ephemeral = True

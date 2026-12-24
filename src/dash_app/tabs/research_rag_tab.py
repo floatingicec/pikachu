@@ -23,6 +23,7 @@ from src.dash_app.components.ag_grid import create_ag_grid
 
 from src.data import dao as unified_dao
 from src.rag.pricing.dao_pricer import DAOPricer
+from src.rag.schemas.strategists import get_all_strategist_choices
 from src.rag.schemas.trade_idea import TradeNormalisation
 from src.rag.catalog.institutional_catalog import (
     INSTITUTIONAL_DATA_CATALOG,
@@ -157,17 +158,22 @@ def _render_harvester_fleet_view():
 # SUB-VIEW 1: INTERACTIVE RAG SEARCH
 # =============================================================================
 
+PRESET_RAG_QUERIES: List[str] = [
+    "What is dealer cross-asset and equity strategy consensus on macro regime, ERP, real yields, and sector/regional allocation?",
+    "What are the top institutional macro strategy trade ideas across equities, rates, FX, and commodities?",
+    "What is dealer consensus on US core CPI inflation, shelter lag, and NFP payrolls?",
+    "Yield curve steepeners, Treasury refunding supply, XCCY basis, and swap spreads",
+    "Singapore MAS S$NEER policy, SORA interbank liquidity, and India RBI/MIBOR outlook",
+    "Korea FX flows, BPM6 balance of payments, NPS hedging, and USD/KRW",
+    "China stimulus, PBoC RRR/LPR, CFETS fixing, and CNH outlook",
+    "FX volatility skew, carry trade, CTA positioning, and Vanda retail flows",
+    "Commodities outlook: WTI/Brent crude, gold, copper, and agricultural supply",
+    "Equity earnings, AI capex, semiconductors, and style factor rotation",
+]
+
+
 def _render_rag_search_view(docs: Optional[List[Dict]] = None, *, defer_table: bool = False):
-    preset_queries = [
-        "What is dealer consensus on US core CPI inflation, shelter lag, and NFP payrolls?",
-        "Yield curve steepeners, Treasury refunding supply, XCCY basis, and swap spreads",
-        "Singapore MAS S$NEER policy, SORA interbank liquidity, and India RBI/MIBOR outlook",
-        "Korea FX flows, BPM6 balance of payments, NPS hedging, and USD/KRW",
-        "China stimulus, PBoC RRR/LPR, CFETS fixing, and CNH outlook",
-        "FX volatility skew, carry trade, CTA positioning, and Vanda retail flows",
-        "Commodities outlook: WTI/Brent crude, gold, copper, and agricultural supply",
-        "Equity earnings, AI capex, semiconductors, and style factor rotation",
-    ]
+    preset_queries = PRESET_RAG_QUERIES
 
     query_chips = [
         dbc.Button(
@@ -212,14 +218,7 @@ def _render_rag_search_view(docs: Optional[List[Dict]] = None, *, defer_table: b
                         dbc.Label("Strategist Persona Lens", className="small mb-1 fw-bold", style={"color": "#38bdf8"}),
                         dbc.Select(
                             id="rag-filter-strategist",
-                            options=[
-                                {"label": "🌐 Consensus (All Dealers & Research Houses)", "value": "all"},
-                                {"label": "👤 Kit Wei Zheng (Citi — SGD & MAS Monetary Policy)", "value": "citi_kit"},
-                                {"label": "👤 Jay Barry (J.P. Morgan — US Rates & Treasury Curve)", "value": "jpm_barry"},
-                                {"label": "👤 Alan Detmeister (UBS — US Inflation & CPI/PCE)", "value": "ubs_detmeister"},
-                                {"label": "👤 Lu Ting (Nomura — China Macro & Property)", "value": "nomura_lu"},
-                                {"label": "👤 Helen Qiao (BofA — Greater China & PBoC)", "value": "bofa_qiao"},
-                            ],
+                            options=get_all_strategist_choices(),
                             value="all",
                             size="sm",
                         )
@@ -252,6 +251,9 @@ def _render_rag_search_view(docs: Optional[List[Dict]] = None, *, defer_table: b
                             id="rag-filter-topic",
                             options=[
                                 {"label": "All Topics (Auto-Detect)", "value": "All"},
+                                {"label": "Strategy (Macro, Cross-Asset & Equities)", "value": "Strategy"},
+                                {"label": "Equities, Earnings & Factors", "value": "Equities"},
+                                {"label": "Cross-Asset & Risk/XVA", "value": "Cross-Asset"},
                                 {"label": "Inflation / CPI / PCE", "value": "Inflation"},
                                 {"label": "Economics / Growth / NFP", "value": "Economics"},
                                 {"label": "Monetary Policy & Central Banks", "value": "Monetary Policy"},
@@ -265,8 +267,6 @@ def _render_rag_search_view(docs: Optional[List[Dict]] = None, *, defer_table: b
                                 {"label": "Balance of Payments & Capital Flows", "value": "Balance of Payments"},
                                 {"label": "Commodities & Agri", "value": "Commodities"},
                                 {"label": "Credit & Private Credit", "value": "Credit"},
-                                {"label": "Equities, Earnings & Factors", "value": "Equities"},
-                                {"label": "Cross-Asset & Risk/XVA", "value": "Cross-Asset"},
                                 {"label": "Geopolitics & Tariffs", "value": "Geopolitics"},
                                 {"label": "Crypto & Digital Assets", "value": "Crypto & Digital Assets"},
                             ],
@@ -568,8 +568,9 @@ def render_sidecar_detail(doc_id):
     trades = doc_data.get("normalized_trades", [])
     charts = doc_data.get("charts", [])
 
-    # 5-Pillar Summaries
+    # 6-Pillar Summaries (including Macro & Equity Strategy)
     pillars = [
+        ("Macro & Equity Strategy", extract.get("strategy_summary"), "akar-icons:compass"),
         ("Rates Summary", extract.get("rates_summary"), "akar-icons:statistic-up"),
         ("Economics Summary", extract.get("econ_summary"), "akar-icons:globe"),
         ("Fiscal & Supply Summary", extract.get("fiscal_summary"), "akar-icons:money"),
@@ -630,8 +631,8 @@ def render_sidecar_detail(doc_id):
             ])
         ], className="shadow-sm mb-4 border-0"),
 
-        # 5-Pillar Structured Breakdown
-        html.H5("Institutional 5-Pillar Research Digest", className="fw-bold mb-3"),
+        # 6-Pillar Structured Breakdown
+        html.H5("Institutional 6-Pillar Research & Strategy Digest", className="fw-bold mb-3"),
         dbc.Row(pillar_cards),
 
         # Extracted Trade Ideas in this report
@@ -744,6 +745,19 @@ def _render_trade_blotter_view():
             stop=1.1100,
             unit="px",
             quote_convention="price",
+        ),
+        TradeNormalisation(
+            asset_class="Equities",
+            instrument_label="S&P 500 (SPX) Macro Strategy Long",
+            dao_symbols=["SPX Index"],
+            pricing_expression="SPX Index",
+            direction="long",
+            sign=1,
+            entry=5850.0,
+            target=6300.0,
+            stop=5600.0,
+            unit="px",
+            quote_convention="index",
         ),
     ])
 
@@ -904,14 +918,8 @@ def handle_preset_query(n_clicks_list, current_search_clicks):
     try:
         button_id = json.loads(prop_id)
         idx = button_id.get("index", 0)
-        preset_queries = [
-            "What is Goldman Sachs view on US core CPI inflation and shelter moderation?",
-            "What are dealer trade recommendations for yield curve steepeners?",
-            "What are Morgan Stanley signals on FX volatility and EUR/USD positioning?",
-            "China excess reserves and PBoC RRR policy outlook",
-        ]
-        if 0 <= idx < len(preset_queries):
-            return preset_queries[idx], int(current_search_clicks or 0) + 1
+        if 0 <= idx < len(PRESET_RAG_QUERIES):
+            return PRESET_RAG_QUERIES[idx], int(current_search_clicks or 0) + 1
     except Exception:
         pass
     return no_update, no_update

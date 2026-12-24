@@ -1,0 +1,531 @@
+{
+  "index_code": "NKY",
+  "index_name": "Nikkei 225 Index",
+  "region": "Asia",
+  "country": "Japan",
+  "bloomberg_ticker": "NKY Index",
+  "yahoo_ticker": "^N225",
+  "base_level": 61013.6,
+  "currency": "JPY",
+  "weighting_method": "price_weighted",
+  "total_constituent_count": 225,
+  "weight_coverage_pct": 73.08,
+  "as_of_date": "2026/11/30",
+  "constituent_coverage_note": "Top 45 of 225 Nikkei 225 Index constituents (73.1% index weight; source: NIKKEI_CSV as of 2026/11/30).",
+  "constituents": [
+    {
+      "symbol": "9983 JT Equity",
+      "yahoo_symbol": "9983.T",
+      "name": "Fast Retailing Co., Ltd.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 11.4346
+    },
+    {
+      "symbol": "6857 JT Equity",
+      "yahoo_symbol": "6857.T",
+      "name": "Advantest Corp.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 10.121
+    },
+    {
+      "symbol": "8035 JT Equity",
+      "yahoo_symbol": "8035.T",
+      "name": "Tokyo Electron Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 7.3428
+    },
+    {
+      "symbol": "9984 JT Equity",
+      "yahoo_symbol": "9984.T",
+      "name": "Softbank Group Corp.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 4.1604
+    },
+    {
+      "symbol": "6098 JT Equity",
+      "yahoo_symbol": "6098.T",
+      "name": "Recruit Holdings Co., Ltd.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.894
+    },
+    {
+      "symbol": "6762 JT Equity",
+      "yahoo_symbol": "6762.T",
+      "name": "Tdk Corp.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.0729
+    },
+    {
+      "symbol": "9433 JT Equity",
+      "yahoo_symbol": "9433.T",
+      "name": "Kddi Corp.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.8519
+    },
+    {
+      "symbol": "9766 JT Equity",
+      "yahoo_symbol": "9766.T",
+      "name": "Konami Group Corp.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.7425
+    },
+    {
+      "symbol": "4063 JT Equity",
+      "yahoo_symbol": "4063.T",
+      "name": "Shin-Etsu Chemical Co., Ltd.",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.6723
+    },
+    {
+      "symbol": "6954 JT Equity",
+      "yahoo_symbol": "6954.T",
+      "name": "Fanuc Corp.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.5379
+    },
+    {
+      "symbol": "6367 JT Equity",
+      "yahoo_symbol": "6367.T",
+      "name": "Daikin Industries, Ltd.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.3235
+    },
+    {
+      "symbol": "6971 JT Equity",
+      "yahoo_symbol": "6971.T",
+      "name": "Kyocera Corp.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.2869
+    },
+    {
+      "symbol": "4062 JT Equity",
+      "yahoo_symbol": "4062.T",
+      "name": "Ibiden Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.257
+    },
+    {
+      "symbol": "6758 JT Equity",
+      "yahoo_symbol": "6758.T",
+      "name": "Sony Group Corp.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.252
+    },
+    {
+      "symbol": "7832 JT Equity",
+      "yahoo_symbol": "7832.T",
+      "name": "Bandai Namco Holdings Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.2332
+    },
+    {
+      "symbol": "4519 JT Equity",
+      "yahoo_symbol": "4519.T",
+      "name": "Chugai Pharmaceutical Co., Ltd.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 1.228
+    },
+    {
+      "symbol": "4543 JT Equity",
+      "yahoo_symbol": "4543.T",
+      "name": "Terumo Corp.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 1.1531
+    },
+    {
+      "symbol": "285A JT Equity",
+      "yahoo_symbol": "285A.T",
+      "name": "Kioxia Holdings Corp.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 1.1191
+    },
+    {
+      "symbol": "6988 JT Equity",
+      "yahoo_symbol": "6988.T",
+      "name": "Nitto Denko Corp.",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 1.0612
+    },
+    {
+      "symbol": "8015 JT Equity",
+      "yahoo_symbol": "8015.T",
+      "name": "Toyota Tsusho Corp.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 1.0421
+    },
+    {
+      "symbol": "7203 JT Equity",
+      "yahoo_symbol": "7203.T",
+      "name": "Toyota Motor Corp.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.9565
+    },
+    {
+      "symbol": "8058 JT Equity",
+      "yahoo_symbol": "8058.T",
+      "name": "Mitsubishi Corp.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.8909
+    },
+    {
+      "symbol": "9735 JT Equity",
+      "yahoo_symbol": "9735.T",
+      "name": "Secom Co., Ltd.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.8496
+    },
+    {
+      "symbol": "4503 JT Equity",
+      "yahoo_symbol": "4503.T",
+      "name": "Astellas Pharma Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.8117
+    },
+    {
+      "symbol": "5803 JT Equity",
+      "yahoo_symbol": "5803.T",
+      "name": "Fujikura Ltd.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.8088
+    },
+    {
+      "symbol": "6920 JT Equity",
+      "yahoo_symbol": "6920.T",
+      "name": "Lasertec Corp.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.7823
+    },
+    {
+      "symbol": "6532 JT Equity",
+      "yahoo_symbol": "6532.T",
+      "name": "Baycurrent, Inc.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.7781
+    },
+    {
+      "symbol": "8766 JT Equity",
+      "yahoo_symbol": "8766.T",
+      "name": "Tokio Marine Holdings, Inc.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.7522
+    },
+    {
+      "symbol": "6981 JT Equity",
+      "yahoo_symbol": "6981.T",
+      "name": "Murata Manufacturing Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.7246
+    },
+    {
+      "symbol": "4578 JT Equity",
+      "yahoo_symbol": "4578.T",
+      "name": "Otsuka Holdings Co., Ltd.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.7183
+    },
+    {
+      "symbol": "7741 JT Equity",
+      "yahoo_symbol": "7741.T",
+      "name": "Hoya Corp.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.6849
+    },
+    {
+      "symbol": "8001 JT Equity",
+      "yahoo_symbol": "8001.T",
+      "name": "Itochu Corp.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.6514
+    },
+    {
+      "symbol": "4901 JT Equity",
+      "yahoo_symbol": "4901.T",
+      "name": "Fujifilm Holdings Corp.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.6416
+    },
+    {
+      "symbol": "7267 JT Equity",
+      "yahoo_symbol": "7267.T",
+      "name": "Honda Motor Co., Ltd.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.6118
+    },
+    {
+      "symbol": "7453 JT Equity",
+      "yahoo_symbol": "7453.T",
+      "name": "Ryohin Keikaku Co., Ltd.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.5611
+    },
+    {
+      "symbol": "4507 JT Equity",
+      "yahoo_symbol": "4507.T",
+      "name": "Shionogi & Co., Ltd.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.5599
+    },
+    {
+      "symbol": "8031 JT Equity",
+      "yahoo_symbol": "8031.T",
+      "name": "Mitsui & Co., Ltd.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.5338
+    },
+    {
+      "symbol": "9843 JT Equity",
+      "yahoo_symbol": "9843.T",
+      "name": "Nitori Holdings Co., Ltd.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.5185
+    },
+    {
+      "symbol": "7269 JT Equity",
+      "yahoo_symbol": "7269.T",
+      "name": "Suzuki Motor Corp.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.5075
+    },
+    {
+      "symbol": "6146 JT Equity",
+      "yahoo_symbol": "6146.T",
+      "name": "Disco Corp.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.5058
+    },
+    {
+      "symbol": "7974 JT Equity",
+      "yahoo_symbol": "7974.T",
+      "name": "Nintendo Co., Ltd.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.5043
+    },
+    {
+      "symbol": "2801 JT Equity",
+      "yahoo_symbol": "2801.T",
+      "name": "Kikkoman Corp.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Asia"
+      ],
+      "weight_pct": 0.4997
+    },
+    {
+      "symbol": "5108 JT Equity",
+      "yahoo_symbol": "5108.T",
+      "name": "Bridgestone Corp.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.4834
+    },
+    {
+      "symbol": "4568 JT Equity",
+      "yahoo_symbol": "4568.T",
+      "name": "Daiichi Sankyo Co., Ltd.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.4807
+    },
+    {
+      "symbol": "2802 JT Equity",
+      "yahoo_symbol": "2802.T",
+      "name": "Ajinomoto Co., Inc.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Asia"
+      ],
+      "weight_pct": 0.478
+    }
+  ]
+}

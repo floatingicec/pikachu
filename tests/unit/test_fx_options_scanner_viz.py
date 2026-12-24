@@ -75,9 +75,9 @@ def test_options_visual_dashboard_tenor_and_direction_switching_deterministic():
                     "12m_Strike": 1.186, "12m_Dir": "CALL", "12m_Price": 0.22, "12m_Halfway_decay": 84.0, "12m_%tile": 46.0, "12m_%tile_1m_chg": -13.8,
                 },
                 {
-                    "CCY": "USDJPY", "3m_Strike": 165.4, "3m_Dir": "CALL", "3m_Price": 85.4, "3m_Halfway_decay": 56.5, "3m_%tile": 7.3, "3m_%tile_1m_chg": -7.7,
-                    "6m_Strike": 169.4, "6m_Dir": "CALL", "6m_Price": 89.2, "6m_Halfway_decay": 65.5, "6m_%tile": 6.2, "6m_%tile_1m_chg": -10.0,
-                    "12m_Strike": 177.5, "12m_Dir": "CALL", "12m_Price": 75.1, "12m_Halfway_decay": 75.7, "12m_%tile": 0.4, "12m_%tile_1m_chg": -5.8,
+                    "CCY": "USDJPY", "3m_Strike": 165.4, "3m_Dir": "CALL", "3m_Price": 0.53, "3m_Halfway_decay": 56.5, "3m_%tile": 7.3, "3m_%tile_1m_chg": -7.7,
+                    "6m_Strike": 169.4, "6m_Dir": "CALL", "6m_Price": 0.55, "6m_Halfway_decay": 65.5, "6m_%tile": 6.2, "6m_%tile_1m_chg": -10.0,
+                    "12m_Strike": 177.5, "12m_Dir": "CALL", "12m_Price": 0.46, "12m_Halfway_decay": 75.7, "12m_%tile": 0.4, "12m_%tile_1m_chg": -5.8,
                 },
             ]),
             "PUT": pd.DataFrame([
@@ -87,40 +87,40 @@ def test_options_visual_dashboard_tenor_and_direction_switching_deterministic():
                     "12m_Strike": 0.985, "12m_Dir": "PUT", "12m_Price": 0.29, "12m_Halfway_decay": 82.0, "12m_%tile": 46.0, "12m_%tile_1m_chg": -13.8,
                 },
                 {
-                    "CCY": "USDJPY", "3m_Strike": 157.3, "3m_Dir": "PUT", "3m_Price": 91.0, "3m_Halfway_decay": 55.0, "3m_%tile": 7.3, "3m_%tile_1m_chg": -7.7,
-                    "6m_Strike": 153.2, "6m_Dir": "PUT", "6m_Price": 96.0, "6m_Halfway_decay": 64.0, "6m_%tile": 6.2, "6m_%tile_1m_chg": -10.0,
-                    "12m_Strike": 145.0, "12m_Dir": "PUT", "12m_Price": 84.0, "12m_Halfway_decay": 74.0, "12m_%tile": 0.4, "12m_%tile_1m_chg": -5.8,
+                    "CCY": "USDJPY", "3m_Strike": 157.3, "3m_Dir": "PUT", "3m_Price": 0.56, "3m_Halfway_decay": 55.0, "3m_%tile": 7.3, "3m_%tile_1m_chg": -7.7,
+                    "6m_Strike": 153.2, "6m_Dir": "PUT", "6m_Price": 0.59, "6m_Halfway_decay": 64.0, "6m_%tile": 6.2, "6m_%tile_1m_chg": -10.0,
+                    "12m_Strike": 145.0, "12m_Dir": "PUT", "12m_Price": 0.52, "12m_Halfway_decay": 74.0, "12m_%tile": 0.4, "12m_%tile_1m_chg": -5.8,
                 },
             ]),
         },
         "Digital": {
             "CALL": pd.DataFrame([
-                {"CCY": "EURUSD", "3m_Price": 20.6, "6m_Price": 13.5, "12m_Price": 6.3},
-                {"CCY": "USDJPY", "3m_Price": 23.9, "6m_Price": 17.4, "12m_Price": 10.5},
+                {"CCY": "EURUSD", "3m_Price": 20.6, "3m_Halfway_decay": 42.1, "6m_Price": 13.5, "12m_Price": 6.3},
+                {"CCY": "USDJPY", "3m_Price": 23.9, "3m_Halfway_decay": 38.4, "6m_Price": 17.4, "12m_Price": 10.5},
             ]),
             "PUT": pd.DataFrame([
-                {"CCY": "EURUSD", "3m_Price": 22.0, "6m_Price": 15.0, "12m_Price": 8.0},
-                {"CCY": "USDJPY", "3m_Price": 19.5, "6m_Price": 14.0, "12m_Price": 9.0},
+                {"CCY": "EURUSD", "3m_Price": 22.0, "3m_Halfway_decay": 44.0, "6m_Price": 15.0, "12m_Price": 8.0},
+                {"CCY": "USDJPY", "3m_Price": 19.5, "3m_Halfway_decay": 39.0, "6m_Price": 14.0, "12m_Price": 9.0},
             ]),
         },
         "ERKO": {
             "CALL": pd.DataFrame([
                 {"CCY": "EURUSD", "3m_Barrier": 1.132, "3m_Price": 0.17, "3m_Monthly roll down": 17.8, "6m_Barrier": 1.186, "6m_Price": 0.23, "6m_Monthly roll down": 16.1, "12m_Barrier": 1.294, "12m_Price": 0.19, "12m_Monthly roll down": 14.8},
-                {"CCY": "USDJPY", "3m_Barrier": 169.4, "3m_Price": 27.5, "3m_Monthly roll down": 9.4, "6m_Barrier": 177.5, "6m_Price": 44.8, "6m_Monthly roll down": 9.9, "12m_Barrier": 193.7, "12m_Price": 53.4, "12m_Monthly roll down": 9.3},
+                {"CCY": "USDJPY", "3m_Barrier": 169.4, "3m_Price": 0.17, "3m_Monthly roll down": -4.2, "6m_Barrier": 177.5, "6m_Price": 0.28, "6m_Monthly roll down": 9.9, "12m_Barrier": 193.7, "12m_Price": 0.33, "12m_Monthly roll down": 9.3},
             ]),
             "PUT": pd.DataFrame([
                 {"CCY": "EURUSD", "3m_Barrier": 1.025, "3m_Price": 0.19, "3m_Monthly roll down": 16.5, "6m_Barrier": 0.990, "6m_Price": 0.25, "6m_Monthly roll down": 15.0, "12m_Barrier": 0.940, "12m_Price": 0.21, "12m_Monthly roll down": 13.5},
-                {"CCY": "USDJPY", "3m_Barrier": 153.2, "3m_Price": 31.0, "3m_Monthly roll down": 8.9, "6m_Barrier": 148.0, "6m_Price": 46.0, "6m_Monthly roll down": 9.1, "12m_Barrier": 138.0, "12m_Price": 55.0, "12m_Monthly roll down": 8.8},
+                {"CCY": "USDJPY", "3m_Barrier": 153.2, "3m_Price": 0.19, "3m_Monthly roll down": -2.5, "6m_Barrier": 148.0, "6m_Price": 0.28, "6m_Monthly roll down": 9.1, "12m_Barrier": 138.0, "12m_Price": 0.34, "12m_Monthly roll down": 8.8},
             ]),
         },
         "RKO": {
             "CALL": pd.DataFrame([
-                {"CCY": "EURUSD", "3m_Barrier": 1.132, "3m_Price": 0.094, "3m_Monthly roll down": 0.0, "6m_Barrier": 1.186, "6m_Price": 0.174, "6m_Monthly roll down": 9.4, "12m_Barrier": 1.294, "12m_Price": 0.171, "12m_Monthly roll down": 13.1},
-                {"CCY": "USDJPY", "3m_Barrier": 169.4, "3m_Price": 12.2, "3m_Monthly roll down": 0.0, "6m_Barrier": 177.5, "6m_Price": 27.6, "6m_Monthly roll down": 0.5, "12m_Barrier": 193.7, "12m_Price": 42.1, "12m_Monthly roll down": 6.2},
+                {"CCY": "EURUSD", "3m_Barrier": 1.132, "3m_Price": 0.094, "3m_Monthly roll down": -6.3, "6m_Barrier": 1.186, "6m_Price": 0.174, "6m_Monthly roll down": 9.4, "12m_Barrier": 1.294, "12m_Price": 0.171, "12m_Monthly roll down": 13.1},
+                {"CCY": "USDJPY", "3m_Barrier": 169.4, "3m_Price": 0.075, "3m_Monthly roll down": -12.1, "6m_Barrier": 177.5, "6m_Price": 0.17, "6m_Monthly roll down": 0.5, "12m_Barrier": 193.7, "12m_Price": 0.26, "12m_Monthly roll down": 6.2},
             ]),
             "PUT": pd.DataFrame([
                 {"CCY": "EURUSD", "3m_Barrier": 1.025, "3m_Price": 0.11, "3m_Monthly roll down": 1.2, "6m_Barrier": 0.990, "6m_Price": 0.18, "6m_Monthly roll down": 8.1, "12m_Barrier": 0.940, "12m_Price": 0.16, "12m_Monthly roll down": 11.4},
-                {"CCY": "USDJPY", "3m_Barrier": 153.2, "3m_Price": 14.0, "3m_Monthly roll down": 0.4, "6m_Barrier": 148.0, "6m_Price": 29.0, "6m_Monthly roll down": 1.2, "12m_Barrier": 138.0, "12m_Price": 44.0, "12m_Monthly roll down": 5.8},
+                {"CCY": "USDJPY", "3m_Barrier": 153.2, "3m_Price": 0.086, "3m_Monthly roll down": -1.4, "6m_Barrier": 148.0, "6m_Price": 0.18, "6m_Monthly roll down": 1.2, "12m_Barrier": 138.0, "12m_Price": 0.27, "12m_Monthly roll down": 5.8},
             ]),
         },
         "DNT": pd.DataFrame([
@@ -158,6 +158,19 @@ def test_options_visual_dashboard_tenor_and_direction_switching_deterministic():
             payload = json.dumps(viz, cls=PlotlyJSONEncoder, allow_nan=False)
             assert f"CHEAPEST VOL ({tenor.upper()})" in payload
             assert "USDJPY" in payload and "EURUSD" in payload
+            assert "USD Calls" not in payload and "USD Puts" not in payload
+
+    # Explicit no-double-division check: USDJPY 3m Vanilla (0.53%) must plot as 0.53, NOT 0.53 / 161.38 = 0.0033!
+    viz_3m = fxvol_tab.update_options_scanner_visuals("3m", "CALL", store_payload)
+    cost_graph = next(n for n in _walk_components(viz_3m) if isinstance(n, dcc.Graph) and getattr(n, "id", None) == "fxv-opt-cost-compare-graph")
+    van_trace = next(tr for tr in cost_graph.figure.data if tr.name == "Vanilla (% Notional)")
+    jpy_idx = list(van_trace.x).index("USDJPY")
+    assert van_trace.y[jpy_idx] == pytest.approx(0.53, abs=1e-4)
+
+    # Signed negative roll-down must NOT be clamped to 0.0
+    carry_graph = next(n for n in _walk_components(viz_3m) if isinstance(n, dcc.Graph) and getattr(n, "id", None) == "fxv-opt-carry-graph")
+    rko_trace = next(tr for tr in carry_graph.figure.data if "RKO" in tr.name)
+    assert any(float(v) < 0.0 for v in rko_trace.y)
 
 
 def test_live_options_scanner_viz_end_to_end_smoke():

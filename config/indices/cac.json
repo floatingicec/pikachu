@@ -1,0 +1,476 @@
+{
+  "index_code": "CAC",
+  "index_name": "CAC 40 Index",
+  "region": "Europe",
+  "country": "France",
+  "bloomberg_ticker": "CAC Index",
+  "yahoo_ticker": "^FCHI",
+  "base_level": 8267.09,
+  "currency": "EUR",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 40,
+  "weight_coverage_pct": 100.0,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 40 of 40 CAC 40 Index constituents (100.0% index weight; source: CAC Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "TTE FP Equity",
+      "yahoo_symbol": "TTE.PA",
+      "name": "TotalEnergies SE",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 8.8489
+    },
+    {
+      "symbol": "AIR FP Equity",
+      "yahoo_symbol": "AIR.PA",
+      "name": "Airbus SE",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 7.7909
+    },
+    {
+      "symbol": "SU FP Equity",
+      "yahoo_symbol": "SU.PA",
+      "name": "Schneider Electric S.E.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 7.169
+    },
+    {
+      "symbol": "AI FP Equity",
+      "yahoo_symbol": "AI.PA",
+      "name": "L'Air Liquide S.A.",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 6.3389
+    },
+    {
+      "symbol": "SAN FP Equity",
+      "yahoo_symbol": "SAN.PA",
+      "name": "Sanofi",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 5.9964
+    },
+    {
+      "symbol": "OR FP Equity",
+      "yahoo_symbol": "OR.PA",
+      "name": "L'Oréal S.A.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 5.8124
+    },
+    {
+      "symbol": "SAF FP Equity",
+      "yahoo_symbol": "SAF.PA",
+      "name": "Safran SA",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 5.5833
+    },
+    {
+      "symbol": "BNP FP Equity",
+      "yahoo_symbol": "BNP.PA",
+      "name": "BNP Paribas SA",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 5.4761
+    },
+    {
+      "symbol": "MC FP Equity",
+      "yahoo_symbol": "MC.PA",
+      "name": "LVMH Moët Hennessy - Louis Vuitton, Société Européenne",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 4.9637
+    },
+    {
+      "symbol": "CS FP Equity",
+      "yahoo_symbol": "CS.PA",
+      "name": "AXA SA",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 4.2601
+    },
+    {
+      "symbol": "ENGI FP Equity",
+      "yahoo_symbol": "ENGI.PA",
+      "name": "Engie SA",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.7938
+    },
+    {
+      "symbol": "GLE FP Equity",
+      "yahoo_symbol": "GLE.PA",
+      "name": "Société Générale Société anonyme",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.7586
+    },
+    {
+      "symbol": "DG FP Equity",
+      "yahoo_symbol": "DG.PA",
+      "name": "Vinci SA",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.7013
+    },
+    {
+      "symbol": "EL FP Equity",
+      "yahoo_symbol": "EL.PA",
+      "name": "EssilorLuxottica Société anonyme",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.4054
+    },
+    {
+      "symbol": "BN FP Equity",
+      "yahoo_symbol": "BN.PA",
+      "name": "Danone S.A.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.3195
+    },
+    {
+      "symbol": "RMS FP Equity",
+      "yahoo_symbol": "RMS.PA",
+      "name": "Hermès International Société en commandite par actions",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.2529
+    },
+    {
+      "symbol": "LR FP Equity",
+      "yahoo_symbol": "LR.PA",
+      "name": "Legrand SA",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 1.9665
+    },
+    {
+      "symbol": "SGO FP Equity",
+      "yahoo_symbol": "SGO.PA",
+      "name": "Compagnie de Saint-Gobain S.A.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 1.8193
+    },
+    {
+      "symbol": "ORA FP Equity",
+      "yahoo_symbol": "ORA.PA",
+      "name": "Orange S.A.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Europe"
+      ],
+      "weight_pct": 1.6221
+    },
+    {
+      "symbol": "STMPA FP Equity",
+      "yahoo_symbol": "STMPA.PA",
+      "name": "STMicroelectronics N.V.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Europe"
+      ],
+      "weight_pct": 1.4912
+    },
+    {
+      "symbol": "HO FP Equity",
+      "yahoo_symbol": "HO.PA",
+      "name": "Thales S.A.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 1.4017
+    },
+    {
+      "symbol": "PUB FP Equity",
+      "yahoo_symbol": "PUB.PA",
+      "name": "Publicis Groupe S.A.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Europe"
+      ],
+      "weight_pct": 1.3663
+    },
+    {
+      "symbol": "MT NA Equity",
+      "yahoo_symbol": "MT.AS",
+      "name": "ArcelorMittal S.A.",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Europe"
+      ],
+      "weight_pct": 1.298
+    },
+    {
+      "symbol": "ML FP Equity",
+      "yahoo_symbol": "ML.PA",
+      "name": "Compagnie Générale des Établissements Michelin Société en commandite par actions",
+      "sector": "Unknown",
+      "category_tags": [
+        "Europe"
+      ],
+      "weight_pct": 1.1555
+    },
+    {
+      "symbol": "VIE FP Equity",
+      "yahoo_symbol": "VIE.PA",
+      "name": "Veolia Environnement SA",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 1.1221
+    },
+    {
+      "symbol": "CAP FP Equity",
+      "yahoo_symbol": "CAP.PA",
+      "name": "Capgemini SE",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Europe"
+      ],
+      "weight_pct": 1.1036
+    },
+    {
+      "symbol": "DSY FP Equity",
+      "yahoo_symbol": "DSY.PA",
+      "name": "Dassault Systèmes SE",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Europe"
+      ],
+      "weight_pct": 0.8616
+    },
+    {
+      "symbol": "ENX FP Equity",
+      "yahoo_symbol": "ENX.PA",
+      "name": "Euronext N.V.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 0.8514
+    },
+    {
+      "symbol": "ACA FP Equity",
+      "yahoo_symbol": "ACA.PA",
+      "name": "Crédit Agricole S.A.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 0.7817
+    },
+    {
+      "symbol": "RI FP Equity",
+      "yahoo_symbol": "RI.PA",
+      "name": "Pernod Ricard SA",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 0.7136
+    },
+    {
+      "symbol": "BVI FP Equity",
+      "yahoo_symbol": "BVI.PA",
+      "name": "Bureau Veritas SA",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 0.6179
+    },
+    {
+      "symbol": "URW FP Equity",
+      "yahoo_symbol": "URW.PA",
+      "name": "Unibail-Rodamco-Westfield SE",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Europe"
+      ],
+      "weight_pct": 0.6177
+    },
+    {
+      "symbol": "KER FP Equity",
+      "yahoo_symbol": "KER.PA",
+      "name": "Kering SA",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.5802
+    },
+    {
+      "symbol": "ERF FP Equity",
+      "yahoo_symbol": "ERF.PA",
+      "name": "Eurofins Scientific SE",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Europe"
+      ],
+      "weight_pct": 0.5624
+    },
+    {
+      "symbol": "EN FP Equity",
+      "yahoo_symbol": "EN.PA",
+      "name": "Bouygues SA",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 0.5339
+    },
+    {
+      "symbol": "AC FP Equity",
+      "yahoo_symbol": "AC.PA",
+      "name": "Accor SA",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.5165
+    },
+    {
+      "symbol": "FGR FP Equity",
+      "yahoo_symbol": "FGR.PA",
+      "name": "Eiffage SA",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 0.4676
+    },
+    {
+      "symbol": "CA FP Equity",
+      "yahoo_symbol": "CA.PA",
+      "name": "Carrefour SA",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 0.4301
+    },
+    {
+      "symbol": "STLAP FP Equity",
+      "yahoo_symbol": "STLAP.PA",
+      "name": "Stellantis N.V.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.3962
+    },
+    {
+      "symbol": "RNO FP Equity",
+      "yahoo_symbol": "RNO.PA",
+      "name": "Renault SA",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.2518
+    }
+  ]
+}

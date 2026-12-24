@@ -20,12 +20,93 @@ import numpy as np
 import pandas as pd
 
 
-@functools.lru_cache(maxsize=32)
+_INDICES_DIR = Path(__file__).resolve().parents[2] / "config" / "indices"
+
+_CANONICAL_INDEX_ORDER: tuple[str, ...] = (
+    # Asia (10)
+    "HSI", "HSCEI", "HSTECH", "FTSE_A50", "KOSPI200", "NKY", "TWSE", "NIFTY", "AS51", "STI",
+    # USA (4)
+    "SPX", "NDX", "INDU", "SOX",
+    # Europe (5)
+    "SX5E", "DAX", "CAC", "UKX", "SMI",
+)
+
+_INDEX_ALIAS_MAP: dict[str, str] = {
+    # Asia
+    "hsi": "hsi.json",
+    "hang_seng": "hsi.json",
+    "hang_seng_index": "hsi.json",
+    "hscei": "hscei.json",
+    "h_shares": "hscei.json",
+    "hstech": "hstech.json",
+    "hang_seng_tech": "hstech.json",
+    "ftse_a50": "ftse_a50.json",
+    "ftse_china_a50": "ftse_a50.json",
+    "a50": "ftse_a50.json",
+    "xin9i": "ftse_a50.json",
+    "kospi200": "kospi200.json",
+    "kospi_200": "kospi200.json",
+    "kospi": "kospi200.json",
+    "kospi2": "kospi200.json",
+    "nky": "nky.json",
+    "nikkei": "nky.json",
+    "nikkei225": "nky.json",
+    "nikkei_225": "nky.json",
+    "twse": "twse.json",
+    "taiex": "twse.json",
+    "nifty": "nifty.json",
+    "nifty50": "nifty.json",
+    "nifty_50": "nifty.json",
+    "as51": "as51.json",
+    "asx200": "as51.json",
+    "asx_200": "as51.json",
+    "sti": "sti.json",
+    "straits_times": "sti.json",
+    # USA
+    "spx": "spx.json",
+    "sp500": "spx.json",
+    "s&p500": "spx.json",
+    "s&p_500": "spx.json",
+    "ndx": "ndx.json",
+    "nasdaq100": "ndx.json",
+    "nasdaq_100": "ndx.json",
+    "indu": "indu.json",
+    "dow": "indu.json",
+    "djia": "indu.json",
+    "dow_jones": "indu.json",
+    "sox": "sox.json",
+    "phlx_semiconductor": "sox.json",
+    # Europe
+    "sx5e": "sx5e.json",
+    "euro_stoxx_50": "sx5e.json",
+    "eurostoxx50": "sx5e.json",
+    "eurostoxx": "sx5e.json",
+    "dax": "dax.json",
+    "dax40": "dax.json",
+    "dax_40": "dax.json",
+    "cac": "cac.json",
+    "cac40": "cac.json",
+    "cac_40": "cac.json",
+    "ukx": "ukx.json",
+    "ftse100": "ukx.json",
+    "ftse_100": "ukx.json",
+    "smi": "smi.json",
+    "swiss_market": "smi.json",
+}
+
+
+def _resolve_indices_dir() -> Path:
+    if _INDICES_DIR.is_dir():
+        return _INDICES_DIR
+    return Path("config/indices")
+
+
+@functools.lru_cache(maxsize=64)
 def load_index_registry(index_code: str) -> dict[str, Any]:
     """Load governed index constituent and metadata registry from config/indices.
 
     Args:
-        index_code: Code identifying the index (e.g. 'HSI', 'KOSPI200', 'FTSE_A50').
+        index_code: Code identifying the index (e.g. 'HSI', 'SPX', 'SX5E', 'NKY').
 
     Returns:
         Dictionary containing index metadata and constituent list.
@@ -38,26 +119,195 @@ def load_index_registry(index_code: str) -> dict[str, Any]:
         raise ValueError("index_code must be a non-empty string")
 
     norm = index_code.strip().lower().replace(" ", "_").replace("-", "_")
-    alias_map = {
-        "hsi": "hsi.json",
-        "hang_seng": "hsi.json",
-        "hang_seng_index": "hsi.json",
-        "kospi200": "kospi200.json",
-        "kospi_200": "kospi200.json",
-        "kospi": "kospi200.json",
-        "ftse_a50": "ftse_a50.json",
-        "ftse_china_a50": "ftse_a50.json",
-        "a50": "ftse_a50.json",
-    }
-
-    filename = alias_map.get(norm, f"{norm}.json")
-    path = Path("config/indices") / filename
+    filename = _INDEX_ALIAS_MAP.get(norm, f"{norm}.json")
+    path = _resolve_indices_dir() / filename
     if not path.is_file():
         raise FileNotFoundError(f"Index registry not found for '{index_code}' at {path}")
 
     with open(path, "r", encoding="utf-8") as f:
         data = json.load(f)
     return data
+
+
+@functools.lru_cache(maxsize=8)
+def list_available_indices(region: str | None = None) -> list[dict[str, Any]]:
+    """Return metadata catalog for all governed indices, optionally filtered by region."""
+    target_region = str(region).strip().lower() if region else None
+    indices_dir = _resolve_indices_dir()
+    out: list[dict[str, Any]] = []
+    seen_codes: set[str] = set()
+
+    def _entry_from_reg(reg: dict[str, Any]) -> dict[str, Any]:
+        constituents = reg.get("constituents", [])
+        wt_cov = round(sum(float(c.get("weight_pct", 0.0)) for c in constituents), 2)
+        code = str(reg.get("index_code", "")).strip()
+        return {
+            "index_code": code,
+            "index_name": str(reg.get("index_name", code)),
+            "region": str(reg.get("region", "Asia")),
+            "country": str(reg.get("country", "")),
+            "bloomberg_ticker": str(reg.get("bloomberg_ticker") or f"{code} Index"),
+            "yahoo_ticker": str(reg.get("yahoo_ticker") or ""),
+            "currency": str(reg.get("currency", "")),
+            "base_level": float(reg.get("base_level", 1000.0)),
+            "constituent_count": len(constituents),
+            "total_constituent_count": int(reg.get("total_constituent_count", len(constituents))),
+            "weight_coverage_pct": float(reg.get("weight_coverage_pct", wt_cov)),
+            "constituent_coverage_note": str(reg.get("constituent_coverage_note", "")),
+        }
+
+    for code in _CANONICAL_INDEX_ORDER:
+        try:
+            reg = load_index_registry(code)
+        except FileNotFoundError:
+            continue
+        entry = _entry_from_reg(reg)
+        seen_codes.add(entry["index_code"].upper())
+        if target_region and target_region != "all" and entry["region"].lower() != target_region:
+            continue
+        out.append(entry)
+
+    # Also include any additional JSON registries present on disk
+    if indices_dir.is_dir():
+        for p in sorted(indices_dir.glob("*.json")):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    reg = json.load(f)
+                code = str(reg.get("index_code", p.stem)).strip()
+                if code.upper() in seen_codes:
+                    continue
+                entry = _entry_from_reg(reg)
+                seen_codes.add(code.upper())
+                if target_region and target_region != "all" and entry["region"].lower() != target_region:
+                    continue
+                out.append(entry)
+            except Exception:
+                continue
+    return out
+
+
+def get_index_bloomberg_ticker(index_code: str) -> str:
+    """Return canonical Bloomberg headline ticker for an index code."""
+    try:
+        reg = load_index_registry(index_code)
+        t = str(reg.get("bloomberg_ticker") or "").strip()
+        if t:
+            return t
+    except Exception:
+        pass
+    return f"{str(index_code).strip()} Index"
+
+
+def get_index_yahoo_symbol_map(index_code: str) -> dict[str, str]:
+    """Return mapping of Bloomberg symbol -> verified Yahoo Finance ticker."""
+    mapping: dict[str, str] = {}
+    try:
+        reg = load_index_registry(index_code)
+    except Exception:
+        return mapping
+    bbg_idx = str(reg.get("bloomberg_ticker") or "").strip()
+    yf_idx = str(reg.get("yahoo_ticker") or "").strip()
+    if bbg_idx and yf_idx:
+        mapping[bbg_idx] = yf_idx
+    for c in reg.get("constituents", []):
+        sym = str(c.get("symbol") or "").strip()
+        ys = str(c.get("yahoo_symbol") or "").strip()
+        if sym and ys:
+            mapping[sym] = ys
+    return mapping
+
+
+def _finite_round(val: Any, digits: int = 2) -> float | None:
+    try:
+        f = float(val)
+        return round(f, digits) if np.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def compute_global_index_overview(
+    indices_meta: list[dict[str, Any]],
+    price_df: pd.DataFrame,
+) -> list[dict[str, Any]]:
+    """Compute cross-regional performance, vol, and 52W drawdown metrics from close prices."""
+    if not indices_meta:
+        return []
+    df = price_df.copy() if isinstance(price_df, pd.DataFrame) else pd.DataFrame()
+    if not df.empty:
+        df.index = pd.to_datetime(df.index)
+        df = df.sort_index()
+
+    def _pct_ago(ser: pd.Series, offset: int) -> float | None:
+        if len(ser) <= offset:
+            return None
+        base = float(ser.iloc[-1 - offset])
+        last = float(ser.iloc[-1])
+        if not np.isfinite(base) or base <= 0:
+            return None
+        return _finite_round((last / base - 1.0) * 100.0, 2)
+
+    rows: list[dict[str, Any]] = []
+    for meta in indices_meta:
+        bbg_sym = meta.get("bloomberg_ticker") or f"{meta.get('index_code')} Index"
+        ser = pd.Series(dtype=float)
+        if not df.empty and bbg_sym in df.columns:
+            ser = pd.to_numeric(df[bbg_sym], errors="coerce").dropna()
+
+        if ser.empty:
+            rows.append({
+                "index_code": meta["index_code"],
+                "index_name": meta["index_name"],
+                "region": meta["region"],
+                "country": meta.get("country", ""),
+                "bloomberg_ticker": bbg_sym,
+                "currency": meta.get("currency", ""),
+                "as_of": None,
+                "level": None,
+                "chg_1d_pct": None,
+                "chg_5d_pct": None,
+                "chg_1m_pct": None,
+                "chg_3m_pct": None,
+                "chg_ytd_pct": None,
+                "vol_20d_pct": None,
+                "dist_52w_high_pct": None,
+            })
+            continue
+
+        last = float(ser.iloc[-1])
+        last_dt = pd.Timestamp(ser.index[-1])
+        # YTD vs last close of prior year, falling back to first close of current year
+        prior_yr = ser.loc[ser.index.year < last_dt.year]
+        if not prior_yr.empty:
+            ytd_base = float(prior_yr.iloc[-1])
+        else:
+            curr_yr = ser.loc[ser.index.year == last_dt.year]
+            ytd_base = float(curr_yr.iloc[0]) if len(curr_yr) >= 2 else np.nan
+        chg_ytd = _finite_round((last / ytd_base - 1.0) * 100.0, 2) if np.isfinite(ytd_base) and ytd_base > 0 else None
+
+        rets = ser.pct_change(fill_method=None).dropna()
+        vol_20d = _finite_round(float(rets.iloc[-20:].std(ddof=1)) * np.sqrt(252.0) * 100.0, 2) if len(rets) >= 5 else None
+
+        hi_252 = float(ser.iloc[-252:].max()) if len(ser) >= 2 else last
+        dist_hi = _finite_round((last / hi_252 - 1.0) * 100.0, 2) if hi_252 > 0 else None
+
+        rows.append({
+            "index_code": meta["index_code"],
+            "index_name": meta["index_name"],
+            "region": meta["region"],
+            "country": meta.get("country", ""),
+            "bloomberg_ticker": bbg_sym,
+            "currency": meta.get("currency", ""),
+            "as_of": str(last_dt.date()),
+            "level": _finite_round(last, 2),
+            "chg_1d_pct": _pct_ago(ser, 1),
+            "chg_5d_pct": _pct_ago(ser, 5),
+            "chg_1m_pct": _pct_ago(ser, 21),
+            "chg_3m_pct": _pct_ago(ser, 63),
+            "chg_ytd_pct": chg_ytd,
+            "vol_20d_pct": vol_20d,
+            "dist_52w_high_pct": dist_hi,
+        })
+    return rows
 
 
 def _aggregate_attribution_groups(
@@ -240,9 +490,16 @@ def compute_index_attribution(
 
     actual_start = str(sub.index[0].date()) if len(sub) > 0 else str(start_date)
     actual_end = str(sub.index[-1].date()) if len(sub) > 0 else str(end_date)
+    weight_coverage_pct = round(sum(float(r.get("weight_pct", 0.0)) for r in table), 2)
 
     return {
         "index_code": index_code,
+        "region": str(registry.get("region", "Asia")),
+        "currency": str(registry.get("currency", "")),
+        "weight_coverage_pct": weight_coverage_pct,
+        "constituent_count": len(table),
+        "total_constituent_count": int(registry.get("total_constituent_count", len(table))),
+        "constituent_coverage_note": str(registry.get("constituent_coverage_note", "")),
         "start_date": str(start_date),
         "end_date": str(end_date),
         "actual_start_date": actual_start,

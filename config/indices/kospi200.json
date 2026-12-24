@@ -15,7 +15,8 @@
         "Samsung",
         "Large Cap"
       ],
-      "weight_pct": 24.501
+      "weight_pct": 24.501,
+      "yahoo_symbol": "005930.KS"
     },
     {
       "symbol": "000660 KS Equity",
@@ -28,7 +29,8 @@
         "SK",
         "Large Cap"
       ],
-      "weight_pct": 8.5
+      "weight_pct": 8.5,
+      "yahoo_symbol": "000660.KS"
     },
     {
       "symbol": "373220 KS Equity",
@@ -41,7 +43,8 @@
         "LG",
         "Large Cap"
       ],
-      "weight_pct": 4.2
+      "weight_pct": 4.2,
+      "yahoo_symbol": "373220.KS"
     },
     {
       "symbol": "207940 KS Equity",
@@ -53,7 +56,8 @@
         "CDMO",
         "Samsung"
       ],
-      "weight_pct": 3.8
+      "weight_pct": 3.8,
+      "yahoo_symbol": "207940.KS"
     },
     {
       "symbol": "005380 KS Equity",
@@ -65,7 +69,8 @@
         "Hyundai",
         "Large Cap"
       ],
-      "weight_pct": 3.6
+      "weight_pct": 3.6,
+      "yahoo_symbol": "005380.KS"
     },
     {
       "symbol": "000270 KS Equity",
@@ -76,7 +81,8 @@
         "Chaebol",
         "Hyundai"
       ],
-      "weight_pct": 2.5
+      "weight_pct": 2.5,
+      "yahoo_symbol": "000270.KS"
     },
     {
       "symbol": "005490 KS Equity",
@@ -87,7 +93,8 @@
         "Battery Materials",
         "Materials"
       ],
-      "weight_pct": 2.4
+      "weight_pct": 2.4,
+      "yahoo_symbol": "005490.KS"
     },
     {
       "symbol": "068270 KS Equity",
@@ -97,7 +104,8 @@
         "Healthcare",
         "Biosimilars"
       ],
-      "weight_pct": 2.2
+      "weight_pct": 2.2,
+      "yahoo_symbol": "068270.KS"
     },
     {
       "symbol": "035420 KS Equity",
@@ -108,7 +116,8 @@
         "Internet",
         "AI"
       ],
-      "weight_pct": 2.0
+      "weight_pct": 2.0,
+      "yahoo_symbol": "035420.KS"
     },
     {
       "symbol": "105560 KS Equity",
@@ -119,7 +128,8 @@
         "Banking",
         "Large Cap"
       ],
-      "weight_pct": 2.2
+      "weight_pct": 2.2,
+      "yahoo_symbol": "105560.KS"
     },
     {
       "symbol": "055550 KS Equity",
@@ -129,7 +139,8 @@
         "Financials",
         "Banking"
       ],
-      "weight_pct": 1.9
+      "weight_pct": 1.9,
+      "yahoo_symbol": "055550.KS"
     },
     {
       "symbol": "051910 KS Equity",
@@ -140,7 +151,8 @@
         "Battery",
         "LG"
       ],
-      "weight_pct": 1.8
+      "weight_pct": 1.8,
+      "yahoo_symbol": "051910.KS"
     },
     {
       "symbol": "035720 KS Equity",
@@ -151,7 +163,8 @@
         "Internet",
         "Platform"
       ],
-      "weight_pct": 1.1
+      "weight_pct": 1.1,
+      "yahoo_symbol": "035720.KS"
     },
     {
       "symbol": "086520 KS Equity",
@@ -161,7 +174,8 @@
         "Battery",
         "Cathode"
       ],
-      "weight_pct": 1.0
+      "weight_pct": 1.0,
+      "yahoo_symbol": "086520.KS"
     },
     {
       "symbol": "028260 KS Equity",
@@ -171,7 +185,8 @@
         "Conglomerate",
         "Samsung"
       ],
-      "weight_pct": 1.2
+      "weight_pct": 1.2,
+      "yahoo_symbol": "028260.KS"
     },
     {
       "symbol": "012330 KS Equity",
@@ -181,7 +196,8 @@
         "Auto Parts",
         "Hyundai"
       ],
-      "weight_pct": 1.2
+      "weight_pct": 1.2,
+      "yahoo_symbol": "012330.KS"
     },
     {
       "symbol": "066570 KS Equity",
@@ -192,7 +208,8 @@
         "Home Appliances",
         "LG"
       ],
-      "weight_pct": 1.1
+      "weight_pct": 1.1,
+      "yahoo_symbol": "066570.KS"
     },
     {
       "symbol": "003550 KS Equity",
@@ -202,7 +219,8 @@
         "Holding Company",
         "LG"
       ],
-      "weight_pct": 0.8
+      "weight_pct": 0.8,
+      "yahoo_symbol": "003550.KS"
     },
     {
       "symbol": "096770 KS Equity",
@@ -214,7 +232,8 @@
         "Battery",
         "SK"
       ],
-      "weight_pct": 0.8
+      "weight_pct": 0.8,
+      "yahoo_symbol": "096770.KS"
     },
     {
       "symbol": "010130 KS Equity",
@@ -225,7 +244,8 @@
         "Smelting",
         "Zinc"
       ],
-      "weight_pct": 0.8
+      "weight_pct": 0.8,
+      "yahoo_symbol": "010130.KS"
     },
     {
       "symbol": "032830 KS Equity",
@@ -236,7 +256,8 @@
         "Insurance",
         "Samsung"
       ],
-      "weight_pct": 0.8
+      "weight_pct": 0.8,
+      "yahoo_symbol": "032830.KS"
     },
     {
       "symbol": "086790 KS Equity",
@@ -246,7 +267,8 @@
         "Financials",
         "Banking"
       ],
-      "weight_pct": 1.2
+      "weight_pct": 1.2,
+      "yahoo_symbol": "086790.KS"
     },
     {
       "symbol": "316140 KS Equity",
@@ -256,7 +278,8 @@
         "Financials",
         "Banking"
       ],
-      "weight_pct": 0.9
+      "weight_pct": 0.9,
+      "yahoo_symbol": "316140.KS"
     },
     {
       "symbol": "018260 KS Equity",
@@ -267,7 +290,8 @@
         "IT Services",
         "Samsung"
       ],
-      "weight_pct": 0.7
+      "weight_pct": 0.7,
+      "yahoo_symbol": "018260.KS"
     },
     {
       "symbol": "009150 KS Equity",
@@ -278,7 +302,8 @@
         "MLCC",
         "Samsung"
       ],
-      "weight_pct": 0.8
+      "weight_pct": 0.8,
+      "yahoo_symbol": "009150.KS"
     },
     {
       "symbol": "034730 KS Equity",
@@ -288,7 +313,8 @@
         "Holding Company",
         "SK"
       ],
-      "weight_pct": 0.7
+      "weight_pct": 0.7,
+      "yahoo_symbol": "034730.KS"
     },
     {
       "symbol": "017670 KS Equity",
@@ -299,7 +325,8 @@
         "SK",
         "Dividend"
       ],
-      "weight_pct": 0.7
+      "weight_pct": 0.7,
+      "yahoo_symbol": "017670.KS"
     },
     {
       "symbol": "030200 KS Equity",
@@ -309,7 +336,8 @@
         "Telecom",
         "Dividend"
       ],
-      "weight_pct": 0.5
+      "weight_pct": 0.5,
+      "yahoo_symbol": "030200.KS"
     },
     {
       "symbol": "015760 KS Equity",
@@ -320,7 +348,8 @@
         "SOE",
         "Power"
       ],
-      "weight_pct": 0.8
+      "weight_pct": 0.8,
+      "yahoo_symbol": "015760.KS"
     },
     {
       "symbol": "033780 KS Equity",
@@ -331,8 +360,15 @@
         "Tobacco",
         "Dividend"
       ],
-      "weight_pct": 0.7
+      "weight_pct": 0.7,
+      "yahoo_symbol": "033780.KS"
     }
   ],
-  "constituent_coverage_note": "Top 30 governed KOSPI 200 constituents (~65% index cap weight); synthetic filler entries removed per Zero-Mock policy."
+  "constituent_coverage_note": "Top 30 governed KOSPI 200 constituents (~65% index cap weight); synthetic filler entries removed per Zero-Mock policy.",
+  "region": "Asia",
+  "country": "South Korea",
+  "bloomberg_ticker": "KOSPI2 Index",
+  "yahoo_ticker": "^KS200",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 200
 }

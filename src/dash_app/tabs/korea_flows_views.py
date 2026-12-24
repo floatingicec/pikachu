@@ -124,9 +124,9 @@ def _dark_layout(
     top_margin: Optional[int] = None,
     hovermode: str = "x unified",
 ) -> go.Figure:
-    t_pad = top_margin if top_margin is not None else (80 if legend_h else 50)
+    t_pad = top_margin if top_margin is not None else (92 if legend_h else 50)
     layout_kwargs: Dict[str, Any] = dict(
-        title=dict(text=title, x=0.01, y=0.96, xanchor="left", font=dict(size=13.5, color=_C_TEXT)),
+        title=dict(text=title, x=0.01, y=0.97, xanchor="left", font=dict(size=13.5, color=_C_TEXT)),
         template="plotly_dark",
         plot_bgcolor="rgba(17,21,30,0.45)",
         paper_bgcolor="rgba(17,21,30,0.0)",
@@ -195,9 +195,9 @@ def _styled_table(
         if w_raw:
             digits = "".join(ch for ch in str(w_raw) if ch.isdigit())
             if digits:
-                w_px = max(72, int(digits))
+                w_px = max(50, int(digits))
                 cdef["width"] = w_px
-                cdef["minWidth"] = min(w_px, 140)
+                cdef["minWidth"] = w_px if is_left else min(w_px, 140)
         low = f"{cid} {header}".lower()
         if not is_left:
             cdef["type"] = "rightAligned"
@@ -234,7 +234,8 @@ def _styled_table(
         floating_filter=False,
         quick_filter=len(rows) > 15,
         csv_filename="korea_flows_table.csv",
-        fit_columns=len(col_defs) <= 10,
+        fit_columns=len(col_defs) <= 11,
+        column_size="sizeToFit" if len(col_defs) <= 11 else "autoSize",
         dash_grid_options={"rowHeight": 30} if not wrap else {},
     )
 
@@ -543,7 +544,11 @@ def _build_etf_dividend_alert_banner(
     cg_b = float(s.get("active_capgain_usd_mn", 0.0)) / 1000.0
     dec_curr = float(s.get("dec_current_yr_usd_mn", 0.0))
     dec_prev = float(s.get("dec_prev_yr_usd_mn", 0.0))
-    yoy_txt = f" ({dec_curr / dec_prev:.1f}× prior Dec)" if (dec_curr > 0 and dec_prev > 0) else ""
+    yoy_txt = (
+        f"  |  Full Dec: −${dec_curr / 1000.0:,.2f}B ({dec_curr / dec_prev:.1f}× prior Dec)"
+        if (dec_curr > 0 and dec_prev > 0)
+        else ""
+    )
     win_lbl = s.get("active_window_label", "")
     top_fund = s.get("top_active_fund", "EWY")
     top_b = float(s.get("top_active_fund_usd_mn", 0.0)) / 1000.0
@@ -630,6 +635,11 @@ def build_etf_dividend_outflow_panel(
             xs=12, sm=6, lg=3,
         )
 
+    focus_direct_mn = float(s.get("focus_direct_usd_mn", s["active_direct_usd_mn"]))
+    focus_em_mn = float(s.get("focus_em_slice_usd_mn", s["active_em_slice_usd_mn"]))
+    focus_inc_mn = float(s.get("focus_income_usd_mn", s["active_income_usd_mn"]))
+    focus_cg_mn = float(s.get("focus_capgain_usd_mn", s["active_capgain_usd_mn"]))
+
     kpi_row = dbc.Row([
         _kcard(
             focus_lbl,
@@ -641,7 +651,7 @@ def build_etf_dividend_outflow_panel(
         ),
         _kcard(
             "Direct Korea vs EM Slice",
-            f"-${float(s['active_direct_usd_mn'])/1000.0:,.2f}B / -${float(s['active_em_slice_usd_mn'])/1000.0:,.2f}B",
+            f"-${focus_direct_mn/1000.0:,.2f}B / -${focus_em_mn/1000.0:,.2f}B",
             f"Top fund: {s['top_active_fund']} (-${float(s['top_active_fund_usd_mn'])/1000.0:,.2f}B)",
             _C_ORANGE,
             "9 ETFs",
@@ -649,7 +659,7 @@ def build_etf_dividend_outflow_panel(
         ),
         _kcard(
             "Income vs Cap Gain Split",
-            f"-${float(s['active_income_usd_mn'])/1000.0:,.2f}B / -${float(s['active_capgain_usd_mn'])/1000.0:,.2f}B",
+            f"-${focus_inc_mn/1000.0:,.2f}B / -${focus_cg_mn/1000.0:,.2f}B",
             "RIC short/long-term capital gains drive 2026 surge",
             _C_GOLD,
             "DIST MIX",
@@ -748,6 +758,19 @@ def build_etf_dividend_outflow_panel(
             {"if": {"column_id": "Korea FX Outflow ($M)"}, "color": _C_RED, "fontWeight": "700"},
         ],
         max_height="360px",
+        col_widths={
+            "Status": "124px",
+            "ETF": "56px",
+            "Bucket": "94px",
+            "KR Wt": "58px",
+            "Ex-Date": "84px",
+            "Pay-Date": "84px",
+            "Dist Type": "120px",
+            "Div/Sh ($)": "76px",
+            "Shares (M)": "76px",
+            "Gross Fund ($M)": "100px",
+            "Korea FX Outflow ($M)": "118px",
+        },
     ) if tbl_rows else html.Div()
 
     return _card_panel([
@@ -1025,6 +1048,12 @@ def build_overview_tab(
     for mi in memo_idxs:
         stmt_cond.append({"if": {"row_index": mi}, "color": _C_GOLD, "backgroundColor": "#1f2433", "fontWeight": "800"})
 
+    stmt_col_widths: Dict[str, str] = {"Account (IMF BPM6)": "225px", "ECOS Code": "80px", "12M Sum": "82px", "3Y Z": "64px"}
+    for c_spec in stmt_cols:
+        cid = str(c_spec["id"])
+        if cid not in stmt_col_widths:
+            stmt_col_widths[cid] = "76px"
+
     stmt_tbl = _styled_table(
         stmt_rows,
         stmt_cols,
@@ -1033,7 +1062,7 @@ def build_overview_tab(
         font_size="11px",
         max_height="520px",
         fixed_header=True,
-        col_widths={"Account (IMF BPM6)": "345px", "ECOS Code": "112px"},
+        col_widths=stmt_col_widths,
     )
 
     sign_desc = (
@@ -1222,18 +1251,32 @@ def build_current_account_tab(
         legend_h=True,
     )
 
-    # 3. Monthly Matrix (FY25 vs FY26)
-    tot_25 = float(df_25["ca_balance_usd_mn"].sum()) if not df_25.empty else 0.0
-    tot_26 = float(df_26["ca_balance_usd_mn"].sum()) if not df_26.empty else 0.0
-    n_m26 = len(df_26)
+    # 3. Monthly Matrix (FY25 vs FY26, indexed strictly by calendar month 1..12 with matched-YTD YoY)
+    def _by_month(df_y: pd.DataFrame) -> Dict[int, tuple[float, str]]:
+        out: Dict[int, tuple[float, str]] = {}
+        if df_y is None or df_y.empty:
+            return out
+        tmp = df_y.copy()
+        if "report_date" in tmp.columns:
+            tmp["_m"] = pd.to_datetime(tmp["report_date"], errors="coerce").dt.month
+        else:
+            tmp["_m"] = tmp["period"].astype(str).str.split("/").str[0].astype(int)
+        for _, r in tmp.dropna(subset=["_m", "ca_balance_usd_mn"]).iterrows():
+            out[int(r["_m"])] = (float(r["ca_balance_usd_mn"]), str(r.get("period", "")))
+        return out
+
+    m25_map = _by_month(df_25)
+    m26_map = _by_month(df_26)
+    tot_25_full = sum(v for v, _ in m25_map.values())
+    tot_26 = sum(v for v, _ in m26_map.values())
+    matched_m26 = sorted(m26_map.keys())
+    tot_25_ytd = sum(m25_map[m][0] for m in matched_m26 if m in m25_map)
+    n_m26 = len(matched_m26)
     ann_rr = (tot_26 / n_m26 * 12.0) if n_m26 > 0 else 0.0
     mat_rows = []
-    for i in range(12):
-        m_num = i + 1
-        v25 = float(df_25["ca_balance_usd_mn"].iloc[i]) if i < len(df_25) else None
-        p25 = str(df_25["period"].iloc[i]) if i < len(df_25) else ""
-        v26 = float(df_26["ca_balance_usd_mn"].iloc[i]) if i < len(df_26) else None
-        p26 = str(df_26["period"].iloc[i]) if i < len(df_26) else ""
+    for m_num in range(1, 13):
+        v25, p25 = m25_map.get(m_num, (None, ""))
+        v26, p26 = m26_map.get(m_num, (None, ""))
         status = "ACTUAL" if v26 is not None else "--"
         is_fl = False
         fl_ptype = ""
@@ -1245,7 +1288,7 @@ def build_current_account_tab(
             is_fl = True
         if is_fl and fl_ptype in ("10D", "20D"):
             yoy_txt = f"-- ({fl_ptype})"
-        elif v25 and v26:
+        elif v25 is not None and v25 != 0 and v26 is not None:
             yoy_txt = f"{((v26 / v25) - 1.0) * 100:+.1f}%"
         else:
             yoy_txt = "--"
@@ -1259,20 +1302,31 @@ def build_current_account_tab(
             "Status": status,
         })
     mat_rows.append({
-        "Month": "TOTAL",
-        "FY25 Date": "Full Year",
-        "FY2025 (Mio USD)": f"{tot_25:,.1f}",
+        "Month": f"YTD ({n_m26}M)",
+        "FY25 Date": f"Matched YTD ({n_m26}M)",
+        "FY2025 (Mio USD)": f"{tot_25_ytd:,.1f}" if n_m26 > 0 else "--",
         "FY26 Date": f"BOK Actual ({n_m26}M)",
-        "FY2026 (Mio USD)": f"{tot_26:,.1f}",
-        "YoY Growth": f"{((tot_26 / tot_25) - 1.0) * 100:+.1f}%" if tot_25 > 0 else "--",
+        "FY2026 (Mio USD)": f"{tot_26:,.1f}" if n_m26 > 0 else "--",
+        "YoY Growth": f"{((tot_26 / tot_25_ytd) - 1.0) * 100:+.1f}%" if tot_25_ytd > 0 else "--",
         "Status": "ACTUAL",
     })
+    if n_m26 < 12 and tot_25_full > 0:
+        mat_rows.append({
+            "Month": "FULL YR",
+            "FY25 Date": "FY25 Full Year (12M)",
+            "FY2025 (Mio USD)": f"{tot_25_full:,.1f}",
+            "FY26 Date": f"Ann. Run-Rate ({n_m26}M→12M)",
+            "FY2026 (Mio USD)": f"{ann_rr:,.1f}" if n_m26 > 0 else "--",
+            "YoY Growth": f"{((ann_rr / tot_25_full) - 1.0) * 100:+.1f}%" if (n_m26 > 0 and tot_25_full > 0) else "--",
+            "Status": "RUN-RATE",
+        })
     mat_tbl = _styled_table(
         mat_rows,
         [{"name": k, "id": k} for k in mat_rows[0].keys()],
         left_cols=["Month", "FY25 Date", "FY26 Date"],
         cond_styles=[
-            {"if": {"filter_query": '{Month} = "TOTAL"'}, "fontWeight": "800", "backgroundColor": "#1d2536", "color": _C_GREEN},
+            {"if": {"filter_query": '{Month} contains "YTD"'}, "fontWeight": "800", "backgroundColor": "#1d2536", "color": _C_GREEN},
+            {"if": {"filter_query": '{Month} = "FULL YR"'}, "fontWeight": "700", "backgroundColor": "#19202f", "color": _C_CYAN},
             {"if": {"filter_query": '{Status} contains "FLASH*"', "column_id": "FY2026 (Mio USD)"}, "color": _C_GOLD, "fontWeight": "700"},
             {"if": {"filter_query": '{Status} contains "FLASH*"', "column_id": "Status"}, "color": _C_GOLD, "fontWeight": "700", "textAlign": "center"},
             {"if": {"filter_query": '{Status} = "ACTUAL"', "column_id": "Status"}, "color": _C_GREEN, "textAlign": "center"},
@@ -1336,6 +1390,7 @@ def build_current_account_tab(
         [{"name": k, "id": k} for k in detail_rows[0].keys()] if detail_rows else [],
         left_cols=["Sub-Component"],
         cond_styles=[{"if": {"column_id": "Code"}, "color": _C_MUTED, "textAlign": "center", "fontSize": "10px"}],
+        col_widths={"Sub-Component": "265px", "Code": "72px"},
     ) if detail_rows else html.Div()
 
     # 7. Corporate (Apr BPM6 3B2X00) vs. Offshore ETF (Jun/Dec) Dividend Outflow Seasonality Comparison
@@ -1523,23 +1578,33 @@ def build_capital_financial_tab(
     fig_oi.update_layout(barmode="relative")
     _dark_layout(fig_oi, f"Other Investment Assets — Unconverted FX Channel ({asset_note})", yaxis_title=_unit_label(agg_mode), height=350, legend_h=True)
 
-    # 5. FY2026 NPS & Household Ledgers (Preserving verified LT Debt + Equity breakdown with barmode='relative')
-    def _sector_ledger(df_sec: pd.DataFrame, title: str, eq_clr: str, dt_clr: str, eq_col: str, dt_col: str) -> html.Div:
-        d26 = df_sec[df_sec["fiscal_year"] == 2026].copy() if not df_sec.empty else pd.DataFrame()
+    # 5. Latest-FY NPS & Household Ledgers (Dynamic fiscal_year so historical PIT & future years stay accurate)
+    def _latest_sector_fy(df_sec: pd.DataFrame) -> int:
+        if df_sec is not None and not df_sec.empty and "fiscal_year" in df_sec.columns:
+            yrs = pd.to_numeric(df_sec["fiscal_year"], errors="coerce").dropna()
+            if not yrs.empty:
+                return int(yrs.max())
+        return int(l_dt.year)
+
+    nps_fy = _latest_sector_fy(nps_df)
+    hh_fy = _latest_sector_fy(hh_df)
+
+    def _sector_ledger(df_sec: pd.DataFrame, target_fy: int, title: str, eq_clr: str, dt_clr: str, eq_col: str, dt_col: str) -> html.Div:
+        d_fy = df_sec[df_sec["fiscal_year"] == target_fy].copy() if (df_sec is not None and not df_sec.empty) else pd.DataFrame()
         fig_s = go.Figure()
         rows_s = []
-        if not d26.empty:
-            fig_s.add_trace(go.Bar(x=d26["period"], y=d26["equity_usd_mn"], name=eq_col, marker_color=eq_clr))
-            fig_s.add_trace(go.Bar(x=d26["period"], y=d26["debt_usd_mn"], name=dt_col, marker_color=dt_clr))
-            for _, r in d26.iterrows():
+        if not d_fy.empty:
+            fig_s.add_trace(go.Bar(x=d_fy["period"], y=d_fy["equity_usd_mn"], name=eq_col, marker_color=eq_clr))
+            fig_s.add_trace(go.Bar(x=d_fy["period"], y=d_fy["debt_usd_mn"], name=dt_col, marker_color=dt_clr))
+            for _, r in d_fy.iterrows():
                 rows_s.append({
                     "Period": r["period"],
                     "Equity (Mio)": f"{r['equity_usd_mn']:,.1f}",
                     "LT Debt (Mio)": f"{r['debt_usd_mn']:,.1f}",
                     "Total (Mio)": f"{r['total_usd_mn']:,.1f}",
                 })
-            n_m = len(d26)
-            te, td = float(d26["equity_usd_mn"].sum()), float(d26["debt_usd_mn"].sum())
+            n_m = len(d_fy)
+            te, td = float(d_fy["equity_usd_mn"].sum()), float(d_fy["debt_usd_mn"].sum())
             rows_s.append({"Period": f"TOTAL ({n_m}M)", "Equity (Mio)": f"{te:,.1f}", "LT Debt (Mio)": f"{td:,.1f}", "Total (Mio)": f"{te+td:,.1f}"})
             rows_s.append({"Period": "Annualized", "Equity (Mio)": f"{te*12/n_m:,.1f}", "LT Debt (Mio)": f"{td*12/n_m:,.1f}", "Total (Mio)": f"{(te+td)*12/n_m:,.1f}"})
         fig_s.update_layout(barmode="relative")
@@ -1580,12 +1645,12 @@ def build_capital_financial_tab(
 
         dbc.Row([
             dbc.Col(_card_panel([
-                _section_header("NPS / General Gov FY2026 Ledger", "BOPF21120000 (Eq) & BOPF21212000 (LT Debt). Negative debt rendered below zero.", [("301Y013", "final")]),
-                html.Div(id="nps-flows-container", children=_sector_ledger(nps_df, "NPS: Equity vs. LT Debt (FY2026 Mio USD)", _C_BLUE, _C_ORANGE, "Gov Equity", "Gov LT Debt")),
+                _section_header(f"NPS / General Gov FY{nps_fy} Ledger", "BOPF21120000 (Eq) & BOPF21212000 (LT Debt). Negative debt rendered below zero.", [("301Y013", "final")]),
+                html.Div(id="nps-flows-container", children=_sector_ledger(nps_df, nps_fy, f"NPS: Equity vs. LT Debt (FY{nps_fy} Mio USD)", _C_BLUE, _C_ORANGE, "Gov Equity", "Gov LT Debt")),
             ]), lg=6),
             dbc.Col(_card_panel([
-                _section_header("Household / Nonfin FY2026 Ledger", "BOPF21142000 (Eq) & BOPF21214200 (LT Debt). Raw purchase sign (+ = buy).", [("301Y013", "final")]),
-                html.Div(id="household-flows-container", children=_sector_ledger(hh_df, "Households: Equity vs. LT Debt (FY2026 Mio USD)", _C_GREEN, _C_PINK, "HH Equity", "HH LT Debt")),
+                _section_header(f"Household / Nonfin FY{hh_fy} Ledger", "BOPF21142000 (Eq) & BOPF21214200 (LT Debt). Raw purchase sign (+ = buy).", [("301Y013", "final")]),
+                html.Div(id="household-flows-container", children=_sector_ledger(hh_df, hh_fy, f"Households: Equity vs. LT Debt (FY{hh_fy} Mio USD)", _C_GREEN, _C_PINK, "HH Equity", "HH LT Debt")),
             ]), lg=6),
         ], className="g-3"),
     ])
@@ -1922,7 +1987,15 @@ def build_live_nowcast_tab(
                 dcc.Graph(figure=fig_sei, config={"displayModeBar": False}),
             ]), lg=7),
             dbc.Col(_card_panel([
-                _section_header("SEIBRO vs. BOK HH Proxy Tracking", "Note Oct/Nov/Dec show SEIBRO ahead of pending BOK BoP release.", [("Tracking", "model")]),
+                _section_header(
+                    "SEIBRO vs. BOK HH Proxy Tracking",
+                    (
+                        f"Post-{bop_last_lbl[:7]} months show SEIBRO ahead of pending BOK BoP release."
+                        if bop_last_lbl != "N/A"
+                        else "Monthly KSD SEIBRO overseas settlements vs. official BOK HH BoP actuals."
+                    ),
+                    [("Tracking", "model")],
+                ),
                 dcc.Graph(figure=fig_trk, config={"displayModeBar": False}),
             ]), lg=5),
         ], className="g-3"),
@@ -1946,6 +2019,7 @@ def build_hedging_iip_tab(
     usdkrw_spot: Optional[float],
     microstructure_node: Any,
     horizon: str,
+    usdkrw_m: Optional[pd.DataFrame] = None,
 ) -> html.Div:
     fx_ref = float(usdkrw_spot) if (usdkrw_spot is not None and pd.notna(usdkrw_spot) and float(usdkrw_spot) > 500) else None
 
@@ -2017,14 +2091,29 @@ def build_hedging_iip_tab(
     fig_iip.update_layout(barmode="relative")
     _dark_layout(fig_iip, "International Investment Position — Assets, Liabilities & NFA (Bn USD)", yaxis_title="Bn USD", height=330, legend_h=True)
 
-    # 4. KOSPI Foreign Holdings & Forward Hedge Scenario Matrix (with USD Bn equiv!)
-    base_holdings = float(holdings_df["foreign_holdings_tn_krw"].iloc[-1]) if not holdings_df.empty else None
-    latest_h_period = str(holdings_df["period"].iloc[-1]) if not holdings_df.empty else "N/A"
-    fwd_mat = calculate_fwd_hedge_demand_matrix(base_kospi=base_kospi, base_foreign_holding_tn_krw=base_holdings, usdkrw_spot=fx_ref)
+    # 4. KOSPI Foreign Holdings & Forward Hedge Scenario Matrix (strictly PIT-safe: zero 2026 fallback when empty)
+    has_holdings = holdings_df is not None and not holdings_df.empty
+    base_holdings = float(holdings_df["foreign_holdings_tn_krw"].iloc[-1]) if has_holdings else None
+    latest_h_period = str(holdings_df["period"].iloc[-1]) if has_holdings else "N/A"
+    fwd_mat = (
+        calculate_fwd_hedge_demand_matrix(base_kospi=base_kospi, base_foreign_holding_tn_krw=base_holdings, usdkrw_spot=fx_ref)
+        if has_holdings
+        else pd.DataFrame()
+    )
+
+    fx_by_ym: Dict[str, float] = {}
+    if usdkrw_m is not None and not usdkrw_m.empty and "usdkrw" in usdkrw_m.columns and "report_date" in usdkrw_m.columns:
+        for _, fxr in usdkrw_m.dropna(subset=["report_date", "usdkrw"]).iterrows():
+            v = pd.to_numeric(fxr["usdkrw"], errors="coerce")
+            if pd.notna(v) and float(v) > 500:
+                fx_by_ym[pd.Timestamp(fxr["report_date"]).strftime("%Y-%m")] = float(v)
 
     hist_rows = []
     for _, r in holdings_df.tail(8).iterrows():
-        usd_disp = f"${(r['foreign_holdings_tn_krw']*1000.0/fx_ref):,.1f}B" if fx_ref else "N/A"
+        rd_val = pd.to_datetime(r.get("report_date"), errors="coerce")
+        ym_key = rd_val.strftime("%Y-%m") if pd.notna(rd_val) else ""
+        row_fx = fx_by_ym.get(ym_key, fx_ref)
+        usd_disp = f"${(r['foreign_holdings_tn_krw']*1000.0/row_fx):,.1f}B" if row_fx else "N/A"
         hist_rows.append({
             "Date": r["period"],
             "Market Cap (tn KRW)": f"{r['market_cap_tn_krw']:,.0f}",
@@ -2055,14 +2144,22 @@ def build_hedging_iip_tab(
             "7.5% (Bn USD)": f"${r['fwd_demand_7_5pct_usd_bn']:.1f}B",
             "10% (Bn USD)": f"${r['fwd_demand_10pct_usd_bn']:.1f}B",
         })
-    scen_tbl = _styled_table(
-        scen_rows,
-        [{"name": k, "id": k} for k in scen_rows[0].keys()],
-        left_cols=["KOSPI Rally"],
-        cond_styles=[
-            {"if": {"column_id": "10% (Bn USD)"}, "color": _C_GOLD, "fontWeight": "700"},
-            {"if": {"column_id": "7.5% (Bn USD)"}, "color": _C_CYAN, "fontWeight": "700"},
-        ],
+    scen_tbl = (
+        _styled_table(
+            scen_rows,
+            [{"name": k, "id": k} for k in scen_rows[0].keys()],
+            left_cols=["KOSPI Rally"],
+            cond_styles=[
+                {"if": {"column_id": "10% (Bn USD)"}, "color": _C_GOLD, "fontWeight": "700"},
+                {"if": {"column_id": "7.5% (Bn USD)"}, "color": _C_CYAN, "fontWeight": "700"},
+            ],
+        )
+        if scen_rows
+        else dbc.Alert(
+            "KOSPI Foreign Ownership & Forward Hedge scenario matrix unavailable as of selected PIT cutoff (series begins Jan 2026).",
+            color="secondary",
+            className="py-2 mb-0 small",
+        )
     )
 
     kospi_disp = f"{float(base_kospi):,.2f}" if (base_kospi is not None and pd.notna(base_kospi)) else "N/A"

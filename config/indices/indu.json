@@ -1,0 +1,372 @@
+{
+  "index_code": "INDU",
+  "index_name": "Dow Jones Industrial Average",
+  "region": "USA",
+  "country": "United States",
+  "bloomberg_ticker": "INDU Index",
+  "yahoo_ticker": "^DJI",
+  "base_level": 50106.46,
+  "currency": "USD",
+  "weighting_method": "price_weighted",
+  "total_constituent_count": 30,
+  "weight_coverage_pct": 100.0,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 30 of 30 Dow Jones Industrial Average constituents (100.0% index weight; source: INDU Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "GS UN Equity",
+      "yahoo_symbol": "GS",
+      "name": "The Goldman Sachs Group, Inc.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 9.6747
+    },
+    {
+      "symbol": "CAT UN Equity",
+      "yahoo_symbol": "CAT",
+      "name": "Caterpillar Inc.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 6.9558
+    },
+    {
+      "symbol": "AMGN UW Equity",
+      "yahoo_symbol": "AMGN",
+      "name": "Amgen Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 5.6211
+    },
+    {
+      "symbol": "MSFT UW Equity",
+      "yahoo_symbol": "MSFT",
+      "name": "Microsoft Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 5.459
+    },
+    {
+      "symbol": "V UN Equity",
+      "yahoo_symbol": "V",
+      "name": "Visa Inc.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 5.2283
+    },
+    {
+      "symbol": "TRV UN Equity",
+      "yahoo_symbol": "TRV",
+      "name": "The Travelers Companies, Inc.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 4.5449
+    },
+    {
+      "symbol": "UNH UN Equity",
+      "yahoo_symbol": "UNH",
+      "name": "UnitedHealth Group Incorporated",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 4.1079
+    },
+    {
+      "symbol": "SHW UN Equity",
+      "yahoo_symbol": "SHW",
+      "name": "The Sherwin-Williams Company",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 4.0839
+    },
+    {
+      "symbol": "AAPL UW Equity",
+      "yahoo_symbol": "AAPL",
+      "name": "Apple Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 4.0619
+    },
+    {
+      "symbol": "HD UN Equity",
+      "yahoo_symbol": "HD",
+      "name": "The Home Depot, Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 3.9312
+    },
+    {
+      "symbol": "JPM UN Equity",
+      "yahoo_symbol": "JPM",
+      "name": "JPMorgan Chase & Co.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 3.6652
+    },
+    {
+      "symbol": "AXP UN Equity",
+      "yahoo_symbol": "AXP",
+      "name": "American Express Company",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 3.5887
+    },
+    {
+      "symbol": "GOOGL UW Equity",
+      "yahoo_symbol": "GOOGL",
+      "name": "Alphabet Inc.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 3.4331
+    },
+    {
+      "symbol": "MCD UN Equity",
+      "yahoo_symbol": "MCD",
+      "name": "McDonald's Corporation",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 3.3788
+    },
+    {
+      "symbol": "IBM UN Equity",
+      "yahoo_symbol": "IBM",
+      "name": "International Business Machines Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 3.3223
+    },
+    {
+      "symbol": "AMZN UW Equity",
+      "yahoo_symbol": "AMZN",
+      "name": "Amazon.com, Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 3.2412
+    },
+    {
+      "symbol": "JNJ UN Equity",
+      "yahoo_symbol": "JNJ",
+      "name": "Johnson & Johnson",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 3.0387
+    },
+    {
+      "symbol": "HON UW Equity",
+      "yahoo_symbol": "HON",
+      "name": "Honeywell International Inc.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 2.7498
+    },
+    {
+      "symbol": "CVX UN Equity",
+      "yahoo_symbol": "CVX",
+      "name": "Chevron Corporation",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 2.4732
+    },
+    {
+      "symbol": "MMM UN Equity",
+      "yahoo_symbol": "MMM",
+      "name": "3M Company",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 2.2002
+    },
+    {
+      "symbol": "PG UN Equity",
+      "yahoo_symbol": "PG",
+      "name": "The Procter & Gamble Company",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 2.0774
+    },
+    {
+      "symbol": "BA UN Equity",
+      "yahoo_symbol": "BA",
+      "name": "The Boeing Company",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "USA"
+      ],
+      "weight_pct": 1.912
+    },
+    {
+      "symbol": "CRM UN Equity",
+      "yahoo_symbol": "CRM",
+      "name": "Salesforce, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 1.8244
+    },
+    {
+      "symbol": "NVDA UW Equity",
+      "yahoo_symbol": "NVDA",
+      "name": "NVIDIA Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "USA"
+      ],
+      "weight_pct": 1.6703
+    },
+    {
+      "symbol": "MRK UN Equity",
+      "yahoo_symbol": "MRK",
+      "name": "Merck & Co., Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "USA"
+      ],
+      "weight_pct": 1.6355
+    },
+    {
+      "symbol": "DIS UN Equity",
+      "yahoo_symbol": "DIS",
+      "name": "The Walt Disney Company",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 1.6007
+    },
+    {
+      "symbol": "CSCO UW Equity",
+      "yahoo_symbol": "CSCO",
+      "name": "Cisco Systems, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 1.555
+    },
+    {
+      "symbol": "WMT UW Equity",
+      "yahoo_symbol": "WMT",
+      "name": "Walmart Inc.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "USA"
+      ],
+      "weight_pct": 1.4632
+    },
+    {
+      "symbol": "KO UN Equity",
+      "yahoo_symbol": "KO",
+      "name": "The Coca-Cola Company",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "USA"
+      ],
+      "weight_pct": 1.1102
+    },
+    {
+      "symbol": "NKE UN Equity",
+      "yahoo_symbol": "NKE",
+      "name": "NIKE, Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "USA"
+      ],
+      "weight_pct": 0.3916
+    }
+  ]
+}

@@ -120,6 +120,7 @@ def _fetch_live_snapshot_rows(force_refresh: bool = False) -> tuple[list[dict], 
             start=start_dt,
             end=end_dt,
             fields=("close_price",),
+            allow_ingest=bool(force_refresh),
         )
         if hasattr(res, "data") and isinstance(res.data, pd.DataFrame) and not res.data.empty:
             df = res.data
@@ -138,6 +139,7 @@ def _fetch_live_snapshot_rows(force_refresh: bool = False) -> tuple[list[dict], 
                     start=start_dt,
                     end=end_dt,
                     fields=("close_price",),
+                    allow_ingest=bool(force_refresh),
                 )
                 if hasattr(r1, "data") and isinstance(r1.data, pd.DataFrame) and not r1.data.empty:
                     frames.append(r1.data)

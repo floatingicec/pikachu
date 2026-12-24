@@ -24,6 +24,12 @@ except Exception as e:
 
 from src.analytics.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
 from src.core.trade_ticket import TradeTicket, merge_ticket_into_global_state
+from src.dash_app.components.trade_tracker_view import (
+    build_trade_tracker_layout,
+    register_trade_tracker_callbacks,
+)
+
+register_trade_tracker_callbacks(app)
 
 AUDIT_STATUSES = ["Staged", "Reviewing", "Validated", "Monitoring", "Rejected"]
 
@@ -243,12 +249,7 @@ def layout():
         html.Div(_action_audit_table(audit_df), id="tif-audit-container")
     ])
 
-    return html.Div([
-        html.H3("🌪️ Trade Idea Funnel"),
-        html.P("Move research evidence into structured, risk-reviewed trade ideas.", className="text-muted"),
-        dbc.Alert("Research and staging only. This page cannot execute a trade.", color="info"),
-        html.Hr(),
-        
+    funnel_queue_panel = html.Div([
         html.Div([dbc.Alert(f"Database failed to load: {DB_ERROR}", color="danger")]) if not HAS_DB else html.Div(),
         
         dbc.Row([
@@ -298,6 +299,23 @@ def layout():
         html.Div(id="tif-loading", children=[
             dcc.Loading(id="loading-tif", type="circle", children=html.Div(initial_content, id="tif-table-container"))
         ])
+    ], className="pt-3")
+
+    tracker_panel = html.Div(build_trade_tracker_layout(), className="pt-3")
+
+    return html.Div([
+        html.H3("🌪️ Trade Idea Funnel & Live Trade Tracker"),
+        html.P("Track scanned & backtested ideas with live Unified DAO mark-to-market, or generate candidate action packs.", className="text-muted"),
+        dbc.Alert("Research, tracking & staging workflow (MariaDB Unified DAO). This page cannot execute a live broker order.", color="info", className="py-2 small"),
+        dbc.Tabs(
+            [
+                dbc.Tab(tracker_panel, label="📌 Live Trade Tracker", tab_id="tab-tracker"),
+                dbc.Tab(funnel_queue_panel, label="🌪️ Idea Funnel & Action Packs", tab_id="tab-funnel"),
+            ],
+            id="tif-main-tabs",
+            active_tab="tab-tracker",
+            className="mt-2",
+        ),
     ])
 
 layout = layout

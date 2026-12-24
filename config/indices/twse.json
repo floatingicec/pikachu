@@ -1,0 +1,419 @@
+{
+  "index_code": "TWSE",
+  "index_name": "Taiwan TAIEX Index",
+  "region": "Asia",
+  "country": "Taiwan",
+  "bloomberg_ticker": "TWSE Index",
+  "yahoo_ticker": "^TWII",
+  "base_level": 38667.49,
+  "currency": "TWD",
+  "weighting_method": "market_cap",
+  "total_constituent_count": 1000,
+  "weight_coverage_pct": 75.81,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 35 of 1000 Taiwan TAIEX Index constituents (75.8% index weight; source: TWSE Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "2330 TT Equity",
+      "yahoo_symbol": "2330.TW",
+      "name": "Taiwan Semiconductor Manufacturing Company Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 43.9568
+    },
+    {
+      "symbol": "2454 TT Equity",
+      "yahoo_symbol": "2454.TW",
+      "name": "MediaTek Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 4.6241
+    },
+    {
+      "symbol": "2317 TT Equity",
+      "yahoo_symbol": "2317.TW",
+      "name": "Hon Hai Precision Industry Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.5361
+    },
+    {
+      "symbol": "2308 TT Equity",
+      "yahoo_symbol": "2308.TW",
+      "name": "Delta Electronics, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.1109
+    },
+    {
+      "symbol": "3711 TT Equity",
+      "yahoo_symbol": "3711.TW",
+      "name": "ASE Technology Holding Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.8291
+    },
+    {
+      "symbol": "2881 TT Equity",
+      "yahoo_symbol": "2881.TW",
+      "name": "Fubon Financial Holding Co., Ltd.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.443
+    },
+    {
+      "symbol": "1303 TT Equity",
+      "yahoo_symbol": "1303.TW",
+      "name": "Nan Ya Plastics Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.1946
+    },
+    {
+      "symbol": "2882 TT Equity",
+      "yahoo_symbol": "2882.TW",
+      "name": "Cathay Financial Holding Co., Ltd.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.1343
+    },
+    {
+      "symbol": "2412 TT Equity",
+      "yahoo_symbol": "2412.TW",
+      "name": "Chunghwa Telecom Co., Ltd.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.0793
+    },
+    {
+      "symbol": "2382 TT Equity",
+      "yahoo_symbol": "2382.TW",
+      "name": "Quanta Computer Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 0.9761
+    },
+    {
+      "symbol": "2383 TT Equity",
+      "yahoo_symbol": "2383.TW",
+      "name": "Elite Material Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 0.9089
+    },
+    {
+      "symbol": "2891 TT Equity",
+      "yahoo_symbol": "2891.TW",
+      "name": "CTBC Financial Holding Co., Ltd.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 0.8915
+    },
+    {
+      "symbol": "2303 TT Equity",
+      "yahoo_symbol": "2303.TW",
+      "name": "United Microelectronics Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 0.8471
+    },
+    {
+      "symbol": "3037 TT Equity",
+      "yahoo_symbol": "3037.TW",
+      "name": "Unimicron Technology Corp.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 0.7179
+    },
+    {
+      "symbol": "6669 TT Equity",
+      "yahoo_symbol": "6669.TW",
+      "name": "Wiwynn Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 0.7105
+    },
+    {
+      "symbol": "2408 TT Equity",
+      "yahoo_symbol": "2408.TW",
+      "name": "Nanya Technology Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.7033
+    },
+    {
+      "symbol": "2345 TT Equity",
+      "yahoo_symbol": "2345.TW",
+      "name": "Accton Technology Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.7009
+    },
+    {
+      "symbol": "3017 TT Equity",
+      "yahoo_symbol": "3017.TW",
+      "name": "Asia Vital Components Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.6817
+    },
+    {
+      "symbol": "2885 TT Equity",
+      "yahoo_symbol": "2885.TW",
+      "name": "Yuanta Financial Holding Co., Ltd.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.6672
+    },
+    {
+      "symbol": "3443 TT Equity",
+      "yahoo_symbol": "3443.TW",
+      "name": "Global Unichip Corp.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.6633
+    },
+    {
+      "symbol": "2887 TT Equity",
+      "yahoo_symbol": "2887.TW",
+      "name": "TS Financial Holding Co., Ltd.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.6484
+    },
+    {
+      "symbol": "6505 TT Equity",
+      "yahoo_symbol": "6505.TW",
+      "name": "Formosa Petrochemical Corporation",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Asia"
+      ],
+      "weight_pct": 0.5865
+    },
+    {
+      "symbol": "2395 TT Equity",
+      "yahoo_symbol": "2395.TW",
+      "name": "Advantech Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.5817
+    },
+    {
+      "symbol": "3653 TT Equity",
+      "yahoo_symbol": "3653.TW",
+      "name": "Jentech Precision Industrial Co., Ltd",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.5413
+    },
+    {
+      "symbol": "2327 TT Equity",
+      "yahoo_symbol": "2327.TW",
+      "name": "Yageo Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.5402
+    },
+    {
+      "symbol": "2884 TT Equity",
+      "yahoo_symbol": "2884.TW",
+      "name": "E.SUN Financial Holding Company, Ltd.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.5383
+    },
+    {
+      "symbol": "2886 TT Equity",
+      "yahoo_symbol": "2886.TW",
+      "name": "Mega Financial Holding Co., Ltd.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.5199
+    },
+    {
+      "symbol": "6446 TT Equity",
+      "yahoo_symbol": "6446.TW",
+      "name": "PharmaEssentia Corporation",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.5011
+    },
+    {
+      "symbol": "2357 TT Equity",
+      "yahoo_symbol": "2357.TW",
+      "name": "ASUSTeK Computer Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.4762
+    },
+    {
+      "symbol": "2603 TT Equity",
+      "yahoo_symbol": "2603.TW",
+      "name": "Evergreen Marine Corporation (Taiwan) Ltd.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.4558
+    },
+    {
+      "symbol": "3008 TT Equity",
+      "yahoo_symbol": "3008.TW",
+      "name": "Largan Precision Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.4154
+    },
+    {
+      "symbol": "2880 TT Equity",
+      "yahoo_symbol": "2880.TW",
+      "name": "Hua Nan Financial Holdings Co., Ltd.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.409
+    },
+    {
+      "symbol": "2059 TT Equity",
+      "yahoo_symbol": "2059.TW",
+      "name": "King Slide Works Co., Ltd.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.4083
+    },
+    {
+      "symbol": "2890 TT Equity",
+      "yahoo_symbol": "2890.TW",
+      "name": "SinoPac Financial Holdings Company Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.4045
+    },
+    {
+      "symbol": "3231 TT Equity",
+      "yahoo_symbol": "3231.TW",
+      "name": "Wistron Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.404
+    }
+  ]
+}

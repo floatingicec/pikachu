@@ -45,6 +45,7 @@ from src.dash_app.tabs.korea_flows_views import (
 from src.data import dao, unified_dao
 from src.data.access import AccessPolicy
 from src.data.korea_flows.bop import (
+    KOREA_LEVERAGED_ETF_SPEC,
     init_bop_tables,
     load_bop_bpm6_pivot,
     load_bop_current_account,
@@ -56,6 +57,7 @@ from src.data.korea_flows.bop import (
     load_iip_quarterly,
     load_kosdaq_flows,
     load_kospi_foreign_holdings,
+    load_leveraged_etf_aums,
     load_nps_overseas_investment,
     load_terms_of_trade,
     load_usdkrw_monthly,
@@ -114,6 +116,15 @@ def _safe_flow_frame(result: Any) -> pd.DataFrame:
     return result.copy() if isinstance(result, pd.DataFrame) else pd.DataFrame()
 
 
+def _is_historical_window(end_str: str, lag_days: int = 14) -> bool:
+    """Return True when end_str targets a strictly historical PIT window (avoid slow live HTTP fallbacks)."""
+    try:
+        end_dt = pd.Timestamp(end_str).date()
+        return end_dt < (date.today() - timedelta(days=lag_days))
+    except Exception:
+        return False
+
+
 def _load_krx_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
     """Load daily KOSPI foreign net buy flows from DuckDB cache (BOK ECOS 802Y001/0030000), live ECOS, or DAO."""
     from src.data.korea_flows.cache import read_data
@@ -126,7 +137,7 @@ def _load_krx_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
     except Exception as exc:
         logger.info("KRX local cache read failed: %s", exc)
 
-    if os.environ.get("PYTEST_CURRENT_TEST") is None:
+    if os.environ.get("PYTEST_CURRENT_TEST") is None and not _is_historical_window(end_str):
         try:
             from src.data.korea_flows.bok_fetcher import fetch_kospi_foreign_net_buy_daily
             ecos_df = fetch_kospi_foreign_net_buy_daily(start_str, end_str)
@@ -160,7 +171,7 @@ def _load_retail_frame(start_str: str, end_str: str) -> Tuple[pd.DataFrame, str]
     except Exception as exc:
         logger.info("KOFIA cache read failed: %s", exc)
 
-    if os.environ.get("PYTEST_CURRENT_TEST") is None:
+    if os.environ.get("PYTEST_CURRENT_TEST") is None and not _is_historical_window(end_str):
         try:
             from src.data.korea_flows.kofia_fetcher import fetch_margin_balance_ecos
             ecos_margin = fetch_margin_balance_ecos(start_str, end_str)
@@ -214,6 +225,9 @@ def _load_seibro_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
             return frame
     except Exception as exc:
         logger.info("DAO SEIBRO load failed: %s", exc)
+
+    if _is_historical_window(end_str):
+        return pd.DataFrame()
 
     if os.environ.get("PYTEST_CURRENT_TEST") is not None and os.environ.get("ENABLE_PLAYWRIGHT_SCRAPING", "0") != "1":
         return pd.DataFrame()
@@ -418,6 +432,9 @@ def layout():
     init_badges, init_as_of_options = _build_header_pit_state(as_of_dt=None)
     return dbc.Container(
         [
+            # Serialized refresh nonce so header, KPI banner & active tab always read AFTER sync completes
+            dcc.Store(id="kr-sync-nonce", data=0),
+
             # Header + Dynamic Freshness Pills + Refresh Button
             dbc.Row(
                 [
@@ -645,10 +662,27 @@ def update_slider_labels(conv, nps_sw, res_h, fgn_h):
 
 
 @app.callback(
+    Output("kr-sync-nonce", "data"),
+    Input("kr-refresh-btn", "n_clicks"),
+    State("kr-sync-nonce", "data"),
+    prevent_initial_call=True,
+)
+def run_korea_flows_refresh(n_clicks, current_nonce):
+    if not n_clicks:
+        return int(current_nonce or 0)
+    try:
+        sync_all_bop_data(force=True)
+        sync_korea_etf_dividends(force=True)
+    except Exception as exc:
+        logger.warning("Korea flows force refresh failed: %s", exc)
+    return int(current_nonce or 0) + 1
+
+
+@app.callback(
     Output("kr-freshness-badges", "children"),
     Output("kr-as-of", "options"),
     Input("kr-as-of", "value"),
-    Input("kr-refresh-btn", "n_clicks"),
+    Input("kr-sync-nonce", "data"),
     prevent_initial_call=False,
 )
 def update_pit_freshness_header(as_of_val="LATEST", n_clicks=None):
@@ -669,7 +703,7 @@ def _safe_float_param(val: Any, default: float) -> float:
 
 @app.callback(
     Output("bop-kpi-banner-container", "children"),
-    Input("kr-refresh-btn", "n_clicks"),
+    Input("kr-sync-nonce", "data"),
     Input("kr-agg", "value"),
     Input("kr-conv-slider", "value"),
     Input("kr-nps-swap-slider", "value"),
@@ -687,14 +721,7 @@ def update_bop_kpi_banner(
     fgn_hedge=85,
     as_of_val="LATEST",
 ):
-    if _is_force_refresh(n_clicks):
-        try:
-            sync_korea_flows(force=True)
-            sync_all_bop_data(force=True)
-            sync_korea_etf_dividends(force=True)
-        except Exception as exc:
-            logger.warning("Force refresh failed in KPI banner: %s", exc)
-
+    _ = n_clicks
     as_of_dt = _parse_as_of(as_of_val)
     usdkrw_m = slice_as_of(_safe_load_df(load_usdkrw_monthly), as_of_dt)
     bpm6_piv = slice_as_of(load_bop_bpm6_pivot(force=False), as_of_dt)
@@ -732,7 +759,7 @@ def update_bop_kpi_banner(
     Input("kr-nps-swap-slider", "value"),
     Input("kr-res-hedge-slider", "value"),
     Input("kr-fgn-hedge-slider", "value"),
-    Input("kr-refresh-btn", "n_clicks"),
+    Input("kr-sync-nonce", "data"),
     Input("kr-as-of", "value"),
     prevent_initial_call=False,
 )
@@ -819,8 +846,9 @@ def render_active_bop_tab(
             holdings_df=slice_as_of(load_kospi_foreign_holdings(), as_of_dt),
             base_kospi=live_kospi,
             usdkrw_spot=usdkrw,
-            microstructure_node=update_microstructure(None),
+            microstructure_node=update_microstructure(None, as_of_dt=as_of_dt),
             horizon=hz,
+            usdkrw_m=usdkrw_m,
         )
 
     # Default: Tab 1 — BoP Overview & Identity (+ PIT Availability & Flow Trend Panel)
@@ -857,35 +885,73 @@ def _compute_etf_convexity_rebalance_bn(aum_bn: float, leverage: float, move_pct
     return round(float(aum_bn) * float(leverage) * (float(leverage) - 1.0) * (float(move_pct) / 100.0), 1)
 
 
-def update_microstructure(n_clicks: Any = None):
-    etf_universe = [
-        ("KODEX 200 Futures Leverage", "122630 KS", 2450.0, 2.0),
-        ("KODEX 200 Futures Inverse 2X", "252670 KS", 1820.0, -2.0),
-        ("TIGER 200 Futures Leverage", "261070 KS", 620.0, 2.0),
-        ("TIGER 200 Futures Inverse 2X", "261060 KS", 410.0, -2.0),
-    ]
+def update_microstructure(n_clicks: Any = None, as_of_dt: Optional[pd.Timestamp] = None):
+    aum_map: Dict[str, tuple[float, str]] = {}
+    if as_of_dt is None:
+        aum_df = _safe_load_df(load_leveraged_etf_aums)
+        if not aum_df.empty and "ticker" in aum_df.columns and "aum_krw_bn" in aum_df.columns:
+            for _, r in aum_df.iterrows():
+                val = pd.to_numeric(r.get("aum_krw_bn"), errors="coerce")
+                if pd.notna(val) and float(val) > 0:
+                    aum_map[str(r["ticker"])] = (float(val), str(r.get("source") or "DAO Live"))
+
     etf_table_data = []
-    for name, ticker, aum, lev in etf_universe:
-        reb_bn = _compute_etf_convexity_rebalance_bn(aum, lev, 1.0)
-        side = "Buy Futures" if reb_bn >= 0 else "Sell Futures"
-        etf_table_data.append({
-            "ETF Name": name,
-            "Ticker": ticker,
-            "AUM (KRW Bn)": f"{aum:,.0f}",
-            "Multiplier": f"{lev:+.1f}x",
-            "Rebalance / +1% KOSPI Move": f"{reb_bn:+.1f} Bn KRW ({side})",
-            "Formula": "AUM × L × (L − 1) × +1%",
-            "Status": "Governed Active",
-        })
+    for name, bbg_ticker, lev in KOREA_LEVERAGED_ETF_SPEC:
+        short_tkr = bbg_ticker.replace(" Equity", "")
+        if as_of_dt is not None:
+            etf_table_data.append({
+                "ETF Name": name,
+                "Ticker": short_tkr,
+                "AUM (KRW Bn)": "N/A (PIT)",
+                "Multiplier": f"{lev:+.1f}x",
+                "Rebalance / +1% KOSPI Move": "N/A (PIT)",
+                "Formula": "AUM × L × (L − 1) × +1%",
+                "Status": "PIT Cutoff",
+            })
+            continue
+        live_entry = aum_map.get(bbg_ticker)
+        if live_entry is not None:
+            aum_val, src_lbl = live_entry
+            reb_bn = _compute_etf_convexity_rebalance_bn(aum_val, lev, 1.0)
+            side = "Buy Futures" if reb_bn >= 0 else "Sell Futures"
+            etf_table_data.append({
+                "ETF Name": name,
+                "Ticker": short_tkr,
+                "AUM (KRW Bn)": f"{aum_val:,.1f}",
+                "Multiplier": f"{lev:+.1f}x",
+                "Rebalance / +1% KOSPI Move": f"{reb_bn:+.1f} Bn KRW ({side})",
+                "Formula": "AUM × L × (L − 1) × +1%",
+                "Status": "DAO Live" if "DAO" in src_lbl else src_lbl,
+            })
+        else:
+            etf_table_data.append({
+                "ETF Name": name,
+                "Ticker": short_tkr,
+                "AUM (KRW Bn)": "N/A",
+                "Multiplier": f"{lev:+.1f}x",
+                "Rebalance / +1% KOSPI Move": "Pending DAO Sync",
+                "Formula": "AUM × L × (L − 1) × +1%",
+                "Status": "Pending Sync",
+            })
+
     table = _styled_table(
         etf_table_data,
         [{"name": k, "id": k} for k in etf_table_data[0].keys()],
         left_cols=["ETF Name", "Ticker", "Formula", "Status"],
+        col_widths={
+            "ETF Name": "225px",
+            "Ticker": "105px",
+            "AUM (KRW Bn)": "118px",
+            "Multiplier": "90px",
+            "Rebalance / +1% KOSPI Move": "220px",
+            "Formula": "185px",
+            "Status": "125px",
+        },
     )
-    retail_margin_chart = update_retail_flows(n_clicks)
+    retail_margin_chart = update_retail_flows(n_clicks, as_of_dt=as_of_dt)
     return html.Div([
         dbc.Alert(
-            "Leveraged (+2x) & Inverse (−2x) ETFs exhibit positive convexity in EOD dealer rebalancing: Rebalance = AUM × L × (L − 1) × ΔS/S (both buy futures on rallies).",
+            "Leveraged (+2x) & Inverse (−2x) ETFs exhibit positive convexity in EOD dealer rebalancing: Rebalance = AUM × L × (L − 1) × ΔS/S (both buy futures on rallies). Live AUMs sourced via Unified DAO (Zero-Mock).",
             color="info",
             className="py-2 mb-3 small",
         ),
@@ -970,13 +1036,13 @@ def _load_market_snapshot(force_refresh: bool = False) -> list:
     ]
 
 
-def update_retail_flows(n_clicks: Any = None):
-    end_dt = date.today()
+def update_retail_flows(n_clicks: Any = None, as_of_dt: Optional[pd.Timestamp] = None):
+    end_dt = as_of_dt.date() if as_of_dt is not None else date.today()
     start_dt = end_dt - timedelta(days=365)
     try:
         ret = _load_retail_frame(start_dt.strftime("%Y-%m-%d"), end_dt.strftime("%Y-%m-%d"))
         raw, source = (ret[0], ret[1]) if (isinstance(ret, tuple) and len(ret) >= 2) else (ret, "live source unavailable")
-        frame = _prepare_retail_frame(raw)
+        frame = slice_as_of(_prepare_retail_frame(raw), as_of_dt)
         if frame.empty:
             return dbc.Alert(f"Retail positioning unavailable: {source}.", color="warning")
         fig = go.Figure(

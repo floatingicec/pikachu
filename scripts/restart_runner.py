@@ -17,6 +17,9 @@ import psutil
 
 DEFAULT_PORT = 8050
 DEFAULT_PY_CANDIDATE = r"C:\Users\carso\anaconda3\envs\antig\python.exe"
+_WIN_CREATE_NO_WINDOW = 0x08000000
+_WIN_CREATE_NEW_PROCESS_GROUP = 0x00000200
+_WIN_CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 SHELL_EXECUTABLES = frozenset(
     {
         "powershell.exe",
@@ -244,12 +247,76 @@ def _select_python_executable(preferred: Optional[str] = None) -> str:
     return sys.executable
 
 
+def _tail_file(path: str, max_lines: int = 25) -> str:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+        return "".join(lines[-max_lines:]).strip()
+    except OSError:
+        return ""
+
+
+def _spawn_detached_dash(
+    cmd: List[str],
+    cwd: str,
+    env: dict[str, str],
+    out_stream: Any,
+    err_stream: Any,
+    log: Optional[IO[str]] = None,
+) -> subprocess.Popen[Any]:
+    """Spawn *pikachu_dash.py* detached from any Job Object or console."""
+    if os.name != "nt":
+        return subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            start_new_session=True,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=out_stream,
+            stderr=err_stream,
+        )
+
+    breakaway_flags = (
+        _WIN_CREATE_NO_WINDOW | _WIN_CREATE_NEW_PROCESS_GROUP | _WIN_CREATE_BREAKAWAY_FROM_JOB
+    )
+    try:
+        return subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            creationflags=breakaway_flags,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=out_stream,
+            stderr=err_stream,
+        )
+    except OSError as exc:
+        if log is not None:
+            log.write(
+                f"Job breakaway unavailable when spawning Dash ({exc}); using process group flags.\n"
+            )
+            log.flush()
+        fallback_flags = _WIN_CREATE_NO_WINDOW | _WIN_CREATE_NEW_PROCESS_GROUP
+        return subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            creationflags=fallback_flags,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=out_stream,
+            stderr=err_stream,
+        )
+
+
 def run_restart(
     project_root: Optional[str] = None,
     port: int = DEFAULT_PORT,
     preferred_python: Optional[str] = None,
     initial_delay: float = 1.0,
     caller_pid: Optional[int] = None,
+    verify_wait: float = 1.5,
 ) -> int:
     """Terminate existing Dash instances and spawn a fresh detached instance."""
     if initial_delay > 0:
@@ -264,78 +331,102 @@ def run_restart(
     pid_file = os.path.join(root, ".pika.pid")
 
     with open(log_path, "a", encoding="utf-8") as log:
-        log.write(f"\n[RESTART INITIATED] {time.ctime()} (caller_pid={caller_pid})\n")
-        log.flush()
-
         current_pid = os.getpid()
-        targets = _collect_target_processes(
-            current_pid=current_pid,
-            port=port,
-            log=log,
-            caller_pid=caller_pid,
+        log.write(
+            f"\n[RESTART INITIATED] {time.ctime()} (runner_pid={current_pid}, caller_pid={caller_pid})\n"
         )
-        terminated_count = _terminate_targets(targets, log=log)
-        log.write(f"Total terminated processes: {terminated_count}\n")
         log.flush()
 
-        if os.path.exists(pid_file):
-            try:
-                os.remove(pid_file)
-            except OSError as exc:
-                log.write(f"Could not remove stale .pika.pid: {exc}\n")
-
-        released = _wait_for_port_release(port=port, timeout=10.0)
-        if not released:
-            log.write(f"WARNING: Port {port} still responded after 10s wait; proceeding with spawn.\n")
-        else:
-            # Brief settle for Windows/SMB file handles to release cleanly
-            time.sleep(0.5)
-        log.flush()
-
-        py_exe = _select_python_executable(preferred=preferred_python)
-        entry_script = os.path.join(root, "pikachu_dash.py")
-        cmd = [py_exe, "-u", entry_script]
-        spawn_flags = (0x08000000 | 0x00000200) if os.name == "nt" else 0
-        child_env = os.environ.copy()
-        child_env["PYTHONPATH"] = root
-
-        out_stream, close_out = _open_log_stream(root, "dash_out.log", log=log)
-        err_stream, close_err = _open_log_stream(root, "dash_err.log", log=log)
         try:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=root,
-                env=child_env,
-                creationflags=spawn_flags,
-                close_fds=True,
-                stdout=out_stream,
-                stderr=err_stream,
+            targets = _collect_target_processes(
+                current_pid=current_pid,
+                port=port,
+                log=log,
+                caller_pid=caller_pid,
             )
+            terminated_count = _terminate_targets(targets, log=log)
+            log.write(f"Total terminated processes: {terminated_count}\n")
+            log.flush()
+
+            if os.path.exists(pid_file):
+                try:
+                    os.remove(pid_file)
+                except OSError as exc:
+                    log.write(f"Could not remove stale .pika.pid: {exc}\n")
+
+            released = _wait_for_port_release(port=port, timeout=10.0)
+            if not released:
+                log.write(
+                    f"WARNING: Port {port} still responded after 10s wait; proceeding with spawn.\n"
+                )
+            else:
+                log.write(f"Port {port} released cleanly.\n")
+                # Brief settle for Windows/SMB file handles to release cleanly
+                time.sleep(0.5)
+            log.flush()
+
+            py_exe = _select_python_executable(preferred=preferred_python)
+            entry_script = os.path.join(root, "pikachu_dash.py")
+            cmd = [py_exe, "-u", entry_script]
+            child_env = os.environ.copy()
+            child_env["PYTHONPATH"] = root
+
+            log.write(f"Opening log streams and spawning Dash: {cmd}\n")
+            log.flush()
+            out_stream, close_out = _open_log_stream(root, "dash_out.log", log=log)
+            err_stream, close_err = _open_log_stream(root, "dash_err.log", log=log)
+            try:
+                proc = _spawn_detached_dash(
+                    cmd=cmd,
+                    cwd=root,
+                    env=child_env,
+                    out_stream=out_stream,
+                    err_stream=err_stream,
+                    log=log,
+                )
+            except Exception:
+                log.write(f"[RESTART FAILED] Spawn error for {cmd}:\n{traceback.format_exc()}\n")
+                log.flush()
+                return 1
+            finally:
+                if close_out:
+                    try:
+                        out_stream.close()
+                    except OSError:
+                        pass
+                if close_err:
+                    try:
+                        err_stream.close()
+                    except OSError:
+                        pass
+
+            if verify_wait > 0:
+                time.sleep(verify_wait)
+            exit_code = proc.poll()
+            if exit_code is not None:
+                err_tail = _tail_file(os.path.join(root, "dash_err.log"), max_lines=25)
+                log.write(
+                    f"[RESTART FAILED] New Dash process (PID: {proc.pid}) exited immediately "
+                    f"with exit code {exit_code}.\n"
+                )
+                if err_tail:
+                    log.write(f"--- dash_err.log tail ---\n{err_tail}\n--- end tail ---\n")
+                log.flush()
+                return 1
+
+            try:
+                with open(pid_file, "w", encoding="utf-8") as pf:
+                    pf.write(str(proc.pid))
+            except OSError as exc:
+                log.write(f"WARNING: Could not write .pika.pid: {exc}\n")
+
+            log.write(f"[RESTART SUCCESS] Spawned new Dash process (PID: {proc.pid}) via {py_exe}\n")
+            log.flush()
+            return 0
         except Exception:
-            log.write(f"[RESTART FAILED] Spawn error for {cmd}:\n{traceback.format_exc()}\n")
+            log.write(f"[RESTART FAILED] Unhandled exception:\n{traceback.format_exc()}\n")
             log.flush()
             return 1
-        finally:
-            if close_out:
-                try:
-                    out_stream.close()
-                except OSError:
-                    pass
-            if close_err:
-                try:
-                    err_stream.close()
-                except OSError:
-                    pass
-
-        try:
-            with open(pid_file, "w", encoding="utf-8") as pf:
-                pf.write(str(proc.pid))
-        except OSError as exc:
-            log.write(f"WARNING: Could not write .pika.pid: {exc}\n")
-
-        log.write(f"[RESTART SUCCESS] Spawned new Dash process (PID: {proc.pid}) via {py_exe}\n")
-        log.flush()
-        return 0
 
 
 def main(argv: Optional[List[str]] = None) -> int:

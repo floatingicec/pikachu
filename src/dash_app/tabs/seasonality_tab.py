@@ -9,7 +9,14 @@ from dash import dcc, html
 from dash.dependencies import Input, Output, State
 
 from src.dash_app.app import app
+from src.core.trade_ticket import TradeTicket
+from src.dash_app.components.idea_handoff_bar import (
+    build_idea_handoff_bar,
+    register_idea_handoff_callbacks,
+)
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
+
+register_idea_handoff_callbacks(app, "seas")
 from src.dash_app.utils import _load_universes
 from src.strategies.seasonality_scanner import (
     ASSET_CLASSES,
@@ -372,12 +379,108 @@ def run_briefing_scan(
     scope_lbl = "All Universes" if (not uni or uni == _ALL_UNIVERSES_VAL) else uni
     ac_lbl = "All Asset Classes" if asset_class == "All" else asset_class
 
+    # Build 1-click Idea Handoff selector & bar from top seasonal windows
+    seas_ticket_map: dict[str, dict] = {}
+    seas_opts: list[dict[str, str]] = []
+    for idx_r, srow in df.head(25).iterrows():
+        tkr = str(srow.get("Ticker") or "").strip()
+        if not tkr:
+            continue
+        dir_raw = str(srow.get("Dir") or "LONG").upper()
+        direction = "SHORT" if "SHORT" in dir_raw or "SELL" in dir_raw else "LONG"
+        win_lbl = str(srow.get("Window") or "")
+        win_days = int(srow.get("window_days") or 30)
+        st_lbl = str(srow.get("Status") or "")
+        tm_lbl = str(srow.get("Timing") or "")
+        def _parse_num(val):
+            if val is None or pd.isna(val):
+                return None
+            try:
+                f = float(str(val).replace("%", "").replace(",", "").strip())
+                return f if f == f else None
+            except (TypeError, ValueError):
+                return None
+
+        hit_v = _parse_num(srow.get("Hit%"))
+        sh_v = _parse_num(srow.get("Sharpe"))
+        ac_raw = str(srow.get("Asset Class") or "")
+        key = f"{idx_r}||{tkr}||{win_lbl}"
+        tk = TradeTicket(
+            symbol=tkr,
+            asset_class=ac_raw,
+            instrument_type="spot",
+            direction=direction,
+            notional=10_000_000.0,
+            horizon_days=win_days,
+            strategy=f"seasonality_{win_lbl}",
+            conviction=min(99.0, hit_v) if hit_v is not None else 65.0,
+            source_tab="seasonality_tab",
+            backtest_target="strategy",
+            backtest_params={
+                "strategy_name": "seasonality",
+                "lookback_days": 1095,
+                "window_days": win_days,
+                "window_label": win_lbl,
+            },
+            signal_snapshot={
+                "status": st_lbl,
+                "timing": tm_lbl,
+                "hit_rate_pct": hit_v,
+                "sharpe": sh_v,
+                "window": win_lbl,
+            },
+            rationale=f"[{st_lbl} · {tm_lbl}] {direction} {tkr} ({win_lbl}) · Hit {hit_v:.0f}% · Sharpe {sh_v:.2f}" if (hit_v is not None and sh_v is not None) else f"[{st_lbl}] {direction} {tkr} ({win_lbl})",
+        )
+        seas_ticket_map[key] = tk.to_dict()
+        seas_opts.append({
+            "label": f"[{st_lbl}] {direction} {tkr} · {win_lbl} ({tm_lbl}) | Hit {hit_v:.0f}% · SR {sh_v:.2f}" if (hit_v is not None and sh_v is not None) else f"[{st_lbl}] {direction} {tkr} · {win_lbl}",
+            "value": key,
+        })
+
+    def_seas_key = seas_opts[0]["value"] if seas_opts else None
+    seas_handoff_block = html.Div([
+        dcc.Store(id="seas-br-ticket-map", data=seas_ticket_map),
+        dbc.Row([
+            dbc.Col([
+                html.Label("Select Seasonal Signal for 1-Click Backtest / Trade Tracker Handoff", className="small text-muted mb-1"),
+                dcc.Dropdown(
+                    id="seas-br-handoff-select",
+                    options=seas_opts,
+                    value=def_seas_key,
+                    clearable=False,
+                    className="text-dark",
+                ),
+            ], md=12),
+        ], className="mb-2"),
+        build_idea_handoff_bar(
+            "seas",
+            initial_ticket=seas_ticket_map.get(def_seas_key) if def_seas_key else None,
+            backtest_btn_label="⚡ Jump to Backtest",
+            track_btn_label="📌 Track Idea",
+        ),
+    ])
+
     return html.Div([
         html.H5(f"Active & Upcoming 10Y Seasonal Signals — {ac_lbl} ({scope_lbl})", className="mb-2 text-light"),
         _build_status_kpi_strip(df),
+        seas_handoff_block,
         dbc.Tabs(tabs_children, active_tab="seas-br-win-all"),
         visuals,
     ])
+
+
+@app.callback(
+    Output("seas-handoff-ticket", "data"),
+    Input("seas-br-handoff-select", "value"),
+    State("seas-br-ticket-map", "data"),
+    prevent_initial_call=True,
+)
+def sync_seasonality_handoff_ticket(selected_key, ticket_map):
+    """Sync selected Seasonality window into the 1-click Idea Handoff Bar."""
+    if not selected_key or not isinstance(ticket_map, dict):
+        return dash.no_update
+    tk = ticket_map.get(selected_key)
+    return tk if tk is not None else dash.no_update
 
 
 def _universe_options(universes: dict[str, list[str]]) -> list[dict[str, str]]:

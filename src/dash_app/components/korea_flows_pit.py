@@ -696,7 +696,7 @@ def build_pit_availability_matrix(
     cutoff = _normalize_as_of(as_of)
     sliced = {k: slice_as_of(v, cutoff) for k, v in datasets.items()}
     all_dts = [d for d in (_max_date(df) for df in sliced.values()) if d is not None]
-    ref_dt = cutoff if cutoff is not None else (max(all_dts) if all_dts else None)
+    ref_dt = cutoff if cutoff is not None else max([pd.Timestamp.today().normalize(), *all_dts])
 
     b_ser = _bpm6_derived_bn(sliced.get("bpm6", pd.DataFrame()))
     rows = [
@@ -730,15 +730,24 @@ def build_pit_availability_matrix(
 def _apply_dark_theme(fig: go.Figure, title: str, y_title: str, y2_title: str = "", invert_y2: bool = False) -> go.Figure:
     """Apply institutional dark Plotly styling consistent with Korea Flows tab."""
     fig.update_layout(
-        title=dict(text=title, x=0.01, y=0.96, xanchor="left", font=dict(size=13, color=_TEXT_MAIN)),
+        title=dict(text=title, x=0.01, y=0.97, xanchor="left", font=dict(size=13, color=_TEXT_MAIN)),
         template="plotly_dark",
         paper_bgcolor=_BG_DARK,
         plot_bgcolor=_BG_DARK,
-        height=390,
-        margin=dict(l=54, r=56 if y2_title else 24, t=78, b=38),
+        height=450,
+        margin=dict(l=54, r=56 if y2_title else 24, t=48, b=104),
         hovermode="x unified",
         font=dict(family="Inter, Segoe UI, system-ui, sans-serif", size=11, color="#cfd6e3"),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0, font=dict(size=10), bgcolor="rgba(0,0,0,0)"),
+        legend=dict(
+            orientation="h",
+            yanchor="top",
+            y=-0.16,
+            xanchor="left",
+            x=0.0,
+            font=dict(size=10),
+            bgcolor="rgba(0,0,0,0)",
+            itemsizing="constant",
+        ),
     )
     fig.update_xaxes(showgrid=True, gridcolor=_GRID_COLOR, zeroline=False)
     fig.update_yaxes(title_text=y_title, showgrid=True, gridcolor=_GRID_COLOR, zeroline=True, zerolinecolor="rgba(255,255,255,0.22)", secondary_y=False)
@@ -1067,7 +1076,18 @@ def _render_matrix_table(matrix_df: pd.DataFrame, table_builder: Callable[..., A
             columns,
             left_cols=_PANEL_LEFT_COLS,
             cond_styles=cond,
-            col_widths={"Flow Pillar": "185px", "Trend Signal": "165px", "Latest": "140px"},
+            col_widths={
+                "Flow Pillar": "152px",
+                "Freq": "62px",
+                "Vintage": "94px",
+                "Data Thru": "134px",
+                "Lag": "52px",
+                "Latest": "158px",
+                "Delta / 5D": "82px",
+                "3M / 5D Trend": "86px",
+                "12M / 20D (Z)": "104px",
+                "Trend Signal": "148px",
+            },
         )
     return _build_matrix_datatable(records, columns, cond)
 

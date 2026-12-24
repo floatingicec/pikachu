@@ -239,7 +239,7 @@ class TaylorRuleEngine:
                 res = self._call_datasets_load(
                     "macro.taylor.inputs.latest_all",
                     filters={"region": region},
-                    max_age_hours=24.0,
+                    max_age_hours=720.0,
                     force_refresh=force_refresh,
                 )
                 status = getattr(res, "status", None)

@@ -51,10 +51,15 @@ def _render_blotter_table(mtm_df):
     if mtm_df is None or mtm_df.empty:
         return html.Div(
             dbc.Alert(
-                "DataStatus.UNAVAILABLE: No positions currently booked in this portfolio blotter. "
-                "Book trades via Order Blotter or trigger portfolio initialization.",
-                color="info",
-                className="my-3"
+                [
+                    dbc.Badge("Ready", color="info", className="me-2"),
+                    html.Span(
+                        "No positions currently booked in this portfolio blotter. "
+                        "Select a portfolio above or book trades via Trade Journal / Order Blotter."
+                    ),
+                ],
+                color="dark",
+                className="my-3 border border-info",
             )
         )
         

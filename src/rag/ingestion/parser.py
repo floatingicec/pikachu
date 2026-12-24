@@ -389,8 +389,9 @@ class DocumentParser:
         if charts:
             for c in charts:
                 md_lines.append(f"### {c.chart_id} (Page {c.page_number})")
-                md_lines.append(f"![{c.caption}]({c.image_path})")
-                md_lines.append(f"*{c.caption} — Classification: {c.predicted_class}*")
+                if c.image_path:
+                    md_lines.append(f"![{c.caption}]({c.image_path})")
+                md_lines.append(f"*{c.caption} — Classification: {c.predicted_class} ({c.width}x{c.height})*")
                 md_lines.append("")
         else:
             md_lines.append("*No embedded visual charts extracted.*")

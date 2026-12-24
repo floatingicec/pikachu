@@ -31,10 +31,13 @@ def test_production_rules_cover_all_8_portals_and_dashboard_scope():
         assert any("volatil" in c for c in cat_set), f"{pid} missing Volatility category"
         assert any("equit" in c for c in cat_set), f"{pid} missing Equity category"
 
-    # Verify Asia/rates-RV/positioning terms on major dealer watchlists
+    # Verify Asia/rates-RV/positioning/strategy terms on major dealer watchlists
     for pid in ("jpmm", "citi", "gs", "bnp", "db", "ms", "ubs"):
         kws = {k.lower() for k in engine.get_portal_config(pid).keyword_watchlist}
-        for must_have in ("sora", "s$neer", "ktb", "usdkrw", "rbi", "cfets", "xccy", "cta", "nfp", "gold", "tariff"):
+        for must_have in (
+            "sora", "s$neer", "ktb", "usdkrw", "rbi", "cfets", "xccy", "cta", "nfp", "gold", "tariff",
+            "macro strategy", "cross-asset strategy", "asset allocation", "equity risk premium", "stock-bond correlation",
+        ):
             assert must_have in kws, f"{pid} missing keyword '{must_have}'"
 
 
@@ -96,6 +99,7 @@ def test_should_harvest_acronym_boundary_and_tags_summary(tmp_path):
         ("WTI Brent crude oil, OPEC, gold and copper inventory balance", "Global", "Commodities"),
         ("US Nonfarm Payrolls NFP nowcast, JOLTS and wage growth outlook", "US", "Economics"),
         ("S&P 500 earnings EPS, AI capex and semiconductor factor rotation", "US", "Equities"),
+        ("Global macro strategy, cross-asset tactical allocation, equity risk premium and cyclicals vs defensives", "Global", "Strategy"),
         ("US-China tariffs, geopolitical fragmentation and export controls", "China", "Geopolitics"),
         ("Bitcoin and Ethereum crypto digital assets institutional flows", "Global", "Crypto & Digital Assets"),
     ],
@@ -114,7 +118,7 @@ def test_metadata_and_query_planner_share_expanded_taxonomy(tmp_path, text, expe
 
 
 def test_expanded_macro_themes_count_and_honest_mentions(tmp_path):
-    assert len(CORE_MACRO_THEMES) == 16
+    assert len(CORE_MACRO_THEMES) == 18
     store = SidecarStore(processed_root=tmp_path / "processed")
     doc_dir = tmp_path / "processed" / "vanda_doc1"
     doc_dir.mkdir(parents=True)
@@ -131,7 +135,11 @@ def test_expanded_macro_themes_count_and_honest_mentions(tmp_path):
         "chunks": [
             {
                 "chunk_id": "c1",
-                "content": "CTA positioning and retail flow crowding surged in semiconductors; Singapore S$NEER and SORA liquidity remained resilient with inflow tailwinds.",
+                "content": (
+                    "CTA positioning and retail flow crowding surged in semiconductors; "
+                    "Singapore S$NEER and SORA liquidity remained resilient with inflow tailwinds. "
+                    "Our cross-asset macro strategy stays overweight equities on falling real yields and improving market breadth."
+                ),
             }
         ],
     }
@@ -143,6 +151,63 @@ def test_expanded_macro_themes_count_and_honest_mentions(tmp_path):
 
     assert by_name["CTA Trend Positioning, CFTC Crowding & Retail Flows"].mention_count == 1
     assert by_name["Singapore MAS S$NEER Policy & SORA Interbank Liquidity"].mention_count == 1
+    assert by_name["Cross-Asset Strategy, Tactical Allocation & Top Macro Trades"].mention_count == 1
+    assert by_name["Macro-to-Equity Strategy: ERP, Real Yields, Breadth & Regional Allocation"].mention_count == 1
     # Unmentioned theme must honestly report 0 rather than a fabricated 1
     assert by_name["India RBI Liquidity (MIBOR/TREPS), IGB & FAR Inflows"].mention_count == 0
     assert by_name["India RBI Liquidity (MIBOR/TREPS), IGB & FAR Inflows"].dealers_contributing == []
+
+
+def test_macro_equity_strategy_extraction_trade_normalizer_and_personas():
+    from src.rag.extractors.report_extractor import ReportExtractor
+    from src.rag.extractors.trade_normalizer import TradeNormalizer
+    from src.rag.ingestion.metadata_builder import DocumentMetadata
+    from src.rag.ingestion.parser import ParsedDocument
+    from src.rag.schemas.strategists import STRATEGIST_REGISTRY, detect_strategist_from_text
+
+    # Strategist personas for Macro & Equity Strategy
+    for sid in ("gs_kostin", "gs_mueller_glissmann", "ms_wilson", "jpm_matejka", "db_chadha", "ubs_baweja"):
+        assert sid in STRATEGIST_REGISTRY
+        assert STRATEGIST_REGISTRY[sid].topic == "Strategy"
+    assert detect_strategist_from_text("David Kostin S&P 500 equity strategy").id == "gs_kostin"
+    assert detect_strategist_from_text("Michael Wilson Weekly Warm-up earnings revisions").id == "ms_wilson"
+
+    # Equity strategy trade normalization & DAO symbol compilation
+    t_spx = TradeNormalizer.normalize_trade_text("Overweight S&P 500 (SPX) at 5850 targeting 6300 stop 5600")
+    assert t_spx.asset_class == "Equities"
+    assert t_spx.dao_symbols == ["SPX Index"]
+    assert t_spx.direction == "long"
+    assert t_spx.entry == 5850.0 and t_spx.target == 6300.0 and t_spx.stop == 5600.0
+
+    t_sx5e = TradeNormalizer.normalize_trade_text("Underweight Euro Stoxx 50 SX5E on tariff headwinds")
+    assert t_sx5e.asset_class == "Equities"
+    assert t_sx5e.dao_symbols == ["SX5E Index"]
+    assert t_sx5e.direction == "short" and t_sx5e.sign == -1
+
+    # 6th pillar: strategy_summary extracted cleanly
+    doc = ParsedDocument(
+        metadata=DocumentMetadata(
+            doc_id="gs_strat_1",
+            doc_name="GS_Cross_Asset_Macro_Equity_Strategy",
+            file_path="gs_strat_1.pdf",
+            source="Goldman Sachs",
+            authors="Christian Mueller-Glissmann",
+            publication_date="2026-12-23",
+            region="Global",
+            topic="Strategy",
+            file_size_bytes=1024,
+            page_count=4,
+        ),
+        markdown_content=(
+            "Cross-asset macro strategy remains overweight equities as real yields stabilize and earnings breadth improves. "
+            "Overweight S&P 500 at 5850 targeting 6300 stop 5600 on resilient AI capex and equity risk premium support."
+        ),
+        chunks=[],
+        charts=[],
+        markdown_path="gs_strat_1.md",
+        sidecar_path="gs_strat_1_sidecar.json",
+    )
+    ext = ReportExtractor.extract(doc)
+    assert ext.strategy_summary is not None
+    assert len(ext.strategy_summary.key_points) >= 1
+    assert any("S&P 500" in tr for tr in (ext.trade_recommendations or []))

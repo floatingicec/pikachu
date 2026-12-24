@@ -240,7 +240,7 @@ def _read_daily_prices_latest(
     symbols: Sequence[str],
     lookback_days: int = 60,
     *,
-    allow_ingest: bool = True,
+    allow_ingest: bool = False,
 ) -> pd.DataFrame:
     """Query daily_prices via delta-first DAO ensure_history returning tidy wide DataFrame."""
     end_dt = date.today()
@@ -766,6 +766,7 @@ def fetch_ois_curve(days: int = 365) -> pd.DataFrame:
             start=min_date,
             end=date.today(),
             fields=("close_price",),
+            allow_ingest=False,
         )
         raw = getattr(res_px, "data", None)
         wide = pd.DataFrame()
@@ -907,6 +908,7 @@ def fetch_breakeven_rates(days: int = 365) -> pd.DataFrame:
         start=date.today() - timedelta(days=days),
         end=date.today(),
         fields=("close_price",),
+        allow_ingest=False,
     ).require_usable()
 
     rename = {

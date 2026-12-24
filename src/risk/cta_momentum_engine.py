@@ -134,6 +134,7 @@ def _fetch_live_adv_musd(symbols: List[str], lookback_days: int = 45) -> Dict[st
             start=start,
             end=end,
             fields=("close_price", "volume"),
+            allow_ingest=False,
         )
         df = result.data if hasattr(result, "data") else result
         if df is None or not isinstance(df, pd.DataFrame) or df.empty:
@@ -165,7 +166,7 @@ def _fetch_live_adv_musd(symbols: List[str], lookback_days: int = 45) -> Dict[st
     return adv_map
 
 
-def fetch_cta_prices(symbols: List[str], lookback_days: int = 500) -> pd.DataFrame:
+def fetch_cta_prices(symbols: List[str], lookback_days: int = 500, *, allow_ingest: bool = False) -> pd.DataFrame:
     """Fetch daily close prices for CTA symbols via unified DataHub (strictly Zero-Mock).
 
     Returns a long DataFrame with columns: symbol, trade_date, close_price.
@@ -180,6 +181,7 @@ def fetch_cta_prices(symbols: List[str], lookback_days: int = 500) -> pd.DataFra
             start=start,
             end=end,
             fields=("close_price",),
+            allow_ingest=allow_ingest,
         )
     except TypeError:
         result = dao.market.history(

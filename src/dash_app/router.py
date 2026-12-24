@@ -38,6 +38,8 @@ TAB_MAP = {
     "/signal-radar": "signal_radar_tab",
     "/pretrade": "pikachu_pretrade_tabs",
     "/funnel": "trade_idea_funnel_tab",
+    "/trade-idea-funnel": "trade_idea_funnel_tab",
+    "/trade-tracker": "trade_idea_funnel_tab",
     "/trade-expression": "trade_expression_tab",
     "/quantlib": "quantlib_tab",
     "/scenario": "scenario_tab",

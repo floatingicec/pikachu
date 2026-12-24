@@ -39,7 +39,11 @@ class RAGPipeline:
 
         self.parser = DocumentParser(output_root=self.processed_dir)
         self.vector_index = VectorIndex(db_path=self.db_dir / "research_rag.duckdb")
-        self.sidecar_store = SidecarStore(processed_root=self.processed_dir)
+        self.sidecar_store = SidecarStore(
+            processed_root=self.processed_dir,
+            db_path=self.db_dir / "research_rag.duckdb",
+            shared_conn=self.vector_index.conn if not self.vector_index.read_only else None,
+        )
         self.tracer = tracer or RAGTracer(
             jsonl_path=self.data_root / "logs" / "rag_job_traces.jsonl",
             db_path=self.db_dir / "research_rag.duckdb",

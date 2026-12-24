@@ -51,6 +51,7 @@ def load_live_history(
     as_of: date | datetime | str | None = None,
     allow_ingest: bool = True,
     force_refresh: bool = False,
+    provider_priority: Sequence[str] | None = None,
 ) -> Any:
     """Load market history via ``ensure_history`` for live views or PIT BACKTEST for past ``as_of``."""
     today = date.today()
@@ -68,10 +69,17 @@ def load_live_history(
 
     ensure_fn = getattr(market, "ensure_history", None)
     if callable(ensure_fn):
-        return ensure_fn(
-            symbols=sym_tuple, start=start_dt, end=end_dt,
-            fields=fld_tuple, allow_ingest=allow_ingest, force_refresh=force_refresh,
-        )
+        kwargs: dict[str, Any] = {
+            "symbols": sym_tuple,
+            "start": start_dt,
+            "end": end_dt,
+            "fields": fld_tuple,
+            "allow_ingest": allow_ingest,
+            "force_refresh": force_refresh,
+        }
+        if provider_priority is not None:
+            kwargs["provider_priority"] = tuple(provider_priority)
+        return ensure_fn(**kwargs)
     return market.history(symbols=sym_tuple, start=start_dt, end=end_dt, fields=fld_tuple)
 
 

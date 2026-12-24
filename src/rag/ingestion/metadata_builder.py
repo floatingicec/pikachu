@@ -154,6 +154,17 @@ _REGION_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 _TOPIC_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Strategy", (
+        "macro strategy", "global macro strategy", "cross-asset strategy", "equity strategy",
+        "portfolio strategy", "market strategy", "investment strategy", "index strategy",
+        "strategy in style", "tactical allocation", "asset allocation", "strategic allocation",
+        "top trades", "trade ideas", "trade idea", "conviction call", "conviction calls",
+        "overweight", "underweight", "equity risk premium", "erp", "stock-bond correlation",
+        "macro-to-equity", "cyclicals vs defensives", "value vs growth", "regional allocation",
+        "sector strategy", "style strategy", "tactical equity", "macro regime allocation",
+        "strategy outlook", "strategy outlooks", "strategy weekly", "derivatives strategy",
+        "portfolio passport", "implementing styles", "risk-on", "risk-off",
+    )),
     ("Volatility", (
         "volatility", "fx vol", "implied vol", "realized vol", "risk reversal", "butterfly vol",
         "gamma", "vanna", "volga", "vega", "skew", "vix", "move index", "straddle", "options surface",
@@ -207,9 +218,12 @@ _TOPIC_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "credit spreads", "private credit", "cre", "commercial real estate", "refinancing", "default",
     )),
     ("Equities", (
-        "equity", "equities", "s&p 500", "spx", "nasdaq", "kospi", "kosdaq", "csi 300",
-        "nikkei", "stoxx", "earnings", "eps", "guidance", "valuation", "sector rotation",
-        "style factor", "factor rotation", "ai capex", "semiconductors", "stocks", "equity strategy",
+        "equity", "equities", "s&p 500", "spx", "nasdaq", "ndx", "kospi", "kosdaq", "csi 300",
+        "nikkei", "nky", "topix", "stoxx", "sx5e", "hang seng", "hsi", "hscei", "hstech",
+        "nifty", "msci em", "russell 2000", "rty", "earnings", "eps", "guidance", "valuation",
+        "forward p/e", "multiple expansion", "earnings revisions", "market breadth",
+        "sector rotation", "style factor", "factor rotation", "cyclicals", "defensives",
+        "mag 7", "ai capex", "semiconductors", "stocks", "equity positioning",
     )),
     ("Monetary Policy", (
         "fomc", "ecb", "boe", "boj", "pboc", "rbi", "mas", "bok", "rba", "rbnz", "snb", "boc",

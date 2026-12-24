@@ -393,10 +393,32 @@ def _build_snapshot_view(selected_uni, universes=None):
             start=start_14d,
             end=end_d,
             fields=("close_price",),
+            allow_ingest=False,
         )
         df_snap = getattr(bt_res, "data", None)
     except Exception:
         df_snap = None
+
+    # Batch-fetch 1Y fallback once for any tickers missing from the 14D window (avoids N+1 queries)
+    need_fallback = [
+        t for t in tickers
+        if (_extract_symbol_series(df_snap, t) is None or _extract_symbol_series(df_snap, t).empty)
+    ]
+    df_fallback = None
+    if need_fallback:
+        try:
+            from src.data.access.live_helpers import load_live_history
+            old_res = load_live_history(
+                unified_dao,
+                symbols=tuple(need_fallback),
+                start=start_1y,
+                end=end_d,
+                fields=("close_price",),
+                allow_ingest=False,
+            )
+            df_fallback = getattr(old_res, "data", None)
+        except Exception:
+            df_fallback = None
 
     for t in tickers:
         s = _extract_symbol_series(df_snap, t)
@@ -413,20 +435,7 @@ def _build_snapshot_view(selected_uni, universes=None):
             })
             continue
 
-        # Fallback: look back 1Y via BACKTEST for stale/archived series so we show true last print
-        s_old = None
-        try:
-            from src.data.access.live_helpers import load_live_history
-            old_res = load_live_history(
-                unified_dao,
-                symbols=(t,),
-                start=start_1y,
-                end=end_d,
-                fields=("close_price",),
-            )
-            s_old = _extract_symbol_series(getattr(old_res, "data", None), t)
-        except Exception:
-            s_old = None
+        s_old = _extract_symbol_series(df_fallback, t)
 
         if s_old is not None and not s_old.empty:
             last = float(s_old.iloc[-1])

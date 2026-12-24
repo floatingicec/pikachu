@@ -27,6 +27,8 @@ jpmm:
   max_download_interval_sec: 180.0
   categories:
   - Economic Research
+  - Global Macro Strategy
+  - Macro Strategy
   - Global Asset Allocation
   - US Fixed Income Strategy
   - Global FX Strategy
@@ -52,6 +54,8 @@ jpmm:
   - Arindam Sandilya
   - Jahangir Aziz
   - Mislav Matejka
+  - Dubravko Lakos-Bujas
+  - Nikolaos Panigirtzoglou
   - Harlan Sur
   - Sanjay Mookim
   - Abiel Reinhart
@@ -179,6 +183,28 @@ jpmm:
   - Factor Rotation
   - Macro Regime
   - Trade Ideas
+  # Macro & Equity Strategy Linkages
+  - Macro Strategy
+  - Cross-Asset Strategy
+  - Asset Allocation
+  - Tactical Allocation
+  - Top Trades
+  - Equity Risk Premium
+  - Stock-Bond Correlation
+  - Nasdaq
+  - STOXX
+  - Nikkei
+  - TOPIX
+  - Hang Seng
+  - CSI 300
+  - MSCI EM
+  - Cyclicals
+  - Defensives
+  - Market Breadth
+  - Earnings Revisions
+  - Valuation
+  - Overweight
+  - Underweight
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
@@ -212,6 +238,9 @@ citi:
   - Luis Costa
   - Ebrahim Rahbari
   - Andrew Hollenhorst
+  - Scott Chronert
+  - Beata Manthey
+  - Robert Buckland
   keyword_watchlist:
   - Daily Macro
   - FX Strategy
@@ -324,6 +353,30 @@ citi:
   - AI Capex
   - Stock Connect
   - KOSPI
+  # Macro & Equity Strategy Linkages
+  - Macro Strategy
+  - Cross-Asset Strategy
+  - Asset Allocation
+  - Tactical Allocation
+  - Top Trades
+  - Trade Ideas
+  - Equity Risk Premium
+  - Stock-Bond Correlation
+  - S&P 500
+  - Nasdaq
+  - STOXX
+  - Nikkei
+  - TOPIX
+  - Hang Seng
+  - CSI 300
+  - MSCI EM
+  - Cyclicals
+  - Defensives
+  - Market Breadth
+  - Earnings Revisions
+  - Valuation
+  - Overweight
+  - Underweight
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
@@ -344,6 +397,9 @@ gs:
   - Credit Strategy
   - Equity Strategy
   - Cross-Asset Strategy
+  - Macro Strategy
+  - Asset Allocation
+  - Portfolio Strategy
   - Emerging Markets
   - Quantitative Strategy
   - Volatility & Derivatives
@@ -356,6 +412,9 @@ gs:
   - Alec Phillips
   - Daan Struyven
   - David Kostin
+  - Peter Oppenheimer
+  - Christian Mueller-Glissmann
+  - Ben Snider
   keyword_watchlist:
   - Top of Mind
   - Global Economics Analyst
@@ -466,6 +525,33 @@ gs:
   - Sector Rotation
   - Buyback
   - China Stimulus
+  # Macro & Equity Strategy Linkages
+  - Macro Strategy
+  - Equity Strategy
+  - Cross-Asset Strategy
+  - Portfolio Strategy
+  - Strategy in Style
+  - Asset Allocation
+  - Tactical Allocation
+  - Top Trades
+  - Trade Ideas
+  - Equity Risk Premium
+  - Stock-Bond Correlation
+  - Nasdaq
+  - STOXX
+  - Nikkei
+  - TOPIX
+  - KOSPI
+  - Hang Seng
+  - CSI 300
+  - MSCI EM
+  - Cyclicals
+  - Defensives
+  - Market Breadth
+  - Earnings Revisions
+  - Valuation
+  - Overweight
+  - Underweight
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
@@ -504,6 +590,9 @@ bnp:
   - Calvin Tse
   - Parisha Saimbi
   - Oleksandr Tsymbalov
+  - Greg Boutle
+  - Georges Debbas
+  - Dennis Jose
   keyword_watchlist:
   - Markets 360
   - MarFA
@@ -597,6 +686,31 @@ bnp:
   - Earnings
   - Semiconductors
   - Volatility
+  # Macro & Equity Strategy Linkages
+  - Macro Strategy
+  - Cross-Asset Strategy
+  - Asset Allocation
+  - Tactical Allocation
+  - Top Trades
+  - Trade Ideas
+  - Equity Risk Premium
+  - Stock-Bond Correlation
+  - S&P 500
+  - Nasdaq
+  - STOXX
+  - Nikkei
+  - TOPIX
+  - KOSPI
+  - Hang Seng
+  - CSI 300
+  - MSCI EM
+  - Cyclicals
+  - Defensives
+  - Market Breadth
+  - Earnings Revisions
+  - Valuation
+  - Overweight
+  - Underweight
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
@@ -630,6 +744,9 @@ db:
   - Sameer Goel
   - Alan Ruskin
   - Tim Wessel
+  - Binky Chadha
+  - Parag Thatte
+  - Maximilian Uleer
   keyword_watchlist:
   - Early Morning Reid
   - FX Blueprint
@@ -727,6 +844,31 @@ db:
   - AI Capex
   - Semiconductors
   - Volatility
+  # Macro & Equity Strategy Linkages
+  - Macro Strategy
+  - Cross-Asset Strategy
+  - Asset Allocation
+  - Tactical Allocation
+  - Top Trades
+  - Trade Ideas
+  - Equity Risk Premium
+  - Stock-Bond Correlation
+  - S&P 500
+  - Nasdaq
+  - STOXX
+  - Nikkei
+  - TOPIX
+  - KOSPI
+  - Hang Seng
+  - CSI 300
+  - MSCI EM
+  - Cyclicals
+  - Defensives
+  - Market Breadth
+  - Earnings Revisions
+  - Valuation
+  - Overweight
+  - Underweight
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
@@ -746,6 +888,9 @@ ms:
   - Emerging Markets
   - Equity Strategy
   - Cross-Asset Strategy
+  - Macro Strategy
+  - Asset Allocation
+  - Portfolio Strategy
   - Commodities Strategy
   - Credit Strategy
   - Quantitative Strategy
@@ -762,6 +907,9 @@ ms:
   - James Lord
   - Vishwanath Tirupattur
   - Serena Tang
+  - Andrew Sheets
+  - Jonathan Garner
+  - Graham Secker
   keyword_watchlist:
   - Global Macro Strategist
   - Federal Reserve Monitor
@@ -866,6 +1014,30 @@ ms:
   - Sector Rotation
   - Factor Rotation
   - Stock Connect
+  # Macro & Equity Strategy Linkages
+  - Macro Strategy
+  - Cross-Asset Strategy
+  - Asset Allocation
+  - Tactical Allocation
+  - Top Trades
+  - Trade Ideas
+  - Equity Risk Premium
+  - Stock-Bond Correlation
+  - Nasdaq
+  - STOXX
+  - Nikkei
+  - TOPIX
+  - KOSPI
+  - Hang Seng
+  - CSI 300
+  - MSCI EM
+  - Cyclicals
+  - Defensives
+  - Market Breadth
+  - Earnings Revisions
+  - Valuation
+  - Overweight
+  - Underweight
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
@@ -886,6 +1058,8 @@ ubs:
   - Credit Strategy
   - Equity Strategy
   - Cross-Asset Strategy
+  - Asset Allocation
+  - Portfolio Strategy
   - Quantitative Strategy
   - Commodities Strategy
   - Volatility & Derivatives
@@ -902,6 +1076,9 @@ ubs:
   - Nicolas Le Roux
   - Alan Detmeister
   - Rebecca Cheong
+  - Jonathan Golub
+  - Gerry Fowler
+  - Sunil Tirumalai
   keyword_watchlist:
   - Global Macro
   - Global Economic Perspectives
@@ -999,6 +1176,31 @@ ubs:
   - Semiconductors
   - Factor Rotation
   - Stock Connect
+  # Macro & Equity Strategy Linkages
+  - Macro Strategy
+  - Cross-Asset Strategy
+  - Asset Allocation
+  - Tactical Allocation
+  - Top Trades
+  - Trade Ideas
+  - Equity Risk Premium
+  - Stock-Bond Correlation
+  - S&P 500
+  - Nasdaq
+  - STOXX
+  - Nikkei
+  - TOPIX
+  - KOSPI
+  - Hang Seng
+  - CSI 300
+  - MSCI EM
+  - Cyclicals
+  - Defensives
+  - Market Breadth
+  - Earnings Revisions
+  - Valuation
+  - Overweight
+  - Underweight
   max_lookback_days: 14
   max_downloads_per_run: 20
   enable_watchlist_search: true
@@ -1015,6 +1217,9 @@ vanda:
   - Retail Flows
   - Equity Strategy
   - Cross-Asset Strategy
+  - Macro Strategy
+  - Asset Allocation
+  - Portfolio Strategy
   - Global Economics
   - Quantitative Strategy
   - Crypto & Digital Assets
@@ -1081,6 +1286,23 @@ vanda:
   - Commodities
   - Tariff
   - Macro Regime
+  - Macro Strategy
+  - Equity Strategy
+  - Cross-Asset Strategy
+  - Asset Allocation
+  - Tactical Allocation
+  - Trade Ideas
+  - Equity Risk Premium
+  - Stock-Bond Correlation
+  - STOXX
+  - Nikkei
+  - TOPIX
+  - Hang Seng
+  - CSI 300
+  - MSCI EM
+  - Cyclicals
+  - Defensives
+  - Market Breadth
   - Snapshot
   max_lookback_days: 14
   max_downloads_per_run: 20

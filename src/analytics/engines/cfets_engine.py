@@ -33,7 +33,7 @@ class CFETSEngine:
     _cached_raw: pd.DataFrame | None = None
 
     @classmethod
-    def fetch_raw_prices(cls) -> pd.DataFrame:
+    def fetch_raw_prices(cls, allow_ingest: bool = False) -> pd.DataFrame:
         """Fetch all FX spot rates from daily_prices for basket currencies + USDCNH."""
         if cls._cached_raw is not None and not cls._cached_raw.empty:
             return cls._cached_raw.copy()
@@ -69,6 +69,7 @@ class CFETSEngine:
             start=start_d,
             end=end_d,
             fields=('close_price',),
+            allow_ingest=allow_ingest,
         )
 
         data = getattr(res, 'data', None)
@@ -87,6 +88,7 @@ class CFETSEngine:
                             start=start_d,
                             end=end_d,
                             fields=('close_price',),
+                            allow_ingest=allow_ingest,
                         )
                         d1 = getattr(r1, 'data', None)
                         return d1 if isinstance(d1, pd.DataFrame) and not d1.empty else None

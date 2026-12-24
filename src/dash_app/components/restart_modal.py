@@ -19,8 +19,143 @@ from src.dash_app.health import SERVER_BOOT_ID
 
 logger = logging.getLogger(__name__)
 
+_WIN_CREATE_NO_WINDOW = 0x08000000
+_WIN_CREATE_NEW_PROCESS_GROUP = 0x00000200
+_WIN_CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 
-def trigger_detached_restart(delay_seconds: float = 0.5) -> None:
+
+def _open_runner_error_log(log_dir: str) -> tuple[object, bool]:
+    """Open append-mode error log for restart_runner.py so spawn failures are never silent."""
+    candidates = [
+        os.path.join(log_dir, "restart_runner_err.log"),
+        os.path.join(tempfile.gettempdir(), "pikachu_restart_runner_err.log"),
+    ]
+    for path in candidates:
+        try:
+            return open(path, "a", encoding="utf-8"), True
+        except OSError:
+            continue
+    return subprocess.DEVNULL, False
+
+
+def _spawn_via_wmi(cmd: list[str], cwd: str) -> dict[str, object]:
+    """Launch *cmd* via Win32_Process.Create so it runs under wmiprvse.exe outside any caller Job Object."""
+    ps_script = (
+        "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+        "-Arguments @{CommandLine=$env:PIKA_WMI_CMD; CurrentDirectory=$env:PIKA_WMI_CWD}; "
+        "if ($null -eq $r) { exit 99 }; "
+        "if ([int]$r.ReturnValue -ne 0) { Write-Error ('WMI ReturnValue=' + $r.ReturnValue); exit [int]$r.ReturnValue }; "
+        "Write-Output $r.ProcessId"
+    )
+    env = os.environ.copy()
+    env["PIKA_WMI_CMD"] = subprocess.list2cmdline(cmd)
+    env["PIKA_WMI_CWD"] = cwd
+    res = subprocess.run(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            ps_script,
+        ],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        creationflags=_WIN_CREATE_NO_WINDOW if os.name == "nt" else 0,
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()
+        raise OSError(f"Win32_Process.Create failed (rc={res.returncode}): {detail}")
+    pid_val: int | None = None
+    for tok in (res.stdout or "").strip().splitlines():
+        tok = tok.strip()
+        if tok.isdigit():
+            pid_val = int(tok)
+            break
+    return {"method": "wmi", "pid": pid_val}
+
+
+def _spawn_detached_runner(cmd: list[str], cwd: str, log_dir: str) -> dict[str, object]:
+    """Spawn *cmd* detached from the Dash process and any enclosing Windows Job Object."""
+    if os.name != "nt":
+        err_handle, should_close = _open_runner_error_log(log_dir)
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=cwd,
+                start_new_session=True,
+                close_fds=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=err_handle,
+            )
+            return {"method": "posix_session", "pid": proc.pid}
+        finally:
+            if should_close and hasattr(err_handle, "close"):
+                try:
+                    err_handle.close()
+                except OSError:
+                    pass
+
+    # Attempt 1: Win32 CREATE_BREAKAWAY_FROM_JOB guarantees complete Job Object detachment
+    # or fails loudly with OSError (ERROR_ACCESS_DENIED) if the enclosing job forbids breakaway.
+    breakaway_flags = (
+        _WIN_CREATE_NO_WINDOW | _WIN_CREATE_NEW_PROCESS_GROUP | _WIN_CREATE_BREAKAWAY_FROM_JOB
+    )
+    err_handle, should_close = _open_runner_error_log(log_dir)
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            creationflags=breakaway_flags,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=err_handle,
+        )
+        return {"method": "breakaway", "pid": proc.pid}
+    except OSError as exc:
+        logger.info("Job breakaway denied (%s); falling back to WMI Win32_Process.Create", exc)
+    finally:
+        if should_close and hasattr(err_handle, "close"):
+            try:
+                err_handle.close()
+            except OSError:
+                pass
+
+    # Attempt 2: WMI Win32_Process.Create spawns under wmiprvse.exe outside the caller Job Object.
+    try:
+        return _spawn_via_wmi(cmd, cwd=cwd)
+    except Exception as wmi_exc:
+        logger.warning("WMI detached spawn failed (%s); falling back to process group", wmi_exc)
+
+    # Attempt 3: Standard Windows process group fallback (still preserves stderr log).
+    fallback_flags = _WIN_CREATE_NO_WINDOW | _WIN_CREATE_NEW_PROCESS_GROUP
+    err_handle2, should_close2 = _open_runner_error_log(log_dir)
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            creationflags=fallback_flags,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=err_handle2,
+        )
+        return {"method": "process_group_fallback", "pid": proc.pid}
+    finally:
+        if should_close2 and hasattr(err_handle2, "close"):
+            try:
+                err_handle2.close()
+            except OSError:
+                pass
+
+
+def trigger_detached_restart(delay_seconds: float = 1.0) -> None:
     """Spawns a detached process to restart Dash after a brief delay."""
     def _run():
         time.sleep(delay_seconds)
@@ -42,21 +177,19 @@ def trigger_detached_restart(delay_seconds: float = 0.5) -> None:
                 py_exe,
                 "--root",
                 root_dir,
+                "--delay",
+                "0.8",
                 "--caller-pid",
                 str(os.getpid()),
             ]
-            # CREATE_NO_WINDOW (0x08000000) | CREATE_NEW_PROCESS_GROUP (0x00000200)
-            spawn_flags = (0x08000000 | 0x00000200) if os.name == "nt" else 0
             launch_cwd = tempfile.gettempdir() if str(root_dir).startswith("\\\\") else root_dir
-            subprocess.Popen(
+            spawn_info = _spawn_detached_runner(cmd, cwd=launch_cwd, log_dir=root_dir)
+            logger.info(
+                "Detached restart runner launched successfully (method=%s, pid=%s): %s",
+                spawn_info.get("method"),
+                spawn_info.get("pid"),
                 cmd,
-                cwd=launch_cwd,
-                creationflags=spawn_flags,
-                close_fds=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
             )
-            logger.info("Detached restart runner launched successfully: %s", cmd)
         except Exception as e:
             logger.error("Failed to execute detached restart: %s", e)
 
@@ -227,7 +360,7 @@ def handle_confirm_restart(n_clicks):
         return no_update, no_update, no_update, no_update, no_update
 
     logger.info("Restart confirmed from UI by user. Scheduling detached restart (boot_id=%s)...", SERVER_BOOT_ID)
-    trigger_detached_restart(delay_seconds=0.6)
+    trigger_detached_restart(delay_seconds=1.0)
     state_payload = {
         "status": "restarting",
         "old_boot_id": SERVER_BOOT_ID,
@@ -265,7 +398,7 @@ clientside_callback(
         var sawDown = false;
         var useFallbackEndpoint = false;
         var checkCount = 0;
-        var maxChecks = 90;
+        var maxChecks = 120;
         var startMs = Date.now();
 
         function setStatus(heading, msg) {

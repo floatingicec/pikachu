@@ -1,0 +1,365 @@
+{
+  "index_code": "STI",
+  "index_name": "Straits Times Index",
+  "region": "Asia",
+  "country": "Singapore",
+  "bloomberg_ticker": "STI Index",
+  "yahoo_ticker": "^STI",
+  "base_level": 4784.02,
+  "currency": "SGD",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 30,
+  "weight_coverage_pct": 100.0,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 30 of 30 Straits Times Index constituents (100.0% index weight; source: STI Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "DBS SP Equity",
+      "yahoo_symbol": "D05.SI",
+      "name": "DBS Group Holdings Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 20.0
+    },
+    {
+      "symbol": "OCBC SP Equity",
+      "yahoo_symbol": "O39.SI",
+      "name": "Oversea-Chinese Banking Corporation Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 19.0883
+    },
+    {
+      "symbol": "UOB SP Equity",
+      "yahoo_symbol": "U11.SI",
+      "name": "United Overseas Bank Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 9.4527
+    },
+    {
+      "symbol": "ST SP Equity",
+      "yahoo_symbol": "Z74.SI",
+      "name": "Singapore Telecommunications Limited",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 7.8386
+    },
+    {
+      "symbol": "SGX SP Equity",
+      "yahoo_symbol": "S68.SI",
+      "name": "Singapore Exchange Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 5.202
+    },
+    {
+      "symbol": "JM SP Equity",
+      "yahoo_symbol": "J36.SI",
+      "name": "Jardine Matheson Holdings Limited",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 5.1069
+    },
+    {
+      "symbol": "STE SP Equity",
+      "yahoo_symbol": "S63.SI",
+      "name": "Singapore Technologies Engineering Ltd",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.3926
+    },
+    {
+      "symbol": "CICT SP Equity",
+      "yahoo_symbol": "C38U.SI",
+      "name": "CapitaLand Integrated Commercial Trust",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.1006
+    },
+    {
+      "symbol": "KEP SP Equity",
+      "yahoo_symbol": "BN4.SI",
+      "name": "Keppel Ltd.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.9562
+    },
+    {
+      "symbol": "YZJSGD SP Equity",
+      "yahoo_symbol": "BS6.SI",
+      "name": "Yangzijiang Shipbuilding (Holdings) Ltd.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.7542
+    },
+    {
+      "symbol": "HKL SP Equity",
+      "yahoo_symbol": "H78.SI",
+      "name": "Hongkong Land Holdings Limited",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.5774
+    },
+    {
+      "symbol": "CLAR SP Equity",
+      "yahoo_symbol": "A17U.SI",
+      "name": "CapitaLand Ascendas REIT",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.5774
+    },
+    {
+      "symbol": "SIA SP Equity",
+      "yahoo_symbol": "C6L.SI",
+      "name": "Singapore Airlines Limited",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.5439
+    },
+    {
+      "symbol": "SCI SP Equity",
+      "yahoo_symbol": "U96.SI",
+      "name": "Sembcorp Industries Ltd",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.3449
+    },
+    {
+      "symbol": "CLI SP Equity",
+      "yahoo_symbol": "9CI.SI",
+      "name": "CapitaLand Investment Limited",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.2255
+    },
+    {
+      "symbol": "WIL SP Equity",
+      "yahoo_symbol": "F34.SI",
+      "name": "Wilmar International Limited",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Asia"
+      ],
+      "weight_pct": 1.2057
+    },
+    {
+      "symbol": "KDCREIT SP Equity",
+      "yahoo_symbol": "AJBU.SI",
+      "name": "Keppel DC REIT",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Asia"
+      ],
+      "weight_pct": 1.0209
+    },
+    {
+      "symbol": "VMS SP Equity",
+      "yahoo_symbol": "V03.SI",
+      "name": "Venture Corporation Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.9234
+    },
+    {
+      "symbol": "MINT SP Equity",
+      "yahoo_symbol": "ME8U.SI",
+      "name": "Mapletree Industrial Trust",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Asia"
+      ],
+      "weight_pct": 0.8499
+    },
+    {
+      "symbol": "MLT SP Equity",
+      "yahoo_symbol": "M44U.SI",
+      "name": "Mapletree Logistics Trust",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Asia"
+      ],
+      "weight_pct": 0.8469
+    },
+    {
+      "symbol": "THBEV SP Equity",
+      "yahoo_symbol": "Y92.SI",
+      "name": "Thai Beverage Public Company Limited",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Asia"
+      ],
+      "weight_pct": 0.7977
+    },
+    {
+      "symbol": "UOL SP Equity",
+      "yahoo_symbol": "U14.SI",
+      "name": "UOL Group Limited",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Asia"
+      ],
+      "weight_pct": 0.7703
+    },
+    {
+      "symbol": "SATS SP Equity",
+      "yahoo_symbol": "S58.SI",
+      "name": "SATS Ltd.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.7697
+    },
+    {
+      "symbol": "STM SP Equity",
+      "yahoo_symbol": "5E2.SI",
+      "name": "Seatrium Limited",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Asia"
+      ],
+      "weight_pct": 0.755
+    },
+    {
+      "symbol": "GENS SP Equity",
+      "yahoo_symbol": "G13.SI",
+      "name": "Genting Singapore Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.7293
+    },
+    {
+      "symbol": "FLT SP Equity",
+      "yahoo_symbol": "BUOU.SI",
+      "name": "Frasers Logistics & Commercial Trust",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Asia"
+      ],
+      "weight_pct": 0.6985
+    },
+    {
+      "symbol": "MPACT SP Equity",
+      "yahoo_symbol": "N2IU.SI",
+      "name": "Mapletree Pan Asia Commercial Trust",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Asia"
+      ],
+      "weight_pct": 0.599
+    },
+    {
+      "symbol": "CIT SP Equity",
+      "yahoo_symbol": "C09.SI",
+      "name": "City Developments Limited",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Asia"
+      ],
+      "weight_pct": 0.5467
+    },
+    {
+      "symbol": "DFI SP Equity",
+      "yahoo_symbol": "D01.SI",
+      "name": "DFI Retail Group Holdings Limited",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Asia"
+      ],
+      "weight_pct": 0.3254
+    },
+    {
+      "symbol": "FCT SP Equity",
+      "yahoo_symbol": "J69U.SI",
+      "name": "Frasers Centrepoint Trust",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Asia"
+      ],
+      "weight_pct": 0.0007
+    }
+  ]
+}

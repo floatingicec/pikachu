@@ -100,6 +100,7 @@ class CurrencyBasketEngine:
         cls,
         lookback_days: int = 365,
         extra_currencies: Optional[List[str]] = None,
+        allow_ingest: bool = False,
     ) -> pd.DataFrame:
         """Fetch daily close FX rates for basket currencies against USD."""
         all_ccys = set()
@@ -134,6 +135,7 @@ class CurrencyBasketEngine:
             start=start_d,
             end=end_d,
             fields=('close_price',),
+            allow_ingest=allow_ingest,
         )
 
         df = getattr(res, 'data', None)
@@ -147,6 +149,7 @@ class CurrencyBasketEngine:
                         start=start_d,
                         end=end_d,
                         fields=('close_price',),
+                        allow_ingest=allow_ingest,
                     )
                     d1 = getattr(r1, 'data', None)
                     if isinstance(d1, pd.DataFrame) and not d1.empty:
@@ -264,6 +267,7 @@ class CurrencyBasketEngine:
         currencies: Any,
         tenors: Tuple[str, ...],
         lookback_days: int = 21,
+        allow_ingest: bool = False,
     ) -> Tuple[Dict[str, float], Dict[str, Dict[str, float]], Optional[str]]:
         """Fetch live FX spot + forward points via canonical DAO and return USD-per-CCY dicts."""
         from src.data.access.live_helpers import load_live_history
@@ -278,7 +282,7 @@ class CurrencyBasketEngine:
         end_d = date.today()
         res = load_live_history(
             unified_dao, symbols=syms, start=end_d - timedelta(days=max(10, int(lookback_days))),
-            end=end_d, fields=('close_price',),
+            end=end_d, fields=('close_price',), allow_ingest=allow_ingest,
         )
         raw = getattr(res, 'data', None)
         if not isinstance(raw, pd.DataFrame) or raw.empty:

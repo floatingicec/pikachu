@@ -22,7 +22,15 @@ from src.risk.market_driver_engine import MarketDriverEngine
 
 _CLOSE_HISTORY_CACHE: dict[tuple, tuple[float, pd.DataFrame]] = {}
 
-def _load_close_history(symbols, start, end, *, data_access=None, policy=None) -> pd.DataFrame:
+def _load_close_history(
+    symbols,
+    start,
+    end,
+    *,
+    data_access=None,
+    policy=None,
+    allow_ingest: bool = False,
+) -> pd.DataFrame:
     """Load and pivot canonical close history via delta-first ensure_history (or explicit PIT policy)."""
     import time as _t
     _now = _t.time()
@@ -59,6 +67,7 @@ def _load_close_history(symbols, start, end, *, data_access=None, policy=None) -
                     start=start,
                     end=end,
                     fields=('close_price',),
+                    allow_ingest=allow_ingest,
                 )
             frame = _safe_data(res)
         except Exception:

@@ -107,6 +107,7 @@ class QueryCoordinator:
         before_publish: Callable[[], None] | None = None,
         curve_snapshot_refresh: Callable[[RefreshRequest], RefreshJobResult] | None = None,
         unit_registry: UnitRegistry | None = None,
+        ingest_cooldown_seconds: float = 900.0,
     ) -> None:
         if not isinstance(registry, DatasetRegistry):
             raise TypeError("registry must be a DatasetRegistry")
@@ -138,10 +139,12 @@ class QueryCoordinator:
         self._before_publish = before_publish
         self._curve_snapshot_refresh = curve_snapshot_refresh
         self._unit_registry = unit_registry
+        self._ingest_cooldown_seconds = max(0.0, float(ingest_cooldown_seconds))
         self._lock = RLock()
         self._flights: dict[tuple[object, ...], _Flight] = {}
         self._ensure_flights: dict[tuple[object, ...], _EnsureFlight] = {}
         self._breakers: dict[tuple[str, str], _Breaker] = {}
+        self._symbol_ingest_attempts: dict[tuple[str, str], datetime] = {}
 
     def history(self, request: HistoryRequest) -> DataResult[pd.DataFrame]:
         if not isinstance(request, HistoryRequest):
@@ -341,6 +344,7 @@ class QueryCoordinator:
         allow_ingest: bool = True,
         force_refresh: bool = False,
         fresh_as_of: date | None = None,
+        provider_priority: tuple[str, ...] | None = None,
     ) -> DataResult[pd.DataFrame]:
         """Serve canonical DB data first and ingest ONLY missing/stale symbols from providers."""
         if not isinstance(request, HistoryRequest):
@@ -348,9 +352,14 @@ class QueryCoordinator:
         contract = self._registry.for_history(request)
         if request.policy == AccessPolicy.BACKTEST or request.snapshot_id is not None or request.knowledge_cutoff is not None:
             return self._snapshot_history(request, contract)
+        eff_priority = (
+            tuple(str(p).strip() for p in provider_priority if str(p).strip())
+            if provider_priority
+            else None
+        )
         key = (
             contract.dataset_id, tuple(request.symbols), request.start, request.end,
-            tuple(request.fields), allow_ingest, force_refresh, fresh_as_of,
+            tuple(request.fields), allow_ingest, force_refresh, fresh_as_of, eff_priority,
         )
         with self._lock:
             existing_flight = self._ensure_flights.get(key)
@@ -367,10 +376,12 @@ class QueryCoordinator:
                 raise flight.error
             if flight.result is not None:
                 return flight.result
-            return self._execute_ensure_history(request, contract, allow_ingest, force_refresh, fresh_as_of)
+            return self._execute_ensure_history(
+                request, contract, allow_ingest, force_refresh, fresh_as_of, eff_priority
+            )
         try:
             flight.result = self._execute_ensure_history(
-                request, contract, allow_ingest, force_refresh, fresh_as_of
+                request, contract, allow_ingest, force_refresh, fresh_as_of, eff_priority
             )
             return flight.result
         except Exception as exc:
@@ -389,6 +400,7 @@ class QueryCoordinator:
         allow_ingest: bool,
         force_refresh: bool,
         fresh_as_of: date | None,
+        provider_priority: tuple[str, ...] | None = None,
     ) -> DataResult[pd.DataFrame]:
         correlation_id = uuid.uuid4().hex
         now = self._now()
@@ -404,11 +416,29 @@ class QueryCoordinator:
         providers_used: list[str] = []
         warnings: list[DataWarning] = []
         if allow_ingest and (missing_syms or stale_syms):
-            self._ingest_missing_and_stale(
-                missing_syms, stale_syms, avail, request, contract, correlation_id,
-                ingested_frames, providers_used, warnings,
-                prior_frame=(existing_ver.frame if existing_ver is not None else None),
-            )
+            if not force_refresh and self._ingest_cooldown_seconds > 0.0:
+                with self._lock:
+                    def _ready_to_ingest(sym: str) -> bool:
+                        last_at = self._symbol_ingest_attempts.get((contract.dataset_id, sym))
+                        if last_at is None:
+                            return True
+                        return (now - last_at).total_seconds() >= self._ingest_cooldown_seconds
+
+                    missing_syms = [s for s in missing_syms if _ready_to_ingest(s)]
+                    stale_syms = [s for s in stale_syms if _ready_to_ingest(s)]
+                    for s in (*missing_syms, *stale_syms):
+                        self._symbol_ingest_attempts[(contract.dataset_id, s)] = now
+            else:
+                with self._lock:
+                    for s in (*missing_syms, *stale_syms):
+                        self._symbol_ingest_attempts[(contract.dataset_id, s)] = now
+            if missing_syms or stale_syms:
+                self._ingest_missing_and_stale(
+                    missing_syms, stale_syms, avail, request, contract, correlation_id,
+                    ingested_frames, providers_used, warnings,
+                    prior_frame=(existing_ver.frame if existing_ver is not None else None),
+                    provider_priority=provider_priority,
+                )
         merged = self._merge_canonical_and_ingested(existing_ver, ingested_frames)
         return self._build_ensure_result(
             merged, request, avail, providers_used, warnings, existing_ver, now, correlation_id
@@ -601,11 +631,13 @@ class QueryCoordinator:
         providers_used: list[str],
         warnings: list[DataWarning],
         prior_frame: pd.DataFrame | None = None,
+        provider_priority: tuple[str, ...] | None = None,
     ) -> None:
         if missing_syms:
             frame, prov, w_list = self._ingest_delta_batch(
                 tuple(missing_syms), request.start, request.end, request, contract, correlation_id,
                 prior_frame=prior_frame,
+                provider_priority=provider_priority,
             )
             warnings.extend(w_list)
             if frame is not None and not frame.empty:
@@ -617,6 +649,7 @@ class QueryCoordinator:
             frame, prov, w_list = self._ingest_delta_batch(
                 syms_batch, d_start, d_end, request, contract, correlation_id,
                 prior_frame=prior_frame,
+                provider_priority=provider_priority,
             )
             warnings.extend(w_list)
             if frame is not None and not frame.empty:
@@ -633,6 +666,7 @@ class QueryCoordinator:
         contract: DatasetContract,
         correlation_id: str,
         prior_frame: pd.DataFrame | None = None,
+        provider_priority: tuple[str, ...] | None = None,
     ) -> tuple[pd.DataFrame | None, str | None, list[DataWarning]]:
         if not symbols or start_dt > end_dt:
             return None, None, []
@@ -641,7 +675,8 @@ class QueryCoordinator:
         )
         warnings: list[DataWarning] = []
         started_at = self._now()
-        for pos, prov_name in enumerate(contract.provider_priority):
+        eff_priority = provider_priority or contract.provider_priority
+        for pos, prov_name in enumerate(eff_priority):
             provider = self._providers.get(prov_name)
             if provider is None or self._breaker_open(prov_name, "fetch_history", started_at, dataset_id=contract.dataset_id):
                 continue

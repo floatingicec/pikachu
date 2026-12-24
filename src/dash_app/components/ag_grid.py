@@ -305,6 +305,7 @@ def create_ag_grid(
     row_selection: str | None = None,
     selected_rows: Sequence[Mapping[str, Any]] | None = None,
     fit_columns: bool = True,
+    column_size: str | None = None,
     show_toolbar: bool = True,
     extra_toolbar: Any = None,
     dash_grid_options: Mapping[str, Any] | None = None,
@@ -363,7 +364,7 @@ def create_ag_grid(
         grid_style["height"] = f"{int(height)}px"
 
     csv_name = csv_filename or f"{grid_id}.csv"
-    col_size = "sizeToFit" if (fit_columns and 0 < len(cdefs) <= 9) else "autoSize"
+    col_size = column_size if column_size else ("sizeToFit" if (fit_columns and 0 < len(cdefs) <= 9) else "autoSize")
 
     dag_kwargs: dict[str, Any] = {}
     if selected_rows is not None:
@@ -384,7 +385,7 @@ def create_ag_grid(
                 "suppressHeaderMenuButton": False,
             },
             columnSize=col_size,
-            columnSizeOptions={"defaultMinWidth": 88} if col_size == "sizeToFit" else {"skipHeader": False},
+            columnSizeOptions={"defaultMinWidth": 60} if col_size == "sizeToFit" else {"skipHeader": False},
             dashGridOptions=grid_opts,
             csvExportParams={"fileName": csv_name},
             className=f"ag-theme-alpine stitch-ag-grid {class_name}".strip(),

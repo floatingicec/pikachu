@@ -71,8 +71,9 @@ def _default_llm_synthesize(prompt: str) -> str:
     messages = [
         SystemMessage(
             content=(
-                "You are an institutional macro & cross-asset research analyst. "
-                "Synthesize a concise, direct answer grounded ONLY in the numbered research excerpts provided. "
+                "You are an institutional macro, cross-asset, and equity strategy research analyst. "
+                "Synthesize a concise, direct answer grounded ONLY in the numbered research excerpts provided, "
+                "explicitly connecting macro drivers (growth, inflation, policy, liquidity, yields, FX) to actionable market strategy across equities, rates, FX, credit, and commodities when supported by the excerpts. "
                 "Cite sources inline as [1], [2], etc. Ignore legal disclaimers, analyst emails, and contact headers. "
                 "If the excerpts do not directly answer the question, state clearly what the available excerpts cover instead."
             )

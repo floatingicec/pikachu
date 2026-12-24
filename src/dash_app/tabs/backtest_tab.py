@@ -882,11 +882,15 @@ def _build_default_backtest_view():
     )
     return html.Div([
         dbc.Alert(
-            "DataStatus.UNAVAILABLE — No backtest results computed yet. "
-            "Configure a canonical instrument, date range, roll policy, and strategy on the left, "
-            "then click 'Run Single Backtest' to generate empirical P&L attribution.",
-            color="info",
-            className="mb-3",
+            [
+                dbc.Badge("Ready", color="info", className="me-2"),
+                html.Span(
+                    "No backtest executed yet. Configure a canonical instrument, date range, roll policy, and strategy on the left, "
+                    "then click 'Run Single Backtest' to generate empirical P&L attribution."
+                ),
+            ],
+            color="dark",
+            className="mb-3 border border-info",
         ),
         dcc.Graph(id='bt-baseline-chart', figure=empty_fig),
     ])
@@ -1006,13 +1010,29 @@ _single_portfolio_backtest_layout = html.Div([
                 dbc.Col(dbc.Button('🚀 Run Single Backtest', id='bt-run-btn', color='primary', className='w-100'), md=6),
                 dbc.Col(dbc.Button('➕ Add to Basket', id='bt-add-basket-btn', color='info', outline=True, className='w-100'), md=6)
             ], className='g-2'),
-            dbc.Button(
-                '📄 Export HTML Tearsheet',
-                id='bt-export-tearsheet-btn',
-                color='outline-light',
-                size='sm',
-                className='w-100 mt-2',
-            )
+            dbc.Row([
+                dbc.Col(
+                    dbc.Button(
+                        '📌 Promote to Trade Tracker',
+                        id='bt-promote-tracker-btn',
+                        color='success',
+                        size='sm',
+                        className='w-100 mt-2',
+                    ),
+                    md=7,
+                ),
+                dbc.Col(
+                    dbc.Button(
+                        '📄 Tearsheet',
+                        id='bt-export-tearsheet-btn',
+                        color='outline-light',
+                        size='sm',
+                        className='w-100 mt-2',
+                    ),
+                    md=5,
+                ),
+            ], className='g-2'),
+            html.Div(id='bt-promote-tracker-status', className='mt-2'),
         ], md=4),
         
         dbc.Col([
@@ -2417,5 +2437,126 @@ def import_staged_ticket_to_backtest(n_clicks, current_trades, global_state):
         color='success',
         className='py-1 small mb-2',
     )
+
+
+@app.callback(
+    [
+        Output('bt-symbol', 'options', allow_duplicate=True),
+        Output('bt-symbol', 'value', allow_duplicate=True),
+        Output('bt-strategy', 'value', allow_duplicate=True),
+        Output('bt-start', 'value', allow_duplicate=True),
+        Output('bt-end', 'value', allow_duplicate=True),
+        Output('bt-prefill-context', 'children', allow_duplicate=True),
+    ],
+    Input('global-state', 'data'),
+    [State('bt-symbol', 'options'), State('bt-strategy', 'options')],
+    prevent_initial_call='initial_duplicate',
+)
+def hydrate_single_backtester_from_global_ticket(global_state, current_sym_opts, current_strat_opts):
+    """Auto-populate Single-Asset Backtester controls when a scanner stages a TradeTicket."""
+    ticket = extract_active_ticket(global_state)
+    if ticket is None or ticket.backtest_target != 'strategy':
+        return (dash.no_update,) * 6
+    pf = ticket.to_strategy_backtest_prefill()
+    sym = pf['symbol']
+    opts = list(current_sym_opts or [])
+    existing_vals = {o.get('value') for o in opts if isinstance(o, dict)}
+    if sym and sym not in existing_vals:
+        opts.insert(0, {'label': sym, 'value': sym})
+
+    strat_vals = {o.get('value') for o in (current_strat_opts or []) if isinstance(o, dict)}
+    strat_choice = pf['strategy'] if pf['strategy'] in strat_vals else dash.no_update
+
+    end_d = date.today()
+    start_d = end_d - timedelta(days=int(pf.get('lookback_days') or 365))
+    banner = dbc.Alert(
+        [
+            html.Strong(f"Loaded from {ticket.source_tab}: "),
+            html.Span(f"{ticket.direction} {sym} ({ticket.strategy}) · Click 'Run Single Backtest' to validate."),
+        ],
+        color='info',
+        dismissable=True,
+        className='py-1 px-2 small mb-2',
+    )
+    return opts, sym, strat_choice, start_d.isoformat(), end_d.isoformat(), banner
+
+
+@app.callback(
+    [
+        Output('global-state', 'data', allow_duplicate=True),
+        Output('bt-promote-tracker-status', 'children'),
+    ],
+    Input('bt-promote-tracker-btn', 'n_clicks'),
+    [
+        State('bt-symbol', 'value'),
+        State('bt-strategy', 'value'),
+        State('bt-capital', 'value'),
+        State('bt-tearsheet-store', 'data'),
+        State('global-state', 'data'),
+    ],
+    prevent_initial_call=True,
+)
+def promote_single_backtest_to_tracker(n_clicks, symbol, strategy, capital, tearsheet, global_state):
+    """Promote current backtest configuration + attached KPIs into MariaDB Trade Tracker."""
+    if not n_clicks or not symbol:
+        return dash.no_update, dash.no_update
+    from src.core.trade_ticket import TradeTicket, merge_ticket_into_global_state
+    active = extract_active_ticket(global_state)
+    ts = tearsheet if isinstance(tearsheet, dict) else {}
+    metrics = ts.get('metrics') if isinstance(ts.get('metrics'), dict) else ts
+
+    def _m_float(*keys):
+        for k in keys:
+            v = metrics.get(k)
+            if v is not None:
+                try:
+                    f = float(v)
+                    if np.isfinite(f):
+                        return f
+                except (TypeError, ValueError):
+                    pass
+        return None
+
+    bt_summary = {
+        'sharpe': _m_float('sharpe_ratio', 'sharpe'),
+        'hit_rate_pct': _m_float('win_rate_pct', 'win_rate', 'hit_rate_pct'),
+        'max_dd_pct': _m_float('max_drawdown_pct', 'max_dd_pct', 'max_drawdown'),
+        'total_return_pct': _m_float('total_return_pct', 'total_return'),
+    }
+    bt_summary = {k: v for k, v in bt_summary.items() if v is not None}
+
+    if active is not None and active.canonical_ticker().upper() == str(symbol).strip().upper():
+        tk = TradeTicket.from_dict({
+            **active.to_dict(),
+            'strategy': str(strategy or active.strategy),
+            'backtest_summary': bt_summary,
+            'tracker_status': 'Backtested',
+        })
+    else:
+        tk = TradeTicket(
+            symbol=str(symbol),
+            direction='LONG',
+            notional=float(capital or 100_000.0),
+            strategy=str(strategy or 'backtest'),
+            source_tab='backtest_tab',
+            backtest_target='strategy',
+            backtest_summary=bt_summary,
+            tracker_status='Backtested',
+            rationale=f"Backtested {symbol} ({strategy})",
+        )
+    try:
+        unified_dao.trading.upsert_tracked_idea(tk, status='Backtested')
+        msg = dbc.Alert(
+            [
+                html.Span(f"Promoted [{tk.ticket_id}] {tk.symbol} to Trade Tracker (Backtested). "),
+                dcc.Link("Open Trade Tracker →", href="/funnel", className="alert-link fw-bold"),
+            ],
+            color='success',
+            dismissable=True,
+            className='py-1 px-2 small mb-0',
+        )
+    except Exception as exc:
+        msg = dbc.Alert(f"Trade Tracker promotion failed: {exc}", color='danger', className='py-1 px-2 small mb-0')
+    return merge_ticket_into_global_state(global_state, tk), msg
 
 

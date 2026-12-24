@@ -151,7 +151,7 @@ def test_dataset_service_promotes_dao_source_name(tmp_path, monkeypatch):
     themes_res = svc.load("research.macro_themes.latest", filters={"window_days": 10})
     assert themes_res.status is DataStatus.VALID
     assert themes_res.source == "research_rag"
-    assert len(themes_res.data) == 16
+    assert len(themes_res.data) == 18
 
 
 def test_dao_namespaces_freshness_and_dispatcher():

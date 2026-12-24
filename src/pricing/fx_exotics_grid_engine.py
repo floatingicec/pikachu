@@ -40,11 +40,14 @@ from src.data.access.types import AccessPolicy
 from src.data.fx_vol_surface_loader import _fwd_candidates, get_fx_pip_scale
 from src.pricing.fx_sabr_slv_pricer import (
     FXSABRSmile,
+    _make_rolled_smile,
     calibrate_fx_sabr_smile,
     estimate_exotic_bid_ask,
     fx_option_dates,
+    get_fx_event_dates,
     sabr_digital_price,
     sabr_erko_price,
+    sabr_vanilla_price,
     slv_one_touch_price,
     slv_rko_batch_for_barrier,
 )
@@ -334,31 +337,203 @@ def _price_erko_static(
     }
 
 
-def _pivot_history(df: pd.DataFrame | None) -> pd.DataFrame:
+def _pivot_history(df: pd.DataFrame | None, field: str = "close_price") -> pd.DataFrame:
     if df is None or not isinstance(df, pd.DataFrame) or df.empty:
         return pd.DataFrame()
-    if {"trade_date", "symbol", "close_price"}.issubset(df.columns):
-        work = df.copy()
-        work["close_price"] = pd.to_numeric(work["close_price"], errors="coerce")
+    if isinstance(df.columns, pd.MultiIndex):
+        lvl1 = df.columns.get_level_values(1)
+        lvl0 = df.columns.get_level_values(0)
+        if field in lvl1:
+            sub = df.xs(field, axis=1, level=1)
+        elif field in lvl0:
+            sub = df.xs(field, axis=1, level=0)
+        else:
+            return pd.DataFrame()
+        wide = sub.apply(pd.to_numeric, errors="coerce").sort_index()
+        try:
+            wide.index = pd.to_datetime(wide.index)
+        except Exception:
+            pass
+        return wide
+    if {"trade_date", "symbol"}.issubset(df.columns):
+        col = field if field in df.columns else ("close_price" if "close_price" in df.columns else None)
+        if col is None:
+            return pd.DataFrame()
+        work = df[["trade_date", "symbol", col]].copy()
+        work[col] = pd.to_numeric(work[col], errors="coerce")
         piv = work.pivot_table(
-            index="trade_date", columns="symbol", values="close_price", aggfunc="last"
+            index="trade_date", columns="symbol", values=col, aggfunc="last"
         ).sort_index()
         piv.index = pd.to_datetime(piv.index)
         return piv
-    wide = df.apply(pd.to_numeric, errors="coerce").sort_index()
-    wide.index = pd.to_datetime(wide.index)
-    return wide
+    if field == "close_price":
+        wide = df.apply(pd.to_numeric, errors="coerce").sort_index()
+        wide.index = pd.to_datetime(wide.index)
+        return wide
+    return pd.DataFrame()
 
 
-def _rolling_path_extremes(arr: np.ndarray, horizon: int) -> Tuple[np.ndarray, np.ndarray]:
-    """Compute exact forward-window max and min over [t+1 .. t+horizon] for every start t."""
+def _extract_ohlc_spot_series(raw_data: Any, spot_sym: str) -> Tuple[pd.Series, pd.Series, pd.Series, float]:
+    """Return aligned ``(close_ser, high_ser, low_ser, ohlc_monitoring_pct)`` with ``high >= close >= low``."""
+    close_wide = _pivot_history(raw_data, "close_price")
+    if close_wide.empty or spot_sym not in close_wide.columns:
+        empty = pd.Series(dtype=float)
+        return empty, empty, empty, 0.0
+    close_ser = pd.to_numeric(close_wide[spot_sym], errors="coerce").dropna()
+    close_ser = close_ser[close_ser > 0]
+    if close_ser.empty:
+        return close_ser, close_ser, close_ser, 0.0
+
+    high_wide = _pivot_history(raw_data, "high_price")
+    low_wide = _pivot_history(raw_data, "low_price")
+    if not high_wide.empty and spot_sym in high_wide.columns:
+        h_raw = pd.to_numeric(high_wide[spot_sym].reindex(close_ser.index), errors="coerce")
+        h_raw = h_raw.where(h_raw > 0)
+        has_h = h_raw.notna()
+        high_ser = np.maximum(h_raw.combine_first(close_ser), close_ser)
+    else:
+        has_h = pd.Series(False, index=close_ser.index)
+        high_ser = close_ser.copy()
+    if not low_wide.empty and spot_sym in low_wide.columns:
+        l_raw = pd.to_numeric(low_wide[spot_sym].reindex(close_ser.index), errors="coerce")
+        l_raw = l_raw.where(l_raw > 0)
+        has_l = l_raw.notna()
+        low_ser = np.minimum(l_raw.combine_first(close_ser), close_ser)
+    else:
+        has_l = pd.Series(False, index=close_ser.index)
+        low_ser = close_ser.copy()
+    ohlc_pct = float((has_h & has_l).mean() * 100.0) if len(close_ser) > 0 else 0.0
+    return close_ser, high_ser, low_ser, ohlc_pct
+
+
+def _compute_regime_mask(
+    close_ser: pd.Series,
+    valid_base_mask: np.ndarray,
+    regime_filter: str = "all",
+) -> Tuple[np.ndarray, str]:
+    """Build strictly causal boolean mask on rolling window START dates for ``regime_filter``."""
+    mode = str(regime_filter or "all").strip().lower()
+    if mode not in {"all", "vol_match", "trend_match", "low_vol", "high_vol"}:
+        mode = "all"
+    n_starts = len(valid_base_mask)
+    if mode == "all" or n_starts < 25 or len(close_ser) < 60:
+        return valid_base_mask, "All History (Unconditional)"
+
+    arr = close_ser.to_numpy(dtype=float)
+    # Causal trailing 21D log-return realized vol & 20D spot return at each index t
+    log_ret = np.full(len(arr), np.nan, dtype=float)
+    log_ret[1:] = np.log(np.maximum(arr[1:], 1e-12) / np.maximum(arr[:-1], 1e-12))
+    rv21 = pd.Series(log_ret).rolling(21, min_periods=15).std(ddof=1).to_numpy(dtype=float) * math.sqrt(252.0)
+    mom20 = pd.Series(arr).pct_change(20).to_numpy(dtype=float)
+
+    rv_starts = rv21[:n_starts]
+    mom_starts = mom20[:n_starts]
+    curr_rv = rv21[np.isfinite(rv21)][-1] if np.isfinite(rv21).any() else float("nan")
+    curr_mom = mom20[np.isfinite(mom20)][-1] if np.isfinite(mom20).any() else float("nan")
+
+    if mode == "vol_match" and np.isfinite(curr_rv) and curr_rv > 1e-6:
+        cond = np.isfinite(rv_starts) & (rv_starts >= 0.65 * curr_rv) & (rv_starts <= 1.35 * curr_rv)
+        mask = valid_base_mask & cond
+        if int(np.sum(mask)) < 20:
+            idx_base = np.where(valid_base_mask & np.isfinite(rv_starts))[0]
+            if len(idx_base) >= 20:
+                dists = np.abs(rv_starts[idx_base] - curr_rv)
+                k = max(20, int(0.35 * len(idx_base)))
+                keep = idx_base[np.argsort(dists)[:k]]
+                mask = np.zeros(n_starts, dtype=bool)
+                mask[keep] = True
+            else:
+                mask = valid_base_mask
+        return mask, f"Vol Regime Match (RV21 ~{curr_rv*100:.1f}%, N={int(np.sum(mask))})"
+
+    if mode == "trend_match" and np.isfinite(curr_mom):
+        up_now = curr_mom >= 0.0
+        cond = np.isfinite(mom_starts) & ((mom_starts >= 0.0) if up_now else (mom_starts < 0.0))
+        mask = valid_base_mask & cond
+        if int(np.sum(mask)) < 15:
+            mask = valid_base_mask
+        dir_txt = "Up" if up_now else "Down"
+        return mask, f"Trend Match (20D {dir_txt} {curr_mom*100:+.1f}%, N={int(np.sum(mask))})"
+
+    if mode in ("low_vol", "high_vol"):
+        base_rvs = rv_starts[valid_base_mask & np.isfinite(rv_starts)]
+        if len(base_rvs) >= 30:
+            q_val = float(np.quantile(base_rvs, 1.0 / 3.0 if mode == "low_vol" else 2.0 / 3.0))
+            cond = np.isfinite(rv_starts) & ((rv_starts <= q_val) if mode == "low_vol" else (rv_starts >= q_val))
+            mask = valid_base_mask & cond
+            if int(np.sum(mask)) >= 15:
+                lbl = "Low Vol Tercile" if mode == "low_vol" else "High Vol Tercile"
+                return mask, f"{lbl} ({'≤' if mode == 'low_vol' else '≥'}{q_val*100:.1f}%, N={int(np.sum(mask))})"
+    return valid_base_mask, "All History (Unconditional)"
+
+
+def _list_catalysts_in_tenor(pair: str, val_date: dt.date, expiry_date: dt.date) -> List[str]:
+    """Return compact human-readable CB & Tier-1 macro catalysts inside ``(val_date, expiry_date]``."""
+    out: List[str] = []
+    seen: set[str] = set()
+    try:
+        cb_dates = get_fx_event_dates(pair, val_date, expiry_date)
+        for d_obj in cb_dates:
+            dd = (d_obj - val_date).days
+            tok = f"CB ({d_obj.strftime('%b %d')}, {dd}d)"
+            if tok not in seen:
+                out.append(tok)
+                seen.add(tok)
+    except Exception:
+        pass
+    try:
+        from src.core.economic_calendar import KNOWN_EVENT_TYPES, get_events
+        ccy_ev = {
+            "USD": ("FOMC", "NFP", "CPI", "PCE"),
+            "EUR": ("ECB",),
+            "JPY": ("BOJ",),
+            "GBP": ("BOE",),
+            "AUD": ("RBA",),
+            "NZD": ("RBNZ",),
+            "CAD": ("BOC",),
+            "CNH": ("PBOC",),
+            "KRW": ("BOK",),
+            "SGD": ("MAS",),
+            "INR": ("RBI",),
+            "THB": ("BOT",),
+            "IDR": ("BI",),
+            "MYR": ("BNM",),
+            "PHP": ("BSP",),
+        }
+        p = str(pair or "EURUSD").replace(" Curncy", "").strip().upper()
+        wanted = [e for e in dict.fromkeys(list(ccy_ev.get(p[:3], ())) + list(ccy_ev.get(p[3:6], ()))) if e in KNOWN_EVENT_TYPES]
+        if wanted:
+            evs = get_events(start=val_date, end=expiry_date, types=wanted, try_bloomberg=False)
+            named: List[str] = []
+            for ev in sorted(evs, key=lambda e: (e.dt, getattr(e, "importance", 3))):
+                ev_d = ev.dt.date() if isinstance(ev.dt, dt.datetime) else ev.dt
+                if val_date < ev_d <= expiry_date:
+                    dd = (ev_d - val_date).days
+                    named.append(f"{ev.event_type} ({dd}d)")
+            if named:
+                return named[:6]
+    except Exception:
+        pass
+    return out[:6]
+
+
+def _rolling_path_extremes(
+    arr: np.ndarray,
+    horizon: int,
+    low_arr: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Compute exact forward-window max and min over ``[t+1 .. t+horizon]`` for every start ``t``.
+
+    Pass ``low_arr`` alongside ``high_arr`` as ``arr`` for intraday OHLC barrier monitoring.
+    """
     n = len(arr)
     m = n - horizon
     if m <= 0:
         return np.array([]), np.array([])
-    # Build sliding window view of shape (m, horizon) covering arr[t+1 : t+horizon+1]
-    windows = np.lib.stride_tricks.sliding_window_view(arr[1:], window_shape=horizon)
-    return np.max(windows, axis=1), np.min(windows, axis=1)
+    high_windows = np.lib.stride_tricks.sliding_window_view(arr[1:], window_shape=horizon)
+    low_src = low_arr if (low_arr is not None and len(low_arr) == n) else arr
+    low_windows = np.lib.stride_tricks.sliding_window_view(low_src[1:], window_shape=horizon)
+    return np.max(high_windows, axis=1), np.min(low_windows, axis=1)
 
 
 def compute_exotics_grids(
@@ -373,7 +548,9 @@ def compute_exotics_grids(
     erko_barrier_otm_pcts: Optional[Sequence[float]] = None,
     strike_step_pct: Optional[float] = None,
     barrier_step_pct: Optional[float] = None,
+    regime_filter: str = "all",
     data_access=None,
+    allow_ingest: bool = False,
 ) -> Dict[str, Any]:
     """Compute complete Digital (Strike × Tenor) and ERKO (Strike × Barrier) grids
     with Castagna-Mercurio Vanna-Volga pricing AND empirical rolling-window historical performance.
@@ -404,7 +581,7 @@ def compute_exotics_grids(
     rr_syms = [_pair_to_rr_ticker(pair_u, t, 25) for t in DIGITAL_TENORS_MONTHS]
     bf_syms = [_pair_to_bf_ticker(pair_u, t, 25) for t in DIGITAL_TENORS_MONTHS]
 
-    # 1. Fetch canonical spot history (lookback_years + 1Y buffer for 12M forward rolling windows)
+    # 1. Fetch canonical spot OHLC history (lookback_years + 1Y buffer for 12M forward rolling windows)
     from src.data.access.live_helpers import load_live_history
     spot_start = val_date.date() - dt.timedelta(days=int((lb_yrs + 1) * 366))
     res_spot = load_live_history(
@@ -412,13 +589,14 @@ def compute_exotics_grids(
         symbols=(spot_sym,),
         start=spot_start,
         end=val_date.date(),
-        fields=("close_price",),
+        fields=("close_price", "high_price", "low_price"),
+        allow_ingest=allow_ingest,
     )
-    spot_wide = _pivot_history(res_spot.data if hasattr(res_spot, "data") else res_spot)
-    if spot_wide.empty or spot_sym not in spot_wide.columns:
+    spot_ser, high_ser, low_ser, ohlc_mon_pct = _extract_ohlc_spot_series(
+        res_spot.data if hasattr(res_spot, "data") else res_spot, spot_sym
+    )
+    if spot_ser.empty:
         raise ValueError(f"DataStatus.UNAVAILABLE: Canonical spot history unavailable for {pair_u} ({spot_sym}).")
-    spot_ser = pd.to_numeric(spot_wide[spot_sym], errors="coerce").dropna()
-    spot_ser = spot_ser[spot_ser > 0]
     if len(spot_ser) < 60:
         raise ValueError(f"DataStatus.UNAVAILABLE: Insufficient spot history for {pair_u} ({len(spot_ser)} obs).")
 
@@ -437,6 +615,7 @@ def compute_exotics_grids(
                 start=val_date.date() - dt.timedelta(days=days),
                 end=val_date.date(),
                 fields=("close_price",),
+                allow_ingest=allow_ingest,
             )
             return _pivot_history(r.data if hasattr(r, "data") else r)
         except Exception:
@@ -641,10 +820,13 @@ def compute_exotics_grids(
         for t in DIGITAL_TENORS_MONTHS:
             rates_pair.setdefault(t, {"rf": 0.0435, "div": 0.0435})
 
-    # Restrict historical window to requested lookback_years (+ max horizon buffer)
+    # Restrict historical window to requested lookback_years (+ max horizon buffer) + causal regime mask
     cutoff_dt = spot_ser.index[-1] - pd.Timedelta(days=int(lb_yrs * 365))
     spot_arr_full = spot_ser.to_numpy(dtype=float)
+    high_arr_full = high_ser.to_numpy(dtype=float)
+    low_arr_full = low_ser.to_numpy(dtype=float)
     spot_dates_full = spot_ser.index
+    regime_summary = "All History (Unconditional)"
 
     # -------------------------------------------------------------------------
     # PART A: Digital Strike × Tenor Matrix
@@ -654,13 +836,16 @@ def compute_exotics_grids(
     dig_strike_labels: List[str] = []
     dig_tenor_labels: List[str] = [TENOR_LABELS[t] for t in DIGITAL_TENORS_MONTHS]
 
-    # Precompute forward terminal returns per tenor within lookback_years
+    # Precompute forward terminal returns per tenor within lookback_years + regime filter
     term_ratios_by_tenor: Dict[int, np.ndarray] = {}
     for t in DIGITAL_TENORS_MONTHS:
         h = TENOR_TRADING_DAYS[t]
         if len(spot_arr_full) > h + 10:
             # Start dates within lookback_years where expiry t+h is also observed
             valid_starts = spot_dates_full[:-h] >= cutoff_dt
+            valid_starts, r_sum = _compute_regime_mask(spot_ser, valid_starts, regime_filter)
+            if t == erko_t:
+                regime_summary = r_sum
             s0 = spot_arr_full[:-h][valid_starts]
             sT = spot_arr_full[h:][valid_starts]
             term_ratios_by_tenor[t] = sT / s0 if len(s0) >= 10 else (spot_arr_full[h:] / spot_arr_full[:-h])
@@ -723,14 +908,21 @@ def compute_exotics_grids(
 
             ratios = term_ratios_by_tenor[t]
             n_win = int(len(ratios))
+            r_pay = float(rates_pair[t]["div"] if payout_role == "BASE" else rates_pair[t]["rf"])
+            df_pay = math.exp(-r_pay * float(dates_by_tenor[t]["tau_exp"]))
             if n_win >= 10:
                 hits = (ratios >= k_mult) if is_call else (ratios <= k_mult)
                 hist_win_pct = float(np.mean(hits) * 100.0)
-                hist_edge_pct = hist_win_pct - prem_pct
-                hist_roi_pct = ((hist_win_pct / prem_pct) - 1.0) * 100.0 if prem_pct > 0.1 else 0.0
+                hist_pv_pct = hist_win_pct * df_pay
+                hist_edge_pct = hist_pv_pct - prem_pct
+                long_edge_pct = hist_pv_pct - float(dig_ba["ask_pct"])
+                short_edge_pct = float(dig_ba["bid_pct"]) - hist_pv_pct
+                hist_roi_pct = ((hist_pv_pct / prem_pct) - 1.0) * 100.0 if prem_pct > 0.1 else 0.0
             else:
                 hist_win_pct = float("nan")
                 hist_edge_pct = float("nan")
+                long_edge_pct = float("nan")
+                short_edge_pct = float("nan")
                 hist_roi_pct = float("nan")
 
             dig_rows.append({
@@ -748,6 +940,8 @@ def compute_exotics_grids(
                 "Implied_Prob_%": round(rn_prob * 100.0, 1),
                 "Hist_Win_%": round(hist_win_pct, 1) if np.isfinite(hist_win_pct) else None,
                 "Edge_%": round(hist_edge_pct, 1) if np.isfinite(hist_edge_pct) else None,
+                "Long_Edge_%": round(long_edge_pct, 1) if np.isfinite(long_edge_pct) else None,
+                "Short_Edge_%": round(short_edge_pct, 1) if np.isfinite(short_edge_pct) else None,
                 "Hist_ROI_%": round(hist_roi_pct, 1) if np.isfinite(hist_roi_pct) else None,
                 "N_Windows": n_win,
             })
@@ -769,12 +963,13 @@ def compute_exotics_grids(
     bf10_e = bf10_by_tenor[erko_t]
     erko_smile = sabr_by_tenor[erko_t]
 
-    # Precompute rolling terminal ratios + path max/min ratios for continuous RKO comparison
+    # Precompute rolling terminal ratios + intraday OHLC path max/min ratios for continuous RKO comparison
     if len(spot_arr_full) > h_erko + 10:
         valid_e = spot_dates_full[:-h_erko] >= cutoff_dt
+        valid_e, regime_summary = _compute_regime_mask(spot_ser, valid_e, regime_filter)
         s0_e = spot_arr_full[:-h_erko]
         sT_e = spot_arr_full[h_erko:]
-        pmax_e, pmin_e = _rolling_path_extremes(spot_arr_full, h_erko)
+        pmax_e, pmin_e = _rolling_path_extremes(high_arr_full, h_erko, low_arr=low_arr_full)
         if int(np.sum(valid_e)) >= 10:
             erko_term_ratios = sT_e[valid_e] / s0_e[valid_e]
             erko_max_ratios = pmax_e[valid_e] / s0_e[valid_e]
@@ -849,26 +1044,40 @@ def compute_exotics_grids(
                 rko_pct_val, "RKO", erko_smile, strike=strike, barrier=barrier, is_call=is_call
             )
 
+            df_d_e = math.exp(-rd_e * T_erko)
             if n_win_e >= 10:
                 if is_call:
                     erko_survived = erko_term_ratios < b_mult
                     sweet_hit = (erko_term_ratios > k_mult) & (erko_term_ratios < b_mult)
-                    payoffs_pct = np.where(sweet_hit, (erko_term_ratios - k_mult) * 100.0, 0.0)
+                    raw_pay_e = np.where(sweet_hit, (erko_term_ratios - k_mult) * 100.0, 0.0)
                     rko_survived = erko_max_ratios < b_mult
+                    rko_sweet = sweet_hit & rko_survived
+                    raw_pay_r = np.where(rko_sweet, (erko_term_ratios - k_mult) * 100.0, 0.0)
                 else:
                     erko_survived = erko_term_ratios > b_mult
                     sweet_hit = (erko_term_ratios < k_mult) & (erko_term_ratios > b_mult)
-                    payoffs_pct = np.where(sweet_hit, (k_mult - erko_term_ratios) * 100.0, 0.0)
+                    raw_pay_e = np.where(sweet_hit, (k_mult - erko_term_ratios) * 100.0, 0.0)
                     rko_survived = erko_min_ratios > b_mult
+                    rko_sweet = sweet_hit & rko_survived
+                    raw_pay_r = np.where(rko_sweet, (k_mult - erko_term_ratios) * 100.0, 0.0)
 
+                payoffs_pct = raw_pay_e * df_d_e
+                rko_payoffs_pct = raw_pay_r * df_d_e
                 erko_surv_pct = float(np.mean(erko_survived) * 100.0)
                 rko_surv_pct = float(np.mean(rko_survived) * 100.0)
                 sweet_hit_pct = float(np.mean(sweet_hit) * 100.0)
+                rko_sweet_pct = float(np.mean(rko_sweet) * 100.0)
                 avg_payoff_pct = float(np.mean(payoffs_pct))
+                rko_avg_payoff_pct = float(np.mean(rko_payoffs_pct))
                 realized_mult = (avg_payoff_pct / px["erko_pct"]) if px["erko_pct"] > 1e-5 else 0.0
                 hist_roi_pct = (realized_mult - 1.0) * 100.0 if px["erko_pct"] > 1e-5 else 0.0
+                rko_roi_pct = ((rko_avg_payoff_pct / rko_pct_val) - 1.0) * 100.0 if rko_pct_val > 1e-5 else 0.0
+                long_edge_e = avg_payoff_pct - float(erko_ba["ask_pct"])
+                short_edge_e = float(erko_ba["bid_pct"]) - avg_payoff_pct
             else:
-                erko_surv_pct = rko_surv_pct = sweet_hit_pct = avg_payoff_pct = realized_mult = hist_roi_pct = float("nan")
+                erko_surv_pct = rko_surv_pct = sweet_hit_pct = rko_sweet_pct = float("nan")
+                avg_payoff_pct = rko_avg_payoff_pct = hist_roi_pct = rko_roi_pct = float("nan")
+                long_edge_e = short_edge_e = float("nan")
 
             erko_rows.append({
                 "Strike_Label": k_lbl,
@@ -892,8 +1101,13 @@ def compute_exotics_grids(
                 "Hist_Survival_%": round(erko_surv_pct, 1) if np.isfinite(erko_surv_pct) else None,
                 "RKO_Path_Surv_%": round(rko_surv_pct, 1) if np.isfinite(rko_surv_pct) else None,
                 "Sweet_Hit_%": round(sweet_hit_pct, 1) if np.isfinite(sweet_hit_pct) else None,
+                "RKO_Sweet_Hit_%": round(rko_sweet_pct, 1) if np.isfinite(rko_sweet_pct) else None,
                 "Avg_Payoff_%": round(avg_payoff_pct, 3) if np.isfinite(avg_payoff_pct) else None,
+                "RKO_Avg_Payoff_%": round(rko_avg_payoff_pct, 3) if np.isfinite(rko_avg_payoff_pct) else None,
+                "Long_Edge_%": round(long_edge_e, 3) if np.isfinite(long_edge_e) else None,
+                "Short_Edge_%": round(short_edge_e, 3) if np.isfinite(short_edge_e) else None,
                 "Hist_ROI_%": round(hist_roi_pct, 1) if np.isfinite(hist_roi_pct) else None,
+                "RKO_Hist_ROI_%": round(rko_roi_pct, 1) if np.isfinite(rko_roi_pct) else None,
                 "N_Windows": n_win_e,
             })
 
@@ -933,6 +1147,10 @@ def compute_exotics_grids(
         "erko_df": erko_df,
         "strike_step_pct": float(DEFAULT_STRIKE_STEP_PCT if strike_step_pct is None else strike_step_pct),
         "barrier_step_pct": float(DEFAULT_BARRIER_STEP_PCT if barrier_step_pct is None else barrier_step_pct),
+        "regime_filter": str(regime_filter or "all").strip().lower(),
+        "regime_summary": regime_summary,
+        "ohlc_monitoring_pct": round(ohlc_mon_pct, 1),
+        "catalysts_in_tenor": _list_catalysts_in_tenor(pair_u, erko_dates["val_date"], erko_dates["expiry_date"]),
     }
 
 
@@ -958,6 +1176,7 @@ def _load_pair_smile_and_spot_context(
     *,
     lookback_years: int = 3,
     data_access=None,
+    allow_ingest: bool = False,
 ) -> Dict[str, Any]:
     """Load canonical spot history, 5-pillar smiles (1M..1Y), exact FX dates, and live forward carry."""
     _dao = data_access or dao
@@ -973,13 +1192,14 @@ def _load_pair_smile_and_spot_context(
         symbols=(spot_sym,),
         start=spot_start,
         end=val_date.date(),
-        fields=("close_price",),
+        fields=("close_price", "high_price", "low_price"),
+        allow_ingest=allow_ingest,
     )
-    spot_wide = _pivot_history(res_spot.data if hasattr(res_spot, "data") else res_spot)
-    if spot_wide.empty or spot_sym not in spot_wide.columns:
+    spot_ser, high_ser, low_ser, ohlc_mon_pct = _extract_ohlc_spot_series(
+        res_spot.data if hasattr(res_spot, "data") else res_spot, spot_sym
+    )
+    if spot_ser.empty:
         raise ValueError(f"DataStatus.UNAVAILABLE: Canonical spot history unavailable for {pair_u} ({spot_sym}).")
-    spot_ser = pd.to_numeric(spot_wide[spot_sym], errors="coerce").dropna()
-    spot_ser = spot_ser[spot_ser > 0]
     if len(spot_ser) < 60:
         raise ValueError(f"DataStatus.UNAVAILABLE: Insufficient spot history for {pair_u} ({len(spot_ser)} obs).")
 
@@ -997,6 +1217,7 @@ def _load_pair_smile_and_spot_context(
                 start=val_date.date() - dt.timedelta(days=days),
                 end=val_date.date(),
                 fields=("close_price",),
+                allow_ingest=allow_ingest,
             )
             return _pivot_history(r.data if hasattr(r, "data") else r)
         except Exception:
@@ -1171,6 +1392,9 @@ def _load_pair_smile_and_spot_context(
         "pair": pair_u,
         "spot": spot_now,
         "spot_ser": spot_ser,
+        "high_ser": high_ser,
+        "low_ser": low_ser,
+        "ohlc_monitoring_pct": round(ohlc_mon_pct, 1),
         "as_of_date": as_of_str,
         "val_date": val_date.date(),
         "lookback_years": lb_yrs,
@@ -1195,15 +1419,19 @@ def compute_touch_dnt_grids(
     payout_ccy: str = "BASE",
     touch_barrier_pcts: Sequence[float] = DEFAULT_TOUCH_BARRIER_PCTS,
     dnt_side_pcts: Sequence[float] = DEFAULT_DNT_SIDE_PCTS,
+    regime_filter: str = "all",
     data_access=None,
+    allow_ingest: bool = False,
 ) -> Dict[str, Any]:
     """Compute One-Touch / No-Touch (Barrier × Tenor) and Double No-Touch (Lower × Upper Corridor)
-    structuring & empirical path-survival grids using Multi-Tenor Dupire-SLV + Vanna-Volga.
+    structuring & empirical intraday-OHLC path-survival grids using Multi-Tenor Dupire-SLV + Vanna-Volga.
     """
-    ctx = _load_pair_smile_and_spot_context(pair, lookback_years=lookback_years, data_access=data_access)
+    ctx = _load_pair_smile_and_spot_context(pair, lookback_years=lookback_years, data_access=data_access, allow_ingest=allow_ingest)
     pair_u = ctx["pair"]
     spot_now = ctx["spot"]
     spot_ser = ctx["spot_ser"]
+    high_ser = ctx.get("high_ser", spot_ser)
+    low_ser = ctx.get("low_ser", spot_ser)
     lb_yrs = ctx["lookback_years"]
     is_upper = str(direction or "UP").upper().strip() in ("UP", "CALL", "ABOVE", "HIGH")
     dir_label = "UP" if is_upper else "DOWN"
@@ -1214,17 +1442,23 @@ def compute_touch_dnt_grids(
 
     cutoff_dt = spot_ser.index[-1] - pd.Timedelta(days=int(lb_yrs * 365))
     spot_arr = spot_ser.to_numpy(dtype=float)
+    high_arr = high_ser.to_numpy(dtype=float)
+    low_arr = low_ser.to_numpy(dtype=float)
     spot_dates = spot_ser.index
+    regime_summary = "All History (Unconditional)"
 
-    # Precompute rolling path max/min ratios for each tenor
+    # Precompute rolling intraday-OHLC path max/min ratios for each tenor + causal regime mask
     path_max_by_t: Dict[int, np.ndarray] = {}
     path_min_by_t: Dict[int, np.ndarray] = {}
     for t in DIGITAL_TENORS_MONTHS:
         h = TENOR_TRADING_DAYS[t]
         if len(spot_arr) > h + 10:
-            pmax, pmin = _rolling_path_extremes(spot_arr, h)
+            pmax, pmin = _rolling_path_extremes(high_arr, h, low_arr=low_arr)
             s0 = spot_arr[:-h]
             valid = spot_dates[:-h] >= cutoff_dt
+            valid, r_sum = _compute_regime_mask(spot_ser, valid, regime_filter)
+            if t == dnt_t:
+                regime_summary = r_sum
             if int(np.sum(valid)) >= 10:
                 path_max_by_t[t] = pmax[valid] / s0[valid]
                 path_min_by_t[t] = pmin[valid] / s0[valid]
@@ -1265,9 +1499,11 @@ def compute_touch_dnt_grids(
                 nx=100,
                 nt=44,
             )
-            df_pay = math.exp(-(sm_t.rf if payout_role == "BASE" else sm_t.rd) * sm_t.tau) * 100.0
+            df_pay_dec = math.exp(-(sm_t.rf if payout_role == "BASE" else sm_t.rd) * sm_t.tau)
+            df_pay = df_pay_dec * 100.0
             ot_pct = float(ot_res["slv_pct"])
             nt_pct = max(0.0, df_pay - ot_pct)
+            ot_ba = estimate_exotic_bid_ask(ot_pct, "OT", sm_t, strike=barrier, barrier=barrier, is_call=is_upper, payout_role=payout_role)
             ot_mult = (100.0 / ot_pct) if ot_pct > 0.10 else 0.0
             nt_mult = (100.0 / nt_pct) if nt_pct > 0.10 else 0.0
 
@@ -1277,10 +1513,13 @@ def compute_touch_dnt_grids(
                 touched = (p_arr >= b_mult) if is_upper else (p_arr <= b_mult)
                 hist_touch = float(np.mean(touched) * 100.0)
                 hist_nt = 100.0 - hist_touch
-                ot_edge = hist_touch - ot_pct
-                ot_roi = ((hist_touch / ot_pct) - 1.0) * 100.0 if ot_pct > 0.15 else 0.0
+                hist_touch_pv = hist_touch * df_pay_dec
+                ot_edge = hist_touch_pv - ot_pct
+                long_edge = hist_touch_pv - float(ot_ba["ask_pct"])
+                short_edge = float(ot_ba["bid_pct"]) - hist_touch_pv
+                ot_roi = ((hist_touch_pv / ot_pct) - 1.0) * 100.0 if ot_pct > 0.15 else 0.0
             else:
-                hist_touch = hist_nt = ot_edge = ot_roi = float("nan")
+                hist_touch = hist_nt = ot_edge = long_edge = short_edge = ot_roi = float("nan")
 
             touch_rows.append({
                 "Barrier_Label": b_lbl,
@@ -1289,12 +1528,16 @@ def compute_touch_dnt_grids(
                 "Tenor": TENOR_LABELS[t],
                 "Tenor_M": t,
                 "OT_Prem_%": round(ot_pct, 2),
+                "Bid_%": ot_ba["bid_pct"],
+                "Ask_%": ot_ba["ask_pct"],
                 "NT_Prem_%": round(nt_pct, 2),
                 "OT_Payout_x": round(ot_mult, 2),
                 "NT_Payout_x": round(nt_mult, 2),
                 "Hist_Touch_%": round(hist_touch, 1) if np.isfinite(hist_touch) else None,
                 "Hist_NT_Surv_%": round(hist_nt, 1) if np.isfinite(hist_nt) else None,
                 "OT_Edge_%": round(ot_edge, 1) if np.isfinite(ot_edge) else None,
+                "Long_Edge_%": round(long_edge, 1) if np.isfinite(long_edge) else None,
+                "Short_Edge_%": round(short_edge, 1) if np.isfinite(short_edge) else None,
                 "OT_ROI_%": round(ot_roi, 1) if np.isfinite(ot_roi) else None,
                 "N_Windows": n_w,
             })
@@ -1362,15 +1605,20 @@ def compute_touch_dnt_grids(
                 )
             dnt_pct = float(np.clip(vv_dnt["price"] * 100.0, 0.0, 100.0))
             dnt_bs_pct = float(np.clip(vv_dnt["price_bs"] * 100.0, 0.0, 100.0))
+            dnt_ba = estimate_exotic_bid_ask(dnt_pct, "DNT", sm_dnt, strike=l_bar, barrier=u_bar, is_call=True, payout_role=payout_role)
             dnt_mult = (100.0 / dnt_pct) if dnt_pct > 0.15 else 0.0
+            df_dnt = math.exp(-(sm_dnt.rf if payout_role == "BASE" else sm_dnt.rd) * sm_dnt.tau)
 
             if n_w_dnt >= 10:
                 survived = (dnt_max < u_mult) & (dnt_min > l_mult)
                 hist_surv = float(np.mean(survived) * 100.0)
-                edge = hist_surv - dnt_pct
-                roi = ((hist_surv / dnt_pct) - 1.0) * 100.0 if dnt_pct > 0.2 else 0.0
+                hist_surv_pv = hist_surv * df_dnt
+                edge = hist_surv_pv - dnt_pct
+                long_edge = hist_surv_pv - float(dnt_ba["ask_pct"])
+                short_edge = float(dnt_ba["bid_pct"]) - hist_surv_pv
+                roi = ((hist_surv_pv / dnt_pct) - 1.0) * 100.0 if dnt_pct > 0.2 else 0.0
             else:
-                hist_surv = edge = roi = float("nan")
+                hist_surv = edge = long_edge = short_edge = roi = float("nan")
 
             dnt_rows.append({
                 "Lower_Label": l_lbl,
@@ -1382,10 +1630,14 @@ def compute_touch_dnt_grids(
                 "Width_%": round(lf + uf, 2),
                 "Tenor": TENOR_LABELS[dnt_t],
                 "DNT_Prem_%": round(dnt_pct, 2),
+                "Bid_%": dnt_ba["bid_pct"],
+                "Ask_%": dnt_ba["ask_pct"],
                 "DNT_BS_%": round(dnt_bs_pct, 2),
                 "Max_Payout_x": round(dnt_mult, 2),
                 "Hist_DNT_Surv_%": round(hist_surv, 1) if np.isfinite(hist_surv) else None,
                 "Edge_%": round(edge, 1) if np.isfinite(edge) else None,
+                "Long_Edge_%": round(long_edge, 1) if np.isfinite(long_edge) else None,
+                "Short_Edge_%": round(short_edge, 1) if np.isfinite(short_edge) else None,
                 "Hist_ROI_%": round(roi, 1) if np.isfinite(roi) else None,
                 "N_Windows": n_w_dnt,
             })
@@ -1413,6 +1665,183 @@ def compute_touch_dnt_grids(
         "dnt_lower_labels": dnt_lower_labels,
         "dnt_upper_labels": dnt_upper_labels,
         "dnt_df": dnt_df,
+        "regime_filter": str(regime_filter or "all").strip().lower(),
+        "regime_summary": regime_summary,
+        "ohlc_monitoring_pct": ctx.get("ohlc_monitoring_pct", 0.0),
+        "catalysts_in_tenor": _list_catalysts_in_tenor(pair_u, ctx["dates_by_tenor"][dnt_t]["val_date"], ctx["dates_by_tenor"][dnt_t]["expiry_date"]),
+    }
+
+
+def compute_vanilla_spread_grids(
+    pair: str,
+    *,
+    tenor_months: int = 3,
+    lookback_years: int = 3,
+    strike_step_pct: Optional[float] = None,
+    cap_step_pct: Optional[float] = None,
+    regime_filter: str = "all",
+    data_access=None,
+    allow_ingest: bool = False,
+) -> Dict[str, Any]:
+    """Compute **Vanilla Call Spread** (Long K1 Call / Short K2 Call, K1 < K2) and
+    **Vanilla Put Spread** (Long K1 Put / Short K2 Put, K1 > K2) structuring grids
+    with 5-pillar SABR pricing, dealer Bid/Ask, signed 1M roll-down, and discounted
+    regime-conditioned historical payoff analytics.
+    """
+    ctx = _load_pair_smile_and_spot_context(
+        pair, lookback_years=lookback_years, data_access=data_access, allow_ingest=allow_ingest
+    )
+    pair_u = ctx["pair"]
+    spot_now = ctx["spot"]
+    spot_ser = ctx["spot_ser"]
+    lb_yrs = ctx["lookback_years"]
+    t_m = int(tenor_months or 3)
+    if t_m not in TENOR_TRADING_DAYS:
+        t_m = 3
+
+    _, k1_otms, k2_otms = build_strike_barrier_ladders(
+        DEFAULT_STRIKE_STEP_PCT if strike_step_pct is None else strike_step_pct,
+        DEFAULT_BARRIER_STEP_PCT if cap_step_pct is None else cap_step_pct,
+    )
+
+    sm = ctx["sabr_by_tenor"][t_m]
+    d_t = ctx["dates_by_tenor"][t_m]
+    days_to_exp = max(1.0, sm.tau * 365.0)
+    adv_d = min(30.0, max(0.0, days_to_exp - 1.0))
+    sm_fwd = _make_rolled_smile(sm, max(1.0 / 365.0, sm.tau - adv_d / 365.0)) if adv_d > 0.0 else sm
+    df_d = math.exp(-sm.rd * sm.tau)
+
+    # Causal rolling terminal return ratios over horizon h with regime filter
+    h = TENOR_TRADING_DAYS[t_m]
+    cutoff_dt = spot_ser.index[-1] - pd.Timedelta(days=int(lb_yrs * 365))
+    spot_arr = spot_ser.to_numpy(dtype=float)
+    spot_dates = spot_ser.index
+    regime_summary = "All History (Unconditional)"
+    if len(spot_arr) > h + 10:
+        valid = spot_dates[:-h] >= cutoff_dt
+        valid, regime_summary = _compute_regime_mask(spot_ser, valid, regime_filter)
+        s0 = spot_arr[:-h]
+        sT = spot_arr[h:]
+        term_ratios = (sT[valid] / s0[valid]) if int(np.sum(valid)) >= 10 else (sT / s0)
+    else:
+        term_ratios = np.array([], dtype=float)
+    n_win = int(len(term_ratios))
+
+    def _build_side(is_call: bool) -> Tuple[List[str], List[str], pd.DataFrame]:
+        sign = 1.0 if is_call else -1.0
+        k1_labels: List[str] = []
+        k2_labels: List[str] = []
+        for k2_f in k2_otms:
+            k2_lvl = spot_now * (1.0 + sign * float(k2_f) / 100.0)
+            k2_labels.append(f"{_format_fx_level(pair_u, k2_lvl)} ({float(k2_f):g}% Cap)")
+
+        rows: List[Dict[str, Any]] = []
+        for k1_f in k1_otms:
+            kf1 = float(k1_f)
+            k1_mult = 1.0 + sign * kf1 / 100.0
+            k1 = spot_now * k1_mult
+            k1_lbl = f"{_format_fx_level(pair_u, k1)} ({'ATM' if abs(kf1) < 1e-6 else f'{kf1:g}% K1'})"
+            k1_labels.append(k1_lbl)
+
+            van1 = float(sabr_vanilla_price(sm, k1, is_call)["price_pct_base"])
+            van1_fwd = float(sabr_vanilla_price(sm_fwd, k1, is_call)["price_pct_base"])
+
+            for idx2, k2_f in enumerate(k2_otms):
+                kf2 = float(k2_f)
+                if kf2 <= kf1 + 0.25:
+                    continue
+                k2_mult = 1.0 + sign * kf2 / 100.0
+                k2 = spot_now * k2_mult
+                k2_lbl = k2_labels[idx2]
+
+                van2 = float(sabr_vanilla_price(sm, k2, is_call)["price_pct_base"])
+                van2_fwd = float(sabr_vanilla_price(sm_fwd, k2, is_call)["price_pct_base"])
+                spread_pct = max(0.0, van1 - van2)
+                spread_fwd = max(0.0, van1_fwd - van2_fwd)
+
+                half_spr = max(0.012, 0.025 * spread_pct + 0.008 * van1)
+                bid_pct = max(0.0, spread_pct - half_spr)
+                ask_pct = spread_pct + half_spr
+
+                discount_pct = ((1.0 - spread_pct / van1) * 100.0) if van1 > 1e-8 else 0.0
+                max_pay_pct = abs(k2 - k1) / spot_now * 100.0
+                max_pay_x = (max_pay_pct / spread_pct) if spread_pct > 1e-5 else 0.0
+                be_lvl = k1 + (spread_pct / 100.0) * spot_now if is_call else k1 - (spread_pct / 100.0) * spot_now
+                roll_1m_pct = ((spread_pct - spread_fwd) / spread_pct * 100.0) if (adv_d > 0.0 and spread_pct > 1e-5) else 0.0
+
+                if n_win >= 10:
+                    width_mult = abs(k2_mult - k1_mult)
+                    if is_call:
+                        raw_pay = np.clip(term_ratios - k1_mult, 0.0, width_mult) * 100.0
+                        max_hit = term_ratios >= k2_mult
+                    else:
+                        raw_pay = np.clip(k1_mult - term_ratios, 0.0, width_mult) * 100.0
+                        max_hit = term_ratios <= k2_mult
+                    disc_pay = raw_pay * df_d
+                    prob_profit = float(np.mean(raw_pay > spread_pct) * 100.0)
+                    max_hit_pct = float(np.mean(max_hit) * 100.0)
+                    avg_pay = float(np.mean(disc_pay))
+                    long_edge = avg_pay - ask_pct
+                    short_edge = bid_pct - avg_pay
+                    hist_roi = ((avg_pay / spread_pct) - 1.0) * 100.0 if spread_pct > 1e-5 else 0.0
+                else:
+                    prob_profit = max_hit_pct = avg_pay = long_edge = short_edge = hist_roi = float("nan")
+
+                rows.append({
+                    "K1_Label": k1_lbl,
+                    "K2_Label": k2_lbl,
+                    "K1": round(k1, 6),
+                    "K2": round(k2, 6),
+                    "K1_OTM_%": round(kf1, 2),
+                    "K2_OTM_%": round(kf2, 2),
+                    "Width_%": round(kf2 - kf1, 2),
+                    "Tenor": TENOR_LABELS[t_m],
+                    "Spread_%": round(spread_pct, 3),
+                    "Bid_%": round(bid_pct, 3),
+                    "Ask_%": round(ask_pct, 3),
+                    "Long_Leg_%": round(van1, 3),
+                    "Short_Leg_%": round(van2, 3),
+                    "Discount_%": round(discount_pct, 1),
+                    "Max_Payout_%": round(max_pay_pct, 2),
+                    "Max_Payout_x": round(max_pay_x, 2),
+                    "Breakeven": round(be_lvl, 6),
+                    "Breakeven_Fmt": _format_fx_level(pair_u, be_lvl),
+                    "Roll_1M_%": round(roll_1m_pct, 1) if np.isfinite(roll_1m_pct) else None,
+                    "Prob_Profit_%": round(prob_profit, 1) if np.isfinite(prob_profit) else None,
+                    "Max_Pay_Hit_%": round(max_hit_pct, 1) if np.isfinite(max_hit_pct) else None,
+                    "Avg_Payoff_%": round(avg_pay, 3) if np.isfinite(avg_pay) else None,
+                    "Long_Edge_%": round(long_edge, 3) if np.isfinite(long_edge) else None,
+                    "Short_Edge_%": round(short_edge, 3) if np.isfinite(short_edge) else None,
+                    "Hist_ROI_%": round(hist_roi, 1) if np.isfinite(hist_roi) else None,
+                    "N_Windows": n_win,
+                })
+        return k1_labels, k2_labels, pd.DataFrame(rows)
+
+    c_k1, c_k2, call_df = _build_side(True)
+    p_k1, p_k2, put_df = _build_side(False)
+
+    return {
+        "pair": pair_u,
+        "spot": round(spot_now, 6),
+        "spot_fmt": _format_fx_level(pair_u, spot_now),
+        "as_of_date": ctx["as_of_date"],
+        "tenor": TENOR_LABELS[t_m],
+        "tenor_months": t_m,
+        "atm_vol_pct": round(ctx["atm_by_tenor"][t_m] * 100.0, 2),
+        "rr25_pct": round(ctx["rr_by_tenor"][t_m] * 100.0, 2),
+        "bf25_pct": round(ctx["bf_by_tenor"][t_m] * 100.0, 2),
+        "carry_pct": round((sm.rd - sm.rf) * 100.0, 2),
+        "lookback_years": lb_yrs,
+        "regime_filter": str(regime_filter or "all").strip().lower(),
+        "regime_summary": regime_summary,
+        "ohlc_monitoring_pct": ctx.get("ohlc_monitoring_pct", 0.0),
+        "catalysts_in_tenor": _list_catalysts_in_tenor(pair_u, d_t["val_date"], d_t["expiry_date"]),
+        "call_k1_labels": c_k1,
+        "call_k2_labels": c_k2,
+        "call_spread_df": call_df,
+        "put_k1_labels": p_k1,
+        "put_k2_labels": p_k2,
+        "put_spread_df": put_df,
     }
 
 
@@ -1429,4 +1858,5 @@ __all__ = [
     "refresh_live_fx_smiles",
     "compute_exotics_grids",
     "compute_touch_dnt_grids",
+    "compute_vanilla_spread_grids",
 ]

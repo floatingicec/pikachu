@@ -82,7 +82,8 @@ def calculate_net_bop_flow_pressure(conversion_ratio: float = 0.50) -> Dict[str,
         hh_df = load_household_overseas_investment()
 
         latest_ca_usd_bn = (ca_df["ca_balance_usd_mn"].iloc[-1] / 1000.0) if not ca_df.empty else 61.46
-        latest_semi_usd_bn = (ca_df["semiconductor_usd_mn"].iloc[-1] / 1000.0) if not ca_df.empty else 60.30
+        raw_semi = ca_df["semiconductor_usd_mn"].iloc[-1] if not ca_df.empty else None
+        latest_semi_usd_bn = (float(raw_semi) / 1000.0) if (raw_semi is not None and pd.notna(raw_semi)) else 0.0
         latest_ca_period = str(ca_df["period"].iloc[-1]) if not ca_df.empty else "9/30/2026"
 
         exporter_usd_supply = round(max(latest_ca_usd_bn * conversion_ratio, 0.0), 1)

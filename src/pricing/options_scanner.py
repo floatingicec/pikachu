@@ -8,7 +8,7 @@ import pandas as pd
 import numpy as np
 import datetime as _dt
 import math
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from src.data import dao
 from src.data.access.types import AccessPolicy
 from src.risk.vol_analyzer import _pair_to_vol_ticker, _pair_to_spot_ticker
@@ -108,6 +108,7 @@ def get_implied_rates(
     tenors: List[int],
     *,
     data_access=dao,
+    allow_ingest: bool = False,
 ) -> Dict[str, Dict[int, Dict[str, float]]]:
     """
     Fetch USD OIS and FX forwards to compute implied domestic (``rf``) and foreign (``div``) rates.
@@ -173,11 +174,20 @@ def get_implied_rates(
         "symbols": tuple(batch_syms) if batch_syms else requested_ois,
         "start": val_date - _dt.timedelta(days=45),
         "end": val_date,
-        "policy": AccessPolicy.BACKTEST if use_sofr_canonical else AccessPolicy.ANALYSIS,
     }
     if use_sofr_canonical:
-        hist_kwargs["knowledge_cutoff"] = _dt.datetime.now(_dt.timezone.utc)
-    ois_res = data_access.market.history(**hist_kwargs)
+        from src.data.access.live_helpers import load_live_history
+        ois_res = load_live_history(
+            data_access,
+            symbols=hist_kwargs["symbols"],
+            start=hist_kwargs["start"].date() if isinstance(hist_kwargs["start"], _dt.datetime) else hist_kwargs["start"],
+            end=hist_kwargs["end"].date() if isinstance(hist_kwargs["end"], _dt.datetime) else hist_kwargs["end"],
+            fields=("close_price",),
+            allow_ingest=allow_ingest,
+        )
+    else:
+        hist_kwargs["policy"] = AccessPolicy.ANALYSIS
+        ois_res = data_access.market.history(**hist_kwargs)
     try:
         ois_df = ois_res.require_usable() if hasattr(ois_res, "require_usable") else getattr(ois_res, "data", ois_res)
     except Exception:
@@ -309,59 +319,229 @@ def get_implied_rates(
             }
     return results
 
+def _format_dir_label(pair: str, side: str) -> str:
+    """Format FX option direction unambiguously, e.g. 'EUR C / USD P' or 'USD C / JPY P'."""
+    p = str(pair or "EURUSD").replace(" Curncy", "").strip().upper()
+    base = p[:3] if len(p) >= 6 else "BASE"
+    quote = p[3:6] if len(p) >= 6 else "QUOTE"
+    is_call = str(side or "CALL").upper() in ("CALL", "C", "UP")
+    return f"{base} C / {quote} P" if is_call else f"{base} P / {quote} C"
+
+
+def _pivot_field(df: Optional[pd.DataFrame], field: str = "close_price") -> pd.DataFrame:
+    """Return wide DataFrame indexed by trade_date with symbols as columns for ``field``."""
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+        return pd.DataFrame()
+    if isinstance(df.columns, pd.MultiIndex):
+        lvl1 = df.columns.get_level_values(1)
+        lvl0 = df.columns.get_level_values(0)
+        if field in lvl1:
+            sub = df.xs(field, axis=1, level=1)
+        elif field in lvl0:
+            sub = df.xs(field, axis=1, level=0)
+        else:
+            return pd.DataFrame()
+        wide = sub.apply(pd.to_numeric, errors="coerce").sort_index()
+        try:
+            wide.index = pd.to_datetime(wide.index)
+        except Exception:
+            pass
+        return wide
+    if {"trade_date", "symbol"}.issubset(df.columns):
+        col = field if field in df.columns else ("close_price" if "close_price" in df.columns else None)
+        if col is None:
+            return pd.DataFrame()
+        work = df[["trade_date", "symbol", col]].copy()
+        work[col] = pd.to_numeric(work[col], errors="coerce")
+        piv = work.pivot_table(index="trade_date", columns="symbol", values=col, aggfunc="last").sort_index()
+        piv.index = pd.to_datetime(piv.index)
+        return piv
+    if field == "close_price":
+        wide = df.apply(pd.to_numeric, errors="coerce").sort_index()
+        try:
+            wide.index = pd.to_datetime(wide.index)
+        except Exception:
+            pass
+        return wide
+    return pd.DataFrame()
+
+
+def _calc_pctile_and_1m_chg(series: pd.Series) -> tuple[float, float]:
+    """Return (percentile 0..100, 1M shift pts) for a trailing series."""
+    clean = pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    if len(clean) <= 30:
+        return float("nan"), float("nan")
+    arr = clean.to_numpy(dtype=float)
+    ptile = float((arr[-1] > arr).mean() * 100.0)
+    if len(arr) > 21:
+        shifted = arr[:-21]
+        ptile_1m = float((arr[-21] > shifted).mean() * 100.0) if len(shifted) >= 10 else ptile
+        ptile_chg = ptile - ptile_1m
+    else:
+        ptile_chg = 0.0
+    return ptile, ptile_chg
+
+
+def _compute_dnt_hist_survival(
+    close_ser: pd.Series,
+    high_ser: Optional[pd.Series],
+    low_ser: Optional[pd.Series],
+    lower_bar: float,
+    upper_bar: float,
+    horizon_td: int,
+    spot_now: float,
+) -> float:
+    """Compute intraday-OHLC rolling survival rate (%) inside relative corridor [lo/S0, hi/S0]."""
+    if spot_now <= 0 or not (math.isfinite(lower_bar) and math.isfinite(upper_bar)) or upper_bar <= lower_bar:
+        return float("nan")
+    c_clean = pd.to_numeric(close_ser, errors="coerce").dropna()
+    if len(c_clean) <= horizon_td + 15:
+        return float("nan")
+    c_arr = c_clean.to_numpy(dtype=float)
+    if high_ser is not None and not high_ser.empty:
+        h_arr = pd.to_numeric(high_ser.reindex(c_clean.index), errors="coerce").combine_first(c_clean).to_numpy(dtype=float)
+    else:
+        h_arr = c_arr
+    if low_ser is not None and not low_ser.empty:
+        l_arr = pd.to_numeric(low_ser.reindex(c_clean.index), errors="coerce").combine_first(c_clean).to_numpy(dtype=float)
+    else:
+        l_arr = c_arr
+    lo_mult = lower_bar / spot_now
+    hi_mult = upper_bar / spot_now
+    s0 = c_arr[:-horizon_td]
+    h_win = np.lib.stride_tricks.sliding_window_view(h_arr[1:], window_shape=horizon_td)
+    l_win = np.lib.stride_tricks.sliding_window_view(l_arr[1:], window_shape=horizon_td)
+    pmax = np.max(h_win, axis=1) / s0
+    pmin = np.min(l_win, axis=1) / s0
+    survived = (pmax < hi_mult) & (pmin > lo_mult)
+    return float(np.mean(survived) * 100.0)
+
+
 class OptionsScanner:
     def __init__(self, *, data_access=dao):
         self._dao = data_access
         self.lookback = 365 # 1 year history for percentiles
 
-    def calculate_scanner_metrics(self, pairs: List[str] = None) -> Dict[str, Dict[str, pd.DataFrame]]:
-        """Returns {'Vanilla': {'CALL': df, 'PUT': df}, 'Digital': {'CALL': df, 'PUT': df}, 'DNT': df}"""
+    def calculate_scanner_metrics(
+        self,
+        pairs: List[str] = None,
+        *,
+        strike_mode: str = "delta_25",
+        rko_mode: str = "vv_fast",
+        allow_ingest: bool = False,
+    ) -> Dict[str, Any]:
+        """Returns {'Vanilla', 'Digital', 'ERKO', 'RKO', 'DNT', 'is_stale', 'stale_message', 'strike_mode', 'smiles_snapshot'}.
+
+        ``strike_mode`` options:
+          - ``'delta_25'`` (default): 25D strike / 10D KO barrier
+          - ``'delta_15'``: 15D strike / 5D KO barrier
+          - ``'delta_25_15_ko'``: 25D strike / 15D KO barrier (tight corridor)
+          - ``'sigma'``: forward-centered 0.75σ strike / 1.50σ KO barrier
+          - ``'fixed_pct'``: legacy 2.5% / 5% / 10% spot OTM
+        """
         if pairs is None:
             pairs = FX_PAIRS
-            
+
+        mode = str(strike_mode or "delta_25").strip().lower()
+        if mode not in {"delta_25", "delta_15", "delta_25_15_ko", "sigma", "fixed_pct"}:
+            mode = "delta_25"
+        rko_m = str(rko_mode or "vv_fast").strip().lower()
+
         from src.pricing.fx_sabr_slv_pricer import (
             calibrate_fx_sabr_smile,
             fx_option_dates,
             sabr_digital_price,
             sabr_erko_price,
+            sabr_halfway_decay,
+            sabr_monthly_roll_down,
+            sabr_strike_for_delta,
             sabr_vanilla_price,
             slv_rko_price,
+            vv_solve_dnt_corridor,
         )
+        from src.pricing.vanna_volga_exotics import vanna_volga_price_and_greeks
         from src.pricing.ql_opt import ql_opt
+
         val_date = _dt.datetime.now()
         tenors = [1, 3, 6, 12]
-        
+        horizon_td_map = {1: 21, 3: 63, 6: 126, 12: 252}
+
         rates_map = get_implied_rates(
             pairs,
             val_date,
             tenors,
             data_access=self._dao,
+            allow_ingest=allow_ingest,
         )
-        
-        # Build BBG tickers
-        all_tickers = []
+
+        # Build BBG tickers (spots + ATM vols + 1Y 25BF for true Fly/vol %tile)
+        spot_tickers: List[str] = []
+        vol_tickers: List[str] = []
+        bf_hist_tickers: List[str] = []
+        avail_syms = _get_canonical_instruments_set(self._dao) if self._dao is dao else set()
         for p in pairs:
-            all_tickers.append(_pair_to_spot_ticker(p))
+            sp_t = _pair_to_spot_ticker(p)
+            spot_tickers.append(sp_t)
             for t in tenors:
-                all_tickers.append(_pair_to_vol_ticker(p, t))
-                
-        hist_res = self._dao.market.history(
-            symbols=tuple(all_tickers),
-            start=val_date - _dt.timedelta(days=self.lookback),
-            end=val_date,
-            policy=AccessPolicy.ANALYSIS,
-        )
-        stale_warnings = [w for w in hist_res.warnings if w.code == "STALE_MARKET_DATA"]
+                vol_tickers.append(_pair_to_vol_ticker(p, t))
+                if t in (1, 3, 12):
+                    bf_t = _pair_to_bf_ticker(str(p).replace(" Curncy", "").strip().upper(), t, 25)
+                    if (not avail_syms) or (bf_t in avail_syms):
+                        bf_hist_tickers.append(bf_t)
+
+        all_tickers = tuple(dict.fromkeys(spot_tickers + vol_tickers))
+        start_dt = val_date - _dt.timedelta(days=self.lookback)
+
+        if self._dao is dao:
+            from src.data.access.live_helpers import load_live_history
+            spot_res = load_live_history(
+                self._dao,
+                symbols=tuple(dict.fromkeys(spot_tickers)),
+                start=start_dt.date(),
+                end=val_date.date(),
+                fields=("close_price", "high_price", "low_price"),
+                allow_ingest=allow_ingest,
+            )
+            vol_res = load_live_history(
+                self._dao,
+                symbols=tuple(dict.fromkeys(vol_tickers + bf_hist_tickers)),
+                start=start_dt.date(),
+                end=val_date.date(),
+                fields=("close_price",),
+                allow_ingest=allow_ingest,
+            )
+            spot_raw = spot_res.data if hasattr(spot_res, "data") else spot_res
+            vol_raw = vol_res.data if hasattr(vol_res, "data") else vol_res
+            warnings_all = list(getattr(spot_res, "warnings", ())) + list(getattr(vol_res, "warnings", ()))
+            stale_warnings = [w for w in warnings_all if getattr(w, "code", None) == "STALE_MARKET_DATA"]
+            df_close_spot = _pivot_field(spot_raw, "close_price")
+            df_high_spot = _pivot_field(spot_raw, "high_price")
+            df_low_spot = _pivot_field(spot_raw, "low_price")
+            df_vol_wide = _pivot_field(vol_raw, "close_price")
+            if not df_close_spot.empty and not df_vol_wide.empty:
+                df_hist = pd.concat([df_close_spot, df_vol_wide], axis=1)
+                df_hist = df_hist.loc[:, ~df_hist.columns.duplicated()]
+            else:
+                df_hist = df_close_spot if not df_close_spot.empty else df_vol_wide
+        else:
+            hist_res = self._dao.market.history(
+                symbols=all_tickers,
+                start=start_dt,
+                end=val_date,
+                policy=AccessPolicy.ANALYSIS,
+            )
+            stale_warnings = [w for w in getattr(hist_res, "warnings", ()) if getattr(w, "code", None) == "STALE_MARKET_DATA"]
+            df_hist = hist_res.data.copy() if hist_res.data is not None and not hist_res.data.empty else pd.DataFrame()
+            df_high_spot = pd.DataFrame()
+            df_low_spot = pd.DataFrame()
+
         is_stale = len(stale_warnings) > 0
         stale_message = stale_warnings[0].message if is_stale else None
 
-        df_hist = hist_res.data.copy() if hist_res.data is not None and not hist_res.data.empty else pd.DataFrame()
-
-        # Batch-fetch latest 25D & 10D smile pillars (RR/BF) from canonical DB for 5-pillar SABR / SLV pricing
+        # Batch-fetch latest 25D & 10D smile pillars (RR/BF) from canonical DB for 5-pillar SABR pricing
         smile_latest_map: Dict[str, float] = {}
         smile_sym_lookup: Dict[tuple, str] = {}
         if self._dao is dao:
-            avail_syms = _get_canonical_instruments_set(self._dao)
             smile_batch: List[str] = []
             for p in pairs:
                 pu = str(p).replace(" Curncy", "").strip().upper()
@@ -384,22 +564,23 @@ class OptionsScanner:
                     sm_res = load_live_history(
                         self._dao,
                         symbols=tuple(dict.fromkeys(smile_batch)),
-                        start=val_date - _dt.timedelta(days=45),
-                        end=val_date,
+                        start=(val_date - _dt.timedelta(days=45)).date(),
+                        end=val_date.date(),
                         fields=("close_price",),
-                        as_of=val_date if val_date < _dt.date.today() else None,
+                        allow_ingest=allow_ingest,
                     )
                     sm_df = sm_res.data if hasattr(sm_res, "data") else sm_res
                     smile_latest_map = _extract_latest_series_map(sm_df, list(dict.fromkeys(smile_batch)))
                 except Exception:
                     smile_latest_map = {}
-        
+
         res_vanilla = {"CALL": [], "PUT": []}
         res_digital = {"CALL": [], "PUT": []}
         res_erko = {"CALL": [], "PUT": []}
         res_rko = {"CALL": [], "PUT": []}
         res_dnt = []
-        
+        smiles_snapshot: Dict[str, Dict[str, Any]] = {}
+
         if df_hist is None or df_hist.empty:
             return {
                 "Vanilla": {"CALL": pd.DataFrame(), "PUT": pd.DataFrame()},
@@ -409,28 +590,34 @@ class OptionsScanner:
                 "DNT": pd.DataFrame(),
                 "is_stale": is_stale,
                 "stale_message": stale_message,
+                "strike_mode": mode,
+                "smiles_snapshot": smiles_snapshot,
             }
-            
+
         vanilla_configs = {3: 0.025, 6: 0.050, 12: 0.100}
-        
+
         for p in pairs:
             spot_t = _pair_to_spot_ticker(p)
-            if spot_t not in df_hist.columns: continue
-            
-            spot_series = df_hist[spot_t].dropna()
-            if spot_series.empty: continue
-            current_spot = spot_series.iloc[-1]
-            
-            v_row_call = {"CCY": p}
-            v_row_put = {"CCY": p}
-            d_row_call = {"CCY": p}
-            d_row_put = {"CCY": p}
-            e_row_call = {"CCY": p}
-            e_row_put = {"CCY": p}
-            r_row_call = {"CCY": p}
-            r_row_put = {"CCY": p}
-            dnt_row = {"Currency": p}
-            
+            if spot_t not in df_hist.columns:
+                continue
+
+            spot_series = pd.to_numeric(df_hist[spot_t], errors="coerce").dropna()
+            if spot_series.empty:
+                continue
+            current_spot = float(spot_series.iloc[-1])
+            high_ser = df_high_spot[spot_t] if (not df_high_spot.empty and spot_t in df_high_spot.columns) else None
+            low_ser = df_low_spot[spot_t] if (not df_low_spot.empty and spot_t in df_low_spot.columns) else None
+
+            v_row_call = {"CCY": p, "Spot": current_spot, "Strike_Mode": mode}
+            v_row_put = {"CCY": p, "Spot": current_spot, "Strike_Mode": mode}
+            d_row_call = {"CCY": p, "Spot": current_spot, "Strike_Mode": mode}
+            d_row_put = {"CCY": p, "Spot": current_spot, "Strike_Mode": mode}
+            e_row_call = {"CCY": p, "Spot": current_spot, "Strike_Mode": mode}
+            e_row_put = {"CCY": p, "Spot": current_spot, "Strike_Mode": mode}
+            r_row_call = {"CCY": p, "Spot": current_spot, "Strike_Mode": mode}
+            r_row_put = {"CCY": p, "Spot": current_spot, "Strike_Mode": mode}
+            dnt_row = {"Currency": p, "Spot": current_spot}
+
             pu_clean = str(p).replace(" Curncy", "").strip().upper()
             pair_dates_by_t = {
                 tm: fx_option_dates(pu_clean, tm, val_date=val_date.date()) for tm in tenors
@@ -441,7 +628,7 @@ class OptionsScanner:
                 vt_m = _pair_to_vol_ticker(p, tm)
                 if vt_m not in df_hist.columns:
                     continue
-                vs_m = df_hist[vt_m].dropna()
+                vs_m = pd.to_numeric(df_hist[vt_m], errors="coerce").dropna()
                 if vs_m.empty:
                     continue
                 c_vol_m = float(vs_m.iloc[-1]) / 100.0
@@ -467,120 +654,243 @@ class OptionsScanner:
                 pair_smiles_by_t[tm] = sm_m
                 pair_smiles_by_tau[t_yr_m] = sm_m
 
+            smiles_snapshot[pu_clean] = {}
+
             for t in tenors:
                 vol_t = _pair_to_vol_ticker(p, t)
-                if vol_t not in df_hist.columns: continue
-                vol_series = df_hist[vol_t].dropna()
-                if vol_series.empty: continue
-                
-                current_vol = vol_series.iloc[-1] / 100.0
-                rf = rates_map[p][t]['rf']
-                div = rates_map[p][t]['div']
+                if vol_t not in df_hist.columns:
+                    continue
+                vol_series = pd.to_numeric(df_hist[vol_t], errors="coerce").dropna()
+                if vol_series.empty:
+                    continue
+
+                current_vol = float(vol_series.iloc[-1]) / 100.0
+                rf = float(rates_map[p][t]['rf'])
+                div = float(rates_map[p][t]['div'])
                 exp_date_obj = pair_dates_by_t[t]['expiry_date']
                 expiry = _dt.datetime.combine(exp_date_obj, _dt.time.min)
-                
-                # Percentiles
-                if len(vol_series) > 30:
-                    ptile = (vol_series.iloc[-1] > vol_series).mean() * 100
-                    ptile_1m = (vol_series.iloc[-21] > vol_series.shift(21)).mean() * 100 if len(vol_series) > 21 else ptile
-                    ptile_chg = ptile - ptile_1m
-                else:
-                    ptile = ptile_chg = np.nan
-                    
-                # Vanilla / Digital / ERKO / RKO (only 3, 6, 12) — 5-Pt Spline-SABR BL & 65/35 Multi-Tenor TS-SLV
-                if t in vanilla_configs and t in pair_smiles_by_t:
+
+                # True ATM vol 1Y percentile & 1M shift
+                ptile, ptile_chg = _calc_pctile_and_1m_chg(vol_series)
+                if t == 1:
+                    v_row_call["1m_%tile"] = ptile
+                    v_row_put["1m_%tile"] = ptile
+
+                # True 25BF / ATM Fly-to-Vol ratio percentile (NaN when <30 obs — never copy ATM %tile!)
+                bf_t_sym = _pair_to_bf_ticker(pu_clean, t, 25)
+                fly_vol_ptile = float("nan")
+                if bf_t_sym in df_hist.columns:
+                    bf_ser = pd.to_numeric(df_hist[bf_t_sym], errors="coerce").dropna()
+                    aligned_atm = vol_series.reindex(bf_ser.index)
+                    ratio_ser = (bf_ser / aligned_atm.where(aligned_atm > 0.1)).replace([np.inf, -np.inf], np.nan).dropna()
+                    if len(ratio_ser) > 30:
+                        fly_vol_ptile, _ = _calc_pctile_and_1m_chg(ratio_ser)
+
+                smile_obj = pair_smiles_by_t.get(t)
+                if smile_obj is not None:
+                    smiles_snapshot[pu_clean][f"{t}m"] = {
+                        "spot": current_spot,
+                        "tau": float(smile_obj.tau),
+                        "rd": rf,
+                        "rf": div,
+                        "carry_pct": round((rf - div) * 100.0, 3),
+                        "atm_pct": round(current_vol * 100.0, 3),
+                        "rr25_pct": round(smile_obj.rr25 * 100.0, 3),
+                        "bf25_pct": round(smile_obj.bf25 * 100.0, 3),
+                        "rr10_pct": round(smile_obj.rr10 * 100.0, 3) if smile_obj.rr10 is not None else None,
+                        "bf10_pct": round(smile_obj.bf10 * 100.0, 3) if smile_obj.bf10 is not None else None,
+                        "atm_pctile": round(ptile, 1) if np.isfinite(ptile) else None,
+                        "fly_vol_pctile": round(fly_vol_ptile, 1) if np.isfinite(fly_vol_ptile) else None,
+                        "num_pillars": int(smile_obj.num_pillars),
+                        "expiry_date": str(exp_date_obj),
+                    }
+
+                # Vanilla / Digital / ERKO / RKO (3, 6, 12) — 5-Pt Spline-SABR BL & Fast VV / TS-SLV RKO
+                if t in vanilla_configs and smile_obj is not None:
                     otms = vanilla_configs[t]
-                    smile_obj = pair_smiles_by_t[t]
                     dig_payout_role = "BASE" if pu_clean.startswith("USD") else "QUOTE"
+                    fwd_t = float(smile_obj.forward)
+                    st_t = current_vol * math.sqrt(float(smile_obj.tau))
 
                     for direction, v_dict, d_dict, e_dict, r_dict in [
                         ('call', v_row_call, d_row_call, e_row_call, r_row_call),
                         ('put', v_row_put, d_row_put, e_row_put, r_row_put)
                     ]:
                         is_call_dir = direction == 'call'
-                        strike = current_spot * (1 + otms) if is_call_dir else current_spot * (1 - otms)
-                        barrier = current_spot * (1 + otms * 2.0) if is_call_dir else current_spot * (1 - otms * 2.0)
-                        vol_k = smile_obj.vol(strike)
-                        
+                        if mode == "delta_25":
+                            strike = sabr_strike_for_delta(smile_obj, 0.25, is_call_dir)
+                            barrier = sabr_strike_for_delta(smile_obj, 0.10, is_call_dir)
+                            delta_lbl = "25D / 10D KO"
+                        elif mode == "delta_15":
+                            strike = sabr_strike_for_delta(smile_obj, 0.15, is_call_dir)
+                            barrier = sabr_strike_for_delta(smile_obj, 0.05, is_call_dir)
+                            delta_lbl = "15D / 5D KO"
+                        elif mode == "delta_25_15_ko":
+                            strike = sabr_strike_for_delta(smile_obj, 0.25, is_call_dir)
+                            barrier = sabr_strike_for_delta(smile_obj, 0.15, is_call_dir)
+                            delta_lbl = "25D / 15D KO"
+                        elif mode == "sigma":
+                            sgn = 1.0 if is_call_dir else -1.0
+                            strike = fwd_t * math.exp(sgn * 0.75 * st_t)
+                            barrier = fwd_t * math.exp(sgn * 1.50 * st_t)
+                            delta_lbl = "0.75σ / 1.5σ KO"
+                        else:
+                            strike = current_spot * (1.0 + otms) if is_call_dir else current_spot * (1.0 - otms)
+                            barrier = current_spot * (1.0 + otms * 2.0) if is_call_dir else current_spot * (1.0 - otms * 2.0)
+                            delta_lbl = f"{otms * 100.0:.1f}% OTM"
+
+                        # Guarantee barrier is strictly further OTM than strike
+                        if is_call_dir and barrier <= strike * 1.0025:
+                            barrier = strike * 1.015
+                        elif (not is_call_dir) and barrier >= strike * 0.9975:
+                            barrier = strike * 0.985
+
+                        dir_label = _format_dir_label(pu_clean, direction)
+                        prefix = f"{t}m_"
+
                         # Vanilla (% of Base Notional on calibrated 5-pillar SABR smile)
                         van_info = sabr_vanilla_price(smile_obj, strike, is_call_dir)
-                        van_decay = ql_opt.halfway_decay(current_spot, strike, expiry, val_date, direction, rf, vol_k, div)
-                        
-                        prefix = f"{t}m_"
+                        van_decay_pct = sabr_halfway_decay(smile_obj, strike, is_call_dir, opt_class="vanilla")
                         v_dict[f"{prefix}Strike"] = strike
                         v_dict[f"{prefix}Dir"] = direction.upper()
+                        v_dict[f"{prefix}Dir_Label"] = dir_label
+                        v_dict[f"{prefix}Strike_Delta"] = delta_lbl
                         v_dict[f"{prefix}Price"] = van_info["price_pct_base"]
-                        v_dict[f"{prefix}Halfway_decay"] = van_decay.get('halfway_decay_pct', np.nan)
+                        v_dict[f"{prefix}Halfway_decay"] = van_decay_pct
                         v_dict[f"{prefix}%tile"] = ptile
                         v_dict[f"{prefix}%tile_1m_chg"] = ptile_chg
-                        
+
                         # Digital (% of USD payout via exact Breeden-Litzenberger on 5-pillar SABR smile)
                         dig_info = sabr_digital_price(smile_obj, strike, is_call_dir, payout_role=dig_payout_role)
+                        dig_decay_pct = sabr_halfway_decay(
+                            smile_obj, strike, is_call_dir, opt_class="digital", payout_role=dig_payout_role
+                        )
                         d_dict[f"{prefix}Strike"] = strike
                         d_dict[f"{prefix}Dir"] = direction.upper()
+                        d_dict[f"{prefix}Dir_Label"] = dir_label
+                        d_dict[f"{prefix}Strike_Delta"] = delta_lbl
                         d_dict[f"{prefix}Price"] = dig_info["prem_dec"] * 100.0
-                        d_dict[f"{prefix}Halfway_decay"] = van_decay.get('halfway_decay_pct', np.nan) # Approx
+                        d_dict[f"{prefix}Halfway_decay"] = dig_decay_pct
                         d_dict[f"{prefix}%tile"] = ptile
                         d_dict[f"{prefix}%tile_1m_chg"] = ptile_chg
-                        
+
                         # ERKO (% of Base Notional via exact static replication on 5-pillar SABR smile)
                         erko_info = sabr_erko_price(smile_obj, strike, barrier, is_call_dir)
-                        erko_roll = ql_opt.monthly_roll_down(current_spot, strike, expiry, val_date, direction, rf, vol_k, div, 'erko', barrier)
+                        erko_roll_pct = sabr_monthly_roll_down(
+                            smile_obj, strike, is_call_dir, opt_class="erko", barrier=barrier
+                        )
                         e_dict[f"{prefix}Strike"] = strike
                         e_dict[f"{prefix}Dir"] = direction.upper()
+                        e_dict[f"{prefix}Dir_Label"] = dir_label
+                        e_dict[f"{prefix}Strike_Delta"] = delta_lbl
                         e_dict[f"{prefix}Barrier"] = barrier
                         e_dict[f"{prefix}Price"] = erko_info["erko_pct"]
-                        e_dict[f"{prefix}Monthly roll down"] = erko_roll.get('roll_down_pct', np.nan)
+                        e_dict[f"{prefix}Monthly roll down"] = erko_roll_pct
                         e_dict[f"{prefix}%tile"] = ptile
                         e_dict[f"{prefix}%tile_1m_chg"] = ptile_chg
 
-                        # RKO (% of Base Notional via 65/35 Multi-Tenor TS-Dupire-LV / VV_Full)
-                        rko_pct = min(
-                            erko_info["erko_pct"],
-                            slv_rko_price(
-                                smile_obj,
-                                strike,
-                                barrier,
-                                is_call_dir,
-                                smiles_by_tenor=pair_smiles_by_tau,
-                                val_date=val_date.date(),
-                                expiry_date=exp_date_obj,
-                                nx=100,
-                                nt=40,
-                            ),
+                        # RKO (% of Base Notional) — fast VV by default (<1ms/call) vs exact TS-SLV PDE
+                        if rko_m == "slv_full":
+                            rko_pct = min(
+                                erko_info["erko_pct"],
+                                slv_rko_price(
+                                    smile_obj,
+                                    strike,
+                                    barrier,
+                                    is_call_dir,
+                                    smiles_by_tenor=pair_smiles_by_tau,
+                                    val_date=val_date.date(),
+                                    expiry_date=exp_date_obj,
+                                    nx=100,
+                                    nt=40,
+                                ),
+                            )
+                        else:
+                            vv_rko = vanna_volga_price_and_greeks(
+                                "rko",
+                                smile_obj.spot,
+                                smile_obj.tau,
+                                smile_obj.rd,
+                                smile_obj.rf,
+                                smile_obj.atm,
+                                rr25=smile_obj.rr25,
+                                bf25=smile_obj.bf25,
+                                strike=strike,
+                                barrier=barrier,
+                                is_call=is_call_dir,
+                                premium_adjusted=smile_obj.premium_adjusted,
+                                survival_attenuation_mode="none",
+                                use_vv=True,
+                                compute_greeks=False,
+                            )
+                            rko_pct = min(
+                                erko_info["erko_pct"],
+                                max(0.0, (float(vv_rko["price"]) / smile_obj.spot) * 100.0),
+                            )
+                        rko_roll_pct = sabr_monthly_roll_down(
+                            smile_obj, strike, is_call_dir, opt_class="rko", barrier=barrier
                         )
-                        rko_roll = ql_opt.monthly_roll_down(current_spot, strike, expiry, val_date, direction, rf, vol_k, div, 'rko', barrier)
                         r_dict[f"{prefix}Strike"] = strike
                         r_dict[f"{prefix}Dir"] = direction.upper()
+                        r_dict[f"{prefix}Dir_Label"] = dir_label
+                        r_dict[f"{prefix}Strike_Delta"] = delta_lbl
                         r_dict[f"{prefix}Barrier"] = barrier
                         r_dict[f"{prefix}Price"] = rko_pct
-                        r_dict[f"{prefix}Monthly roll down"] = rko_roll.get('roll_down_pct', np.nan)
+                        r_dict[f"{prefix}Monthly roll down"] = rko_roll_pct
                         r_dict[f"{prefix}%tile"] = ptile
                         r_dict[f"{prefix}%tile_1m_chg"] = ptile_chg
 
-                # DNT (1, 3, 12)
+                # DNT (1, 3, 12) — Smile-consistent Vanna-Volga corridor + Intraday-OHLC Survival + Real Fly/vol %tile
                 if t in [1, 3, 12]:
-                    dnt_res = ql_opt.solve_dnt_barrier(current_spot, expiry, val_date, rf, current_vol, div, 0.10)
-                    otms_res = dnt_res.get('otms_pct', np.nan)
-                    
-                    prefix_dnt = f"{t}m_"
-                    dnt_row[f"{prefix_dnt}OTMS"] = otms_res * 100.0 if not np.isnan(otms_res) else np.nan
-                    dnt_row[f"{prefix_dnt}Lower Bar"] = dnt_res.get('lower_bar', np.nan)
-                    dnt_row[f"{prefix_dnt}Upper Bar"] = dnt_res.get('upper_bar', np.nan)
-                    dnt_row[f"{prefix_dnt}Price"] = 10.0
-                    dnt_row[f"{prefix_dnt}Spot in range"] = 50.0 # By definition of symmetric OTM
-                    dnt_row[f"{prefix_dnt}Fly/vol %tile"] = ptile
+                    dig_payout_role = "BASE" if pu_clean.startswith("USD") else "QUOTE"
+                    if smile_obj is not None:
+                        dnt_sol = vv_solve_dnt_corridor(smile_obj, target_price_dec=0.10, payout_role=dig_payout_role)
+                        otms_pct = dnt_sol["otms_pct"]
+                        lo_bar = dnt_sol["lower_bar"]
+                        hi_bar = dnt_sol["upper_bar"]
+                        r_pay = div if dig_payout_role == "BASE" else rf
+                        df_pay = math.exp(-r_pay * float(smile_obj.tau))
+                    else:
+                        dnt_res = ql_opt.solve_dnt_barrier(current_spot, expiry, val_date, rf, current_vol, div, 0.10)
+                        otms_r = dnt_res.get('otms_pct', np.nan)
+                        otms_pct = otms_r * 100.0 if not np.isnan(otms_r) else np.nan
+                        lo_bar = dnt_res.get('lower_bar', np.nan)
+                        hi_bar = dnt_res.get('upper_bar', np.nan)
+                        df_pay = math.exp(-rf * (t / 12.0))
 
-            if len(v_row_call) > 1: res_vanilla["CALL"].append(v_row_call)
-            if len(v_row_put) > 1: res_vanilla["PUT"].append(v_row_put)
-            if len(d_row_call) > 1: res_digital["CALL"].append(d_row_call)
-            if len(d_row_put) > 1: res_digital["PUT"].append(d_row_put)
-            if len(e_row_call) > 1: res_erko["CALL"].append(e_row_call)
-            if len(e_row_put) > 1: res_erko["PUT"].append(e_row_put)
-            if len(r_row_call) > 1: res_rko["CALL"].append(r_row_call)
-            if len(r_row_put) > 1: res_rko["PUT"].append(r_row_put)
-            if len(dnt_row) > 1: res_dnt.append(dnt_row)
-            
+                    hist_surv = _compute_dnt_hist_survival(
+                        spot_series, high_ser, low_ser, lo_bar, hi_bar, horizon_td_map[t], current_spot
+                    )
+                    dnt_edge = (hist_surv * df_pay - 10.0) if np.isfinite(hist_surv) else np.nan
+
+                    prefix_dnt = f"{t}m_"
+                    dnt_row[f"{prefix_dnt}OTMS"] = otms_pct
+                    dnt_row[f"{prefix_dnt}Lower Bar"] = lo_bar
+                    dnt_row[f"{prefix_dnt}Upper Bar"] = hi_bar
+                    dnt_row[f"{prefix_dnt}Price"] = 10.0
+                    dnt_row[f"{prefix_dnt}Hist_Surv_%"] = hist_surv
+                    dnt_row[f"{prefix_dnt}DNT_Edge_%"] = dnt_edge
+                    dnt_row[f"{prefix_dnt}Fly/vol %tile"] = fly_vol_ptile
+
+            if len(v_row_call) > 3:
+                res_vanilla["CALL"].append(v_row_call)
+            if len(v_row_put) > 3:
+                res_vanilla["PUT"].append(v_row_put)
+            if len(d_row_call) > 3:
+                res_digital["CALL"].append(d_row_call)
+            if len(d_row_put) > 3:
+                res_digital["PUT"].append(d_row_put)
+            if len(e_row_call) > 3:
+                res_erko["CALL"].append(e_row_call)
+            if len(e_row_put) > 3:
+                res_erko["PUT"].append(e_row_put)
+            if len(r_row_call) > 3:
+                res_rko["CALL"].append(r_row_call)
+            if len(r_row_put) > 3:
+                res_rko["PUT"].append(r_row_put)
+            if len(dnt_row) > 2:
+                res_dnt.append(dnt_row)
+
         return {
             "Vanilla": {"CALL": pd.DataFrame(res_vanilla["CALL"]), "PUT": pd.DataFrame(res_vanilla["PUT"])},
             "Digital": {"CALL": pd.DataFrame(res_digital["CALL"]), "PUT": pd.DataFrame(res_digital["PUT"])},
@@ -589,6 +899,8 @@ class OptionsScanner:
             "DNT": pd.DataFrame(res_dnt),
             "is_stale": is_stale,
             "stale_message": stale_message,
+            "strike_mode": mode,
+            "smiles_snapshot": smiles_snapshot,
         }
 
 def get_options_scanner() -> OptionsScanner:

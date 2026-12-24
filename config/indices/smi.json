@@ -1,0 +1,253 @@
+{
+  "index_code": "SMI",
+  "index_name": "Swiss Market Index",
+  "region": "Europe",
+  "country": "Switzerland",
+  "bloomberg_ticker": "SMI Index",
+  "yahoo_ticker": "^SSMI",
+  "base_level": 15090.84,
+  "currency": "CHF",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 20,
+  "weight_coverage_pct": 100.0,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 20 of 20 Swiss Market Index constituents (100.0% index weight; source: SMI Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "ROP SE Equity",
+      "yahoo_symbol": "ROP.SW",
+      "name": "Roche Holding AG",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 18.0
+    },
+    {
+      "symbol": "NOVN SE Equity",
+      "yahoo_symbol": "NOVN.SW",
+      "name": "Novartis AG",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 15.6685
+    },
+    {
+      "symbol": "NESN SE Equity",
+      "yahoo_symbol": "NESN.SW",
+      "name": "Nestlé S.A.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 13.7828
+    },
+    {
+      "symbol": "ABBN SE Equity",
+      "yahoo_symbol": "ABBN.SW",
+      "name": "ABB Ltd",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 7.7983
+    },
+    {
+      "symbol": "UBSG SE Equity",
+      "yahoo_symbol": "UBSG.SW",
+      "name": "UBS Group AG",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 7.4043
+    },
+    {
+      "symbol": "ZURN SE Equity",
+      "yahoo_symbol": "ZURN.SW",
+      "name": "Zurich Insurance Group AG",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 6.6434
+    },
+    {
+      "symbol": "CFR SE Equity",
+      "yahoo_symbol": "CFR.SW",
+      "name": "Compagnie Financière Richemont SA",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 6.0605
+    },
+    {
+      "symbol": "LONN SE Equity",
+      "yahoo_symbol": "LONN.SW",
+      "name": "Lonza Group AG",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 3.2385
+    },
+    {
+      "symbol": "SREN SE Equity",
+      "yahoo_symbol": "SREN.SW",
+      "name": "Swiss Re AG",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.6383
+    },
+    {
+      "symbol": "GIVN SE Equity",
+      "yahoo_symbol": "GIVN.SW",
+      "name": "Givaudan SA",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.5361
+    },
+    {
+      "symbol": "HOLN SE Equity",
+      "yahoo_symbol": "HOLN.SW",
+      "name": "Holcim AG",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.4356
+    },
+    {
+      "symbol": "SDZ SE Equity",
+      "yahoo_symbol": "SDZ.SW",
+      "name": "Sandoz Group AG",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.2611
+    },
+    {
+      "symbol": "ALC SE Equity",
+      "yahoo_symbol": "ALC.SW",
+      "name": "Alcon Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.1058
+    },
+    {
+      "symbol": "SIKA SE Equity",
+      "yahoo_symbol": "SIKA.SW",
+      "name": "Sika AG",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.0274
+    },
+    {
+      "symbol": "SLHN SE Equity",
+      "yahoo_symbol": "SLHN.SW",
+      "name": "Swiss Life Holding AG",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 1.7956
+    },
+    {
+      "symbol": "GALD SE Equity",
+      "yahoo_symbol": "GALD.SW",
+      "name": "Galderma Group AG",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Europe"
+      ],
+      "weight_pct": 1.5748
+    },
+    {
+      "symbol": "GEBN SE Equity",
+      "yahoo_symbol": "GEBN.SW",
+      "name": "Geberit AG",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 1.2182
+    },
+    {
+      "symbol": "AMRZ SE Equity",
+      "yahoo_symbol": "AMRZ.SW",
+      "name": "Amrize AG",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Europe"
+      ],
+      "weight_pct": 1.2108
+    },
+    {
+      "symbol": "PGHN SE Equity",
+      "yahoo_symbol": "PGHN.SW",
+      "name": "Partners Group Holding AG",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 0.8134
+    },
+    {
+      "symbol": "LOGN SE Equity",
+      "yahoo_symbol": "LOGN.SW",
+      "name": "Logitech International S.A.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Europe"
+      ],
+      "weight_pct": 0.7865
+    }
+  ]
+}

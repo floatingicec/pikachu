@@ -1,0 +1,477 @@
+{
+  "index_code": "DAX",
+  "index_name": "DAX 40 Index",
+  "region": "Europe",
+  "country": "Germany",
+  "bloomberg_ticker": "DAX Index",
+  "yahoo_ticker": "^GDAXI",
+  "base_level": 25939.93,
+  "currency": "EUR",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 40,
+  "weight_coverage_pct": 100.0,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 40 of 40 DAX 40 Index constituents (100.0% index weight; source: DAX Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "SAP GY Equity",
+      "yahoo_symbol": "SAP.DE",
+      "name": "SAP SE",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 10.9255
+    },
+    {
+      "symbol": "SIE GY Equity",
+      "yahoo_symbol": "SIE.DE",
+      "name": "Siemens Aktiengesellschaft",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 10.1269
+    },
+    {
+      "symbol": "ALV GY Equity",
+      "yahoo_symbol": "ALV.DE",
+      "name": "Allianz SE",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 9.0519
+    },
+    {
+      "symbol": "AIR GY Equity",
+      "yahoo_symbol": "AIR.DE",
+      "name": "Airbus SE",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 7.4765
+    },
+    {
+      "symbol": "DTE GY Equity",
+      "yahoo_symbol": "DTE.DE",
+      "name": "Deutsche Telekom AG",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 6.3249
+    },
+    {
+      "symbol": "ENR GY Equity",
+      "yahoo_symbol": "ENR.DE",
+      "name": "Siemens Energy AG",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 5.565
+    },
+    {
+      "symbol": "MUV2 GY Equity",
+      "yahoo_symbol": "MUV2.DE",
+      "name": "Münchener Rückversicherungs-Gesellschaft Aktiengesellschaft in München",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 3.9464
+    },
+    {
+      "symbol": "MRK GY Equity",
+      "yahoo_symbol": "MRK.DE",
+      "name": "Merck KGaA",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 3.5314
+    },
+    {
+      "symbol": "IFX GY Equity",
+      "yahoo_symbol": "IFX.DE",
+      "name": "Infineon Technologies AG",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 3.3883
+    },
+    {
+      "symbol": "DB1 GY Equity",
+      "yahoo_symbol": "DB1.DE",
+      "name": "Deutsche Börse AG",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.9091
+    },
+    {
+      "symbol": "BAYN GY Equity",
+      "yahoo_symbol": "BAYN.DE",
+      "name": "Bayer Aktiengesellschaft",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.9035
+    },
+    {
+      "symbol": "DHL GY Equity",
+      "yahoo_symbol": "DHL.DE",
+      "name": "DHL AG",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.813
+    },
+    {
+      "symbol": "DBK GY Equity",
+      "yahoo_symbol": "DBK.DE",
+      "name": "Deutsche Bank Aktiengesellschaft",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.726
+    },
+    {
+      "symbol": "BAS GY Equity",
+      "yahoo_symbol": "BAS.DE",
+      "name": "BASF SE",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.2299
+    },
+    {
+      "symbol": "EOAN GY Equity",
+      "yahoo_symbol": "EOAN.DE",
+      "name": "E.ON SE",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.175
+    },
+    {
+      "symbol": "RWE GY Equity",
+      "yahoo_symbol": "RWE.DE",
+      "name": "RWE Aktiengesellschaft",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.0535
+    },
+    {
+      "symbol": "RHM GY Equity",
+      "yahoo_symbol": "RHM.DE",
+      "name": "Rheinmetall AG",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.0305
+    },
+    {
+      "symbol": "HEN3 GY Equity",
+      "yahoo_symbol": "HEN3.DE",
+      "name": "Henkel AG & Co. KGaA",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 1.762
+    },
+    {
+      "symbol": "VOW3 GY Equity",
+      "yahoo_symbol": "VOW3.DE",
+      "name": "Volkswagen AG",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 1.7503
+    },
+    {
+      "symbol": "MBG GY Equity",
+      "yahoo_symbol": "MBG.DE",
+      "name": "Mercedes-Benz Group AG",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 1.4925
+    },
+    {
+      "symbol": "ADS GY Equity",
+      "yahoo_symbol": "ADS.DE",
+      "name": "adidas AG",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 1.4325
+    },
+    {
+      "symbol": "DTG GY Equity",
+      "yahoo_symbol": "DTG.DE",
+      "name": "Daimler Truck Holding AG",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 1.2383
+    },
+    {
+      "symbol": "BMW GY Equity",
+      "yahoo_symbol": "BMW.DE",
+      "name": "Bayerische Motoren Werke Aktiengesellschaft",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 1.207
+    },
+    {
+      "symbol": "FRE GY Equity",
+      "yahoo_symbol": "FRE.DE",
+      "name": "Fresenius SE & Co. KGaA",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Europe"
+      ],
+      "weight_pct": 1.1325
+    },
+    {
+      "symbol": "HEI GY Equity",
+      "yahoo_symbol": "HEI.DE",
+      "name": "Heidelberg Materials AG",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Europe"
+      ],
+      "weight_pct": 1.1314
+    },
+    {
+      "symbol": "CBK GY Equity",
+      "yahoo_symbol": "CBK.DE",
+      "name": "Commerzbank AG",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 0.9841
+    },
+    {
+      "symbol": "HNR1 GY Equity",
+      "yahoo_symbol": "HNR1.DE",
+      "name": "Hannover Rück SE",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 0.9479
+    },
+    {
+      "symbol": "MTX GY Equity",
+      "yahoo_symbol": "MTX.DE",
+      "name": "MTU Aero Engines AG",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 0.8914
+    },
+    {
+      "symbol": "SHL GY Equity",
+      "yahoo_symbol": "SHL.DE",
+      "name": "Siemens Healthineers AG",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Europe"
+      ],
+      "weight_pct": 0.8785
+    },
+    {
+      "symbol": "VNA GY Equity",
+      "yahoo_symbol": "VNA.DE",
+      "name": "Vonovia SE",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Europe"
+      ],
+      "weight_pct": 0.6923
+    },
+    {
+      "symbol": "SY1 GY Equity",
+      "yahoo_symbol": "SY1.DE",
+      "name": "Symrise AG",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Europe"
+      ],
+      "weight_pct": 0.6821
+    },
+    {
+      "symbol": "G1A GY Equity",
+      "yahoo_symbol": "G1A.DE",
+      "name": "GEA Group Aktiengesellschaft",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 0.5561
+    },
+    {
+      "symbol": "QIA GY Equity",
+      "yahoo_symbol": "QIA.DE",
+      "name": "Qiagen N.V.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Europe"
+      ],
+      "weight_pct": 0.4944
+    },
+    {
+      "symbol": "CON GY Equity",
+      "yahoo_symbol": "CON.DE",
+      "name": "Continental Aktiengesellschaft",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.4487
+    },
+    {
+      "symbol": "FME GY Equity",
+      "yahoo_symbol": "FME.DE",
+      "name": "Fresenius Medical Care AG",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Europe"
+      ],
+      "weight_pct": 0.4373
+    },
+    {
+      "symbol": "BEI GY Equity",
+      "yahoo_symbol": "BEI.DE",
+      "name": "Beiersdorf Aktiengesellschaft",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 0.3595
+    },
+    {
+      "symbol": "HOT GY Equity",
+      "yahoo_symbol": "HOT.DE",
+      "name": "HOCHTIEF Aktiengesellschaft",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 0.3443
+    },
+    {
+      "symbol": "BNR GY Equity",
+      "yahoo_symbol": "BNR.DE",
+      "name": "Brenntag SE",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Europe"
+      ],
+      "weight_pct": 0.3339
+    },
+    {
+      "symbol": "ZAL GY Equity",
+      "yahoo_symbol": "ZAL.DE",
+      "name": "Zalando SE",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.3202
+    },
+    {
+      "symbol": "G24 GY Equity",
+      "yahoo_symbol": "G24.DE",
+      "name": "Scout24 SE",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Europe"
+      ],
+      "weight_pct": 0.3055
+    }
+  ]
+}

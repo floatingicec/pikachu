@@ -1,0 +1,586 @@
+{
+  "index_code": "HSCEI",
+  "index_name": "Hang Seng China Enterprises Index",
+  "region": "Asia",
+  "country": "Hong Kong / China",
+  "bloomberg_ticker": "HSCEI Index",
+  "yahoo_ticker": "^HSCE",
+  "base_level": 7581.03,
+  "currency": "HKD",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 50,
+  "weight_coverage_pct": 100.0,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 50 of 50 Hang Seng China Enterprises Index constituents (100.0% index weight; source: HSCEI Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "1288 HK Equity",
+      "yahoo_symbol": "1288.HK",
+      "name": "Agricultural Bank of China Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "1398 HK Equity",
+      "yahoo_symbol": "1398.HK",
+      "name": "Industrial and Commercial Bank of China Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "700 HK Equity",
+      "yahoo_symbol": "0700.HK",
+      "name": "Tencent Holdings Limited",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "3988 HK Equity",
+      "yahoo_symbol": "3988.HK",
+      "name": "Bank of China Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 7.7484
+    },
+    {
+      "symbol": "857 HK Equity",
+      "yahoo_symbol": "0857.HK",
+      "name": "PetroChina Company Limited",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 7.0975
+    },
+    {
+      "symbol": "9988 HK Equity",
+      "yahoo_symbol": "9988.HK",
+      "name": "Alibaba Group Holding Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 6.4248
+    },
+    {
+      "symbol": "3968 HK Equity",
+      "yahoo_symbol": "3968.HK",
+      "name": "China Merchants Bank Co., Ltd.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 5.3942
+    },
+    {
+      "symbol": "939 HK Equity",
+      "yahoo_symbol": "0939.HK",
+      "name": "China Construction Bank Corporation",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 4.8677
+    },
+    {
+      "symbol": "1088 HK Equity",
+      "yahoo_symbol": "1088.HK",
+      "name": "China Shenhua Energy Company Limited",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.7031
+    },
+    {
+      "symbol": "2318 HK Equity",
+      "yahoo_symbol": "2318.HK",
+      "name": "Ping An Insurance (Group) Company of China, Ltd.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.6812
+    },
+    {
+      "symbol": "3328 HK Equity",
+      "yahoo_symbol": "3328.HK",
+      "name": "Bank of Communications Co., Ltd.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.6868
+    },
+    {
+      "symbol": "2899 HK Equity",
+      "yahoo_symbol": "2899.HK",
+      "name": "Zijin Mining Group Company Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.6475
+    },
+    {
+      "symbol": "2628 HK Equity",
+      "yahoo_symbol": "2628.HK",
+      "name": "China Life Insurance Company Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.5651
+    },
+    {
+      "symbol": "941 HK Equity",
+      "yahoo_symbol": "0941.HK",
+      "name": "China Mobile Limited",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.3225
+    },
+    {
+      "symbol": "386 HK Equity",
+      "yahoo_symbol": "0386.HK",
+      "name": "China Petroleum & Chemical Corporation",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.237
+    },
+    {
+      "symbol": "1810 HK Equity",
+      "yahoo_symbol": "1810.HK",
+      "name": "Xiaomi Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.1686
+    },
+    {
+      "symbol": "1211 HK Equity",
+      "yahoo_symbol": "1211.HK",
+      "name": "BYD Company Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.0612
+    },
+    {
+      "symbol": "3690 HK Equity",
+      "yahoo_symbol": "3690.HK",
+      "name": "Meituan",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 1.7903
+    },
+    {
+      "symbol": "883 HK Equity",
+      "yahoo_symbol": "0883.HK",
+      "name": "CNOOC Limited",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Asia"
+      ],
+      "weight_pct": 1.7773
+    },
+    {
+      "symbol": "2328 HK Equity",
+      "yahoo_symbol": "2328.HK",
+      "name": "PICC Property and Casualty Company Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 1.5894
+    },
+    {
+      "symbol": "981 HK Equity",
+      "yahoo_symbol": "0981.HK",
+      "name": "Semiconductor Manufacturing International Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Asia"
+      ],
+      "weight_pct": 1.5226
+    },
+    {
+      "symbol": "6160 HK Equity",
+      "yahoo_symbol": "6160.HK",
+      "name": "BeOne Medicines AG",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 1.3134
+    },
+    {
+      "symbol": "9999 HK Equity",
+      "yahoo_symbol": "9999.HK",
+      "name": "NetEase, Inc.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 1.2968
+    },
+    {
+      "symbol": "9618 HK Equity",
+      "yahoo_symbol": "9618.HK",
+      "name": "JD.com, Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 1.2218
+    },
+    {
+      "symbol": "9961 HK Equity",
+      "yahoo_symbol": "9961.HK",
+      "name": "Trip.com Group Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.8642
+    },
+    {
+      "symbol": "9633 HK Equity",
+      "yahoo_symbol": "9633.HK",
+      "name": "Nongfu Spring Co., Ltd.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Asia"
+      ],
+      "weight_pct": 0.816
+    },
+    {
+      "symbol": "9888 HK Equity",
+      "yahoo_symbol": "9888.HK",
+      "name": "Baidu, Inc.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.7057
+    },
+    {
+      "symbol": "992 HK Equity",
+      "yahoo_symbol": "0992.HK",
+      "name": "Lenovo Group Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.6914
+    },
+    {
+      "symbol": "1801 HK Equity",
+      "yahoo_symbol": "1801.HK",
+      "name": "Innovent Biologics, Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.5758
+    },
+    {
+      "symbol": "9987 HK Equity",
+      "yahoo_symbol": "9987.HK",
+      "name": "Yum China Holdings, Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.5506
+    },
+    {
+      "symbol": "2513 HK Equity",
+      "yahoo_symbol": "2513.HK",
+      "name": "Z.AI Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.5138
+    },
+    {
+      "symbol": "2020 HK Equity",
+      "yahoo_symbol": "2020.HK",
+      "name": "ANTA Sports Products Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.434
+    },
+    {
+      "symbol": "2423 HK Equity",
+      "yahoo_symbol": "2423.HK",
+      "name": "KE Holdings Inc.",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Asia"
+      ],
+      "weight_pct": 0.4112
+    },
+    {
+      "symbol": "2057 HK Equity",
+      "yahoo_symbol": "2057.HK",
+      "name": "ZTO Express (Cayman) Inc.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.3961
+    },
+    {
+      "symbol": "9992 HK Equity",
+      "yahoo_symbol": "9992.HK",
+      "name": "Pop Mart International Group Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.3857
+    },
+    {
+      "symbol": "175 HK Equity",
+      "yahoo_symbol": "0175.HK",
+      "name": "Geely Automobile Holdings Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.378
+    },
+    {
+      "symbol": "1024 HK Equity",
+      "yahoo_symbol": "1024.HK",
+      "name": "Kuaishou Technology",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.346
+    },
+    {
+      "symbol": "9868 HK Equity",
+      "yahoo_symbol": "9868.HK",
+      "name": "XPeng Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.2806
+    },
+    {
+      "symbol": "267 HK Equity",
+      "yahoo_symbol": "0267.HK",
+      "name": "CITIC Limited",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.2752
+    },
+    {
+      "symbol": "1378 HK Equity",
+      "yahoo_symbol": "1378.HK",
+      "name": "China Hongqiao Group Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 0.2649
+    },
+    {
+      "symbol": "1093 HK Equity",
+      "yahoo_symbol": "1093.HK",
+      "name": "CSPC Pharmaceutical Group Limited",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.2628
+    },
+    {
+      "symbol": "2015 HK Equity",
+      "yahoo_symbol": "2015.HK",
+      "name": "Li Auto Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.2584
+    },
+    {
+      "symbol": "9926 HK Equity",
+      "yahoo_symbol": "9926.HK",
+      "name": "Akeso, Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.2493
+    },
+    {
+      "symbol": "1109 HK Equity",
+      "yahoo_symbol": "1109.HK",
+      "name": "China Resources Land Limited",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Asia"
+      ],
+      "weight_pct": 0.2053
+    },
+    {
+      "symbol": "100 HK Equity",
+      "yahoo_symbol": "0100.HK",
+      "name": "MiniMax Group Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.199
+    },
+    {
+      "symbol": "9660 HK Equity",
+      "yahoo_symbol": "9660.HK",
+      "name": "Horizon Robotics",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.1854
+    },
+    {
+      "symbol": "3692 HK Equity",
+      "yahoo_symbol": "3692.HK",
+      "name": "Hansoh Pharmaceutical Group Company Limited",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.1799
+    },
+    {
+      "symbol": "688 HK Equity",
+      "yahoo_symbol": "0688.HK",
+      "name": "China Overseas Land & Investment Limited",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Asia"
+      ],
+      "weight_pct": 0.1696
+    },
+    {
+      "symbol": "6618 HK Equity",
+      "yahoo_symbol": "6618.HK",
+      "name": "JD Health International Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.1564
+    },
+    {
+      "symbol": "762 HK Equity",
+      "yahoo_symbol": "0762.HK",
+      "name": "China Unicom (Hong Kong) Limited",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.1274
+    }
+  ]
+}

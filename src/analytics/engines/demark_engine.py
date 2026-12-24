@@ -68,6 +68,7 @@ class DeMarkEngine:
                 start=date.today() - timedelta(days=lookback_days),
                 end=date.today(),
                 fields=('close_price', 'high_price', 'low_price'),
+                allow_ingest=False,
             )
             df = _safe_data(res)
         except Exception:
@@ -81,6 +82,22 @@ class DeMarkEngine:
                     start=date.today() - timedelta(days=lookback_days),
                     end=date.today(),
                     fields=('close_price', 'high_price', 'low_price'),
+                    allow_ingest=False,
+                )
+                df = _safe_data(res)
+            except Exception:
+                df = pd.DataFrame()
+
+        # Delta-ingest only when canonical DB has no history at all for this symbol
+        if df is None or df.empty:
+            try:
+                res = load_live_history(
+                    unified_dao,
+                    symbols=(symbol,),
+                    start=date.today() - timedelta(days=lookback_days),
+                    end=date.today(),
+                    fields=('close_price', 'high_price', 'low_price'),
+                    allow_ingest=True,
                 )
                 df = _safe_data(res)
             except Exception:

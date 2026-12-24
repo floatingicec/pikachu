@@ -380,6 +380,7 @@ class SingaporeRatesEngine:
                     start=start_dt,
                     end=end_dt,
                     fields=("close_price",),
+                    allow_ingest=False,
                 )
                 frame = res_m.require_usable() if hasattr(res_m, "require_usable") else getattr(res_m, "data", res_m)
                 if isinstance(frame, pd.DataFrame) and not frame.empty:

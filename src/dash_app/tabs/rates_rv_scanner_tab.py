@@ -17,7 +17,27 @@ from src.analytics.engines.rates_rv_scanner_engine import (
     build_rates_rv_candidates,
     compute_xccy_forward_basis_matrix,
 )
-from src.dash_app.app import cache
+from src.dash_app.app import app, cache
+from src.core.trade_ticket import TradeTicket
+from src.dash_app.components.idea_handoff_bar import (
+    build_idea_handoff_bar,
+    register_idea_handoff_callbacks,
+)
+
+register_idea_handoff_callbacks(app, "rrv")
+
+
+def _resolve_rates_canonical_symbol(currency: str, tenor: str, curve_key: str) -> str:
+    ccy = str(currency or "USD").strip().upper()
+    ten = str(tenor or "").strip().upper()
+    usd_map = {
+        "1Y": "USOSFR1 Curncy", "2Y": "USOSFR2 Curncy", "3Y": "USOSFR3 Curncy",
+        "5Y": "USOSFR5 Curncy", "7Y": "USOSFR7 Curncy", "10Y": "USOSFR10 Curncy",
+        "20Y": "USOSFR20 Curncy", "30Y": "USOSFR30 Curncy",
+    }
+    if ccy == "USD" and ten in usd_map:
+        return usd_map[ten]
+    return f"{ccy} {ten} {curve_key}".strip()
 
 
 def _build_xccy_components(pair: str = "USDKRW"):
@@ -525,7 +545,7 @@ def compute_rates_rv(
         template="plotly_dark",
     )
     apply_numeric_tenor_xaxis(fig, tenor_labels, title="Maturity (Years)")
-    plot_div = dcc.Graph(figure=fig)
+    plot_div = dcc.Graph(id="rrv-zscore-bar", figure=fig)
 
     act_receive = int(((snapshot["Actionable"]) & (snapshot["Z-Score"] > 1.5)).sum()) if "Actionable" in snapshot.columns else int((snapshot["Z-Score"] > 1.5).sum())
     act_pay = int(((snapshot["Actionable"]) & (snapshot["Z-Score"] < -1.5)).sum()) if "Actionable" in snapshot.columns else int((snapshot["Z-Score"] < -1.5).sum())
@@ -684,7 +704,7 @@ def compute_rates_rv(
                     html.Small("Structure: ", className="text-muted"),
                     html.Code("Buy 100M 3M / Sell 200M 6M / Buy 100M 9M", className="text-light small")
                 ], className="small mb-3"),
-                dbc.Button("Stage in Trade Funnel", color="primary", size="sm", href="/trade-idea-funnel", className="w-100")
+                dbc.Button("Stage in Trade Funnel", color="primary", size="sm", href="/funnel", className="w-100")
             ]), className="bg-dark border-secondary h-100")
         ], md=4),
         dbc.Col([
@@ -707,7 +727,7 @@ def compute_rates_rv(
                     html.Small("Structure: ", className="text-muted"),
                     html.Code("Pay 0x3M (-22.5bp) / Rec 3x6M (-38.0bp)", className="text-light small")
                 ], className="small mb-3"),
-                dbc.Button("Stage in Trade Funnel", color="primary", size="sm", href="/trade-idea-funnel", className="w-100")
+                dbc.Button("Stage in Trade Funnel", color="primary", size="sm", href="/funnel", className="w-100")
             ]), className="bg-dark border-secondary h-100")
         ], md=4),
         dbc.Col([
@@ -730,7 +750,7 @@ def compute_rates_rv(
                     html.Small("Structure: ", className="text-muted"),
                     html.Code("Short 50M USD 3M NDF pts (-540.0 KRW)", className="text-light small")
                 ], className="small mb-3"),
-                dbc.Button("Stage in Trade Funnel", color="primary", size="sm", href="/trade-idea-funnel", className="w-100")
+                dbc.Button("Stage in Trade Funnel", color="primary", size="sm", href="/funnel", className="w-100")
             ]), className="bg-dark border-secondary h-100")
         ], md=4),
     ]
@@ -742,9 +762,98 @@ def compute_rates_rv(
         dbc.Row(stirt_cards, className="g-2 mb-3")
     ])
 
+    # Build 1-click Idea Handoff selector & bar from top Curve Dislocations + Butterflies
+    rrv_ticket_map: dict[str, dict] = {}
+    rrv_opts: list[dict[str, str]] = []
+    if not snapshot.empty:
+        snap_rank = snapshot.copy()
+        snap_rank["_abs_z"] = pd.to_numeric(snap_rank["Z-Score"], errors="coerce").abs().fillna(0.0)
+        snap_rank["_act"] = snap_rank["Actionable"].astype(int) if "Actionable" in snap_rank.columns else 0
+        snap_rank = snap_rank.sort_values(["_act", "_abs_z"], ascending=[False, False])
+        for _, srow in snap_rank.head(15).iterrows():
+            ten = str(srow.get("Tenor") or "")
+            z_v = float(srow["Z-Score"]) if pd.notna(srow.get("Z-Score")) else 0.0
+            res_v = float(srow["Residual (bp)"]) if "Residual (bp)" in srow and pd.notna(srow.get("Residual (bp)")) else 0.0
+            live_v = float(srow["Live"]) if pd.notna(srow.get("Live")) else None
+            direction = "LONG" if z_v >= 0 else "SHORT"  # LONG = Receive, SHORT = Pay
+            act_lbl = "RECEIVE" if direction == "LONG" else "PAY"
+            is_spread = "S" in ten.upper() and any(ch.isdigit() for ch in ten)
+            itype = "spread" if is_spread else "spot"
+            sym = _resolve_rates_canonical_symbol(currency, ten, curve_key)
+            key = f"TENOR||{ten}"
+            tk = TradeTicket(
+                symbol=sym,
+                asset_class="rates",
+                instrument_type=itype,
+                direction=direction,
+                notional=10_000_000.0,
+                entry_level=live_v,
+                horizon_days=90,
+                strategy=f"rates_rv_{mode_val}",
+                conviction=min(99.0, round(abs(z_v) * 30.0, 1)),
+                source_tab="rates_rv_scanner_tab",
+                backtest_target="strategy",
+                backtest_params={"strategy_name": "mean_reversion", "lookback_days": 365},
+                signal_snapshot={"z_score": round(z_v, 3), "residual_bps": round(res_v, 2), "curve_key": curve_key, "tenor": ten},
+                rationale=f"{act_lbl} {currency} {ten} ({curve_key}, {mode_label}): Z={z_v:+.2f}σ, Resid={res_v:+.1f} bp, Live={live_v:.3f}%" if live_v is not None else f"{act_lbl} {currency} {ten} (Z={z_v:+.2f}σ)",
+            )
+            rrv_ticket_map[key] = tk.to_dict()
+            rrv_opts.append({"label": f"{act_lbl} {currency} {ten} ({curve_key}) | Z={z_v:+.2f}σ, Resid={res_v:+.1f}bp", "value": key})
+
+    if not fly_df.empty:
+        for _, frow in fly_df.head(8).iterrows():
+            struct = str(frow.get("Structure") or "Fly")
+            z_f = float(frow.get("Roll-Adj Z-Score", frow.get("Roll-Adj Z", 0.0)) or 0.0)
+            spot_f = float(frow.get("DV01-Neutral Fly (bp)", frow.get("Spot Fly (bp)", 0.0)) or 0.0)
+            rec_f = str(frow.get("Recommendation") or ("Receive Belly" if z_f >= 0 else "Pay Belly"))
+            direction = "LONG" if "receive" in rec_f.lower() or z_f >= 0 else "SHORT"
+            key = f"FLY||{struct}"
+            tk = TradeTicket(
+                symbol=f"{currency} {struct} ({curve_key})",
+                asset_class="rates",
+                instrument_type="fly",
+                direction=direction,
+                notional=10_000_000.0,
+                entry_level=spot_f,
+                horizon_days=90,
+                strategy="rates_rv_butterfly",
+                conviction=min(99.0, round(abs(z_f) * 30.0, 1)),
+                source_tab="rates_rv_scanner_tab",
+                backtest_target="strategy",
+                backtest_params={"strategy_name": "mean_reversion", "lookback_days": 365},
+                signal_snapshot={"z_score": round(z_f, 3), "fly_bp": round(spot_f, 2), "curve_key": curve_key},
+                rationale=f"{rec_f} {currency} {struct} ({curve_key}): Fly={spot_f:+.1f} bp, Roll-Adj Z={z_f:+.2f}σ",
+            )
+            rrv_ticket_map[key] = tk.to_dict()
+            rrv_opts.append({"label": f"🦋 {rec_f} {currency} {struct} | Fly={spot_f:+.1f}bp, Z={z_f:+.2f}σ", "value": key})
+
+    default_rrv_key = rrv_opts[0]["value"] if rrv_opts else None
+    rrv_handoff_section = html.Div([
+        dcc.Store(id="rrv-ticket-map-store", data=rrv_ticket_map),
+        dbc.Row([
+            dbc.Col([
+                html.Label("Select Rates RV Tenor / Butterfly for 1-Click Handoff (or click any Z-score bar)", className="small text-muted mb-1"),
+                dcc.Dropdown(
+                    id="rrv-handoff-select",
+                    options=rrv_opts,
+                    value=default_rrv_key,
+                    clearable=False,
+                    className="text-dark",
+                ),
+            ], md=12),
+        ], className="mb-2"),
+        build_idea_handoff_bar(
+            "rrv",
+            initial_ticket=rrv_ticket_map.get(default_rrv_key) if default_rrv_key else None,
+            backtest_btn_label="⚡ Jump to Backtest",
+            track_btn_label="📌 Track Idea",
+        ),
+    ])
+
     return html.Div([
         regime_banner,
         metrics,
+        rrv_handoff_section,
         plot_div,
         html.Br(),
         html.H5("Outright & Curve RV Snapshot"),
@@ -754,3 +863,32 @@ def compute_rates_rv(
         carry_roll_table if carry_roll_table else html.Div(),
         candidates_section
     ])
+
+
+@callback(
+    Output("rrv-handoff-ticket", "data"),
+    [
+        Input("rrv-handoff-select", "value"),
+        Input("rrv-zscore-bar", "clickData"),
+    ],
+    State("rrv-ticket-map-store", "data"),
+    prevent_initial_call=True,
+)
+def sync_rates_rv_handoff_ticket(selected_key, bar_click, ticket_map):
+    """Sync selected Rates RV tenor or butterfly into the 1-click Idea Handoff Bar."""
+    if not isinstance(ticket_map, dict):
+        return no_update
+    try:
+        ctx = dash.callback_context
+        trig = ctx.triggered[0]["prop_id"].split(".")[0] if ctx and ctx.triggered else ""
+    except Exception:
+        trig = ""
+    if trig == "rrv-zscore-bar" and isinstance(bar_click, dict):
+        pts = bar_click.get("points") or []
+        if pts and isinstance(pts[0].get("customdata"), (list, tuple)) and pts[0]["customdata"]:
+            ten = str(pts[0]["customdata"][0])
+            tk = ticket_map.get(f"TENOR||{ten}")
+            if tk is not None:
+                return tk
+    tk = ticket_map.get(selected_key) if selected_key else None
+    return tk if tk is not None else no_update

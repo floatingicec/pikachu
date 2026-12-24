@@ -1,0 +1,595 @@
+{
+  "index_code": "NDX",
+  "index_name": "Nasdaq-100 Index",
+  "region": "USA",
+  "country": "United States",
+  "bloomberg_ticker": "NDX Index",
+  "yahoo_ticker": "^NDX",
+  "base_level": 27413.83,
+  "currency": "USD",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 101,
+  "weight_coverage_pct": 92.42,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 50 of 101 Nasdaq-100 Index constituents (92.4% index weight; source: NDX Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "AAPL UW Equity",
+      "yahoo_symbol": "AAPL",
+      "name": "Apple Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 12.0
+    },
+    {
+      "symbol": "MSFT UW Equity",
+      "yahoo_symbol": "MSFT",
+      "name": "Microsoft Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 9.581
+    },
+    {
+      "symbol": "NVDA UW Equity",
+      "yahoo_symbol": "NVDA",
+      "name": "NVIDIA Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 9.1249
+    },
+    {
+      "symbol": "AMZN UW Equity",
+      "yahoo_symbol": "AMZN",
+      "name": "Amazon.com, Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 7.5472
+    },
+    {
+      "symbol": "AVGO UW Equity",
+      "yahoo_symbol": "AVGO",
+      "name": "Broadcom Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 5.3025
+    },
+    {
+      "symbol": "META UW Equity",
+      "yahoo_symbol": "META",
+      "name": "Meta Platforms, Inc.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 5.2324
+    },
+    {
+      "symbol": "GOOGL UW Equity",
+      "yahoo_symbol": "GOOGL",
+      "name": "Alphabet Inc.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 4.7447
+    },
+    {
+      "symbol": "GOOG UW Equity",
+      "yahoo_symbol": "GOOG",
+      "name": "Alphabet Inc.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 4.6805
+    },
+    {
+      "symbol": "SPCX UW Equity",
+      "yahoo_symbol": "SPCX",
+      "name": "Space Exploration Technologies Corp.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 3.3471
+    },
+    {
+      "symbol": "TSLA UW Equity",
+      "yahoo_symbol": "TSLA",
+      "name": "Tesla, Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 3.1219
+    },
+    {
+      "symbol": "MU UW Equity",
+      "yahoo_symbol": "MU",
+      "name": "Micron Technology, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 2.4393
+    },
+    {
+      "symbol": "AMD UW Equity",
+      "yahoo_symbol": "AMD",
+      "name": "Advanced Micro Devices, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 2.2337
+    },
+    {
+      "symbol": "WMT UW Equity",
+      "yahoo_symbol": "WMT",
+      "name": "Walmart Inc.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 1.6743
+    },
+    {
+      "symbol": "CSCO UW Equity",
+      "yahoo_symbol": "CSCO",
+      "name": "Cisco Systems, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 1.4486
+    },
+    {
+      "symbol": "ASML UW Equity",
+      "yahoo_symbol": "ASML",
+      "name": "ASML Holding N.V.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 1.4031
+    },
+    {
+      "symbol": "COST UW Equity",
+      "yahoo_symbol": "COST",
+      "name": "Costco Wholesale Corporation",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "USA"
+      ],
+      "weight_pct": 1.3012
+    },
+    {
+      "symbol": "PLTR UW Equity",
+      "yahoo_symbol": "PLTR",
+      "name": "Palantir Technologies Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 1.289
+    },
+    {
+      "symbol": "PANW UW Equity",
+      "yahoo_symbol": "PANW",
+      "name": "Palo Alto Networks, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 1.1373
+    },
+    {
+      "symbol": "INTC UW Equity",
+      "yahoo_symbol": "INTC",
+      "name": "Intel Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "USA"
+      ],
+      "weight_pct": 0.7933
+    },
+    {
+      "symbol": "TXN UW Equity",
+      "yahoo_symbol": "TXN",
+      "name": "Texas Instruments Incorporated",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "USA"
+      ],
+      "weight_pct": 0.7516
+    },
+    {
+      "symbol": "NFLX UW Equity",
+      "yahoo_symbol": "NFLX",
+      "name": "Netflix, Inc.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.7412
+    },
+    {
+      "symbol": "CRWD UW Equity",
+      "yahoo_symbol": "CRWD",
+      "name": "CrowdStrike Holdings, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.7324
+    },
+    {
+      "symbol": "AMGN UW Equity",
+      "yahoo_symbol": "AMGN",
+      "name": "Amgen Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "USA"
+      ],
+      "weight_pct": 0.7177
+    },
+    {
+      "symbol": "AMAT UW Equity",
+      "yahoo_symbol": "AMAT",
+      "name": "Applied Materials, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "USA"
+      ],
+      "weight_pct": 0.665
+    },
+    {
+      "symbol": "LIN UW Equity",
+      "yahoo_symbol": "LIN",
+      "name": "Linde plc",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "USA"
+      ],
+      "weight_pct": 0.6483
+    },
+    {
+      "symbol": "SHOP UW Equity",
+      "yahoo_symbol": "SHOP",
+      "name": "Shopify Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.6424
+    },
+    {
+      "symbol": "LRCX UW Equity",
+      "yahoo_symbol": "LRCX",
+      "name": "Lam Research Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "USA"
+      ],
+      "weight_pct": 0.6332
+    },
+    {
+      "symbol": "GILD UW Equity",
+      "yahoo_symbol": "GILD",
+      "name": "Gilead Sciences, Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "USA"
+      ],
+      "weight_pct": 0.5629
+    },
+    {
+      "symbol": "PEP UW Equity",
+      "yahoo_symbol": "PEP",
+      "name": "PepsiCo, Inc.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "USA"
+      ],
+      "weight_pct": 0.5333
+    },
+    {
+      "symbol": "KLAC UW Equity",
+      "yahoo_symbol": "KLAC",
+      "name": "KLA Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "USA"
+      ],
+      "weight_pct": 0.5131
+    },
+    {
+      "symbol": "QCOM UW Equity",
+      "yahoo_symbol": "QCOM",
+      "name": "QUALCOMM Incorporated",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "USA"
+      ],
+      "weight_pct": 0.4923
+    },
+    {
+      "symbol": "ADI UW Equity",
+      "yahoo_symbol": "ADI",
+      "name": "Analog Devices, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.4897
+    },
+    {
+      "symbol": "ISRG UW Equity",
+      "yahoo_symbol": "ISRG",
+      "name": "Intuitive Surgical, Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "USA"
+      ],
+      "weight_pct": 0.4218
+    },
+    {
+      "symbol": "MRVL UW Equity",
+      "yahoo_symbol": "MRVL",
+      "name": "Marvell Technology, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.4144
+    },
+    {
+      "symbol": "APP UW Equity",
+      "yahoo_symbol": "APP",
+      "name": "AppLovin Corporation",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.4088
+    },
+    {
+      "symbol": "STX UW Equity",
+      "yahoo_symbol": "STX",
+      "name": "Seagate Technology Holdings plc",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.3893
+    },
+    {
+      "symbol": "WDC UW Equity",
+      "yahoo_symbol": "WDC",
+      "name": "Western Digital Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.3793
+    },
+    {
+      "symbol": "VRTX UW Equity",
+      "yahoo_symbol": "VRTX",
+      "name": "Vertex Pharmaceuticals Incorporated",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "USA"
+      ],
+      "weight_pct": 0.3706
+    },
+    {
+      "symbol": "FTNT UW Equity",
+      "yahoo_symbol": "FTNT",
+      "name": "Fortinet, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.3471
+    },
+    {
+      "symbol": "ADP UW Equity",
+      "yahoo_symbol": "ADP",
+      "name": "Automatic Data Processing, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.3456
+    },
+    {
+      "symbol": "SBUX UW Equity",
+      "yahoo_symbol": "SBUX",
+      "name": "Starbucks Corporation",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "USA"
+      ],
+      "weight_pct": 0.3369
+    },
+    {
+      "symbol": "BKNG UW Equity",
+      "yahoo_symbol": "BKNG",
+      "name": "Booking Holdings Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "USA"
+      ],
+      "weight_pct": 0.3147
+    },
+    {
+      "symbol": "ABNB UW Equity",
+      "yahoo_symbol": "ABNB",
+      "name": "Airbnb, Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "USA"
+      ],
+      "weight_pct": 0.297
+    },
+    {
+      "symbol": "REGN UW Equity",
+      "yahoo_symbol": "REGN",
+      "name": "Regeneron Pharmaceuticals, Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "USA"
+      ],
+      "weight_pct": 0.287
+    },
+    {
+      "symbol": "CEG UW Equity",
+      "yahoo_symbol": "CEG",
+      "name": "Constellation Energy Corporation",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "USA"
+      ],
+      "weight_pct": 0.2771
+    },
+    {
+      "symbol": "SNDK UW Equity",
+      "yahoo_symbol": "SNDK",
+      "name": "Sandisk Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.2753
+    },
+    {
+      "symbol": "CMCSA UW Equity",
+      "yahoo_symbol": "CMCSA",
+      "name": "Comcast Corporation",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.2682
+    },
+    {
+      "symbol": "MRNA UW Equity",
+      "yahoo_symbol": "MRNA",
+      "name": "Moderna, Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "USA"
+      ],
+      "weight_pct": 0.2672
+    },
+    {
+      "symbol": "CSX UW Equity",
+      "yahoo_symbol": "CSX",
+      "name": "CSX Corporation",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "USA"
+      ],
+      "weight_pct": 0.2534
+    },
+    {
+      "symbol": "MAR UW Equity",
+      "yahoo_symbol": "MAR",
+      "name": "Marriott International, Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "USA"
+      ],
+      "weight_pct": 0.2444
+    }
+  ]
+}

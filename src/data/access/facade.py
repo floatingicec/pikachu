@@ -270,6 +270,7 @@ class _MarketNamespace:
         policy: AccessPolicy | None = None,
         fresh_as_of: date | None = None,
         data_context: object | None = None,
+        provider_priority: Sequence[str] | None = None,
     ) -> DataResult[pd.DataFrame]:
         """Check canonical DB first and trigger governed provider ingestion only for missing/stale symbols."""
         from .context import get_current_context
@@ -291,8 +292,13 @@ class _MarketNamespace:
         if eff_policy is not None:
             req_kwargs["policy"] = eff_policy
         request = HistoryRequest(**req_kwargs)  # type: ignore[arg-type]
+        eff_priority = tuple(provider_priority) if provider_priority else None
         result = self._dao._get_components().query.ensure_history(
-            request, allow_ingest=allow_ingest, force_refresh=force_refresh, fresh_as_of=fresh_as_of or end_dt
+            request,
+            allow_ingest=allow_ingest,
+            force_refresh=force_refresh,
+            fresh_as_of=fresh_as_of or end_dt,
+            provider_priority=eff_priority,
         )
         return self._remap_egress_columns(result, raw_symbols, canon_symbols)
 
@@ -1375,6 +1381,62 @@ class _TradingNamespace:
         request: PortfolioTradeRequest,
     ) -> DatasetPublishResult:
         return self._get_service().record_portfolio_trade(request)
+
+    def upsert_tracked_idea(
+        self,
+        ticket: object,
+        *,
+        status: str | None = None,
+        review_note: str | None = None,
+    ) -> dict[str, Any]:
+        from .trade_tracker_repo import upsert_tracked_idea as _upsert
+        return _upsert(self._dao, ticket, status=status, review_note=review_note)
+
+    def tracked_ideas(
+        self,
+        *,
+        status: str | None = None,
+        source_tab: str | None = None,
+        limit: int = 200,
+        enrich_mtm: bool = True,
+    ) -> pd.DataFrame:
+        from .trade_tracker_repo import list_tracked_ideas as _list
+        return _list(
+            self._dao,
+            status=status,
+            source_tab=source_tab,
+            limit=limit,
+            enrich_mtm=enrich_mtm,
+        )
+
+    def update_tracked_idea(
+        self,
+        ticket_id: str,
+        *,
+        status: str | None = None,
+        stop_loss: float | None = None,
+        take_profit: float | None = None,
+        entry_level: float | None = None,
+        exit_level: float | None = None,
+        review_note: str | None = None,
+        backtest_summary: Mapping[str, Any] | None = None,
+    ) -> bool:
+        from .trade_tracker_repo import update_tracked_idea as _update
+        return _update(
+            self._dao,
+            ticket_id,
+            status=status,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            entry_level=entry_level,
+            exit_level=exit_level,
+            review_note=review_note,
+            backtest_summary=backtest_summary,
+        )
+
+    def delete_tracked_idea(self, ticket_id: str) -> bool:
+        from .trade_tracker_repo import delete_tracked_idea as _delete
+        return _delete(self._dao, ticket_id)
 
 
 class _TaylorInputsNamespace:

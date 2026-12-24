@@ -1,0 +1,587 @@
+{
+  "index_code": "HSTECH",
+  "index_name": "Hang Seng TECH Index",
+  "region": "Asia",
+  "country": "Hong Kong / China",
+  "bloomberg_ticker": "HSTECH Index",
+  "yahoo_ticker": "^HSTECH",
+  "base_level": 3592.58,
+  "currency": "HKD",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 30,
+  "weight_coverage_pct": 100.0,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 50 of 30 Hang Seng TECH Index constituents (100.0% index weight; source: HSTECH Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "3750 HK Equity",
+      "yahoo_symbol": "3750.HK",
+      "name": "Contemporary Amperex Technology Co., Limited",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "700 HK Equity",
+      "yahoo_symbol": "0700.HK",
+      "name": "Tencent Holdings Limited",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "9988 HK Equity",
+      "yahoo_symbol": "9988.HK",
+      "name": "Alibaba Group Holding Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "300 HK Equity",
+      "yahoo_symbol": "0300.HK",
+      "name": "Midea Group Co., Ltd.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "1810 HK Equity",
+      "yahoo_symbol": "1810.HK",
+      "name": "Xiaomi Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 6.4686
+    },
+    {
+      "symbol": "3308 HK Equity",
+      "yahoo_symbol": "3308.HK",
+      "name": "Zhongji Innolight Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 6.165
+    },
+    {
+      "symbol": "1211 HK Equity",
+      "yahoo_symbol": "1211.HK",
+      "name": "BYD Company Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 6.1484
+    },
+    {
+      "symbol": "3690 HK Equity",
+      "yahoo_symbol": "3690.HK",
+      "name": "Meituan",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 5.3402
+    },
+    {
+      "symbol": "981 HK Equity",
+      "yahoo_symbol": "0981.HK",
+      "name": "Semiconductor Manufacturing International Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 4.5419
+    },
+    {
+      "symbol": "2475 HK Equity",
+      "yahoo_symbol": "2475.HK",
+      "name": "Luxshare Precision Industry Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.8821
+    },
+    {
+      "symbol": "9999 HK Equity",
+      "yahoo_symbol": "9999.HK",
+      "name": "NetEase, Inc.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.8681
+    },
+    {
+      "symbol": "9618 HK Equity",
+      "yahoo_symbol": "9618.HK",
+      "name": "JD.com, Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.6445
+    },
+    {
+      "symbol": "9961 HK Equity",
+      "yahoo_symbol": "9961.HK",
+      "name": "Trip.com Group Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.5778
+    },
+    {
+      "symbol": "6690 HK Equity",
+      "yahoo_symbol": "6690.HK",
+      "name": "Haier Smart Home Co., Ltd.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.4728
+    },
+    {
+      "symbol": "6809 HK Equity",
+      "yahoo_symbol": "6809.HK",
+      "name": "Montage Technology Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.3143
+    },
+    {
+      "symbol": "9888 HK Equity",
+      "yahoo_symbol": "9888.HK",
+      "name": "Baidu, Inc.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.105
+    },
+    {
+      "symbol": "992 HK Equity",
+      "yahoo_symbol": "0992.HK",
+      "name": "Lenovo Group Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.0623
+    },
+    {
+      "symbol": "2513 HK Equity",
+      "yahoo_symbol": "2513.HK",
+      "name": "Z.AI Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 1.5325
+    },
+    {
+      "symbol": "1698 HK Equity",
+      "yahoo_symbol": "1698.HK",
+      "name": "Tencent Music Entertainment Group",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 1.3522
+    },
+    {
+      "symbol": "6869 HK Equity",
+      "yahoo_symbol": "6869.HK",
+      "name": "Yangtze Optical Fibre And Cable Joint Stock Limited Company",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 1.3005
+    },
+    {
+      "symbol": "2476 HK Equity",
+      "yahoo_symbol": "2476.HK",
+      "name": "Victory Giant Technology (HuiZhou) Co.,Ltd",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 1.1357
+    },
+    {
+      "symbol": "1024 HK Equity",
+      "yahoo_symbol": "1024.HK",
+      "name": "Kuaishou Technology",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 1.0322
+    },
+    {
+      "symbol": "1347 HK Equity",
+      "yahoo_symbol": "1347.HK",
+      "name": "Hua Hong Grace Semiconductor Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Asia"
+      ],
+      "weight_pct": 0.9931
+    },
+    {
+      "symbol": "9868 HK Equity",
+      "yahoo_symbol": "9868.HK",
+      "name": "XPeng Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.8371
+    },
+    {
+      "symbol": "2015 HK Equity",
+      "yahoo_symbol": "2015.HK",
+      "name": "Li Auto Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.7707
+    },
+    {
+      "symbol": "100 HK Equity",
+      "yahoo_symbol": "0100.HK",
+      "name": "MiniMax Group Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.5937
+    },
+    {
+      "symbol": "2382 HK Equity",
+      "yahoo_symbol": "2382.HK",
+      "name": "Sunny Optical Technology (Group) Company Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.5838
+    },
+    {
+      "symbol": "9660 HK Equity",
+      "yahoo_symbol": "9660.HK",
+      "name": "Horizon Robotics",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.553
+    },
+    {
+      "symbol": "9866 HK Equity",
+      "yahoo_symbol": "9866.HK",
+      "name": "NIO Inc.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.5466
+    },
+    {
+      "symbol": "9626 HK Equity",
+      "yahoo_symbol": "9626.HK",
+      "name": "Bilibili Inc.",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.4666
+    },
+    {
+      "symbol": "6618 HK Equity",
+      "yahoo_symbol": "6618.HK",
+      "name": "JD Health International Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.4665
+    },
+    {
+      "symbol": "20 HK Equity",
+      "yahoo_symbol": "0020.HK",
+      "name": "SenseTime Group Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.4017
+    },
+    {
+      "symbol": "6082 HK Equity",
+      "yahoo_symbol": "6082.HK",
+      "name": "Shanghai Biren Technology Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.3732
+    },
+    {
+      "symbol": "9863 HK Equity",
+      "yahoo_symbol": "9863.HK",
+      "name": "Zhejiang Leapmotor Technology Co., Ltd.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.3344
+    },
+    {
+      "symbol": "9880 HK Equity",
+      "yahoo_symbol": "9880.HK",
+      "name": "Ubtech Robotics Corp Ltd",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.3266
+    },
+    {
+      "symbol": "2018 HK Equity",
+      "yahoo_symbol": "2018.HK",
+      "name": "AAC Technologies Holdings Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.3162
+    },
+    {
+      "symbol": "148 HK Equity",
+      "yahoo_symbol": "0148.HK",
+      "name": "Kingboard Holdings Limited",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.3139
+    },
+    {
+      "symbol": "522 HK Equity",
+      "yahoo_symbol": "0522.HK",
+      "name": "ASMPT Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.3113
+    },
+    {
+      "symbol": "1888 HK Equity",
+      "yahoo_symbol": "1888.HK",
+      "name": "Kingboard Laminates Holdings Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.2989
+    },
+    {
+      "symbol": "2525 HK Equity",
+      "yahoo_symbol": "2525.HK",
+      "name": "Hesai Group",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.2639
+    },
+    {
+      "symbol": "9903 HK Equity",
+      "yahoo_symbol": "9903.HK",
+      "name": "Shanghai Iluvatar CoreX Semiconductor Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Asia"
+      ],
+      "weight_pct": 0.2313
+    },
+    {
+      "symbol": "241 HK Equity",
+      "yahoo_symbol": "0241.HK",
+      "name": "Alibaba Health Information Technology Limited",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.205
+    },
+    {
+      "symbol": "9698 HK Equity",
+      "yahoo_symbol": "9698.HK",
+      "name": "GDS Holdings Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.1825
+    },
+    {
+      "symbol": "285 HK Equity",
+      "yahoo_symbol": "0285.HK",
+      "name": "BYD Electronic (International) Company Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.1471
+    },
+    {
+      "symbol": "2577 HK Equity",
+      "yahoo_symbol": "2577.HK",
+      "name": "InnoScience (Suzhou) Technology Holding Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.1215
+    },
+    {
+      "symbol": "3317 HK Equity",
+      "yahoo_symbol": "3317.HK",
+      "name": "Shenzhen Xunce Technology Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.12
+    },
+    {
+      "symbol": "3896 HK Equity",
+      "yahoo_symbol": "3896.HK",
+      "name": "Kingsoft Cloud Holdings Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.1165
+    },
+    {
+      "symbol": "1729 HK Equity",
+      "yahoo_symbol": "1729.HK",
+      "name": "Time Interconnect Technology Limited",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.0936
+    },
+    {
+      "symbol": "2706 HK Equity",
+      "yahoo_symbol": "2706.HK",
+      "name": "Beijing Haizhi Technology Group Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.0627
+    },
+    {
+      "symbol": "9678 HK Equity",
+      "yahoo_symbol": "9678.HK",
+      "name": "Unisound AI Technology Co., Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.0249
+    }
+  ]
+}

@@ -1,0 +1,377 @@
+{
+  "index_code": "SOX",
+  "index_name": "PHLX Semiconductor Index",
+  "region": "USA",
+  "country": "United States",
+  "bloomberg_ticker": "SOX Index",
+  "yahoo_ticker": "^SOX",
+  "base_level": 9831.26,
+  "currency": "USD",
+  "weighting_method": "modified_float_cap",
+  "total_constituent_count": 30,
+  "weight_coverage_pct": 100.0,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 30 of 30 PHLX Semiconductor Index constituents (100.0% index weight; source: SOX Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "AVGO UW Equity",
+      "yahoo_symbol": "AVGO",
+      "name": "Broadcom Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "NVDA UW Equity",
+      "yahoo_symbol": "NVDA",
+      "name": "NVIDIA Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "TSM UN Equity",
+      "yahoo_symbol": "TSM",
+      "name": "Taiwan Semiconductor Manufacturing Company Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "AMD UW Equity",
+      "yahoo_symbol": "AMD",
+      "name": "Advanced Micro Devices, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "ASML UW Equity",
+      "yahoo_symbol": "ASML",
+      "name": "ASML Holding N.V.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "MU UW Equity",
+      "yahoo_symbol": "MU",
+      "name": "Micron Technology, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 8.0
+    },
+    {
+      "symbol": "INTC UW Equity",
+      "yahoo_symbol": "INTC",
+      "name": "Intel Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 6.7499
+    },
+    {
+      "symbol": "TXN UW Equity",
+      "yahoo_symbol": "TXN",
+      "name": "Texas Instruments Incorporated",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 6.3949
+    },
+    {
+      "symbol": "AMAT UW Equity",
+      "yahoo_symbol": "AMAT",
+      "name": "Applied Materials, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 5.658
+    },
+    {
+      "symbol": "LRCX UW Equity",
+      "yahoo_symbol": "LRCX",
+      "name": "Lam Research Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "USA"
+      ],
+      "weight_pct": 5.3878
+    },
+    {
+      "symbol": "KLAC UW Equity",
+      "yahoo_symbol": "KLAC",
+      "name": "KLA Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 4.3657
+    },
+    {
+      "symbol": "QCOM UW Equity",
+      "yahoo_symbol": "QCOM",
+      "name": "QUALCOMM Incorporated",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 4.1888
+    },
+    {
+      "symbol": "ADI UW Equity",
+      "yahoo_symbol": "ADI",
+      "name": "Analog Devices, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 4.1665
+    },
+    {
+      "symbol": "MRVL UW Equity",
+      "yahoo_symbol": "MRVL",
+      "name": "Marvell Technology, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 3.5257
+    },
+    {
+      "symbol": "MPWR UW Equity",
+      "yahoo_symbol": "MPWR",
+      "name": "Monolithic Power Systems, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "USA"
+      ],
+      "weight_pct": 1.6278
+    },
+    {
+      "symbol": "NXPI UW Equity",
+      "yahoo_symbol": "NXPI",
+      "name": "NXP Semiconductors N.V.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "USA"
+      ],
+      "weight_pct": 1.6206
+    },
+    {
+      "symbol": "COHR UN Equity",
+      "yahoo_symbol": "COHR",
+      "name": "Coherent Corp.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 1.2244
+    },
+    {
+      "symbol": "MCHP UW Equity",
+      "yahoo_symbol": "MCHP",
+      "name": "Microchip Technology Incorporated",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.8525
+    },
+    {
+      "symbol": "TER UW Equity",
+      "yahoo_symbol": "TER",
+      "name": "Teradyne, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.8428
+    },
+    {
+      "symbol": "ALAB UW Equity",
+      "yahoo_symbol": "ALAB",
+      "name": "Astera Labs, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.7976
+    },
+    {
+      "symbol": "ARM UW Equity",
+      "yahoo_symbol": "ARM",
+      "name": "Arm Holdings plc",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.6478
+    },
+    {
+      "symbol": "ON UW Equity",
+      "yahoo_symbol": "ON",
+      "name": "ON Semiconductor Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "USA"
+      ],
+      "weight_pct": 0.6419
+    },
+    {
+      "symbol": "LSCC UW Equity",
+      "yahoo_symbol": "LSCC",
+      "name": "Lattice Semiconductor Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "USA"
+      ],
+      "weight_pct": 0.6201
+    },
+    {
+      "symbol": "Q UN Equity",
+      "yahoo_symbol": "Q",
+      "name": "Qnity Electronics, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.544
+    },
+    {
+      "symbol": "ENTG UW Equity",
+      "yahoo_symbol": "ENTG",
+      "name": "Entegris, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.5313
+    },
+    {
+      "symbol": "MTSI UW Equity",
+      "yahoo_symbol": "MTSI",
+      "name": "MACOM Technology Solutions Holdings, Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.4285
+    },
+    {
+      "symbol": "CRDO UW Equity",
+      "yahoo_symbol": "CRDO",
+      "name": "Credo Technology Group Holding Ltd",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.3987
+    },
+    {
+      "symbol": "TSEM UW Equity",
+      "yahoo_symbol": "TSEM",
+      "name": "Tower Semiconductor Ltd.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "USA"
+      ],
+      "weight_pct": 0.3731
+    },
+    {
+      "symbol": "SITM UQ Equity",
+      "yahoo_symbol": "SITM",
+      "name": "SiTime Corporation",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.2691
+    },
+    {
+      "symbol": "GFS UW Equity",
+      "yahoo_symbol": "GFS",
+      "name": "GLOBALFOUNDRIES Inc.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "USA"
+      ],
+      "weight_pct": 0.1427
+    }
+  ]
+}

@@ -123,7 +123,6 @@ SEED_KOSPI_FOREIGN_HOLDINGS = [
     {"report_date": "2026-09-30", "period": "9/30/2026", "market_cap_tn_krw": 5638.3, "foreign_net_buy_tn_krw": -21.5, "foreign_holdings_tn_krw": 2201.7, "holding_ratio_pct": 39.05},
     {"report_date": "2026-10-30", "period": "10/30/2026", "market_cap_tn_krw": 4730.2, "foreign_net_buy_tn_krw": -18.7, "foreign_holdings_tn_krw": 1828.4, "holding_ratio_pct": 38.65},
     {"report_date": "2026-11-30", "period": "11/30/2026", "market_cap_tn_krw": 4284.9, "foreign_net_buy_tn_krw": -11.7, "foreign_holdings_tn_krw": 1644.6, "holding_ratio_pct": 38.38},
-    {"report_date": "2026-12-04", "period": "12/04/2026 (MTD)", "market_cap_tn_krw": 4300.8, "foreign_net_buy_tn_krw": 1.7, "foreign_holdings_tn_krw": 1652.4, "holding_ratio_pct": 38.42},
 ]
 
 
@@ -305,6 +304,18 @@ def init_bop_tables() -> None:
                     as_of_timestamp TIMESTAMP
                 )
             """)
+            # 14. Korean Leveraged / Inverse 2X ETF Live AUM Cache (via Unified DAO Bloomberg BDP)
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS krx_leveraged_etf_aum (
+                    ticker VARCHAR PRIMARY KEY,
+                    etf_name VARCHAR,
+                    leverage DOUBLE,
+                    aum_krw_bn DOUBLE,
+                    px_last DOUBLE,
+                    source VARCHAR,
+                    as_of_timestamp TIMESTAMP
+                )
+            """)
 
             # Purge known legacy fabricated rows (preserve any real BOK/KCS/DAO releases synced later)
             con.execute("DELETE FROM bok_bop_current_account WHERE report_date = '2026-10-31' AND ABS(ca_balance_usd_mn - 15420.0) < 0.01")
@@ -313,27 +324,37 @@ def init_bop_tables() -> None:
             con.execute("DELETE FROM krx_kospi_foreign_holdings WHERE report_date IN ('2026-09-14', '2026-10-06', '2026-10-31', '2026-11-20', '2026-11-27')")
             con.execute("DELETE FROM kcs_customs_trade_flash WHERE report_date = '2026-11-27' AND ABS(total_export_usd_mn - 98200.0) < 1.0")
 
-            # Seed / refresh Current Account baseline & latest official actuals
+            # Seed baseline tables ONLY for missing dates (INSERT OR IGNORE) so live BOK ECOS / DAO syncs & revisions always win
             df_ca = pd.DataFrame(SEED_CURRENT_ACCOUNT)
             con.register("df_ca", df_ca)
-            con.execute("INSERT OR REPLACE INTO bok_bop_current_account SELECT * FROM df_ca")
+            con.execute("INSERT OR IGNORE INTO bok_bop_current_account SELECT * FROM df_ca")
 
-            # Seed / refresh NPS Flows (upsert official BOK ECOS actuals)
             df_nps = pd.DataFrame(SEED_NPS_FLOWS)
             df_nps["total_usd_mn"] = df_nps["equity_usd_mn"] + df_nps["debt_usd_mn"]
             con.register("df_nps", df_nps)
-            con.execute("INSERT OR REPLACE INTO nps_overseas_investment SELECT * FROM df_nps")
+            con.execute("INSERT OR IGNORE INTO nps_overseas_investment SELECT * FROM df_nps")
 
-            # Seed / refresh Household Flows (upsert official BOK ECOS actuals)
             df_hh = pd.DataFrame(SEED_HOUSEHOLD_FLOWS)
             df_hh["total_usd_mn"] = df_hh["equity_usd_mn"] + df_hh["debt_usd_mn"]
             con.register("df_hh", df_hh)
-            con.execute("INSERT OR REPLACE INTO household_overseas_investment SELECT * FROM df_hh")
+            con.execute("INSERT OR IGNORE INTO household_overseas_investment SELECT * FROM df_hh")
 
-            # Seed / refresh KOSPI Foreign Holdings (official BOK ECOS 802Y001 / 901Y014 reconciled snapshots)
             df_khold = pd.DataFrame(SEED_KOSPI_FOREIGN_HOLDINGS)
             con.register("df_khold", df_khold)
-            con.execute("INSERT OR REPLACE INTO krx_kospi_foreign_holdings SELECT * FROM df_khold")
+            con.execute("INSERT OR IGNORE INTO krx_kospi_foreign_holdings SELECT * FROM df_khold")
+
+            # Deduplicate older intra-month (MTD) snapshots whenever a newer date exists for the same YYYY-MM
+            dup_months = con.execute("""
+                SELECT strftime(report_date, '%Y-%m') AS ym, MAX(report_date) AS max_rd, COUNT(*) AS cnt
+                FROM krx_kospi_foreign_holdings
+                GROUP BY 1
+                HAVING COUNT(*) > 1
+            """).fetchall()
+            for ym_val, max_rd, _cnt in dup_months:
+                con.execute(
+                    "DELETE FROM krx_kospi_foreign_holdings WHERE strftime(report_date, '%Y-%m') = ? AND report_date < ?",
+                    [ym_val, max_rd],
+                )
 
             # Seed Customs Trade Flash only for missing dates so live DAO/ECOS syncs always win
             df_customs = pd.DataFrame(SEED_CUSTOMS_FLASH)
@@ -377,10 +398,16 @@ def sync_bop_current_account(force: bool = False) -> int:
                             period = f"{month}/{last_day}/{year}"
                             ca_val = float(val)
                             con.execute("""
-                                INSERT OR REPLACE INTO bok_bop_current_account 
+                                INSERT OR REPLACE INTO bok_bop_current_account
                                 (report_date, period, fiscal_year, ca_balance_usd_mn, semiconductor_usd_mn)
-                                VALUES (?, ?, ?, ?, COALESCE((SELECT semiconductor_usd_mn FROM bok_bop_current_account WHERE report_date = ?), 24000.0))
-                            """, [report_date, period, year, ca_val, report_date])
+                                VALUES (
+                                    ?, ?, ?, ?,
+                                    COALESCE(
+                                        (SELECT semiconductor_usd_mn FROM kcs_customs_trade_flash WHERE report_date = ? AND period_type = 'M' AND semiconductor_usd_mn > 0),
+                                        (SELECT semiconductor_usd_mn FROM bok_bop_current_account WHERE report_date = ? AND semiconductor_usd_mn > 0 AND ABS(semiconductor_usd_mn - 24000.0) > 0.01)
+                                    )
+                                )
+                            """, [report_date, period, year, ca_val, report_date, report_date])
                             upserted += 1
                         except Exception as parse_err:
                             logger.debug("Failed parsing BOK row %s: %s", d_str, parse_err)
@@ -572,6 +599,7 @@ def sync_customs_trade_flash(force: bool = False) -> int:
     upserted = 0
     con = get_duckdb_connection()
     ecos_max_rd: Optional[str] = None
+    ecos_dates: set[str] = set()
     try:
         # 1. Official BOK ECOS 901Y118 monthly customs history (primary for settled months)
         try:
@@ -581,6 +609,7 @@ def sync_customs_trade_flash(force: bool = False) -> int:
                 ecos_max_rd = str(ecos_m["report_date"].max())
                 for _, er in ecos_m.iterrows():
                     rd = str(er["report_date"])
+                    ecos_dates.add(rd)
                     con.execute("""
                         INSERT OR REPLACE INTO bok_customs_monthly_hist
                         (report_date, total_export_usd_mn, total_import_usd_mn, trade_balance_usd_mn)
@@ -599,7 +628,7 @@ def sync_customs_trade_flash(force: bool = False) -> int:
         except Exception as exc:
             logger.warning("Live BOK ECOS 901Y118 monthly customs sync skipped: %s", exc)
 
-        # 2. Unified DAO (canonical MariaDB + quota-governed BloombergProvider) for 10D, 20D & latest Monthly
+        # 2. Unified DAO (canonical MariaDB + quota-governed BloombergProvider) for 10D, 20D & full 2025–2026 Monthly
         try:
             dao_flash, dao_monthly = fetch_customs_trade_via_dao(
                 start_date="2025-01-01",
@@ -612,8 +641,9 @@ def sync_customs_trade_flash(force: bool = False) -> int:
                     ptype = str(dr["period_type"])
                     sem_val = dr.get("semiconductor_usd_mn")
                     sem_clean = float(sem_val) if (sem_val is not None and pd.notna(sem_val)) else None
-                    # For settled M months already covered by ECOS 901Y118, only enrich semiconductor_usd_mn
-                    if ptype == "M" and ecos_max_rd is not None and rd <= ecos_max_rd:
+                    # Only restrict to semiconductor enrichment for settled M dates actually written by ECOS 901Y118 above;
+                    # earlier 2025-01..2026-06 monthly M rows are inserted in full so Tab 1 Semi/Ex-Semi bars span 2Y cleanly.
+                    if ptype == "M" and rd in ecos_dates:
                         if sem_clean is not None:
                             con.execute(
                                 "UPDATE kcs_customs_trade_flash SET semiconductor_usd_mn = ? WHERE report_date = ?",
@@ -636,6 +666,26 @@ def sync_customs_trade_flash(force: bool = False) -> int:
                         float(dr["trade_balance_usd_mn"]),
                     ])
                     upserted += 1
+
+            # Sync verified monthly DAO/KCS semiconductor exports into bok_bop_current_account (eliminates 24000.0 placeholder)
+            con.execute("""
+                UPDATE bok_bop_current_account
+                SET semiconductor_usd_mn = (
+                    SELECT f.semiconductor_usd_mn
+                    FROM kcs_customs_trade_flash f
+                    WHERE f.report_date = bok_bop_current_account.report_date
+                      AND f.period_type = 'M'
+                      AND f.semiconductor_usd_mn IS NOT NULL
+                      AND f.semiconductor_usd_mn > 0
+                )
+                WHERE EXISTS (
+                    SELECT 1 FROM kcs_customs_trade_flash f
+                    WHERE f.report_date = bok_bop_current_account.report_date
+                      AND f.period_type = 'M'
+                      AND f.semiconductor_usd_mn IS NOT NULL
+                      AND f.semiconductor_usd_mn > 0
+                )
+            """)
 
             # Bridge bok_customs_monthly_hist beyond ECOS 901Y118 lag (e.g., revised Nov monthly)
             if not dao_monthly.empty:
@@ -1126,11 +1176,100 @@ def load_kosdaq_flows(start_date: Optional[str] = None, end_date: Optional[str] 
         con.close()
 
 
+# Verified KRX Leveraged & Inverse 2X KOSPI 200 ETF universe (accessed strictly via Unified DAO)
+KOREA_LEVERAGED_ETF_SPEC: tuple[tuple[str, str, float], ...] = (
+    ("KODEX Leverage (2X)", "122630 KS Equity", 2.0),
+    ("KODEX 200 Futures Inverse 2X", "252670 KS Equity", -2.0),
+    ("TIGER 200 Futures Leverage", "267770 KS Equity", 2.0),
+    ("TIGER 200 Futures Inverse 2X", "252710 KS Equity", -2.0),
+)
+
+
+def sync_leveraged_etf_aums(
+    *,
+    allow_ingest: bool = True,
+    force_refresh: bool = False,
+    data_access: Any = None,
+) -> int:
+    """Sync Korean Leveraged/Inverse 2X ETF live AUMs (KRW Bn) strictly via Unified DAO into DuckDB.
+
+    Queries KODEX and TIGER issuer pairs separately using the canonical BDP field tuple
+    ``["NAME", "FUND_TOTAL_ASSETS", "PX_LAST"]`` so cached/budgeted pairs populate even when
+    the monthly Bloomberg unique-security cap prevents adding new symbols.
+    """
+    init_bop_tables()
+    if data_access is None:
+        from src.data import unified_dao as data_access
+
+    meta_by_ticker = {tkr: (nm, lev) for nm, tkr, lev in KOREA_LEVERAGED_ETF_SPEC}
+    batches = (
+        ["122630 KS Equity", "252670 KS Equity"],
+        ["267770 KS Equity", "252710 KS Equity"],
+    )
+    fields = ["NAME", "FUND_TOTAL_ASSETS", "PX_LAST"]
+    upserted = 0
+    con = get_duckdb_connection()
+    try:
+        for batch in batches:
+            try:
+                res = data_access.reference.snapshot(
+                    batch,
+                    fields,
+                    allow_ingest=allow_ingest,
+                    force_refresh=force_refresh,
+                    cache_ttl=86_400,
+                )
+                df = getattr(res, "data", None)
+                if not isinstance(df, pd.DataFrame) or df.empty:
+                    continue
+                src_lbl = f"DAO/{getattr(res, 'source', 'bloomberg')}"
+                for bbg_ticker in batch:
+                    if bbg_ticker not in df.index:
+                        continue
+                    row = df.loc[bbg_ticker]
+                    raw_aum = pd.to_numeric(row.get("FUND_TOTAL_ASSETS"), errors="coerce")
+                    raw_px = pd.to_numeric(row.get("PX_LAST"), errors="coerce")
+                    if pd.isna(raw_aum) or float(raw_aum) <= 0:
+                        continue
+                    etf_name, leverage = meta_by_ticker[bbg_ticker]
+                    # Bloomberg FUND_TOTAL_ASSETS for KRW ETFs is in Mio KRW -> /1000 = Bn KRW
+                    aum_bn = round(float(raw_aum) / 1000.0, 1)
+                    px_val = float(raw_px) if pd.notna(raw_px) else None
+                    con.execute(
+                        """
+                        INSERT OR REPLACE INTO krx_leveraged_etf_aum
+                        (ticker, etf_name, leverage, aum_krw_bn, px_last, source, as_of_timestamp)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        [bbg_ticker, etf_name, float(leverage), aum_bn, px_val, src_lbl, datetime.now()],
+                    )
+                    upserted += 1
+            except Exception as exc:
+                logger.debug("Leveraged ETF AUM sync skipped for %s: %s", batch, exc)
+    finally:
+        con.close()
+    return upserted
+
+
+def load_leveraged_etf_aums() -> pd.DataFrame:
+    """Load cached Korean Leveraged/Inverse 2X ETF AUMs (KRW Bn) from DuckDB."""
+    init_bop_tables()
+    con = get_duckdb_connection()
+    try:
+        return con.execute("SELECT * FROM krx_leveraged_etf_aum ORDER BY ticker").fetchdf()
+    except Exception as exc:
+        logger.debug("Failed loading krx_leveraged_etf_aum: %s", exc)
+        return pd.DataFrame()
+    finally:
+        con.close()
+
+
 def sync_all_bop_data(force: bool = False) -> Dict[str, Any]:
     """Synchronize all BoP & official market flow datasets and return summary status."""
     init_bop_tables()
     sync_bop_current_account(force=force)
     sync_customs_trade_flash(force=force)
+    etf_aum_rows = sync_leveraged_etf_aums(allow_ingest=True, force_refresh=force) if force else 0
     flow_counts = sync_live_market_flows() if force else {}
     inst_counts = (
         sync_institutional_bop_datasets(
@@ -1152,6 +1291,7 @@ def sync_all_bop_data(force: bool = False) -> Dict[str, Any]:
         "household_rows": len(hh),
         "kospi_holdings_rows": len(khold),
         "customs_flash_rows": len(customs),
+        "leveraged_etf_aum_rows": etf_aum_rows,
         "live_flows": flow_counts,
         "institutional_bpm6": inst_counts,
         "as_of": date.today().strftime("%Y-%m-%d"),

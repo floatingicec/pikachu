@@ -23,6 +23,75 @@ from src.data.access.providers.base import (
 
 logger = logging.getLogger(__name__)
 
+_TRUSTSTORE_LOCK = threading.Lock()
+_TRUSTSTORE_INITIALIZED = False
+
+
+def _ensure_truststore() -> None:
+    """Idempotently inject OS root certificate store (strict TLS stays enabled)."""
+    global _TRUSTSTORE_INITIALIZED
+    if _TRUSTSTORE_INITIALIZED:
+        return
+    with _TRUSTSTORE_LOCK:
+        if _TRUSTSTORE_INITIALIZED:
+            return
+        try:
+            import truststore
+            truststore.inject_into_ssl()
+        except Exception:
+            pass
+        _TRUSTSTORE_INITIALIZED = True
+
+
+_ensure_truststore()
+
+# Explicit Bloomberg-symbol -> Yahoo-symbol overrides registered from governed registries
+_YAHOO_OVERRIDES_LOCK = threading.Lock()
+_YAHOO_SYMBOL_OVERRIDES: dict[str, str] = {}
+_REGISTRY_OVERRIDES_LOADED = False
+
+
+def register_yahoo_symbol_overrides(mapping: Mapping[str, str]) -> None:
+    """Register explicit Bloomberg -> Yahoo ticker overrides (thread-safe)."""
+    if not mapping:
+        return
+    with _YAHOO_OVERRIDES_LOCK:
+        for k, v in mapping.items():
+            if k and v:
+                _YAHOO_SYMBOL_OVERRIDES[str(k).strip().upper()] = str(v).strip()
+
+
+def _ensure_registry_yahoo_overrides() -> None:
+    """Lazily load verified Bloomberg -> Yahoo ticker overrides from config/indices/*.json."""
+    global _REGISTRY_OVERRIDES_LOADED
+    if _REGISTRY_OVERRIDES_LOADED:
+        return
+    with _YAHOO_OVERRIDES_LOCK:
+        if _REGISTRY_OVERRIDES_LOADED:
+            return
+        from pathlib import Path
+        candidates = (
+            Path(__file__).resolve().parents[4] / "config" / "indices",
+            Path("config/indices"),
+        )
+        indices_dir = next((p for p in candidates if p.is_dir()), None)
+        if indices_dir is not None:
+            for p in sorted(indices_dir.glob("*.json")):
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    bbg_idx = str(data.get("bloomberg_ticker") or "").strip().upper()
+                    yf_idx = str(data.get("yahoo_ticker") or "").strip()
+                    if bbg_idx and yf_idx and bbg_idx not in _YAHOO_SYMBOL_OVERRIDES:
+                        _YAHOO_SYMBOL_OVERRIDES[bbg_idx] = yf_idx
+                    for c in data.get("constituents", []):
+                        sym = str(c.get("symbol") or "").strip().upper()
+                        ys = str(c.get("yahoo_symbol") or "").strip()
+                        if sym and ys and sym not in _YAHOO_SYMBOL_OVERRIDES:
+                            _YAHOO_SYMBOL_OVERRIDES[sym] = ys
+                except Exception:
+                    continue
+        _REGISTRY_OVERRIDES_LOADED = True
+
 # curl exit codes representing DNS, connect, timeout, TLS handshake/peer-cert, or network failures.
 # TLS verification stays strictly enabled (never pass -k/--insecure); instead fast-fail with a cooldown.
 _TRANSIENT_CURL_EXIT_CODES = frozenset({6, 7, 28, 35, 56, 60})
@@ -192,16 +261,49 @@ YAHOO_TICKER_MAP = {
     'NKY INDEX': '^N225',
     'NIKKEI': '^N225',
     '^N225': '^N225',
+    'TPX INDEX': '^TOPX',
     '000300 INDEX': '000300.SS',
     'CSI300 INDEX': '000300.SS',
+    'SHSZ300 INDEX': '000300.SS',
     '000001 INDEX': '000001.SS',
     'SHCOMP INDEX': '000001.SS',
+    'NIFTY INDEX': '^NSEI',
+    'NIFTY': '^NSEI',
+    'SENSEX INDEX': '^BSESN',
+    'AS51 INDEX': '^AXJO',
+    'AS51': '^AXJO',
+    'STI INDEX': '^STI',
+    'STI': '^STI',
     'SPX INDEX': '^GSPC',
     'SPX': '^GSPC',
     '^GSPC': '^GSPC',
     'NDX INDEX': '^NDX',
     'NDX': '^NDX',
     '^NDX': '^NDX',
+    'INDU INDEX': '^DJI',
+    'INDU': '^DJI',
+    'DOW': '^DJI',
+    'DJIA': '^DJI',
+    'RTY INDEX': '^RUT',
+    'RTY': '^RUT',
+    'SOX INDEX': '^SOX',
+    'SOX': '^SOX',
+    'SX5E INDEX': '^STOXX50E',
+    'SX5E': '^STOXX50E',
+    'SXXP INDEX': '^STOXX',
+    'SXXP': '^STOXX',
+    'DAX INDEX': '^GDAXI',
+    'DAX': '^GDAXI',
+    'CAC INDEX': '^FCHI',
+    'CAC': '^FCHI',
+    'UKX INDEX': '^FTSE',
+    'UKX': '^FTSE',
+    'SMI INDEX': '^SSMI',
+    'SMI': '^SSMI',
+    'AEX INDEX': '^AEX',
+    'IBEX INDEX': '^IBEX',
+    'FTSEMIB INDEX': 'FTSEMIB.MI',
+    'OMX INDEX': '^OMXS30',
 }
 
 # Explicit multiplicative unit conversions so Yahoo quotes match canonical Bloomberg scale.
@@ -305,11 +407,26 @@ def _fetch_fred_csv(fred_id: str) -> pd.DataFrame:
         return pd.DataFrame()
 
 def _fetch_yahoo_chart(symbol_yf: str, start: object = None, end: object = None) -> pd.DataFrame:
+    _ensure_truststore()
     if _is_host_in_cooldown('yahoo'):
         logger.debug('Skipping Yahoo chart fetch %s during host cooldown', symbol_yf)
         return pd.DataFrame()
     symbol_enc = urllib.parse.quote(symbol_yf)
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol_enc}?interval=1d&range=3mo"
+    if start is not None:
+        s_ts = pd.Timestamp(start)
+        if s_ts.tzinfo is None:
+            s_ts = s_ts.tz_localize('UTC')
+        period1 = int((s_ts - pd.Timedelta(days=7)).normalize().timestamp())
+        if end is not None:
+            e_ts = pd.Timestamp(end)
+            if e_ts.tzinfo is None:
+                e_ts = e_ts.tz_localize('UTC')
+            period2 = int((e_ts + pd.Timedelta(days=2)).normalize().timestamp())
+        else:
+            period2 = int((pd.Timestamp.now(tz='UTC') + pd.Timedelta(days=1)).timestamp())
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol_enc}?interval=1d&period1={period1}&period2={period2}"
+    else:
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol_enc}?interval=1d&range=3mo"
 
     try:
         resp = requests.get(
@@ -344,7 +461,10 @@ def _fetch_yahoo_chart(symbol_yf: str, start: object = None, end: object = None)
                     'close': float(c),
                     'volume': float(v or 1000.0),
                 })
-        return pd.DataFrame(rows)
+        df = pd.DataFrame(rows)
+        if not df.empty:
+            df = df.drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
+        return df
     except (requests.exceptions.RequestException, OSError) as exc:
         _mark_host_unavailable('yahoo', str(exc))
         return pd.DataFrame()
@@ -353,14 +473,21 @@ def _fetch_yahoo_chart(symbol_yf: str, start: object = None, end: object = None)
         return pd.DataFrame()
 
 def _resolve_yahoo_ticker(symbol: str) -> str | None:
+    _ensure_registry_yahoo_overrides()
     sym = symbol.strip().upper()
+    with _YAHOO_OVERRIDES_LOCK:
+        override = _YAHOO_SYMBOL_OVERRIDES.get(sym)
+    if override:
+        return override
     if sym in YAHOO_TICKER_MAP:
         return YAHOO_TICKER_MAP[sym]
 
     parts = sym.split()
     if len(parts) >= 2:
         code, exchange = parts[0], parts[1]
-        if exchange == "HK":
+        if exchange in ("US", "UW", "UN", "UA", "UP", "UQ"):
+            return code.replace("/", "-").replace(".", "-")
+        elif exchange == "HK":
             return f"{code.zfill(4)}.HK"
         elif exchange == "KS":
             return f"{code.zfill(6)}.KS"
@@ -371,12 +498,40 @@ def _resolve_yahoo_ticker(symbol: str) -> str | None:
                 return f"{code}.SS"
             else:
                 return f"{code}.SZ"
-        elif exchange == "US":
-            return code
         elif exchange == "TT":
             return f"{code}.TW"
-        elif exchange == "JP":
+        elif exchange in ("JP", "JT"):
             return f"{code}.T"
+        elif exchange in ("AT", "AU"):
+            return f"{code}.AX"
+        elif exchange == "SP":
+            return f"{code}.SI"
+        elif exchange in ("IS", "IN"):
+            return f"{code}.NS"
+        elif exchange in ("GY", "GR"):
+            return f"{code}.DE"
+        elif exchange == "FP":
+            return f"{code}.PA"
+        elif exchange == "LN":
+            return f"{code.rstrip('/').replace('/', '-')}.L"
+        elif exchange == "NA":
+            return f"{code}.AS"
+        elif exchange in ("SE", "SW"):
+            return f"{code}.SW"
+        elif exchange in ("SQ", "SM"):
+            return f"{code}.MC"
+        elif exchange == "IM":
+            return f"{code}.MI"
+        elif exchange == "BB":
+            return f"{code}.BR"
+        elif exchange == "FH":
+            return f"{code}.HE"
+        elif exchange == "ID":
+            return f"{code}.IR"
+        elif exchange == "DC":
+            return f"{code}.CO"
+        elif exchange == "SS":
+            return f"{code}.ST"
 
     base = parts[0] if parts else sym
     if base in YAHOO_TICKER_MAP:

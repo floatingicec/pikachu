@@ -1,0 +1,419 @@
+{
+  "index_code": "AS51",
+  "index_name": "S&P/ASX 200 Index",
+  "region": "Asia",
+  "country": "Australia",
+  "bloomberg_ticker": "AS51 Index",
+  "yahoo_ticker": "^AXJO",
+  "base_level": 8890.6,
+  "currency": "AUD",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 200,
+  "weight_coverage_pct": 79.47,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 35 of 200 S&P/ASX 200 Index constituents (79.5% index weight; source: AS31 Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "BHP AT Equity",
+      "yahoo_symbol": "BHP.AX",
+      "name": "BHP Group Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 10.0302
+    },
+    {
+      "symbol": "CBA AT Equity",
+      "yahoo_symbol": "CBA.AX",
+      "name": "Commonwealth Bank of Australia",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 9.2467
+    },
+    {
+      "symbol": "RIO AT Equity",
+      "yahoo_symbol": "RIO.AX",
+      "name": "Rio Tinto Group",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 7.8493
+    },
+    {
+      "symbol": "NEM AT Equity",
+      "yahoo_symbol": "NEM.AX",
+      "name": "Newmont Corporation",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 5.914
+    },
+    {
+      "symbol": "NAB AT Equity",
+      "yahoo_symbol": "NAB.AX",
+      "name": "National Australia Bank Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.8241
+    },
+    {
+      "symbol": "ANZ AT Equity",
+      "yahoo_symbol": "ANZ.AX",
+      "name": "ANZ Group Holdings Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.7152
+    },
+    {
+      "symbol": "WBC AT Equity",
+      "yahoo_symbol": "WBC.AX",
+      "name": "Westpac Banking Corporation",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.6526
+    },
+    {
+      "symbol": "CSL AT Equity",
+      "yahoo_symbol": "CSL.AX",
+      "name": "CSL Limited",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.2901
+    },
+    {
+      "symbol": "WES AT Equity",
+      "yahoo_symbol": "WES.AX",
+      "name": "Wesfarmers Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.9475
+    },
+    {
+      "symbol": "MQG AT Equity",
+      "yahoo_symbol": "MQG.AX",
+      "name": "Macquarie Group Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.9239
+    },
+    {
+      "symbol": "WDS AT Equity",
+      "yahoo_symbol": "WDS.AX",
+      "name": "Woodside Energy Group Ltd",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.1751
+    },
+    {
+      "symbol": "GMG AT Equity",
+      "yahoo_symbol": "GMG.AX",
+      "name": "Goodman Group",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.0367
+    },
+    {
+      "symbol": "TLS AT Equity",
+      "yahoo_symbol": "TLS.AX",
+      "name": "Telstra Group Limited",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.9037
+    },
+    {
+      "symbol": "TCL AT Equity",
+      "yahoo_symbol": "TCL.AX",
+      "name": "Transurban Group",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.6316
+    },
+    {
+      "symbol": "WOW AT Equity",
+      "yahoo_symbol": "WOW.AX",
+      "name": "Woolworths Group Limited",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.5367
+    },
+    {
+      "symbol": "QBE AT Equity",
+      "yahoo_symbol": "QBE.AX",
+      "name": "QBE Insurance Group Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 1.4817
+    },
+    {
+      "symbol": "ALL AT Equity",
+      "yahoo_symbol": "ALL.AX",
+      "name": "Aristocrat Leisure Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 1.3591
+    },
+    {
+      "symbol": "COL AT Equity",
+      "yahoo_symbol": "COL.AX",
+      "name": "Coles Group Limited",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Asia"
+      ],
+      "weight_pct": 1.1125
+    },
+    {
+      "symbol": "BXB AT Equity",
+      "yahoo_symbol": "BXB.AX",
+      "name": "Brambles Limited",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 1.0511
+    },
+    {
+      "symbol": "NST AT Equity",
+      "yahoo_symbol": "NST.AX",
+      "name": "Northern Star Resources Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 1.0361
+    },
+    {
+      "symbol": "CPU AT Equity",
+      "yahoo_symbol": "CPU.AX",
+      "name": "Computershare Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.977
+    },
+    {
+      "symbol": "STO AT Equity",
+      "yahoo_symbol": "STO.AX",
+      "name": "Santos Limited",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Asia"
+      ],
+      "weight_pct": 0.9723
+    },
+    {
+      "symbol": "EVN AT Equity",
+      "yahoo_symbol": "EVN.AX",
+      "name": "Evolution Mining Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 0.8729
+    },
+    {
+      "symbol": "FMG AT Equity",
+      "yahoo_symbol": "FMG.AX",
+      "name": "Fortescue Ltd",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 0.7946
+    },
+    {
+      "symbol": "SUN AT Equity",
+      "yahoo_symbol": "SUN.AX",
+      "name": "Suncorp Group Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.7809
+    },
+    {
+      "symbol": "JHX AT Equity",
+      "yahoo_symbol": "JHX.AX",
+      "name": "James Hardie Industries plc",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 0.7443
+    },
+    {
+      "symbol": "ORG AT Equity",
+      "yahoo_symbol": "ORG.AX",
+      "name": "Origin Energy Limited",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "Asia"
+      ],
+      "weight_pct": 0.7352
+    },
+    {
+      "symbol": "RMD AT Equity",
+      "yahoo_symbol": "RMD.AX",
+      "name": "ResMed Inc.",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.7142
+    },
+    {
+      "symbol": "IAG AT Equity",
+      "yahoo_symbol": "IAG.AX",
+      "name": "Insurance Australia Group Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.694
+    },
+    {
+      "symbol": "S32 AT Equity",
+      "yahoo_symbol": "S32.AX",
+      "name": "South32 Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 0.6694
+    },
+    {
+      "symbol": "SCG AT Equity",
+      "yahoo_symbol": "SCG.AX",
+      "name": "Scentre Group",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Asia"
+      ],
+      "weight_pct": 0.6502
+    },
+    {
+      "symbol": "SOL AT Equity",
+      "yahoo_symbol": "SOL.AX",
+      "name": "Washington H. Soul Pattinson and Company Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.5926
+    },
+    {
+      "symbol": "BSL AT Equity",
+      "yahoo_symbol": "BSL.AX",
+      "name": "BlueScope Steel Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 0.533
+    },
+    {
+      "symbol": "MPL AT Equity",
+      "yahoo_symbol": "MPL.AX",
+      "name": "Medibank Private Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.5121
+    },
+    {
+      "symbol": "QAN AT Equity",
+      "yahoo_symbol": "QAN.AX",
+      "name": "Qantas Airways Limited",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.5121
+    }
+  ]
+}

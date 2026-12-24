@@ -14,75 +14,10 @@ from src.rag.schemas.trade_idea import (
 )
 
 
-VALID_ISO_CURRENCIES = frozenset({
-    "USD", "EUR", "GBP", "JPY", "CHF", "AUD", "NZD", "CAD",
-    "CNH", "CNY", "HKD", "SGD", "KRW", "TWD", "INR",
-    "MXN", "ZAR", "BRL", "SEK", "NOK", "PLN", "CZK", "HUF",
-    "THB", "IDR", "MYR", "PHP", "TRY", "ILS", "CLP", "COP",
-})
-
-_CCY_BENCHMARK_NAME = {
-    "USD": "SOFR",
-    "EUR": "ESTR",
-    "GBP": "SONIA",
-    "JPY": "TONAR",
-    "CHF": "SARON",
-    "AUD": "AONIA",
-    "CAD": "CORRA",
-    "SGD": "SORA",
-    "HKD": "HIBOR",
-    "CNH": "NDIRS",
-    "CNY": "NDIRS",
-    "KRW": "CD",
-    "INR": "MIBOR",
-}
-
-_SOVEREIGN_OUTRIGHT_SPECS = (
-    (("10y bund", "bund 10y", "german 10y", "dbr 10y", "bund"), "German 10Y Bund Yield", "DE_10Y"),
-    (("10y gilt", "gilt 10y", "uk 10y", "ukt 10y", "gilt"), "UK 10Y Gilt Yield", "UK_10Y"),
-    (("10y jgb", "jgb 10y", "japan 10y", "japanese 10y", "jgb"), "Japan 10Y JGB Yield", "JP_10Y"),
-    (("10y oat", "oat 10y", "french 10y"), "French 10Y OAT Yield", "FR_10Y"),
-    (("10y btp", "btp 10y", "italian 10y"), "Italian 10Y BTP Yield", "IT_10Y"),
-    (("ust 10y", "10y ust", "treasury 10y", "10y treasury", "us 10y", "long duration", "short duration"), "UST 10Y Yield", "UST_10Y"),
-)
-
-_FX_PAIRS_PATTERN = (
-    r'\b('
-    r'eur/?usd|usd/?jpy|gbp/?usd|aud/?usd|nzd/?usd|usd/?cad|usd/?chf|'
-    r'usd/?cnh|usd/?cny|usd/?sgd|usd/?hkd|usd/?krw|usd/?twd|usd/?inr|'
-    r'usd/?mxn|usd/?zar|eur/?gbp|eur/?jpy|eur/?chf|gbp/?jpy|aud/?jpy'
-    r')\b'
-)
-
-
 class TradeNormalizer:
     """
     Normalizes free-text trade recommendation strings into structured, priceable objects backed by the project's DAO.
     """
-
-    @staticmethod
-    def _resolve_curve_currency(prefix_candidate: Optional[str], full_text: str) -> str:
-        """Resolve a valid ISO-3 currency code, ignoring English action stop-words like BUY/SELL/PAY."""
-        if prefix_candidate:
-            cand_u = prefix_candidate.strip().upper()
-            if cand_u in VALID_ISO_CURRENCIES:
-                return cand_u
-        # Search for an explicit ISO-3 currency token anywhere in the trade text
-        for tok in re.findall(r'\b([A-Za-z]{3})\b', full_text):
-            tok_u = tok.upper()
-            if tok_u in VALID_ISO_CURRENCIES:
-                return tok_u
-        # Regional sovereign hints
-        low = full_text.lower()
-        if any(w in low for w in ("bund", "estr", "euribor", "euro", "ecb")):
-            return "EUR"
-        if any(w in low for w in ("gilt", "sonia", "boe", "sterling")):
-            return "GBP"
-        if any(w in low for w in ("jgb", "tonar", "tona", "boj", "yen")):
-            return "JPY"
-        if any(w in low for w in ("saron", "snb", "swiss")):
-            return "CHF"
-        return "USD"
 
     @classmethod
     def normalize_trade_text(cls, raw_trade: str, source_dealer: str = "Dealer") -> TradeNormalisation:
@@ -90,7 +25,6 @@ class TradeNormalizer:
         Parses trade text into a TradeNormalisation instance using deterministic pricing rules,
         compiling rates curve steepeners/flatteners, butterflies, outrights, and FX into DAO pricing formulas.
         """
-        del source_dealer
         text = raw_trade.strip()
         low = text.lower()
 
@@ -127,51 +61,58 @@ class TradeNormalizer:
             except ValueError:
                 pass
 
-        # Check 3-Leg Curve Fly (e.g. USD 2s5s10s, Buy 5s10s30s) with strict word boundaries
-        fly_match = re.search(r'(?:\b([A-Za-z]{3})\s+)?\b(\d+)s(\d+)s(\d+)s?\b', text, re.IGNORECASE)
-        # Check 2-Leg Curve Spread (e.g. EUR 2s10s, Pay 5s30s) with strict word boundaries
-        spread_match = re.search(r'(?:\b([A-Za-z]{3})\s+)?\b(\d+)s(\d+)s?\b', text, re.IGNORECASE)
-        fx_match = re.search(_FX_PAIRS_PATTERN, low)
+        # Check 3-Leg Curve Fly (e.g. 2s5s10s, 5s10s30s)
+        fly_match = re.search(r'([A-Za-z]{3})?\s*(\d+)s(\d+)s(\d+)s?', text, re.IGNORECASE)
+        # Check 2-Leg Curve Spread (e.g. 2s10s, 5s30s)
+        spread_match = re.search(r'([A-Za-z]{3})?\s*(\d+)s(\d+)s?(?!\d)', text, re.IGNORECASE)
 
         if fly_match:
-            ccy = cls._resolve_curve_currency(fly_match.group(1), text)
-            bench = _CCY_BENCHMARK_NAME.get(ccy, "IRS")
-            t1, t2, t3 = fly_match.group(2), fly_match.group(3), fly_match.group(4)
+            ccy = (fly_match.group(1) or "USD").upper()
+            t1 = fly_match.group(2)
+            t2 = fly_match.group(3)
+            t3 = fly_match.group(4)
 
             asset_class = "Rates Fly"
             instrument_label = f"{ccy} {t1}s{t2}s{t3}s Fly"
-            sym1 = f"{ccy}_{bench}_{t1}Y"
-            sym2 = f"{ccy}_{bench}_{t2}Y"
-            sym3 = f"{ccy}_{bench}_{t3}Y"
+            sym1 = f"{ccy}_SOFR_{t1}Y"
+            sym2 = f"{ccy}_SOFR_{t2}Y"
+            sym3 = f"{ccy}_SOFR_{t3}Y"
             dao_symbols = [sym1, sym2, sym3]
             pricing_expr = f"-1 * {sym1} + 2 * {sym2} - 1 * {sym3}"
             quote_convention = "spread"
             direction = "fly"
-            sign = -1 if any(w in low for w in ("receive belly", "buy fly", "long belly", "sell wings")) else 1
+            sign = 1
 
         elif spread_match:
-            ccy = cls._resolve_curve_currency(spread_match.group(1), text)
-            bench = _CCY_BENCHMARK_NAME.get(ccy, "IRS")
-            t1, t2 = spread_match.group(2), spread_match.group(3)
+            ccy = (spread_match.group(1) or "USD").upper()
+            t1 = spread_match.group(2)
+            t2 = spread_match.group(3)
 
             asset_class = "Rates Curve"
             instrument_label = f"{ccy} {t1}s{t2}s"
-            sym1 = f"{ccy}_{bench}_{t1}Y"
-            sym2 = f"{ccy}_{bench}_{t2}Y"
+            sym1 = f"{ccy}_SOFR_{t1}Y"
+            sym2 = f"{ccy}_SOFR_{t2}Y"
             dao_symbols = [sym1, sym2]
             quote_convention = "spread"
-            pricing_expr = f"{sym2} - {sym1}"
 
-            if "flat" in low or re.search(r'\brec(?:eive)?\b', low):
+            if "steep" in low or "pay" in low:
+                direction = "steepener"
+                sign = 1  # 10Y - 2Y widens
+                pricing_expr = f"{sym2} - {sym1}"
+            elif "flat" in low or "rec" in low:
                 direction = "flattener"
                 sign = -1
+                pricing_expr = f"{sym2} - {sym1}"
             else:
                 direction = "steepener"
-                sign = 1  # Far tenor - near tenor widens
+                sign = 1
+                pricing_expr = f"{sym2} - {sym1}"
 
-        elif fx_match:
+        # Check FX Spot / Vol
+        elif any(pair in low for pair in ["eurusd", "usdjpy", "gbpusd", "audusd", "usdcad", "usdcnh", "eur/usd", "usd/jpy"]):
             asset_class = "FX Spot"
-            pair_clean = fx_match.group(1).replace("/", "").upper()
+            pair_match = re.search(r'(eurusd|usdjpy|gbpusd|audusd|usdcad|usdcnh|eur/usd|usd/jpy)', low)
+            pair_clean = pair_match.group(1).replace("/", "").upper() if pair_match else "EURUSD"
             instrument_label = f"{pair_clean} Spot"
             sym = f"{pair_clean} Curncy"
             dao_symbols = [sym]
@@ -185,7 +126,7 @@ class TradeNormalizer:
                 vol_sym = f"{pair_clean}_3M_ATM_VOL"
                 dao_symbols = [vol_sym]
                 pricing_expr = vol_sym
-                direction = "long" if ("buy" in low or "long" in low) else "short"
+                direction = "long" if "buy" in low or "long" in low else "short"
                 sign = 1 if direction == "long" else -1
             else:
                 pricing_expr = sym
@@ -196,29 +137,87 @@ class TradeNormalizer:
                     direction = "long"
                     sign = 1
 
-        else:
-            matched_sov = None
-            for triggers, label, sym in _SOVEREIGN_OUTRIGHT_SPECS:
-                if any(re.search(rf'\b{re.escape(trig)}\b', low) for trig in triggers):
-                    matched_sov = (label, sym)
-                    break
-
-            if matched_sov is not None:
-                instrument_label, sym = matched_sov
-                asset_class = "Rates Outrights"
-                dao_symbols = [sym]
-                quote_convention = "yield"
-                unit = "bp"
-                pricing_expr = sym
-                if any(re.search(rf'\b{w}\b', low) for w in ("long", "receive", "buy")):
-                    direction = "receive"
-                    sign = -1  # Yield dropping is profitable
-                else:
-                    direction = "pay"
-                    sign = 1
+        # Outright duration
+        elif any(w in low for w in ["ust 10y", "10y bund", "10y gilt", "10y jgb", "treasury 10y", "long duration"]):
+            asset_class = "Rates Outrights"
+            instrument_label = "UST 10Y Yield"
+            sym = "UST_10Y"
+            dao_symbols = [sym]
+            quote_convention = "yield"
+            unit = "bp"
+            pricing_expr = sym
+            if "long" in low or "receive" in low or "buy" in low:
+                direction = "receive"
+                sign = -1  # Yield dropping is profitable
             else:
-                instrument_label = text[:40]
-                pricing_expr = None
+                direction = "pay"
+                sign = 1
+        # Equity Index & Macro-Equity Strategy Trades
+        elif any(
+            kw in low
+            for kw in (
+                "s&p 500", "spx", "nasdaq", "ndx", "stoxx", "sx5e", "nikkei", "nky",
+                "topix", "kospi", "hang seng", "hsi", "csi 300", "nifty", "russell 2000",
+                "rty", "msci em",
+            )
+        ):
+            eq_map = (
+                (("s&p 500", "spx"), ("S&P 500 (SPX)", "SPX Index")),
+                (("nasdaq", "ndx"), ("Nasdaq 100 (NDX)", "NDX Index")),
+                (("stoxx", "sx5e"), ("Euro Stoxx 50 (SX5E)", "SX5E Index")),
+                (("nikkei", "nky"), ("Nikkei 225 (NKY)", "NKY Index")),
+                (("topix",), ("TOPIX", "TPX Index")),
+                (("kospi",), ("KOSPI", "KOSPI Index")),
+                (("hang seng", "hsi"), ("Hang Seng (HSI)", "HSI Index")),
+                (("csi 300",), ("CSI 300", "SHSZ300 Index")),
+                (("nifty",), ("Nifty 50", "NIFTY Index")),
+                (("russell 2000", "rty"), ("Russell 2000 (RTY)", "RTY Index")),
+                (("msci em",), ("MSCI EM (MXEF)", "MXEF Index")),
+            )
+            label_base, eq_sym = "Global Equities (SPX)", "SPX Index"
+            for aliases, (lbl, sym_code) in eq_map:
+                if any(a in low for a in aliases):
+                    label_base, eq_sym = lbl, sym_code
+                    break
+            asset_class = "Equities"
+            dao_symbols = [eq_sym]
+            pricing_expr = eq_sym
+            quote_convention = "index"
+            unit = "px"
+            if any(w in low for w in ("short", "underweight", "sell", "put")):
+                direction = "short"
+                sign = -1
+                instrument_label = f"{label_base} Short / UW"
+            else:
+                direction = "long"
+                sign = 1
+                instrument_label = f"{label_base} Long / OW"
+        # Macro Commodities Strategy Trades (Gold / Crude / Copper)
+        elif any(kw in low for kw in ("gold", "xau", "brent", "wti", "copper")):
+            asset_class = "Commodities"
+            if "gold" in low or "xau" in low:
+                label_base, cmd_sym = "Gold (XAU)", "XAU Curncy"
+            elif "brent" in low:
+                label_base, cmd_sym = "Brent Crude", "CO1 Comdty"
+            elif "wti" in low:
+                label_base, cmd_sym = "WTI Crude", "CL1 Comdty"
+            else:
+                label_base, cmd_sym = "Copper", "HG1 Comdty"
+            dao_symbols = [cmd_sym]
+            pricing_expr = cmd_sym
+            quote_convention = "price"
+            unit = "px"
+            if any(w in low for w in ("short", "underweight", "sell")):
+                direction = "short"
+                sign = -1
+                instrument_label = f"{label_base} Short"
+            else:
+                direction = "long"
+                sign = 1
+                instrument_label = f"{label_base} Long"
+        else:
+            instrument_label = text[:40]
+            pricing_expr = None
 
         return TradeNormalisation(
             asset_class=asset_class,

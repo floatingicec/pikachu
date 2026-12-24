@@ -1,6 +1,6 @@
 """
 Rolling Macro Themes Aggregator.
-Implements Stream B: Tracking 16 dashboard-aligned institutional investment themes
+Implements Stream B: Tracking 18 dashboard-aligned institutional investment & strategy themes
 across all sell-side dealer & Vanda research over rolling 10-day analytical windows.
 """
 
@@ -11,7 +11,7 @@ from typing import List, Dict, Optional
 from .sidecar_store import SidecarStore
 
 
-# 16 Institutional Investment Themes aligned to Pikachu Dashboard Desks
+# 18 Institutional Investment & Strategy Themes aligned to Pikachu Dashboard Desks
 CORE_MACRO_THEMES: List[str] = [
     "US Fiscal Deficit & Treasury Supply Absorption",
     "Central Bank Policy Divergence (Fed vs ECB vs BoE vs BoJ)",
@@ -29,6 +29,8 @@ CORE_MACRO_THEMES: List[str] = [
     "Commodities Dislocations: Oil, Gold, Copper & Agri Weather",
     "Equity Earnings, AI Capex, Semiconductors & Factor Rotation",
     "Geopolitical Fragmentation, Tariffs, Private Credit & CRE",
+    "Cross-Asset Strategy, Tactical Allocation & Top Macro Trades",
+    "Macro-to-Equity Strategy: ERP, Real Yields, Breadth & Regional Allocation",
 ]
 
 # Specific theme match keywords (used for accurate, non-noisy chunk hits)
@@ -49,6 +51,15 @@ _THEME_MATCH_KEYWORDS: Dict[str, tuple[str, ...]] = {
     CORE_MACRO_THEMES[13]: ("wti", "brent", "crude oil", "opec", "gold", "silver", "copper", "iron ore", "natural gas", "corn", "soybeans"),
     CORE_MACRO_THEMES[14]: ("earnings", "eps", "ai capex", "semiconductor", "factor rotation", "sector rotation", "s&p 500", "nasdaq", "buyback"),
     CORE_MACRO_THEMES[15]: ("tariff", "tariffs", "geopolit", "sanction", "private credit", "commercial real estate", "cre", "refinancing"),
+    CORE_MACRO_THEMES[16]: (
+        "asset allocation", "tactical allocation", "macro strategy", "cross-asset", "top trades",
+        "trade idea", "overweight", "underweight", "risk-on", "risk-off", "portfolio strategy", "conviction",
+    ),
+    CORE_MACRO_THEMES[17]: (
+        "equity strategy", "equity risk premium", "erp", "stock-bond correlation", "real yield",
+        "cyclicals", "defensives", "market breadth", "valuation", "multiple", "stoxx", "topix",
+        "nikkei", "hang seng", "msci em", "earnings revisions", "regional allocation",
+    ),
 }
 
 _BULLISH_TERMS = ("rally", "upside", "bullish", "strong", "surge", "beat", "outperform", "easing", "stimulus", "inflow", "tailwind")
@@ -78,6 +89,22 @@ def _parse_doc_date(raw: object) -> Optional[date]:
         except ValueError:
             continue
     return None
+
+
+def _compile_theme_matchers(kws: tuple[str, ...]) -> tuple[tuple[str, Optional[re.Pattern]], ...]:
+    compiled = []
+    for term in kws:
+        if len(term) <= 4 and re.fullmatch(r"[a-z0-9]+", term):
+            compiled.append((term, re.compile(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])")))
+        else:
+            compiled.append((term, None))
+    return tuple(compiled)
+
+
+_COMPILED_THEME_MATCHERS: Dict[str, tuple[tuple[str, Optional[re.Pattern]], ...]] = {
+    theme: _compile_theme_matchers(kws)
+    for theme, kws in _THEME_MATCH_KEYWORDS.items()
+}
 
 
 def _match_term(term: str, text_low: str) -> bool:
@@ -128,21 +155,30 @@ class MacroThemesAggregator:
         """
         ref_date = reference_date or datetime.now()
         cutoff = (ref_date - timedelta(days=max(1, int(window_days)))).strftime("%Y-%m-%d")
-        all_docs = self.sidecar_store.list_documents()
 
-        # Prefer documents inside the rolling window; fall back to full corpus only if window has none
-        recent_docs = [d for d in all_docs if (d.get("publication_date") or "") >= cutoff]
-        docs = recent_docs if recent_docs else all_docs
-
-        # Preload document chunks once for speed
+        # Fast single-query batch load when backed by DuckDB / scandir SidecarStore
         loaded_docs = []
-        for doc_summary in docs:
-            doc_id = doc_summary.get("doc_id")
-            if not doc_id:
-                continue
-            doc_data = self.sidecar_store.get_document(doc_id)
-            if doc_data:
-                loaded_docs.append((doc_summary, doc_data.get("chunks", [])))
+        if hasattr(self.sidecar_store, "load_documents_for_window"):
+            loaded_docs = self.sidecar_store.load_documents_for_window(cutoff_date=cutoff)
+            if not loaded_docs:
+                loaded_docs = self.sidecar_store.load_documents_for_window()
+        else:
+            all_docs = self.sidecar_store.list_documents()
+            recent_docs = [d for d in all_docs if (d.get("publication_date") or "") >= cutoff]
+            docs = recent_docs if recent_docs else all_docs
+            for doc_summary in docs:
+                doc_id = doc_summary.get("doc_id")
+                if not doc_id:
+                    continue
+                doc_data = self.sidecar_store.get_document(doc_id)
+                if doc_data:
+                    loaded_docs.append((doc_summary, doc_data.get("chunks", [])))
+
+        # Pre-lowercase chunks once instead of 16x per theme
+        prepared_docs = [
+            (doc_summary, [(ch.get("content", ""), (ch.get("content") or "").lower()) for ch in chunks])
+            for doc_summary, chunks in loaded_docs
+        ]
 
         digests: List[MacroThemeDigest] = []
 
@@ -151,17 +187,27 @@ class MacroThemesAggregator:
             quotes: List[Dict[str, str]] = []
             snippet_texts: List[str] = []
             mentions = 0
-            kws = _THEME_MATCH_KEYWORDS.get(theme) or tuple(
-                w.lower() for w in theme.replace("(", "").replace(")", "").replace("&", "").split() if len(w) > 3
-            )
+            matchers = _COMPILED_THEME_MATCHERS.get(theme)
+            if matchers is None:
+                fallback_kws = tuple(
+                    w.lower() for w in theme.replace("(", "").replace(")", "").replace("&", "").split() if len(w) > 3
+                )
+                matchers = _compile_theme_matchers(fallback_kws)
+            need_hits = 1 if len(matchers) <= 4 else 2
 
-            for doc_summary, chunks in loaded_docs:
+            for doc_summary, chunks_low in prepared_docs:
                 source = doc_summary.get("source", "Unknown")
-                for ch in chunks:
-                    c_text = ch.get("content", "")
-                    low = c_text.lower()
-                    hit_count = sum(1 for kw in kws if _match_term(kw, low))
-                    if hit_count >= 2 or (len(kws) <= 4 and hit_count >= 1):
+                for c_text, low in chunks_low:
+                    hit_count = 0
+                    for term, pat in matchers:
+                        if pat is not None:
+                            if term in low and pat.search(low):
+                                hit_count += 1
+                        elif term in low:
+                            hit_count += 1
+                        if hit_count >= need_hits:
+                            break
+                    if hit_count >= need_hits:
                         mentions += 1
                         contributing_dealers.add(source)
                         snippet = c_text[:240].strip()

@@ -1,0 +1,593 @@
+{
+  "index_code": "SX5E",
+  "index_name": "EURO STOXX 50 Index",
+  "region": "Europe",
+  "country": "Eurozone",
+  "bloomberg_ticker": "SX5E Index",
+  "yahoo_ticker": "^STOXX50E",
+  "base_level": 6173.03,
+  "currency": "EUR",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 50,
+  "weight_coverage_pct": 100.0,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 50 of 50 EURO STOXX 50 Index constituents (100.0% index weight; source: SX5E Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "ASML NA Equity",
+      "yahoo_symbol": "ASML.AS",
+      "name": "ASML Holding N.V.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 10.0
+    },
+    {
+      "symbol": "SAP GY Equity",
+      "yahoo_symbol": "SAP.DE",
+      "name": "SAP SE",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 4.6761
+    },
+    {
+      "symbol": "SIE GY Equity",
+      "yahoo_symbol": "SIE.DE",
+      "name": "Siemens Aktiengesellschaft",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 4.3343
+    },
+    {
+      "symbol": "ALV GY Equity",
+      "yahoo_symbol": "ALV.DE",
+      "name": "Allianz SE",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 3.8742
+    },
+    {
+      "symbol": "TTE FP Equity",
+      "yahoo_symbol": "TTE.PA",
+      "name": "TotalEnergies SE",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 3.6336
+    },
+    {
+      "symbol": "SAN SQ Equity",
+      "yahoo_symbol": "SAN.MC",
+      "name": "Banco Santander, S.A.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 3.3602
+    },
+    {
+      "symbol": "IBE SQ Equity",
+      "yahoo_symbol": "IBE.MC",
+      "name": "Iberdrola, S.A.",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 3.3147
+    },
+    {
+      "symbol": "AIR FP Equity",
+      "yahoo_symbol": "AIR.PA",
+      "name": "Airbus SE",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 3.1992
+    },
+    {
+      "symbol": "SU FP Equity",
+      "yahoo_symbol": "SU.PA",
+      "name": "Schneider Electric S.E.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.9438
+    },
+    {
+      "symbol": "UCG IM Equity",
+      "yahoo_symbol": "UCG.MI",
+      "name": "UniCredit S.p.A.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.7658
+    },
+    {
+      "symbol": "DTE GY Equity",
+      "yahoo_symbol": "DTE.DE",
+      "name": "Deutsche Telekom AG",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.707
+    },
+    {
+      "symbol": "BBVA SQ Equity",
+      "yahoo_symbol": "BBVA.MC",
+      "name": "Banco Bilbao Vizcaya Argentaria, S.A.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.6648
+    },
+    {
+      "symbol": "AI FP Equity",
+      "yahoo_symbol": "AI.PA",
+      "name": "L'Air Liquide S.A.",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.6029
+    },
+    {
+      "symbol": "SAN FP Equity",
+      "yahoo_symbol": "SAN.PA",
+      "name": "Sanofi",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.4623
+    },
+    {
+      "symbol": "OR FP Equity",
+      "yahoo_symbol": "OR.PA",
+      "name": "L'Oréal S.A.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.3867
+    },
+    {
+      "symbol": "ENR GY Equity",
+      "yahoo_symbol": "ENR.DE",
+      "name": "Siemens Energy AG",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.3818
+    },
+    {
+      "symbol": "SAF FP Equity",
+      "yahoo_symbol": "SAF.PA",
+      "name": "Safran SA",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.2927
+    },
+    {
+      "symbol": "BNP FP Equity",
+      "yahoo_symbol": "BNP.PA",
+      "name": "BNP Paribas SA",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.2487
+    },
+    {
+      "symbol": "MC FP Equity",
+      "yahoo_symbol": "MC.PA",
+      "name": "LVMH Moët Hennessy - Louis Vuitton, Société Européenne",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.0382
+    },
+    {
+      "symbol": "ISP IM Equity",
+      "yahoo_symbol": "ISP.MI",
+      "name": "Intesa Sanpaolo S.p.A.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.0065
+    },
+    {
+      "symbol": "ENEL IM Equity",
+      "yahoo_symbol": "ENEL.MI",
+      "name": "Enel SpA",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 1.9708
+    },
+    {
+      "symbol": "CS FP Equity",
+      "yahoo_symbol": "CS.PA",
+      "name": "AXA SA",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 1.7493
+    },
+    {
+      "symbol": "MUV2 GY Equity",
+      "yahoo_symbol": "MUV2.DE",
+      "name": "Münchener Rückversicherungs-Gesellschaft Aktiengesellschaft in München",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 1.689
+    },
+    {
+      "symbol": "ABI BB Equity",
+      "yahoo_symbol": "ABI.BR",
+      "name": "Anheuser-Busch InBev SA/NV",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 1.6861
+    },
+    {
+      "symbol": "INGA NA Equity",
+      "yahoo_symbol": "INGA.AS",
+      "name": "ING Groep N.V.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 1.6587
+    },
+    {
+      "symbol": "ARGX BB Equity",
+      "yahoo_symbol": "ARGX.BR",
+      "name": "argenx SE",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Europe"
+      ],
+      "weight_pct": 1.5293
+    },
+    {
+      "symbol": "RACE IM Equity",
+      "yahoo_symbol": "RACE.MI",
+      "name": "Ferrari N.V.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 1.511
+    },
+    {
+      "symbol": "ITX SQ Equity",
+      "yahoo_symbol": "ITX.MC",
+      "name": "Industria de Diseño Textil, S.A.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 1.4944
+    },
+    {
+      "symbol": "IFX GY Equity",
+      "yahoo_symbol": "IFX.DE",
+      "name": "Infineon Technologies AG",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Europe"
+      ],
+      "weight_pct": 1.4502
+    },
+    {
+      "symbol": "DB1 GY Equity",
+      "yahoo_symbol": "DB1.DE",
+      "name": "Deutsche Börse AG",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 1.2451
+    },
+    {
+      "symbol": "BAYN GY Equity",
+      "yahoo_symbol": "BAYN.DE",
+      "name": "Bayer Aktiengesellschaft",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Europe"
+      ],
+      "weight_pct": 1.2427
+    },
+    {
+      "symbol": "NDA FH Equity",
+      "yahoo_symbol": "NDA-FI.HE",
+      "name": "Nordea Bank Abp",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 1.212
+    },
+    {
+      "symbol": "DHL GY Equity",
+      "yahoo_symbol": "DHL.DE",
+      "name": "DHL AG",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 1.2039
+    },
+    {
+      "symbol": "DBK GY Equity",
+      "yahoo_symbol": "DBK.DE",
+      "name": "Deutsche Bank Aktiengesellschaft",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 1.1667
+    },
+    {
+      "symbol": "ENGI FP Equity",
+      "yahoo_symbol": "ENGI.PA",
+      "name": "Engie SA",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 1.1472
+    },
+    {
+      "symbol": "DG FP Equity",
+      "yahoo_symbol": "DG.PA",
+      "name": "Vinci SA",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 1.1092
+    },
+    {
+      "symbol": "EL FP Equity",
+      "yahoo_symbol": "EL.PA",
+      "name": "EssilorLuxottica Société anonyme",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Europe"
+      ],
+      "weight_pct": 0.9877
+    },
+    {
+      "symbol": "ENI IM Equity",
+      "yahoo_symbol": "ENI.MI",
+      "name": "Eni S.p.A.",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Europe"
+      ],
+      "weight_pct": 0.956
+    },
+    {
+      "symbol": "BAS GY Equity",
+      "yahoo_symbol": "BAS.DE",
+      "name": "BASF SE",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Europe"
+      ],
+      "weight_pct": 0.9544
+    },
+    {
+      "symbol": "BN FP Equity",
+      "yahoo_symbol": "BN.PA",
+      "name": "Danone S.A.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 0.9524
+    },
+    {
+      "symbol": "RMS FP Equity",
+      "yahoo_symbol": "RMS.PA",
+      "name": "Hermès International Société en commandite par actions",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.9251
+    },
+    {
+      "symbol": "RHM GY Equity",
+      "yahoo_symbol": "RHM.DE",
+      "name": "Rheinmetall AG",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 0.869
+    },
+    {
+      "symbol": "PRX NA Equity",
+      "yahoo_symbol": "PRX.AS",
+      "name": "Prosus N.V.",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.8472
+    },
+    {
+      "symbol": "NOKIA FH Equity",
+      "yahoo_symbol": "NOKIA.HE",
+      "name": "Nokia Oyj",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Europe"
+      ],
+      "weight_pct": 0.7916
+    },
+    {
+      "symbol": "SGO FP Equity",
+      "yahoo_symbol": "SGO.PA",
+      "name": "Compagnie de Saint-Gobain S.A.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 0.747
+    },
+    {
+      "symbol": "AD NA Equity",
+      "yahoo_symbol": "AD.AS",
+      "name": "Koninklijke Ahold Delhaize N.V.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 0.7016
+    },
+    {
+      "symbol": "MBG GY Equity",
+      "yahoo_symbol": "MBG.DE",
+      "name": "Mercedes-Benz Group AG",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.6388
+    },
+    {
+      "symbol": "ADS GY Equity",
+      "yahoo_symbol": "ADS.DE",
+      "name": "adidas AG",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.6131
+    },
+    {
+      "symbol": "ADYEN NA Equity",
+      "yahoo_symbol": "ADYEN.AS",
+      "name": "Adyen N.V.",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Europe"
+      ],
+      "weight_pct": 0.5403
+    },
+    {
+      "symbol": "BMW GY Equity",
+      "yahoo_symbol": "BMW.DE",
+      "name": "Bayerische Motoren Werke Aktiengesellschaft",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.5166
+    }
+  ]
+}

@@ -89,6 +89,15 @@ class TradeTicket:
     sensitivity: float = 1.0
     counterparty_name: str = "PB"
     counterparty_rating: str = "A"
+    # V2 Idea Generation Workflow fields (100% backward-compatible defaults)
+    instrument_type: str = "spot"  # spot|forward|spread|fly|vanilla_option|digital|erko|rko|dnt|basket
+    secondary_symbol: Optional[str] = None
+    option_spec: Dict[str, Any] = field(default_factory=dict)
+    backtest_target: str = ""  # "strategy" (/backtest) | "fx_vol" (/fxvol?tab=tab-vol-backtest)
+    backtest_params: Dict[str, Any] = field(default_factory=dict)
+    signal_snapshot: Dict[str, Any] = field(default_factory=dict)
+    backtest_summary: Dict[str, Any] = field(default_factory=dict)
+    tracker_status: str = "Idea"  # Idea|Backtested|Watching|Live|Closed|Rejected
 
     def __post_init__(self) -> None:
         self.symbol = str(self.symbol or "").strip()
@@ -112,6 +121,20 @@ class TradeTicket:
         self.strategy = str(self.strategy or "discretionary").strip()
         self.source_tab = str(self.source_tab or "unknown").strip()
         self.rationale = str(self.rationale or "").strip()
+        self.instrument_type = str(self.instrument_type or "spot").strip().lower()
+        self.secondary_symbol = str(self.secondary_symbol).strip() if self.secondary_symbol else None
+        self.option_spec = dict(self.option_spec) if isinstance(self.option_spec, dict) else {}
+        self.backtest_params = dict(self.backtest_params) if isinstance(self.backtest_params, dict) else {}
+        self.signal_snapshot = dict(self.signal_snapshot) if isinstance(self.signal_snapshot, dict) else {}
+        self.backtest_summary = dict(self.backtest_summary) if isinstance(self.backtest_summary, dict) else {}
+        valid_statuses = {"Idea", "Backtested", "Watching", "Live", "Closed", "Rejected"}
+        st_raw = str(self.tracker_status or "Idea").strip().title()
+        self.tracker_status = st_raw if st_raw in valid_statuses else "Idea"
+        bt_tgt = str(self.backtest_target or "").strip().lower()
+        if bt_tgt not in {"strategy", "fx_vol"}:
+            opt_types = {"vanilla_option", "digital", "erko", "rko", "dnt", "touch", "straddle", "strangle"}
+            bt_tgt = "fx_vol" if (self.instrument_type in opt_types or bool(self.option_spec)) else "strategy"
+        self.backtest_target = bt_tgt
 
     @property
     def direction_sign(self) -> float:
@@ -150,7 +173,93 @@ class TradeTicket:
             sensitivity=data.get("sensitivity", 1.0),
             counterparty_name=str(data.get("counterparty_name") or "PB"),
             counterparty_rating=str(data.get("counterparty_rating") or "A"),
+            instrument_type=str(data.get("instrument_type") or "spot"),
+            secondary_symbol=data.get("secondary_symbol"),
+            option_spec=dict(data.get("option_spec") or {}) if isinstance(data.get("option_spec"), dict) else {},
+            backtest_target=str(data.get("backtest_target") or ""),
+            backtest_params=dict(data.get("backtest_params") or {}) if isinstance(data.get("backtest_params"), dict) else {},
+            signal_snapshot=dict(data.get("signal_snapshot") or {}) if isinstance(data.get("signal_snapshot"), dict) else {},
+            backtest_summary=dict(data.get("backtest_summary") or {}) if isinstance(data.get("backtest_summary"), dict) else {},
+            tracker_status=str(data.get("tracker_status") or "Idea"),
         )
+
+    def canonical_ticker(self) -> str:
+        """Normalize short symbols like 'EURUSD' into canonical DAO tickers like 'EURUSD Curncy'."""
+        sym = self.symbol.strip()
+        if " " in sym:
+            return sym
+        up = sym.replace("/", "").upper()
+        if self.asset_class == "fx" and len(up) == 6 and up.isalpha():
+            return f"{up} Curncy"
+        if up in {"SPX", "NDX", "HSI", "HSCEI", "SHCOMP", "NKY", "KOSPI", "MOVE", "VIX", "DXY"}:
+            return f"{up} Index"
+        if up in {"US10Y", "USGG10YR"}:
+            return "USGG10YR Index"
+        if up in {"US2Y", "USGG2YR"}:
+            return "USGG2YR Index"
+        return sym
+
+    def backtest_route(self) -> str:
+        """Return target Dash route for 1-click Jump to Backtest."""
+        if self.backtest_target == "fx_vol":
+            return "/fxvol?tab=tab-vol-backtest"
+        return "/backtest"
+
+    def to_fx_vol_backtest_prefill(self) -> Dict[str, Any]:
+        """Build prefill dict compatible with `build_fx_vol_backtest_panel(prefill=...)`."""
+        pair6 = self.symbol.upper().replace(" CURNCY", "").replace("/", "").replace(" ", "")[:6] or "EURUSD"
+        spec = self.option_spec or {}
+        struct_map = {
+            "digital": "Digital Call" if str(spec.get("side", "CALL")).upper() == "CALL" else "Digital Put",
+            "erko": "RKO Call" if str(spec.get("side", "CALL")).upper() == "CALL" else "RKO Put",
+            "rko": "RKO Call" if str(spec.get("side", "CALL")).upper() == "CALL" else "RKO Put",
+            "dnt": "DNT Barrier",
+            "vanilla_option": "ATM Straddle",
+            "straddle": "ATM Straddle",
+        }
+        structure = str(spec.get("structure") or struct_map.get(self.instrument_type, "ATM Straddle"))
+        tenor = str(spec.get("tenor") or "3M").upper()
+        return {
+            "pair": pair6,
+            "structure": structure,
+            "direction": "long" if self.direction == "LONG" else "short",
+            "tenor": tenor,
+            "strike_otm_pct": _clean_float(spec.get("strike_otm_pct")),
+            "barrier_otm_pct": _clean_float(spec.get("barrier_otm_pct")),
+            "strike": _clean_float(spec.get("strike")),
+            "barrier": _clean_float(spec.get("barrier")),
+            "source_tab": self.source_tab,
+            "ticket_id": self.ticket_id,
+            "auto_run": bool(self.backtest_params.get("auto_run", False)),
+        }
+
+    def to_strategy_backtest_prefill(self) -> Dict[str, Any]:
+        """Build prefill dict for `/backtest` Single-Asset Strategy Backtester."""
+        strat_raw = str(self.backtest_params.get("strategy_name") or self.strategy or "").lower()
+        if "carry" in strat_raw:
+            strat = "fx_carry_momentum"
+        elif "season" in strat_raw:
+            strat = "seasonality"
+        elif "mean" in strat_raw or "rv" in strat_raw or "revert" in strat_raw or "z" in strat_raw:
+            strat = "mean_reversion"
+        elif "trend" in strat_raw or "mom" in strat_raw or "cta" in strat_raw:
+            strat = "trend_following"
+        elif "opt" in strat_raw or "straddle" in strat_raw:
+            strat = "fx_opt_straddle"
+        else:
+            strat = "trend_following"
+        return {
+            "ticket_id": self.ticket_id,
+            "symbol": self.canonical_ticker(),
+            "raw_symbol": self.symbol,
+            "direction": self.direction,
+            "strategy": strat,
+            "lookback_days": int(self.backtest_params.get("lookback_days") or max(180, self.horizon_days * 3)),
+            "capital": float(min(max(self.notional / 100.0, 50_000.0), 10_000_000.0)),
+            "source_tab": self.source_tab,
+            "rationale": self.rationale,
+            "auto_run": bool(self.backtest_params.get("auto_run", False)),
+        }
 
     def to_scenario_trade_dict(self) -> Dict[str, Any]:
         """Convert to Scenario Planner / TradeIdea compatible dict."""

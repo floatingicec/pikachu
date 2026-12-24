@@ -35,6 +35,7 @@ import dash
 from dash import html, dcc, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
 import math
+import os
 import re
 import pandas as pd
 import numpy as np
@@ -50,16 +51,37 @@ from src.data.access.types import AccessPolicy, DataAccessError, DataUnavailable
 def _currency_prefix_for_ticker(ticker: str) -> str:
     """Return local currency symbol (empty string for points-denominated indices)."""
     t = str(ticker or "").strip().upper()
-    if t.endswith("INDEX") or t in {"SPX", "NDX", "HSI", "HSCEI", "KOSPI2", "SX5E", "NKY", "SHCOMP"}:
+    if t.endswith("INDEX") or t in {
+        "SPX", "NDX", "INDU", "SOX", "RTY",
+        "SX5E", "DAX", "CAC", "UKX", "SMI", "SXXP",
+        "HSI", "HSCEI", "HSTECH", "KOSPI2", "KOSPI", "NKY", "TWSE", "NIFTY", "AS51", "STI", "SHCOMP", "XIN9I",
+    }:
         return ""
-    if " KS " in f" {t} " or t.endswith(".KS") or t.endswith(".KQ"):
+    padded = f" {t} "
+    if " KS " in padded or " KQ " in padded or t.endswith(".KS") or t.endswith(".KQ"):
         return "₩"
-    if " HK " in f" {t} " or t.endswith(".HK"):
+    if " HK " in padded or t.endswith(".HK"):
         return "HK$"
-    if " CH " in f" {t} " or " C1 " in f" {t} " or t.endswith(".SS") or t.endswith(".SZ"):
+    if " CH " in padded or " C1 " in padded or " C2 " in padded or t.endswith(".SS") or t.endswith(".SZ"):
         return "¥"
-    if " JP " in f" {t} " or " JT " in f" {t} " or t.endswith(".T"):
+    if " JP " in padded or " JT " in padded or t.endswith(".T"):
         return "¥"
+    if " TT " in padded or t.endswith(".TW"):
+        return "NT$"
+    if " AT " in padded or " AU " in padded or t.endswith(".AX"):
+        return "A$"
+    if " IS " in padded or " IN " in padded or t.endswith(".NS"):
+        return "₹"
+    if " SP " in padded or t.endswith(".SI"):
+        return "S$"
+    if " LN " in padded or t.endswith(".L"):
+        return "£"
+    if " SE " in padded or " SW " in padded or t.endswith(".SW"):
+        return "CHF "
+    if any(ex in padded for ex in (" GY ", " GR ", " FP ", " NA ", " SQ ", " SM ", " IM ", " BB ", " FH ", " ID ")) or any(
+        t.endswith(s) for s in (".DE", ".PA", ".AS", ".MC", ".MI", ".BR", ".HE", ".IR")
+    ):
+        return "€"
     return "$"
 
 
@@ -446,12 +468,25 @@ def _create_decomposition_layout():
                 dcc.Dropdown(
                     id='eq-decomp-ticker',
                     options=[
-                        {'label': 'S&P 500 (SPX Index)', 'value': 'SPX Index'},
-                        {'label': 'Hang Seng (HSI Index)', 'value': 'HSI Index'},
-                        {'label': 'KOSPI 200 (KOSPI2 Index)', 'value': 'KOSPI2 Index'},
-                        {'label': 'Euro Stoxx 50 (SX5E Index)', 'value': 'SX5E Index'},
-                        {'label': 'Nikkei 225 (NKY Index)', 'value': 'NKY Index'},
-                        {'label': 'Shanghai Comp (SHCOMP Index)', 'value': 'SHCOMP Index'},
+                        {'label': '[USA] S&P 500 (SPX Index)', 'value': 'SPX Index'},
+                        {'label': '[USA] Nasdaq-100 (NDX Index)', 'value': 'NDX Index'},
+                        {'label': '[USA] Dow Jones IA (INDU Index)', 'value': 'INDU Index'},
+                        {'label': '[USA] PHLX Semi (SOX Index)', 'value': 'SOX Index'},
+                        {'label': '[Europe] EURO STOXX 50 (SX5E Index)', 'value': 'SX5E Index'},
+                        {'label': '[Europe] DAX 40 (DAX Index)', 'value': 'DAX Index'},
+                        {'label': '[Europe] CAC 40 (CAC Index)', 'value': 'CAC Index'},
+                        {'label': '[Europe] FTSE 100 (UKX Index)', 'value': 'UKX Index'},
+                        {'label': '[Europe] Swiss Market (SMI Index)', 'value': 'SMI Index'},
+                        {'label': '[Asia] Hang Seng (HSI Index)', 'value': 'HSI Index'},
+                        {'label': '[Asia] HSCEI (HSCEI Index)', 'value': 'HSCEI Index'},
+                        {'label': '[Asia] Hang Seng TECH (HSTECH Index)', 'value': 'HSTECH Index'},
+                        {'label': '[Asia] Nikkei 225 (NKY Index)', 'value': 'NKY Index'},
+                        {'label': '[Asia] KOSPI 200 (KOSPI2 Index)', 'value': 'KOSPI2 Index'},
+                        {'label': '[Asia] Taiwan TAIEX (TWSE Index)', 'value': 'TWSE Index'},
+                        {'label': '[Asia] Nifty 50 (NIFTY Index)', 'value': 'NIFTY Index'},
+                        {'label': '[Asia] ASX 200 (AS51 Index)', 'value': 'AS51 Index'},
+                        {'label': '[Asia] Straits Times (STI Index)', 'value': 'STI Index'},
+                        {'label': '[Asia] Shanghai Comp (SHCOMP Index)', 'value': 'SHCOMP Index'},
                     ],
                     value='SPX Index',
                     clearable=False,
@@ -518,6 +553,10 @@ def _create_em_screen_layout():
 
 from src.pricing.equity_index_tracker import (
     load_index_registry,
+    list_available_indices,
+    get_index_bloomberg_ticker,
+    get_index_yahoo_symbol_map,
+    compute_global_index_overview,
     compute_index_attribution,
     compute_index_level_series,
     compute_market_breadth,
@@ -1045,15 +1084,33 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
         )
 
         # Match regional equity benchmark over 1Y window to avoid short-window/currency distortion
-        t_up = clean_ticker.upper()
-        if ' KS ' in f' {t_up} ':
+        t_up = f' {clean_ticker.upper()} '
+        if ' KS ' in t_up or ' KQ ' in t_up:
             bench_sym = 'KOSPI2 Index'
-        elif ' HK ' in f' {t_up} ':
+        elif ' HK ' in t_up:
             bench_sym = 'HSI Index'
-        elif ' CH ' in f' {t_up} ':
+        elif ' CH ' in t_up or ' C1 ' in t_up:
             bench_sym = 'SHCOMP Index'
-        elif ' JP ' in f' {t_up} ' or ' JT ' in f' {t_up} ':
+        elif ' JP ' in t_up or ' JT ' in t_up:
             bench_sym = 'NKY Index'
+        elif ' TT ' in t_up:
+            bench_sym = 'TWSE Index'
+        elif ' IS ' in t_up or ' IN ' in t_up:
+            bench_sym = 'NIFTY Index'
+        elif ' AT ' in t_up or ' AU ' in t_up:
+            bench_sym = 'AS51 Index'
+        elif ' SP ' in t_up:
+            bench_sym = 'STI Index'
+        elif ' LN ' in t_up:
+            bench_sym = 'UKX Index'
+        elif ' GY ' in t_up or ' GR ' in t_up:
+            bench_sym = 'DAX Index'
+        elif ' FP ' in t_up:
+            bench_sym = 'CAC Index'
+        elif ' SE ' in t_up or ' SW ' in t_up:
+            bench_sym = 'SMI Index'
+        elif any(ex in t_up for ex in (' NA ', ' BB ', ' SQ ', ' SM ', ' IM ', ' FH ', ' ID ')):
+            bench_sym = 'SX5E Index'
         else:
             bench_sym = 'SPX Index'
 
@@ -1114,6 +1171,49 @@ def _create_daily_analysis_layout():
     ])
 
 
+def _index_dropdown_options(region: str | None = None) -> list[dict[str, str]]:
+    """Build dropdown options for governed global equity indices."""
+    meta = list_available_indices(region=region)
+    if not meta:
+        return [
+            {"label": "[Asia] Hang Seng Index (HSI)", "value": "HSI"},
+            {"label": "[Asia] KOSPI 200 Index (KOSPI200)", "value": "KOSPI200"},
+            {"label": "[Asia] FTSE China A50 Index (FTSE_A50)", "value": "FTSE_A50"},
+        ]
+    return [
+        {"label": f"[{m['region']}] {m['index_name']} ({m['index_code']})", "value": m["index_code"]}
+        for m in meta
+    ]
+
+
+def _index_sector_options(index_code: str = "HSI") -> list[dict[str, str]]:
+    """Derive sorted unique sectors present in the selected index registry."""
+    try:
+        reg = load_index_registry(index_code or "HSI")
+        sectors = sorted({str(c.get("sector", "")).strip() for c in reg.get("constituents", []) if c.get("sector")})
+        if sectors:
+            return [{"label": s, "value": s} for s in sectors]
+    except Exception:
+        pass
+    return []
+
+
+def _index_tag_options(index_code: str = "HSI", limit: int = 8) -> list[dict[str, str]]:
+    """Derive most frequent category tags present in the selected index registry."""
+    from collections import Counter
+    try:
+        reg = load_index_registry(index_code or "HSI")
+        counts: Counter[str] = Counter()
+        for c in reg.get("constituents", []):
+            for t in c.get("category_tags", []):
+                if t:
+                    counts[str(t).strip()] += 1
+        return [{"label": f" {t}", "value": t} for t, _ in counts.most_common(limit)]
+    except Exception:
+        pass
+    return []
+
+
 def _build_index_toolbar() -> dbc.Card:
     today = date.today()
     start_d = today - timedelta(days=30)
@@ -1124,11 +1224,7 @@ def _build_index_toolbar() -> dbc.Card:
                     html.Label("Target Index", className="small fw-bold"),
                     dcc.Dropdown(
                         id="eq-index-selector",
-                        options=[
-                            {"label": "Hang Seng Index (HSI)", "value": "HSI"},
-                            {"label": "KOSPI 200", "value": "KOSPI 200"},
-                            {"label": "FTSE China A50", "value": "FTSE China A50"},
-                        ],
+                        options=_index_dropdown_options(None),
                         value="HSI",
                         clearable=False,
                         className="text-dark",
@@ -1150,18 +1246,7 @@ def _build_index_toolbar() -> dbc.Card:
                     html.Label("Sector Filter", className="small fw-bold"),
                     dcc.Dropdown(
                         id="eq-index-sector-filter",
-                        options=[
-                            {"label": "Financials", "value": "Financials"},
-                            {"label": "Information Technology", "value": "Information Technology"},
-                            {"label": "Consumer Discretionary", "value": "Consumer Discretionary"},
-                            {"label": "Energy", "value": "Energy"},
-                            {"label": "Healthcare", "value": "Healthcare"},
-                            {"label": "Properties & Construction", "value": "Properties & Construction"},
-                            {"label": "Telecommunications", "value": "Telecommunications"},
-                            {"label": "Utilities", "value": "Utilities"},
-                            {"label": "Industrials", "value": "Industrials"},
-                            {"label": "Materials", "value": "Materials"},
-                        ],
+                        options=_index_sector_options("HSI"),
                         multi=True,
                         placeholder="All Sectors",
                         className="text-dark",
@@ -1182,13 +1267,7 @@ def _build_index_toolbar() -> dbc.Card:
                     html.Label("Category Tags:", className="small fw-bold me-2"),
                     dbc.Checklist(
                         id="eq-index-tag-filter",
-                        options=[
-                            {"label": " Tech", "value": "Tech"},
-                            {"label": " Old Economy", "value": "Old Economy"},
-                            {"label": " SOE", "value": "SOE"},
-                            {"label": " Private", "value": "Private"},
-                            {"label": " Large Cap", "value": "Large Cap"},
-                        ],
+                        options=_index_tag_options("HSI"),
                         value=[],
                         inline=True,
                     ),
@@ -1290,14 +1369,41 @@ def _create_index_tracker_layout():
     return html.Div([
         dbc.Row([
             dbc.Col([
-                html.H4("🏛️ Equity Index Tracker & Attribution Suite", className="text-light mb-1"),
+                html.H4("🏛️ Global Equity Index Tracker & Attribution Suite", className="text-light mb-1"),
                 html.P(
-                    "Decompose index point movements (ΔI), analyze market breadth divergence, "
-                    "track volume surges on heavyweights, and simulate pre-market price shocks.",
+                    "Track 19 flagship benchmarks across Asia, USA, and Europe — decompose index point movements (ΔI), "
+                    "monitor market breadth divergence, detect heavyweight volume surges, and simulate pre-market shocks.",
                     className="text-muted small mb-3",
                 ),
             ], width=12),
         ]),
+        dbc.Card([
+            dbc.CardHeader(
+                dbc.Row([
+                    dbc.Col(html.Span("🌍 Global Equity Benchmarks Pulse (Asia · USA · Europe)"), width="auto", className="fw-bold"),
+                    dbc.Col(
+                        dbc.RadioItems(
+                            id="eq-index-region-filter",
+                            options=[
+                                {"label": "All (19)", "value": "All"},
+                                {"label": "Asia (10)", "value": "Asia"},
+                                {"label": "USA (4)", "value": "USA"},
+                                {"label": "Europe (5)", "value": "Europe"},
+                            ],
+                            value="All",
+                            inline=True,
+                            className="small text-light",
+                        ),
+                        width="auto",
+                        className="ms-auto",
+                    ),
+                ], align="center"),
+            ),
+            dbc.CardBody(
+                dcc.Loading(html.Div(id="eq-global-pulse-container")),
+                className="p-2",
+            ),
+        ], className="bg-dark border-secondary mb-3"),
         _build_index_toolbar(),
         dcc.Loading(
             html.Div(id="eq-index-kpi-container", className="mb-3", children=_build_kpi_ribbon({}, {}, [], {}))
@@ -1424,13 +1530,43 @@ def _empty_unavailable_tracker_series() -> tuple[pd.DataFrame, pd.DataFrame]:
     return price_df, vol_df
 
 
-_INDEX_DATASET_CACHE: dict[str, tuple[pd.DataFrame, pd.DataFrame, float, pd.Series | None]] = {}
+import logging as _logging
+import threading as _threading
+import time as _time
+
+logger = _logging.getLogger(__name__)
+
+_INDEX_DATASET_CACHE_LOCK = _threading.Lock()
+_INDEX_DATASET_CACHE_TTL_SECONDS = 300.0
+_INDEX_DATASET_CACHE: dict[str, tuple[float, tuple[pd.DataFrame, pd.DataFrame, float, pd.Series | None]]] = {}
+
+
+def _extract_dao_field_frame(df: pd.DataFrame, field_name: str, symbols: list[str]) -> pd.DataFrame:
+    """Extract a wide (date x symbol) numeric frame for one field from a DAO MultiIndex or flat frame."""
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return pd.DataFrame()
+    if isinstance(df.columns, pd.MultiIndex):
+        lvl1 = set(df.columns.get_level_values(1))
+        lvl0 = set(df.columns.get_level_values(0))
+        if field_name in lvl1:
+            sub = df.xs(field_name, axis=1, level=1)
+        elif field_name in lvl0:
+            sub = df.xs(field_name, axis=1, level=0)
+        else:
+            return pd.DataFrame()
+    else:
+        sub = df.copy()
+    sub = sub.apply(pd.to_numeric, errors="coerce")
+    sub.index = pd.to_datetime(sub.index)
+    sub = sub.sort_index()
+    keep = [s for s in symbols if s in sub.columns]
+    return sub.loc[:, keep] if keep else pd.DataFrame(index=sub.index)
+
 
 def _get_index_tracker_dataset(
     registry: dict[str, Any], start_date: str | None, end_date: str | None
 ) -> tuple[pd.DataFrame, pd.DataFrame, float, pd.Series | None]:
-    import os
-    import time
+    from src.data.access.live_helpers import load_live_history
 
     base_level = float(registry.get("base_level", 25500.0))
     constituents = registry.get("constituents", [])
@@ -1451,142 +1587,78 @@ def _get_index_tracker_dataset(
     e_str = e_ts.strftime("%Y-%m-%d")
     cache_key = f"{index_code}_{s_str}_{e_str}"
 
-    # 1. In-memory process cache check
-    if cache_key in _INDEX_DATASET_CACHE:
-        return _INDEX_DATASET_CACHE[cache_key]
+    # Short-TTL in-process cache to avoid redundant MariaDB reads on filter/view toggles
+    now_mono = _time.monotonic()
+    with _INDEX_DATASET_CACHE_LOCK:
+        cached_entry = _INDEX_DATASET_CACHE.get(cache_key)
+        if cached_entry is not None and (now_mono - cached_entry[0]) < _INDEX_DATASET_CACHE_TTL_SECONDS:
+            return cached_entry[1]
 
-    # 2. Persistent disk cache check (.dash_cache JSON — safe serialization, no pickle)
-    import json
-    disk_cache_dir = os.path.abspath(".dash_cache")
-    disk_cache_path = os.path.join(disk_cache_dir, f"equity_index_v2_{cache_key}.json")
-    if os.path.exists(disk_cache_path):
-        try:
-            if time.time() - os.path.getmtime(disk_cache_path) < 43200:  # 12 hr TTL
-                with open(disk_cache_path, "r", encoding="utf-8") as f:
-                    payload = json.load(f)
-                p_df = pd.DataFrame(payload["prices"])
-                v_df = pd.DataFrame(payload["volumes"])
-                p_df.index = pd.to_datetime(p_df.index)
-                v_df.index = pd.to_datetime(v_df.index)
-                r_ser = None
-                if payload.get("real_index") is not None:
-                    r_ser = pd.Series(payload["real_index"])
-                    r_ser.index = pd.to_datetime(r_ser.index)
-                cached_data = (p_df, v_df, float(payload["base_level"]), r_ser)
-                _INDEX_DATASET_CACHE[cache_key] = cached_data
-                return cached_data
-        except Exception:
-            pass
-
-    index_symbol_map = {
-        "HSI": "HSI Index",
-        "KOSPI200": "KOSPI2 Index",
-        "KOSPI 200": "KOSPI2 Index",
-        "FTSE_A50": "XIN9I Index",
-        "FTSE China A50": "XIN9I Index",
-    }
-    index_sym = index_symbol_map.get(index_code, f"{index_code} Index")
+    index_sym = get_index_bloomberg_ticker(index_code)
     real_index_series: pd.Series | None = None
-    now_utc = datetime.now(timezone.utc)
 
-    # 3A. Canonical UnifiedDAO lookup for headline index price series FIRST (fast MariaDB path)
-    try:
-        from src.data.access.live_helpers import load_live_history
-        dao_res = load_live_history(
-            unified_dao,
-            symbols=(index_sym,),
-            start=dates[0].date(),
-            end=dates[-1].date(),
-            fields=("close_price",),
-        )
-        if dao_res.data is not None and index_sym in dao_res.data.columns:
-            idx_ser = pd.to_numeric(dao_res.data[index_sym], errors="coerce").dropna()
-            idx_ser.index = pd.to_datetime(idx_ser.index)
-            idx_ser = idx_ser.sort_index()
-            if len(idx_ser) >= 2 and int(idx_ser.nunique()) >= 2:
-                real_index_series = idx_ser
-                base_level = float(real_index_series.iloc[0])
-    except Exception:
-        pass
-
-    # 3B. Constituent prices & volumes via PublicMarketProvider (non-empty governed constituents only)
-    all_query_symbols = tuple(symbols) if real_index_series is not None else tuple([index_sym] + [s for s in symbols if s != index_sym])
-    try:
-        from src.data.access.providers.public_market import PublicMarketProvider
-        from src.data.access.requests import HistoryRequest
-        p_provider = PublicMarketProvider()
-        p_req = HistoryRequest(
-            symbols=all_query_symbols,
-            start=dates[0].date(),
-            end=dates[-1].date(),
-            fields=("close_price", "volume"),
-            policy=AccessPolicy.ANALYSIS,
-        )
-        batch = p_provider.fetch_history(p_req)
-        if batch.frame is not None and not batch.frame.empty:
-            df = batch.frame
-            if real_index_series is None:
-                idx_sub = df[df["symbol"] == index_sym]
-                if not idx_sub.empty:
-                    idx_ser = pd.to_numeric(idx_sub.set_index("trade_date")["close_price"], errors="coerce").dropna()
-                    idx_ser.index = pd.to_datetime(idx_ser.index)
-                    idx_ser = idx_ser.sort_index()
-                    if len(idx_ser) >= 2 and int(idx_ser.nunique()) >= 2:
-                        real_index_series = idx_ser
-                        base_level = float(real_index_series.iloc[0])
-
-            p_pivot = df.pivot(index="trade_date", columns="symbol", values="close_price")
-            v_pivot = (
-                df.pivot(index="trade_date", columns="symbol", values="volume")
-                if "volume" in df.columns
-                else pd.DataFrame(100000.0, index=p_pivot.index, columns=p_pivot.columns)
-            )
-            p_pivot = p_pivot.reindex(columns=symbols)
-            v_pivot = v_pivot.reindex(columns=symbols, fill_value=100000.0)
-            p_pivot.index = pd.to_datetime(p_pivot.index)
-            v_pivot.index = pd.to_datetime(v_pivot.index)
-            p_pivot = p_pivot.ffill().bfill()
-            v_pivot = v_pivot.ffill().bfill()
-            const_p_pivot = p_pivot[[s for s in symbols if s in p_pivot.columns]]
-            const_v_pivot = v_pivot[[s for s in symbols if s in v_pivot.columns]]
-            if not const_p_pivot.dropna(how="all").empty:
-                result = (const_p_pivot, const_v_pivot, base_level, real_index_series)
-                _INDEX_DATASET_CACHE[cache_key] = result
-                try:
-                    os.makedirs(disk_cache_dir, exist_ok=True)
-                    payload = {
-                        "prices": {c: {str(k): float(v) for k, v in const_p_pivot[c].dropna().items()} for c in const_p_pivot.columns},
-                        "volumes": {c: {str(k): float(v) for k, v in const_v_pivot[c].dropna().items()} for c in const_v_pivot.columns},
-                        "base_level": float(base_level),
-                        "real_index": {str(k): float(v) for k, v in real_index_series.dropna().items()} if real_index_series is not None else None,
-                    }
-                    with open(disk_cache_path, "w", encoding="utf-8") as f:
-                        json.dump(payload, f)
-                except Exception:
-                    pass
-                return result
-    except Exception:
-        pass
-
-    # 4. Fallback to UnifiedDAO for headline index price series if not retrieved above
-    if real_index_series is None or real_index_series.empty:
+    # 1. Canonical UnifiedDAO lookup for headline index price series (MariaDB-first, offline-safe)
+    for allow_ing, prio in ((False, None), (True, ("public_market",))):
+        if real_index_series is not None:
+            break
         try:
-            from src.data import unified_dao
-            dao_res = unified_dao.market.history(
-                symbols=[index_sym],
+            dao_res = load_live_history(
+                unified_dao,
+                symbols=(index_sym,),
                 start=dates[0].date(),
                 end=dates[-1].date(),
-                policy=AccessPolicy.ANALYSIS,
+                fields=("close_price",),
+                allow_ingest=allow_ing,
+                provider_priority=prio,
             )
-            if dao_res.data is not None and index_sym in dao_res.data.columns:
-                real_index_series = dao_res.data[index_sym].dropna()
-                real_index_series.index = pd.to_datetime(real_index_series.index)
-                if not real_index_series.empty:
+            dao_df = getattr(dao_res, "data", None)
+            idx_frame = _extract_dao_field_frame(dao_df, "close_price", [index_sym])
+            if not idx_frame.empty and index_sym in idx_frame.columns:
+                idx_ser = idx_frame[index_sym].dropna()
+                if len(idx_ser) >= 2 and int(idx_ser.nunique()) >= 2:
+                    real_index_series = idx_ser
                     base_level = float(real_index_series.iloc[0])
         except Exception:
             pass
 
-    # 5. Fail closed (Zero-Mock Policy: never synthesize harmonic constituent prices or volume spikes)
+    # 2. Constituent prices & volumes via UnifiedDAO (canonical MariaDB-first + public_market-only delta ingest)
+    #    Strictly consumes ZERO Bloomberg API quota.
+    if symbols:
+        try:
+            const_res = load_live_history(
+                unified_dao,
+                symbols=tuple(symbols),
+                start=dates[0].date(),
+                end=dates[-1].date(),
+                fields=("close_price", "volume"),
+                allow_ingest=True,
+                provider_priority=("public_market",),
+            )
+            const_df = getattr(const_res, "data", None)
+            const_p_pivot = _extract_dao_field_frame(const_df, "close_price", symbols)
+            const_v_pivot = _extract_dao_field_frame(const_df, "volume", symbols)
+            if not const_p_pivot.empty:
+                const_p_pivot = const_p_pivot.ffill().bfill()
+                if not const_v_pivot.empty:
+                    const_v_pivot = const_v_pivot.reindex(index=const_p_pivot.index, columns=const_p_pivot.columns).ffill()
+                else:
+                    const_v_pivot = pd.DataFrame(np.nan, index=const_p_pivot.index, columns=const_p_pivot.columns)
+                if not const_p_pivot.dropna(how="all").empty:
+                    dao_source = str(getattr(const_res, "source", None) or "canonical_db")
+                    dao_status_obj = getattr(const_res, "status", None)
+                    dao_status = getattr(dao_status_obj, "value", str(dao_status_obj)) if dao_status_obj is not None else "VALID"
+                    const_p_pivot.attrs["dao_source"] = dao_source
+                    const_p_pivot.attrs["dao_status"] = dao_status
+                    const_v_pivot.attrs["dao_source"] = dao_source
+                    const_v_pivot.attrs["dao_status"] = dao_status
+                    result = (const_p_pivot, const_v_pivot, base_level, real_index_series)
+                    with _INDEX_DATASET_CACHE_LOCK:
+                        _INDEX_DATASET_CACHE[cache_key] = (_time.monotonic(), result)
+                    return result
+        except Exception as exc:
+            logger.warning("UnifiedDAO constituent load failed for %s: %s", index_code, exc)
+
+    # 3. Fail closed (Zero-Mock Policy: never synthesize constituent prices or volume spikes)
     empty_p, empty_v = _empty_unavailable_tracker_series()
     return empty_p, empty_v, base_level, real_index_series
 
@@ -1692,7 +1764,29 @@ def _build_kpi_ribbon(
         ),
     ])
 
-    items = [cards]
+    items = []
+    # Context & concentration badge strip (when populated by attribution)
+    if attr_res.get("region") or attr_res.get("weight_coverage_pct"):
+        reg_lbl = attr_res.get("region", "")
+        ccy_lbl = attr_res.get("currency", "")
+        cnt = attr_res.get("constituent_count", 0)
+        tot_cnt = attr_res.get("total_constituent_count", cnt)
+        wt_cov = attr_res.get("weight_coverage_pct", 0.0)
+        eff_n = conc_res.get("effective_n", 0.0)
+        top5 = conc_res.get("top_5_ratio", 0.0)
+        ctx_badges = [
+            dbc.Badge(f"{reg_lbl} · {ccy_lbl}" if ccy_lbl else str(reg_lbl), color="primary", className="me-2"),
+            dbc.Badge(f"Coverage: {cnt}/{tot_cnt} stocks ({wt_cov:.1f}% index wt)", color="secondary", className="me-2"),
+        ]
+        if eff_n:
+            ctx_badges.append(dbc.Badge(f"Effective N: {eff_n:.1f}", color="dark", className="border border-secondary me-2"))
+        if top5:
+            ctx_badges.append(dbc.Badge(f"Top 5 Wt: {top5:.1f}%", color="dark", className="border border-secondary me-2"))
+        dao_src = attr_res.get("dao_source")
+        if dao_src:
+            ctx_badges.append(dbc.Badge(f"DAO: {dao_src}", color="success" if "canonical" in str(dao_src) else "info", className="me-2"))
+        items.append(html.Div(ctx_badges, className="mb-2 d-flex flex-wrap align-items-center"))
+    items.append(cards)
     if masking_alert:
         items.append(masking_alert)
     if point72_metrics:
@@ -1717,6 +1811,7 @@ def _build_waterfall_figure(
     top_n: int = 10,
     view_mode: str = "movers",
     sector_summary: list[dict[str, Any]] | None = None,
+    weight_coverage_pct: float = 100.0,
 ) -> go.Figure:
     """Build exact waterfall chart decomposing headline point move across constituents or sectors."""
     if view_mode == "sector" and sector_summary:
@@ -1744,7 +1839,8 @@ def _build_waterfall_figure(
     sum_constituents = sum(y)
     residual = round(total_pts - sum_constituents, 4)
     if abs(residual) >= 0.05:
-        x.append("Divisor Drift")
+        drift_label = "Uncovered Tail / Drift" if float(weight_coverage_pct) < 95.0 else "Divisor Drift"
+        x.append(drift_label)
         y.append(residual)
         measure.append("relative")
 
@@ -1768,10 +1864,10 @@ def _build_waterfall_figure(
         )
     )
     fig.update_layout(
-        title=title,
+        title=dict(text=title, x=0.02, y=0.96, font=dict(size=14)),
         template="plotly_dark",
         height=380,
-        margin=dict(l=20, r=20, t=40, b=20),
+        margin=dict(l=40, r=20, t=54, b=65),
     )
     return fig
 
@@ -1847,11 +1943,11 @@ def _build_breadth_overlay_figure(
         secondary_y=True,
     )
     fig.update_layout(
-        title=f"Market Breadth (A/D Line) vs Capitalization-Weighted Index Level ({dates[0]} to {dates[-1]})",
+        title=dict(text=f"A/D Line vs Index Level ({dates[0]} → {dates[-1]})", x=0.02, y=0.96, font=dict(size=13)),
         template="plotly_dark",
         height=360,
-        margin=dict(l=20, r=20, t=40, b=20),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        margin=dict(l=45, r=48, t=52, b=58),
+        legend=dict(orientation="h", yanchor="top", y=-0.16, xanchor="center", x=0.5),
     )
     fig.update_yaxes(title_text="Net A/D (Constituents)", secondary_y=False)
     fig.update_yaxes(title_text="Index Points", secondary_y=True)
@@ -1904,6 +2000,117 @@ def _build_constituent_table_data(
         })
     rows.sort(key=lambda x: abs(x["point_contribution"] or 0.0), reverse=True)
     return rows
+
+
+@callback(
+    Output("eq-global-pulse-container", "children"),
+    Input("eq-index-region-filter", "value"),
+    Input("eq-index-calc-btn", "n_clicks"),
+    prevent_initial_call=False,
+)
+def render_global_benchmarks_pulse(region, n_clicks):
+    """Render cross-regional Global Benchmarks Pulse grid from MariaDB daily_prices (offline-safe)."""
+    try:
+        sel_region = None if not region or str(region).strip().lower() == "all" else str(region).strip()
+        meta = list_available_indices(region=sel_region)
+        if not meta:
+            return dbc.Alert("No governed equity indices found in config/indices.", color="warning", className="mb-0")
+
+        tickers = tuple(dict.fromkeys(m["bloomberg_ticker"] for m in meta))
+        from src.data.access.live_helpers import load_live_history
+        res = load_live_history(
+            unified_dao,
+            symbols=tickers,
+            start=date.today() - timedelta(days=400),
+            end=date.today(),
+            fields=("close_price",),
+            allow_ingest=False,
+        )
+        df = getattr(res, "data", None)
+        if isinstance(df, pd.DataFrame) and isinstance(df.columns, pd.MultiIndex):
+            try:
+                df = df.xs("close_price", axis=1, level=1)
+            except Exception:
+                df = df.droplevel(1, axis=1)
+        if not isinstance(df, pd.DataFrame):
+            df = pd.DataFrame()
+
+        rows = compute_global_index_overview(meta, df)
+        col_defs = [
+            {"field": "region", "headerName": "REGION", "pinned": "left", "minWidth": 82, "maxWidth": 95},
+            {"field": "index_code", "headerName": "CODE", "pinned": "left", "minWidth": 85, "maxWidth": 100},
+            {"field": "index_name", "headerName": "INDEX", "minWidth": 185, "tooltipField": "index_name"},
+            {"field": "bloomberg_ticker", "headerName": "TICKER", "minWidth": 115},
+            {"field": "currency", "headerName": "CCY", "minWidth": 62, "maxWidth": 72},
+            {"field": "level", "headerName": "LEVEL", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "minWidth": 95, "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})"}},
+            {"field": "chg_1d_pct", "headerName": "1D %", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "cellRenderer": "StitchPnlCell", "minWidth": 82, "valueFormatter": {"function": "params.value == null ? '—' : (Number(params.value) >= 0 ? '+' : '') + Number(params.value).toFixed(2)"}},
+            {"field": "chg_5d_pct", "headerName": "5D %", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "cellRenderer": "StitchPnlCell", "minWidth": 82, "valueFormatter": {"function": "params.value == null ? '—' : (Number(params.value) >= 0 ? '+' : '') + Number(params.value).toFixed(2)"}},
+            {"field": "chg_1m_pct", "headerName": "1M %", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "cellRenderer": "StitchPnlCell", "minWidth": 82, "valueFormatter": {"function": "params.value == null ? '—' : (Number(params.value) >= 0 ? '+' : '') + Number(params.value).toFixed(2)"}},
+            {"field": "chg_ytd_pct", "headerName": "YTD %", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "cellRenderer": "StitchPnlCell", "minWidth": 85, "valueFormatter": {"function": "params.value == null ? '—' : (Number(params.value) >= 0 ? '+' : '') + Number(params.value).toFixed(2)"}},
+            {"field": "vol_20d_pct", "headerName": "20D VOL %", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "minWidth": 90, "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toFixed(1)"}},
+            {"field": "dist_52w_high_pct", "headerName": "VS 52W HI %", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "cellRenderer": "StitchPnlCell", "minWidth": 102, "valueFormatter": {"function": "params.value == null ? '—' : (Number(params.value) >= 0 ? '+' : '') + Number(params.value).toFixed(2)"}},
+            {"field": "as_of", "headerName": "AS OF", "minWidth": 100},
+        ]
+        grid_height = min(360, max(165, 42 + 30 * len(rows)))
+        return html.Div([
+            create_ag_grid(
+                rows,
+                id="eq-global-pulse-grid",
+                title="Global Equity Benchmarks Pulse (Click any row to drill into attribution)",
+                height=grid_height,
+                pagination=False,
+                floating_filter=False,
+                quick_filter=False,
+                csv_filename="global_equity_benchmarks_pulse.csv",
+                column_defs=col_defs,
+                dash_grid_options={"rowSelection": "single"},
+            )
+        ])
+    except Exception as exc:
+        return dbc.Alert(f"Global benchmarks pulse unavailable: {exc}", color="warning", className="mb-0")
+
+
+@callback(
+    Output("eq-index-selector", "options"),
+    Output("eq-index-selector", "value"),
+    Input("eq-index-region-filter", "value"),
+    Input("eq-global-pulse-grid", "selectedRows"),
+    State("eq-index-selector", "value"),
+    prevent_initial_call=True,
+)
+def sync_index_selector_by_region_or_pulse(region, selected_rows, current_code):
+    """Filter target index dropdown by region, or drill into clicked Global Pulse row."""
+    ctx = dash.callback_context
+    trig = ctx.triggered[0]["prop_id"].split(".")[0] if ctx.triggered else ""
+
+    if trig == "eq-global-pulse-grid" and selected_rows:
+        clicked_code = selected_rows[0].get("index_code")
+        if clicked_code:
+            sel_region = None if not region or str(region).strip().lower() == "all" else str(region).strip()
+            opts = _index_dropdown_options(sel_region)
+            if not any(o["value"] == clicked_code for o in opts):
+                opts = _index_dropdown_options(None)
+            return opts, clicked_code
+
+    sel_region = None if not region or str(region).strip().lower() == "all" else str(region).strip()
+    opts = _index_dropdown_options(sel_region)
+    valid_vals = [o["value"] for o in opts]
+    new_val = current_code if current_code in valid_vals else (valid_vals[0] if valid_vals else "HSI")
+    return opts, new_val
+
+
+@callback(
+    Output("eq-index-sector-filter", "options"),
+    Output("eq-index-sector-filter", "value"),
+    Output("eq-index-tag-filter", "options"),
+    Output("eq-index-tag-filter", "value"),
+    Input("eq-index-selector", "value"),
+    prevent_initial_call=True,
+)
+def sync_sector_and_tag_filters_for_index(index_code):
+    """Refresh sector & category-tag filter options from the selected index's governed registry."""
+    code = index_code or "HSI"
+    return _index_sector_options(code), [], _index_tag_options(code), []
 
 
 @callback(
@@ -1968,20 +2175,7 @@ def update_what_if_simulator(index_code, shock0, shock1, shock2, shock3, shock4)
         reg = load_index_registry(index_code or "HSI")
         base_level = float(reg.get("base_level", 20000.0))
         try:
-            idx_sym_map = {
-                "HSI": "HSI Index",
-                "HSCEI": "HSCEI Index",
-                "HSTECH": "HSTECH Index",
-                "CSI300": "SHSZ300 Index",
-                "CSI 300": "SHSZ300 Index",
-                "KOSPI200": "KOSPI2 Index",
-                "KOSPI 200": "KOSPI2 Index",
-                "SPX": "SPX Index",
-                "S&P 500": "SPX Index",
-                "NKY": "NKY Index",
-                "Nikkei 225": "NKY Index",
-            }
-            idx_sym = idx_sym_map.get(str(index_code or "HSI").strip())
+            idx_sym = get_index_bloomberg_ticker(str(index_code or "HSI").strip())
             if idx_sym:
                 from src.data.access.live_helpers import load_live_history
                 res_idx = load_live_history(
@@ -1990,10 +2184,17 @@ def update_what_if_simulator(index_code, shock0, shock1, shock2, shock3, shock4)
                     start=date.today() - timedelta(days=30),
                     end=date.today(),
                     fields=("close_price",),
+                    allow_ingest=False,
                 )
                 df_idx = getattr(res_idx, "data", None)
-                if df_idx is not None and not df_idx.empty:
-                    s_idx = pd.to_numeric(df_idx.iloc[:, 0], errors="coerce").dropna()
+                if isinstance(df_idx, pd.DataFrame) and not df_idx.empty:
+                    if isinstance(df_idx.columns, pd.MultiIndex):
+                        try:
+                            df_idx = df_idx.xs("close_price", axis=1, level=1)
+                        except Exception:
+                            df_idx = df_idx.droplevel(1, axis=1)
+                    col_s = df_idx[idx_sym] if idx_sym in df_idx.columns else df_idx.iloc[:, 0]
+                    s_idx = pd.to_numeric(col_s, errors="coerce").dropna()
                     if not s_idx.empty and float(s_idx.iloc[-1]) > 0:
                         base_level = float(s_idx.iloc[-1])
         except Exception:
@@ -2140,6 +2341,7 @@ def update_equity_index_tracker(
             pass
 
         vol_zscores = compute_constituent_vol_zscores(vol_df)
+        attr_res["dao_source"] = price_df.attrs.get("dao_source")
         kpi_div = _build_kpi_ribbon(attr_res, breadth_res, surges, conc_res, point72_metrics=point72_metrics)
         waterfall_fig = _build_waterfall_figure(
             attr_res.get("constituent_table", []),
@@ -2147,6 +2349,7 @@ def update_equity_index_tracker(
             top_n=10,
             view_mode=view_mode or "movers",
             sector_summary=attr_res.get("sector_summary", []),
+            weight_coverage_pct=float(attr_res.get("weight_coverage_pct", 100.0)),
         )
         treemap_fig = _build_sector_treemap_figure(attr_res.get("sector_summary", []))
         breadth_fig = _build_breadth_overlay_figure(

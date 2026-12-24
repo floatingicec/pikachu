@@ -984,6 +984,16 @@ def estimate_exotic_bid_ask(
             "ask_pct": round(min(100.0, mid + half_spr), 2),
         }
 
+    if prod in ("OT", "NT", "ONE_TOUCH", "NO_TOUCH", "DNT"):
+        # Pin-risk / vega spread around touch & double-no-touch mid (% of payout)
+        pin_mult = 0.04 if prod == "DNT" else 0.03
+        half_spr = max(0.60 if prod == "DNT" else 0.50, mid * pin_mult)
+        return {
+            "bid_pct": round(max(0.0, mid - half_spr), 2),
+            "mid_pct": round(mid, 2),
+            "ask_pct": round(min(100.0, mid + half_spr), 2),
+        }
+
     if barrier is not None and barrier > 0:
         sign = 1.0 if is_call else -1.0
         # Wider barrier (further from spot) => higher ERKO/RKO value (Ask overhedge);
@@ -1308,6 +1318,219 @@ def heston_slv_rko_price(
     }
 
 
+def _make_rolled_smile(smile: FXSABRSmile, tau_new: float) -> FXSABRSmile:
+    """Return a copy of ``smile`` rolled to maturity ``tau_new`` holding spot/rates/SABR params constant."""
+    tau_c = max(1.0 / 365.0, float(tau_new))
+    fwd_new = smile.spot * math.exp((smile.rd - smile.rf) * tau_c)
+    return FXSABRSmile(
+        pair=smile.pair,
+        spot=smile.spot,
+        tau=tau_c,
+        rd=smile.rd,
+        rf=smile.rf,
+        forward=fwd_new,
+        atm=smile.atm,
+        rr25=smile.rr25,
+        bf25=smile.bf25,
+        rr10=smile.rr10,
+        bf10=smile.bf10,
+        alpha=smile.alpha,
+        rho=smile.rho,
+        nu=smile.nu,
+        delta_type=smile.delta_type,
+        premium_adjusted=smile.premium_adjusted,
+        fit_max_err_bp=smile.fit_max_err_bp,
+        num_pillars=smile.num_pillars,
+        _resid_spline=smile._resid_spline,
+        _y_lo=smile._y_lo,
+        _y_hi=smile._y_hi,
+        _r_lo=smile._r_lo,
+        _r_hi=smile._r_hi,
+    )
+
+
+def sabr_strike_for_delta(
+    smile: FXSABRSmile,
+    target_delta: float,
+    is_call: bool,
+) -> float:
+    """Solve smile-consistent strike for ``target_delta`` (e.g. 0.25, 0.15, 0.10, 0.05).
+
+    Uses ``smile.delta_type`` (``spot`` vs ``pa_spot``) via 3 fixed-point iterations
+    evaluating the calibrated 5-pillar SABR smile vol at each candidate strike.
+    """
+    t_abs = float(np.clip(abs(float(target_delta)), 0.01, 0.90))
+    k_cur = _solve_strike_for_delta(
+        smile.spot, smile.tau, smile.rd, smile.rf, smile.atm, t_abs, is_call, smile.delta_type
+    )
+    for _ in range(3):
+        v_k = smile.vol(k_cur)
+        k_next = _solve_strike_for_delta(
+            smile.spot, smile.tau, smile.rd, smile.rf, v_k, t_abs, is_call, smile.delta_type
+        )
+        if not math.isfinite(k_next) or k_next <= 0.0:
+            break
+        k_cur = float(np.clip(k_next, smile.spot * 0.10, smile.spot * 10.0))
+    return float(k_cur)
+
+
+def _eval_sabr_product_pct(
+    smile: FXSABRSmile,
+    strike: float,
+    is_call: bool,
+    opt_class: str,
+    barrier: Optional[float] = None,
+    payout_role: str = "QUOTE",
+) -> float:
+    cls = str(opt_class or "vanilla").strip().lower()
+    if cls == "vanilla":
+        return float(sabr_vanilla_price(smile, strike, is_call)["price_pct_base"])
+    if cls == "digital":
+        return float(sabr_digital_price(smile, strike, is_call, payout_role=payout_role)["prem_dec"] * 100.0)
+    if cls == "erko":
+        if barrier is None or barrier <= 0.0:
+            return float("nan")
+        return float(sabr_erko_price(smile, strike, barrier, is_call)["erko_pct"])
+    if cls == "rko":
+        if barrier is None or barrier <= 0.0:
+            return float("nan")
+        erko_pct = float(sabr_erko_price(smile, strike, barrier, is_call)["erko_pct"])
+        vv_res = vanna_volga_price_and_greeks(
+            "rko",
+            smile.spot,
+            smile.tau,
+            smile.rd,
+            smile.rf,
+            smile.atm,
+            rr25=smile.rr25,
+            bf25=smile.bf25,
+            strike=strike,
+            barrier=barrier,
+            is_call=is_call,
+            premium_adjusted=smile.premium_adjusted,
+            survival_attenuation_mode="none",
+            use_vv=True,
+            compute_greeks=False,
+        )
+        rko_pct = max(0.0, (float(vv_res["price"]) / smile.spot) * 100.0)
+        return min(erko_pct, rko_pct)
+    raise ValueError(f"Unsupported opt_class={opt_class!r}")
+
+
+def sabr_monthly_roll_down(
+    smile: FXSABRSmile,
+    strike: float,
+    is_call: bool,
+    opt_class: str,
+    barrier: Optional[float] = None,
+    payout_role: str = "QUOTE",
+    advance_days: int = 30,
+) -> float:
+    """Signed 1-month roll-down ``(P(t) - P(t + adv)) / P(t) * 100`` holding spot/rates/SABR constant.
+
+    Positive = theta decay (option loses value over 30d).
+    Negative = positive carry (option appreciates over 30d, e.g. barrier survival or forward-drift digital).
+    """
+    days_to_exp = max(1.0, smile.tau * 365.0)
+    adv = min(float(advance_days), max(0.0, days_to_exp - 1.0))
+    if adv <= 0.0:
+        return 0.0
+    p0 = _eval_sabr_product_pct(smile, strike, is_call, opt_class, barrier=barrier, payout_role=payout_role)
+    if not math.isfinite(p0) or p0 <= 1e-6:
+        return float("nan")
+    sm_fwd = _make_rolled_smile(smile, max(1.0 / 365.0, smile.tau - adv / 365.0))
+    p_fwd = _eval_sabr_product_pct(sm_fwd, strike, is_call, opt_class, barrier=barrier, payout_role=payout_role)
+    if not math.isfinite(p_fwd):
+        return float("nan")
+    return float((p0 - p_fwd) / p0 * 100.0)
+
+
+def sabr_halfway_decay(
+    smile: FXSABRSmile,
+    strike: float,
+    is_call: bool,
+    opt_class: str = "vanilla",
+    payout_role: str = "QUOTE",
+) -> float:
+    """Signed halfway-to-maturity decay ``(P(t) - P(T/2)) / P(t) * 100`` for vanilla or digital."""
+    p0 = _eval_sabr_product_pct(smile, strike, is_call, opt_class, payout_role=payout_role)
+    if not math.isfinite(p0) or p0 <= 1e-6:
+        return float("nan")
+    sm_half = _make_rolled_smile(smile, max(1.0 / 365.0, 0.5 * smile.tau))
+    p_half = _eval_sabr_product_pct(sm_half, strike, is_call, opt_class, payout_role=payout_role)
+    if not math.isfinite(p_half):
+        return float("nan")
+    return float((p0 - p_half) / p0 * 100.0)
+
+
+def vv_solve_dnt_corridor(
+    smile: FXSABRSmile,
+    target_price_dec: float = 0.10,
+    payout_role: str = "QUOTE",
+) -> Dict[str, float]:
+    """Solve symmetric ``±otms`` DNT barrier distance via Vanna-Volga (smile-consistent RR & BF)."""
+    s0 = smile.spot
+    is_base = str(payout_role or "QUOTE").upper() == "BASE"
+    target = float(np.clip(target_price_dec, 0.01, 0.90))
+
+    def _eval_dnt(otms: float) -> Tuple[float, float]:
+        l_bar = s0 * (1.0 - otms)
+        u_bar = s0 * (1.0 + otms)
+        if is_base:
+            res = vanna_volga_price_and_greeks(
+                "dnt",
+                1.0 / s0,
+                smile.tau,
+                smile.rf,
+                smile.rd,
+                smile.atm,
+                rr25=-smile.rr25,
+                bf25=smile.bf25,
+                lower_barrier=1.0 / u_bar,
+                upper_barrier=1.0 / l_bar,
+                premium_adjusted=smile.premium_adjusted,
+                compute_greeks=False,
+            )
+        else:
+            res = vanna_volga_price_and_greeks(
+                "dnt",
+                s0,
+                smile.tau,
+                smile.rd,
+                smile.rf,
+                smile.atm,
+                rr25=smile.rr25,
+                bf25=smile.bf25,
+                lower_barrier=l_bar,
+                upper_barrier=u_bar,
+                premium_adjusted=smile.premium_adjusted,
+                compute_greeks=False,
+            )
+        return float(np.clip(res["price"], 0.0, 1.0)), float(np.clip(res["price_bs"], 0.0, 1.0))
+
+    def _err(otms: float) -> float:
+        return _eval_dnt(otms)[0] - target
+
+    lo, hi = 0.002, 0.45
+    e_lo = _err(lo)
+    e_hi = _err(hi)
+    if e_lo >= 0.0:
+        otms_sol = lo
+    elif e_hi <= 0.0:
+        otms_sol = hi
+    else:
+        otms_sol = float(brentq(_err, lo, hi, xtol=1e-5, maxiter=50))
+
+    p_vv, p_bs = _eval_dnt(otms_sol)
+    return {
+        "otms_pct": otms_sol * 100.0,
+        "lower_bar": s0 * (1.0 - otms_sol),
+        "upper_bar": s0 * (1.0 + otms_sol),
+        "price_pct": p_vv * 100.0,
+        "bs_price_pct": p_bs * 100.0,
+    }
+
+
 __all__ = [
     "FXSABRSmile",
     "fx_delta_convention",
@@ -1318,6 +1541,10 @@ __all__ = [
     "sabr_vanilla_price",
     "sabr_digital_price",
     "sabr_erko_price",
+    "sabr_strike_for_delta",
+    "sabr_monthly_roll_down",
+    "sabr_halfway_decay",
+    "vv_solve_dnt_corridor",
     "slv_rko_batch_for_barrier",
     "slv_rko_price",
     "slv_one_touch_price",

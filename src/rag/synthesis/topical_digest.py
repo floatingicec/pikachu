@@ -61,10 +61,6 @@ class TopicalDigestAggregator:
         """
         Generates dynamic topic clusters strictly for documents within the requested timeframe window.
         """
-        all_docs = self.sidecar_store.list_documents()
-        if not all_docs:
-            return []
-
         if reference_date is None:
             ref_d = datetime.now().date()
         elif isinstance(reference_date, datetime):
@@ -74,32 +70,45 @@ class TopicalDigestAggregator:
         eff_days = max(0, int(window_days)) if window_days is not None else _timeframe_to_days(timeframe)
         cutoff_d = ref_d - timedelta(days=eff_days)
 
-        docs = []
-        for d in all_docs:
-            pub_d = _parse_doc_date(d.get("publication_date"))
-            if pub_d is not None and cutoff_d <= pub_d <= ref_d:
-                docs.append(d)
-        if not docs:
+        # Single-query batch load avoids O(N^2) per-doc SMB fetches
+        if hasattr(self.sidecar_store, "load_documents_for_window"):
+            loaded = self.sidecar_store.load_documents_for_window(
+                cutoff_date=cutoff_d.isoformat(),
+                max_date=ref_d.isoformat(),
+            )
+            docs_with_chunks = [
+                (d, chunks)
+                for d, chunks in loaded
+                if (pub_d := _parse_doc_date(d.get("publication_date"))) is not None and cutoff_d <= pub_d <= ref_d
+            ]
+        else:
+            all_docs = self.sidecar_store.list_documents()
+            docs_with_chunks = []
+            for d in all_docs:
+                pub_d = _parse_doc_date(d.get("publication_date"))
+                if pub_d is not None and cutoff_d <= pub_d <= ref_d:
+                    full_doc = self.sidecar_store.get_document(d["doc_id"])
+                    docs_with_chunks.append((d, (full_doc or {}).get("chunks") or []))
+
+        if not docs_with_chunks:
             return []
 
         # Extract dominant topics from documents inside the active window
-        topic_counts = Counter(d.get("topic", "Macro") for d in docs)
+        topic_counts = Counter(d.get("topic", "Macro") for d, _ in docs_with_chunks)
         clusters: List[TopicCluster] = []
 
         for topic_name, count in topic_counts.most_common(5):
-            dealers = sorted({d["source"] for d in docs if d.get("topic") == topic_name})
+            dealers = sorted({d["source"] for d, _ in docs_with_chunks if d.get("topic") == topic_name})
 
             sample_points = []
-            for d in docs:
-                if d.get("topic") == topic_name:
-                    full_doc = self.sidecar_store.get_document(d["doc_id"])
-                    if full_doc and full_doc.get("chunks"):
-                        c0 = full_doc["chunks"][0].get("content", "")
-                        sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', c0) if len(s.strip()) > 30]
-                        if sentences:
-                            sample_points.append(f"{d['source']}: {sentences[0]}")
-                        if len(sample_points) >= 3:
-                            break
+            for d, chunks in docs_with_chunks:
+                if d.get("topic") == topic_name and chunks:
+                    c0 = chunks[0].get("content", "")
+                    sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', c0) if len(s.strip()) > 30]
+                    if sentences:
+                        sample_points.append(f"{d['source']}: {sentences[0]}")
+                    if len(sample_points) >= 3:
+                        break
 
             clusters.append(TopicCluster(
                 topic_label=f"{topic_name} Developments & Positioning",

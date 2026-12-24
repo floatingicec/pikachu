@@ -25,13 +25,16 @@ SEIBRO_PUBLIC_URL = "https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL
 DEFAULT_TIMEOUT: Tuple[float, float] = (5.0, 10.0)
 
 _DATE_FIELDS = ("frcrScrtDpsgStlDt", "settlement_date", "date", "basDt", "SETL_DT")
+# Verified against KSD SEIBRO BIP_CNST02001V (외화증권예탁결제) grid column order:
+# AA_SUM_1 = 매도결제금액 (Sell / Repatriation, Mio USD), AA_SUM_2 = 매수결제금액 (Buy / Outbound, Mio USD).
+# Reconciled against official BOK ECOS 301Y013 Household Overseas Equity Purchases (Oct 2026: +$5,709.2M).
 _BUY_FIELDS = (
     "frcrScrtBuyAmt", "frcrScrtBuyAmtWon", "buyAmt", "buy_amount",
-    "purchase_amount", "매수금액", "AA_SUM_1",
+    "purchase_amount", "매수금액", "AA_SUM_2",
 )
 _SELL_FIELDS = (
     "frcrScrtSellAmt", "frcrScrtSellAmtWon", "sellAmt", "sell_amount",
-    "sale_amount", "매도금액", "AA_SUM_2",
+    "sale_amount", "매도금액", "AA_SUM_1",
 )
 
 

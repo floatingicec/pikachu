@@ -171,24 +171,28 @@ def test_fred_ingest_unit_shift_quarantine_and_fail_closed(tmp_path: Path) -> No
 # ---------------------------------------------------------------------------
 
 def test_ken_french_parsing_and_ingest(tmp_path: Path) -> None:
+    m2 = date.today().replace(day=1) - timedelta(days=1)
+    m1 = m2.replace(day=1) - timedelta(days=1)
+    ym1 = m1.strftime("%Y%m")
+    ym2 = m2.strftime("%Y%m")
     sample_csv = (
-        "This file was created by CMPT_ME_BEME_RETS using the 202610 CRSP database.\n"
+        f"This file was created by CMPT_ME_BEME_RETS using the {ym2} CRSP database.\n"
         "Missing data are indicated by -99.99 or -999.\n"
         "\n"
         ",Mkt-RF,SMB,HML,RF\n"
-        "202609, 1.50, -0.40, 0.25, 0.40\n"
-        "202610, 2.10, -99.99, 0.15, 0.38\n"
+        f"{ym1}, 1.50, -0.40, 0.25, 0.40\n"
+        f"{ym2}, 2.10, -99.99, 0.15, 0.38\n"
         "\n"
         " Annual Factors: January-December \n"
         ",Mkt-RF,SMB,HML,RF\n"
-        "2025, 18.00, 1.00, -2.00, 4.50\n"
+        f"{m2.year - 1}, 18.00, 1.00, -2.00, 4.50\n"
     )
     parsed = parse_ken_french_csv(
         sample_csv, portfolio_set="FF3", frequency="monthly", start=date(2020, 1, 1)
     )
     # Annual section must NOT be parsed; -99.99 must be filtered out (7 valid cells, not 8)
     assert len(parsed) == 7
-    assert all(r["report_date"].year == 2026 for r in parsed)
+    assert all(r["report_date"] in {m1, m2} for r in parsed)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:

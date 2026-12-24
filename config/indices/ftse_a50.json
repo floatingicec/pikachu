@@ -14,7 +14,8 @@
         "Large Cap",
         "Quality"
       ],
-      "weight_pct": 12.1832
+      "weight_pct": 12.1832,
+      "yahoo_symbol": "600519.SS"
     },
     {
       "symbol": "300750 CH Equity",
@@ -26,7 +27,8 @@
         "Private",
         "Large Cap"
       ],
-      "weight_pct": 8.2846
+      "weight_pct": 8.2846,
+      "yahoo_symbol": "300750.SZ"
     },
     {
       "symbol": "601318 CH Equity",
@@ -38,7 +40,8 @@
         "Private",
         "Large Cap"
       ],
-      "weight_pct": 6.6277
+      "weight_pct": 6.6277,
+      "yahoo_symbol": "601318.SS"
     },
     {
       "symbol": "600036 CH Equity",
@@ -50,7 +53,8 @@
         "SOE",
         "Large Cap"
       ],
-      "weight_pct": 5.3606
+      "weight_pct": 5.3606,
+      "yahoo_symbol": "600036.SS"
     },
     {
       "symbol": "002594 CH Equity",
@@ -62,7 +66,8 @@
         "Private",
         "Large Cap"
       ],
-      "weight_pct": 4.386
+      "weight_pct": 4.386,
+      "yahoo_symbol": "002594.SZ"
     },
     {
       "symbol": "000333 CH Equity",
@@ -74,7 +79,8 @@
         "Private",
         "Large Cap"
       ],
-      "weight_pct": 4.0936
+      "weight_pct": 4.0936,
+      "yahoo_symbol": "000333.SZ"
     },
     {
       "symbol": "000858 CH Equity",
@@ -85,7 +91,8 @@
         "SOE",
         "Consumer"
       ],
-      "weight_pct": 3.8986
+      "weight_pct": 3.8986,
+      "yahoo_symbol": "000858.SZ"
     },
     {
       "symbol": "600900 CH Equity",
@@ -97,7 +104,8 @@
         "SOE",
         "Dividend"
       ],
-      "weight_pct": 3.7037
+      "weight_pct": 3.7037,
+      "yahoo_symbol": "600900.SS"
     },
     {
       "symbol": "601899 CH Equity",
@@ -109,7 +117,8 @@
         "Copper",
         "SOE"
       ],
-      "weight_pct": 3.1189
+      "weight_pct": 3.1189,
+      "yahoo_symbol": "601899.SS"
     },
     {
       "symbol": "601166 CH Equity",
@@ -119,7 +128,8 @@
         "Banking",
         "Financials"
       ],
-      "weight_pct": 2.4366
+      "weight_pct": 2.4366,
+      "yahoo_symbol": "601166.SS"
     },
     {
       "symbol": "601398 CH Equity",
@@ -130,7 +140,8 @@
         "SOE",
         "Large Cap"
       ],
-      "weight_pct": 2.4366
+      "weight_pct": 2.4366,
+      "yahoo_symbol": "601398.SS"
     },
     {
       "symbol": "601288 CH Equity",
@@ -140,7 +151,8 @@
         "Banking",
         "SOE"
       ],
-      "weight_pct": 2.1442
+      "weight_pct": 2.1442,
+      "yahoo_symbol": "601288.SS"
     },
     {
       "symbol": "601939 CH Equity",
@@ -150,7 +162,8 @@
         "Banking",
         "SOE"
       ],
-      "weight_pct": 1.9493
+      "weight_pct": 1.9493,
+      "yahoo_symbol": "601939.SS"
     },
     {
       "symbol": "601988 CH Equity",
@@ -160,7 +173,8 @@
         "Banking",
         "SOE"
       ],
-      "weight_pct": 1.7544
+      "weight_pct": 1.7544,
+      "yahoo_symbol": "601988.SS"
     },
     {
       "symbol": "002475 CH Equity",
@@ -171,7 +185,8 @@
         "Apple Chain",
         "Hardware"
       ],
-      "weight_pct": 2.1442
+      "weight_pct": 2.1442,
+      "yahoo_symbol": "002475.SZ"
     },
     {
       "symbol": "300760 CH Equity",
@@ -182,7 +197,8 @@
         "Medical Devices",
         "Private"
       ],
-      "weight_pct": 2.0468
+      "weight_pct": 2.0468,
+      "yahoo_symbol": "300760.SZ"
     },
     {
       "symbol": "600276 CH Equity",
@@ -193,7 +209,8 @@
         "Pharma",
         "Innovative Drugs"
       ],
-      "weight_pct": 1.9493
+      "weight_pct": 1.9493,
+      "yahoo_symbol": "600276.SS"
     },
     {
       "symbol": "600309 CH Equity",
@@ -204,7 +221,8 @@
         "MDI",
         "SOE"
       ],
-      "weight_pct": 1.8519
+      "weight_pct": 1.8519,
+      "yahoo_symbol": "600309.SS"
     },
     {
       "symbol": "000568 CH Equity",
@@ -214,7 +232,8 @@
         "Liquor",
         "SOE"
       ],
-      "weight_pct": 1.7544
+      "weight_pct": 1.7544,
+      "yahoo_symbol": "000568.SZ"
     },
     {
       "symbol": "601088 CH Equity",
@@ -226,7 +245,8 @@
         "SOE",
         "Dividend"
       ],
-      "weight_pct": 1.7544
+      "weight_pct": 1.7544,
+      "yahoo_symbol": "601088.SS"
     },
     {
       "symbol": "600887 CH Equity",
@@ -236,7 +256,8 @@
         "Dairy",
         "Consumer"
       ],
-      "weight_pct": 1.462
+      "weight_pct": 1.462,
+      "yahoo_symbol": "600887.SS"
     },
     {
       "symbol": "600030 CH Equity",
@@ -247,7 +268,8 @@
         "Brokerage",
         "SOE"
       ],
-      "weight_pct": 1.462
+      "weight_pct": 1.462,
+      "yahoo_symbol": "600030.SS"
     },
     {
       "symbol": "601668 CH Equity",
@@ -258,7 +280,8 @@
         "Infrastructure",
         "SOE"
       ],
-      "weight_pct": 1.3645
+      "weight_pct": 1.3645,
+      "yahoo_symbol": "601668.SS"
     },
     {
       "symbol": "601857 CH Equity",
@@ -269,7 +292,8 @@
         "Oil & Gas",
         "SOE"
       ],
-      "weight_pct": 1.3645
+      "weight_pct": 1.3645,
+      "yahoo_symbol": "601857.SS"
     },
     {
       "symbol": "600028 CH Equity",
@@ -280,7 +304,8 @@
         "Refining",
         "SOE"
       ],
-      "weight_pct": 1.1696
+      "weight_pct": 1.1696,
+      "yahoo_symbol": "600028.SS"
     },
     {
       "symbol": "601012 CH Equity",
@@ -291,7 +316,8 @@
         "Renewables",
         "Tech"
       ],
-      "weight_pct": 1.1696
+      "weight_pct": 1.1696,
+      "yahoo_symbol": "601012.SS"
     },
     {
       "symbol": "603288 CH Equity",
@@ -301,7 +327,8 @@
         "Condiments",
         "Consumer"
       ],
-      "weight_pct": 1.0721
+      "weight_pct": 1.0721,
+      "yahoo_symbol": "603288.SS"
     },
     {
       "symbol": "000651 CH Equity",
@@ -312,7 +339,8 @@
         "Consumer",
         "Dividend"
       ],
-      "weight_pct": 1.1696
+      "weight_pct": 1.1696,
+      "yahoo_symbol": "000651.SZ"
     },
     {
       "symbol": "601601 CH Equity",
@@ -322,7 +350,8 @@
         "Insurance",
         "SOE"
       ],
-      "weight_pct": 0.9747
+      "weight_pct": 0.9747,
+      "yahoo_symbol": "601601.SS"
     },
     {
       "symbol": "601328 CH Equity",
@@ -332,7 +361,8 @@
         "Banking",
         "SOE"
       ],
-      "weight_pct": 0.9747
+      "weight_pct": 0.9747,
+      "yahoo_symbol": "601328.SS"
     },
     {
       "symbol": "601628 CH Equity",
@@ -342,7 +372,8 @@
         "Insurance",
         "SOE"
       ],
-      "weight_pct": 0.8772
+      "weight_pct": 0.8772,
+      "yahoo_symbol": "601628.SS"
     },
     {
       "symbol": "000001 CH Equity",
@@ -352,7 +383,8 @@
         "Banking",
         "Private"
       ],
-      "weight_pct": 0.8772
+      "weight_pct": 0.8772,
+      "yahoo_symbol": "000001.SZ"
     },
     {
       "symbol": "600048 CH Equity",
@@ -362,7 +394,8 @@
         "Real Estate",
         "SOE"
       ],
-      "weight_pct": 0.7797
+      "weight_pct": 0.7797,
+      "yahoo_symbol": "600048.SS"
     },
     {
       "symbol": "601111 CH Equity",
@@ -373,7 +406,8 @@
         "Transport",
         "SOE"
       ],
-      "weight_pct": 0.5848
+      "weight_pct": 0.5848,
+      "yahoo_symbol": "601111.SS"
     },
     {
       "symbol": "600009 CH Equity",
@@ -384,7 +418,8 @@
         "Transport",
         "SOE"
       ],
-      "weight_pct": 0.5848
+      "weight_pct": 0.5848,
+      "yahoo_symbol": "600009.SS"
     },
     {
       "symbol": "002352 CH Equity",
@@ -395,7 +430,8 @@
         "Express",
         "Private"
       ],
-      "weight_pct": 0.8772
+      "weight_pct": 0.8772,
+      "yahoo_symbol": "002352.SZ"
     },
     {
       "symbol": "002714 CH Equity",
@@ -406,7 +442,8 @@
         "Pork",
         "Private"
       ],
-      "weight_pct": 0.8772
+      "weight_pct": 0.8772,
+      "yahoo_symbol": "002714.SZ"
     },
     {
       "symbol": "600019 CH Equity",
@@ -416,7 +453,8 @@
         "Steel",
         "SOE"
       ],
-      "weight_pct": 0.6823
+      "weight_pct": 0.6823,
+      "yahoo_symbol": "600019.SS"
     },
     {
       "symbol": "601728 CH Equity",
@@ -427,7 +465,8 @@
         "5G",
         "SOE"
       ],
-      "weight_pct": 0.6823
+      "weight_pct": 0.6823,
+      "yahoo_symbol": "601728.SS"
     },
     {
       "symbol": "600941 CH Equity",
@@ -439,7 +478,8 @@
         "SOE",
         "Large Cap"
       ],
-      "weight_pct": 1.1696
+      "weight_pct": 1.1696,
+      "yahoo_symbol": "600941.SS"
     },
     {
       "symbol": "601985 CH Equity",
@@ -450,7 +490,8 @@
         "Utilities",
         "SOE"
       ],
-      "weight_pct": 0.6823
+      "weight_pct": 0.6823,
+      "yahoo_symbol": "601985.SS"
     },
     {
       "symbol": "601818 CH Equity",
@@ -460,7 +501,8 @@
         "Banking",
         "SOE"
       ],
-      "weight_pct": 0.4873
+      "weight_pct": 0.4873,
+      "yahoo_symbol": "601818.SS"
     },
     {
       "symbol": "601998 CH Equity",
@@ -470,7 +512,8 @@
         "Banking",
         "SOE"
       ],
-      "weight_pct": 0.4873
+      "weight_pct": 0.4873,
+      "yahoo_symbol": "601998.SS"
     },
     {
       "symbol": "600016 CH Equity",
@@ -480,7 +523,8 @@
         "Banking",
         "Private"
       ],
-      "weight_pct": 0.4873
+      "weight_pct": 0.4873,
+      "yahoo_symbol": "600016.SS"
     },
     {
       "symbol": "000725 CH Equity",
@@ -491,7 +535,8 @@
         "OLED",
         "SOE"
       ],
-      "weight_pct": 0.6823
+      "weight_pct": 0.6823,
+      "yahoo_symbol": "000725.SZ"
     },
     {
       "symbol": "601766 CH Equity",
@@ -502,7 +547,8 @@
         "Equipment",
         "SOE"
       ],
-      "weight_pct": 0.5848
+      "weight_pct": 0.5848,
+      "yahoo_symbol": "601766.SS"
     },
     {
       "symbol": "601688 CH Equity",
@@ -512,7 +558,8 @@
         "Securities",
         "SOE"
       ],
-      "weight_pct": 0.5848
+      "weight_pct": 0.5848,
+      "yahoo_symbol": "601688.SS"
     },
     {
       "symbol": "600809 CH Equity",
@@ -522,7 +569,8 @@
         "Liquor",
         "SOE"
       ],
-      "weight_pct": 0.7797
+      "weight_pct": 0.7797,
+      "yahoo_symbol": "600809.SS"
     },
     {
       "symbol": "000776 CH Equity",
@@ -532,7 +580,8 @@
         "Securities",
         "Financials"
       ],
-      "weight_pct": 0.4873
+      "weight_pct": 0.4873,
+      "yahoo_symbol": "000776.SZ"
     },
     {
       "symbol": "601919 CH Equity",
@@ -543,7 +592,14 @@
         "Container",
         "SOE"
       ],
-      "weight_pct": 0.6823
+      "weight_pct": 0.6823,
+      "yahoo_symbol": "601919.SS"
     }
-  ]
+  ],
+  "region": "Asia",
+  "country": "China",
+  "bloomberg_ticker": "XIN9I Index",
+  "yahoo_ticker": "000300.SS",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 50
 }

@@ -1852,6 +1852,7 @@ def build_fx_vol_backtest_panel(
                     dbc.Button("Run Screener", id=f"{p}-run-scr-btn", color="info", size="sm", className="me-2"),
                     dbc.Button("Run Backtest", id=f"{p}-run-bt-btn", color="primary", size="sm", className="me-2"),
                     dbc.Button("Stage TradeTicket", id=f"{p}-stage-bt-btn", color="success", outline=True, size="sm", className="me-2"),
+                    dbc.Button("📌 Promote to Trade Tracker", id=f"{p}-promote-tracker-btn", color="success", size="sm", className="me-2"),
                     dbc.Button("Pin Current Run", id=f"{p}-pin-run-btn", color="warning", outline=True, size="sm", className="me-1"),
                     dbc.Button("Clear Pinned", id=f"{p}-clear-pins-btn", color="secondary", outline=True, size="sm", className="me-2"),
                     html.Span(dbc.Badge(f"Pinned: 0/{_MAX_PINNED_RUNS}", color="dark"), id=f"{p}-pin-badge", className="me-2"),
@@ -2285,6 +2286,62 @@ def _register_screener_callbacks(
         )
         return merge_ticket_into_global_state(global_state, ticket), dbc.Badge(f"Staged {ticket.direction} {ticket.symbol} ({ticket.ticket_id})", color="success")
 
+    @app.callback(
+        [Output("global-state", "data", allow_duplicate=True), Output(f"{p}-stage-feedback", "children", allow_duplicate=True)],
+        Input(f"{p}-promote-tracker-btn", "n_clicks"),
+        [State(f"{p}-pair", "value"), State(f"{p}-structure", "value"), State(f"{p}-direction", "value"),
+         State(f"{p}-tenor", "value"), State(f"{p}-notional", "value"), State(f"{p}-port-mode", "value"),
+         State(f"{p}-short-pair", "value"), State(f"{p}-tri-cross", "value"),
+         State(f"{p}-bt-store", "data"), State("global-state", "data")],
+        prevent_initial_call=True,
+    )
+    def _promote_vol_backtest_to_tracker(n_clicks, pair, structure, direction, tenor, notional, port_mode, short_pair, tri_cross, bt_data, global_state):
+        if not n_clicks or not pair:
+            return dash.no_update, dash.no_update
+        from src.data import unified_dao as _udao
+        mode = str(port_mode or "single_pair")
+        sym_raw = tri_cross if mode == "triangle_dispersion" else pair
+        clean = _clean_pair(sym_raw)
+        mf = (bt_data or {}).get("metrics_full") or {}
+        mo = (bt_data or {}).get("metrics_oos") or {}
+        strat_label = f"{mode}: {clean}" + (f" vs {_clean_pair(short_pair)}" if mode == "pair_rv" else f" {structure or 'ATM Straddle'}") + f" ({tenor or '1M'})"
+        struct_l = str(structure or "ATM Straddle").lower()
+        itype = "digital" if "digital" in struct_l else ("rko" if "rko" in struct_l else ("dnt" if "dnt" in struct_l else "vanilla_option"))
+        bt_summary = {
+            "sharpe": _safe_float(_pick(mf, "sharpe")),
+            "oos_sharpe": _safe_float(_pick(mo, "sharpe")),
+            "hit_rate_pct": _safe_float(_pick(mf, "be_beat_rate_pct", "win_rate_pct")),
+            "max_dd_pct": _safe_float(_pick(mf, "max_drawdown_pct", "max_dd_pct")),
+            "total_return_pct": _safe_float(_pick(mf, "total_return_pct")),
+        }
+        ticket = TradeTicket(
+            symbol=f"{clean} Curncy" if "XAU" not in clean else f"{clean} Curncy",
+            asset_class="commodity" if "XAU" in clean else "fx",
+            instrument_type=itype,
+            direction="SHORT" if str(direction).lower() == "short" else "LONG",
+            notional=float(notional or 10_000_000.0),
+            horizon_days=TENOR_DAYS_MAP.get(str(tenor or "1M"), 30),
+            strategy=strat_label,
+            source_tab=f"{source_tab_name}_vol_backtest",
+            backtest_target="fx_vol",
+            option_spec={"pair": clean, "structure": structure or "ATM Straddle", "tenor": str(tenor or "1M")},
+            backtest_summary={k: v for k, v in bt_summary.items() if v is not None},
+            tracker_status="Backtested",
+            rationale=(
+                f"FX Vol Backtest ({mode}): Full Sharpe={_fmt_num(_pick(mf,'sharpe'))}, "
+                f"OOS Sharpe={_fmt_num(_pick(mo,'sharpe'))}, BE Beat={_fmt_num(_pick(mf,'be_beat_rate_pct'),'%',1)}"
+            ),
+        )
+        try:
+            _udao.trading.upsert_tracked_idea(ticket, status="Backtested")
+            fb = html.Span([
+                dbc.Badge(f"Tracked {ticket.symbol} ({ticket.ticket_id})", color="success", className="me-2"),
+                dcc.Link("Open Tracker →", href="/funnel", className="small text-info fw-semibold"),
+            ])
+        except Exception as exc:
+            fb = dbc.Badge(f"Tracker save failed: {exc}", color="danger")
+        return merge_ticket_into_global_state(global_state, ticket), fb
+
 
 def _register_backtest_callbacks(
     app: dash.Dash, p: str, custom_legs_store_id: str | None, events_source_id: str | None, source_tab_name: str,
@@ -2416,6 +2473,62 @@ def _register_backtest_callbacks(
             ),
         )
         return merge_ticket_into_global_state(global_state, ticket), dbc.Badge(f"Staged {ticket.direction} {ticket.symbol} ({ticket.ticket_id})", color="success")
+
+    @app.callback(
+        [Output("global-state", "data", allow_duplicate=True), Output(f"{p}-stage-feedback", "children", allow_duplicate=True)],
+        Input(f"{p}-promote-tracker-btn", "n_clicks"),
+        [State(f"{p}-pair", "value"), State(f"{p}-structure", "value"), State(f"{p}-direction", "value"),
+         State(f"{p}-tenor", "value"), State(f"{p}-notional", "value"), State(f"{p}-port-mode", "value"),
+         State(f"{p}-short-pair", "value"), State(f"{p}-tri-cross", "value"),
+         State(f"{p}-bt-store", "data"), State("global-state", "data")],
+        prevent_initial_call=True,
+    )
+    def _promote_vol_backtest_to_tracker(n_clicks, pair, structure, direction, tenor, notional, port_mode, short_pair, tri_cross, bt_data, global_state):
+        if not n_clicks or not pair:
+            return dash.no_update, dash.no_update
+        from src.data import unified_dao as _udao
+        mode = str(port_mode or "single_pair")
+        sym_raw = tri_cross if mode == "triangle_dispersion" else pair
+        clean = _clean_pair(sym_raw)
+        mf = (bt_data or {}).get("metrics_full") or {}
+        mo = (bt_data or {}).get("metrics_oos") or {}
+        strat_label = f"{mode}: {clean}" + (f" vs {_clean_pair(short_pair)}" if mode == "pair_rv" else f" {structure or 'ATM Straddle'}") + f" ({tenor or '1M'})"
+        struct_l = str(structure or "ATM Straddle").lower()
+        itype = "digital" if "digital" in struct_l else ("rko" if "rko" in struct_l else ("dnt" if "dnt" in struct_l else "vanilla_option"))
+        bt_summary = {
+            "sharpe": _safe_float(_pick(mf, "sharpe")),
+            "oos_sharpe": _safe_float(_pick(mo, "sharpe")),
+            "hit_rate_pct": _safe_float(_pick(mf, "be_beat_rate_pct", "win_rate_pct")),
+            "max_dd_pct": _safe_float(_pick(mf, "max_drawdown_pct", "max_dd_pct")),
+            "total_return_pct": _safe_float(_pick(mf, "total_return_pct")),
+        }
+        ticket = TradeTicket(
+            symbol=f"{clean} Curncy" if "XAU" not in clean else f"{clean} Curncy",
+            asset_class="commodity" if "XAU" in clean else "fx",
+            instrument_type=itype,
+            direction="SHORT" if str(direction).lower() == "short" else "LONG",
+            notional=float(notional or 10_000_000.0),
+            horizon_days=TENOR_DAYS_MAP.get(str(tenor or "1M"), 30),
+            strategy=strat_label,
+            source_tab=f"{source_tab_name}_vol_backtest",
+            backtest_target="fx_vol",
+            option_spec={"pair": clean, "structure": structure or "ATM Straddle", "tenor": str(tenor or "1M")},
+            backtest_summary={k: v for k, v in bt_summary.items() if v is not None},
+            tracker_status="Backtested",
+            rationale=(
+                f"FX Vol Backtest ({mode}): Full Sharpe={_fmt_num(_pick(mf,'sharpe'))}, "
+                f"OOS Sharpe={_fmt_num(_pick(mo,'sharpe'))}, BE Beat={_fmt_num(_pick(mf,'be_beat_rate_pct'),'%',1)}"
+            ),
+        )
+        try:
+            _udao.trading.upsert_tracked_idea(ticket, status="Backtested")
+            fb = html.Span([
+                dbc.Badge(f"Tracked {ticket.symbol} ({ticket.ticket_id})", color="success", className="me-2"),
+                dcc.Link("Open Tracker →", href="/funnel", className="small text-info fw-semibold"),
+            ])
+        except Exception as exc:
+            fb = dbc.Badge(f"Tracker save failed: {exc}", color="danger")
+        return merge_ticket_into_global_state(global_state, ticket), fb
 
 
 def _register_compare_and_replay_callbacks(app: dash.Dash, p: str) -> None:

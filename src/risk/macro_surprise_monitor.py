@@ -131,6 +131,7 @@ def _market_close_history(symbols: list[str] | tuple[str, ...], lookback_days: i
             start=date.today() - timedelta(days=lookback_days),
             end=date.today(),
             fields=("close_price",),
+            allow_ingest=False,
         )
         frame = _safe_data(res)
         wide = pd.DataFrame()

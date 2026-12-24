@@ -512,6 +512,12 @@ def summarize_korea_etf_dividends(
         "active_em_slice_usd_mn": 0.0,
         "active_income_usd_mn": 0.0,
         "active_capgain_usd_mn": 0.0,
+        "focus_status": "none",
+        "focus_outflow_usd_mn": 0.0,
+        "focus_direct_usd_mn": 0.0,
+        "focus_em_slice_usd_mn": 0.0,
+        "focus_income_usd_mn": 0.0,
+        "focus_capgain_usd_mn": 0.0,
         "ytd_outflow_usd_mn": 0.0,
         "dec_current_yr_usd_mn": 0.0,
         "dec_prev_yr_usd_mn": 0.0,
@@ -550,7 +556,18 @@ def summarize_korea_etf_dividends(
     dec_prev = df[(df["ex_date"].dt.year == curr_yr - 1) & (df["ex_date"].dt.month == 12)]
 
     # Top active fund (or upcoming/recent if none active)
-    focus = active if not active.empty else (upcoming if not upcoming.empty else recent)
+    if not active.empty:
+        focus = active
+        focus_status = "active"
+    elif not upcoming.empty:
+        focus = upcoming
+        focus_status = "upcoming"
+    elif not recent.empty:
+        focus = recent
+        focus_status = "recent"
+    else:
+        focus = active
+        focus_status = "none"
     top_fund = "N/A"
     top_fund_mn = 0.0
     active_window_lbl = "None"
@@ -622,6 +639,12 @@ def summarize_korea_etf_dividends(
         "active_em_slice_usd_mn": round(float(active.loc[active["bucket"] != "Direct Korea", "korea_outflow_usd_mn"].sum()), 2),
         "active_income_usd_mn": round(float(active.loc[active["dist_category"] == "Income", "korea_outflow_usd_mn"].sum()), 2),
         "active_capgain_usd_mn": round(float(active.loc[active["dist_category"] == "Capital Gain", "korea_outflow_usd_mn"].sum()), 2),
+        "focus_status": focus_status,
+        "focus_outflow_usd_mn": round(float(focus["korea_outflow_usd_mn"].sum()), 2),
+        "focus_direct_usd_mn": round(float(focus.loc[focus["bucket"] == "Direct Korea", "korea_outflow_usd_mn"].sum()), 2),
+        "focus_em_slice_usd_mn": round(float(focus.loc[focus["bucket"] != "Direct Korea", "korea_outflow_usd_mn"].sum()), 2),
+        "focus_income_usd_mn": round(float(focus.loc[focus["dist_category"] == "Income", "korea_outflow_usd_mn"].sum()), 2),
+        "focus_capgain_usd_mn": round(float(focus.loc[focus["dist_category"] == "Capital Gain", "korea_outflow_usd_mn"].sum()), 2),
         "ytd_outflow_usd_mn": round(float(ytd["korea_outflow_usd_mn"].sum()), 2),
         "dec_current_yr_usd_mn": round(float(dec_curr["korea_outflow_usd_mn"].sum()), 2),
         "dec_prev_yr_usd_mn": round(float(dec_prev["korea_outflow_usd_mn"].sum()), 2),

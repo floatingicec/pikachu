@@ -328,8 +328,27 @@ def _classify_and_score(metrics: dict[str, float]) -> tuple[float, str, str]:
         struct = "Short ATM Straddle" if (math.isfinite(bf_z) and bf_z <= 0.0) else "Short 25D Strangle"
         return score, "RICH VOL", struct
 
+    # Low-vol rich-VRP carry setup (e.g., USDJPY low IV percentile but wide positive IV-HV carry)
+    if (
+        is_rich_vrp
+        and math.isfinite(vrp)
+        and vrp >= 1.8
+        and math.isfinite(ratio)
+        and ratio >= 1.25
+        and (not math.isfinite(beat) or beat <= 50.0)
+    ):
+        return score, "RICH VOL", "Long DNT / Tight Short Strangle (Low-Vol Carry)"
+
     if math.isfinite(rr_z) and abs(rr_z) >= 1.5:
         struct = "Short 25D Risk Reversal" if rr_z > 0.0 else "Long 25D Risk Reversal"
+        return score, "SKEW EXTREME", struct
+
+    if math.isfinite(bf_z) and abs(bf_z) >= 1.5:
+        struct = (
+            "Long DNT / Short 25D Fly (Rich Wings)"
+            if bf_z > 0.0
+            else "Long 15D Strangle / One-Touch (Cheap Wings)"
+        )
         return score, "SKEW EXTREME", struct
 
     return score, "NEUTRAL", "Wait / Monitor"

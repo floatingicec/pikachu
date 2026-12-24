@@ -50,7 +50,14 @@ import plotly.graph_objects as go
 from typing import Any
 from src.data import dao, unified_dao
 from src.core.trade_ticket import TradeTicket, merge_ticket_into_global_state
+from src.dash_app.app import app
+from src.dash_app.components.idea_handoff_bar import (
+    build_idea_handoff_bar,
+    register_idea_handoff_callbacks,
+)
 from src.dash_app.tabs.rates_fx_signals_tab import build_live_rates_fx_scorecard
+
+register_idea_handoff_callbacks(app, "ts")
 
 _EM_FX = {"CNH", "CNY", "KRW", "INR", "IDR", "THB", "TWD", "MYR", "PHP", "MXN", "ZAR", "TRY", "PLN", "HUF", "CZK", "BRL"}
 
@@ -310,10 +317,21 @@ def compute_trade_scanner(
         stage_options = [
             {
                 "label": f"{r['Direction']} {r['Asset']} | {r['Strategy']} (Z={r['Z-Score']:+.2f}, Size={r['Suggested Risk Size']})",
-                "value": f"{r['Asset']}||{r['Direction']}||{r['Universe']}||{r['Strategy']}||{r['Conviction']}||{r['Spot / Level']}",
+                "value": f"{r['Asset']}||{r['Direction']}||{r['Universe']}||{r['Strategy']}||{r['Conviction']}||{r['Spot / Level']}||{r['Z-Score']}||{r['Suggested Risk Size']}",
             }
             for _, r in df_res.head(25).iterrows()
         ]
+        first_ticket_dict = (
+            _build_scanner_ticket_from_encoded(stage_options[0]["value"]).to_dict()
+            if stage_options
+            else None
+        )
+        handoff_bar = build_idea_handoff_bar(
+            "ts",
+            initial_ticket=first_ticket_dict,
+            backtest_btn_label="⚡ Jump to Backtest",
+            track_btn_label="📌 Track Idea",
+        )
         stage_bar = dbc.Card(
             dbc.CardBody(
                 dbc.Row(
@@ -326,31 +344,23 @@ def compute_trade_scanner(
                                 clearable=False,
                                 className="text-dark",
                             ),
-                            md=6,
+                            md=8,
                         ),
                         dbc.Col(
-                            dbc.Button("Stage Ticket → Global State", id="ts-stage-btn", color="success", size="sm", className="w-100"),
-                            md=2,
-                        ),
-                        dbc.Col(
-                            html.Div([
-                                dcc.Link("Expression", href="/trade-expression", className="btn btn-outline-info btn-sm me-1"),
-                                dcc.Link("Backtest", href="/backtest", className="btn btn-outline-warning btn-sm me-1"),
-                                dcc.Link("Portfolio", href="/portfolio", className="btn btn-outline-light btn-sm me-1"),
-                                dcc.Link("XVA", href="/xva", className="btn btn-outline-secondary btn-sm"),
-                            ]),
+                            dbc.Button("Stage Ticket → Global State", id="ts-stage-btn", color="secondary", outline=True, size="sm", className="w-100"),
                             md=4,
                         ),
                     ],
                     className="align-items-center g-2",
                 )
             ),
-            className="mb-3 bg-dark border-success",
+            className="mb-2 bg-dark border-secondary",
         )
 
         children = [
             dbc.Badge(f"Live Unified DAO Candidates: {len(df_res)} · As-Of {df_res['As-Of'].max()} · Universe={universe_filter} · |Z|>={min_z_val:.2f}", color="success", className="mb-3 p-2"),
             stage_bar,
+            handoff_bar,
             dcc.Graph(figure=fig, className="mb-3"),
             html.H5("Candidate Blotter & Risk Sizing"),
             table,
@@ -360,6 +370,51 @@ def compute_trade_scanner(
         return html.Div(children)
     except Exception as e:
         return html.Div(f"Error scanning for trades: {e}", className="text-danger")
+
+
+def _build_scanner_ticket_from_encoded(selected_encoded: str) -> TradeTicket:
+    parts = str(selected_encoded).split("||")
+    symbol = parts[0] if len(parts) > 0 else ""
+    direction = parts[1] if len(parts) > 1 else "LONG"
+    universe = parts[2] if len(parts) > 2 else "fx"
+    strategy = parts[3] if len(parts) > 3 else "scanner"
+    conviction = _as_float(parts[4], None) if len(parts) > 4 else None
+    entry_raw = parts[5] if len(parts) > 5 else ""
+    entry_digits = "".join(c for c in entry_raw if c.isdigit() or c in ".-")
+    entry_lvl = _as_float(entry_digits, None) if entry_digits else None
+    z_score = _as_float(parts[6], None) if len(parts) > 6 else None
+    risk_size = parts[7] if len(parts) > 7 else ""
+    return TradeTicket(
+        symbol=symbol,
+        asset_class="rates" if "RATE" in universe.upper() else "fx",
+        instrument_type="spot",
+        direction=direction,
+        notional=10_000_000.0,
+        entry_level=entry_lvl,
+        horizon_days=90,
+        strategy=strategy,
+        conviction=conviction,
+        source_tab="trade_scanner_tab",
+        backtest_target="strategy",
+        backtest_params={"strategy_name": strategy, "lookback_days": 365, "auto_run": False},
+        signal_snapshot={"z_score": z_score, "suggested_size": risk_size, "universe": universe},
+        rationale=f"Scanned via Trade Scanner ({strategy}, Z={z_score:+.2f})" if z_score is not None else f"Scanned via Trade Scanner ({strategy})",
+    )
+
+
+@callback(
+    Output("ts-handoff-ticket", "data"),
+    Input("ts-stage-select", "value"),
+    prevent_initial_call=True,
+)
+def sync_scanner_handoff_ticket(selected_encoded):
+    """Keep the 1-click Idea Handoff Bar synced with the selected scanner candidate."""
+    if not selected_encoded:
+        return None
+    try:
+        return _build_scanner_ticket_from_encoded(selected_encoded).to_dict()
+    except Exception:
+        return None
 
 
 @callback(
@@ -374,27 +429,7 @@ def stage_scanner_ticket(n_clicks, selected_encoded, current_global_state):
     """Stage selected trade scanner candidate into canonical dcc.Store('global-state')."""
     if not n_clicks or not selected_encoded:
         return dash.no_update, dash.no_update
-    parts = str(selected_encoded).split("||")
-    symbol = parts[0] if len(parts) > 0 else ""
-    direction = parts[1] if len(parts) > 1 else "LONG"
-    universe = parts[2] if len(parts) > 2 else "fx"
-    strategy = parts[3] if len(parts) > 3 else "scanner"
-    conviction = _as_float(parts[4], None) if len(parts) > 4 else None
-    entry_raw = parts[5] if len(parts) > 5 else ""
-    entry_digits = "".join(c for c in entry_raw if c.isdigit() or c in ".-")
-    entry_lvl = _as_float(entry_digits, None) if entry_digits else None
-
-    ticket = TradeTicket(
-        symbol=symbol,
-        asset_class="rates" if "RATE" in universe.upper() else "fx",
-        direction=direction,
-        notional=10_000_000.0,
-        entry_level=entry_lvl,
-        horizon_days=90,
-        strategy=strategy,
-        conviction=conviction,
-        source_tab="trade_scanner_tab",
-    )
+    ticket = _build_scanner_ticket_from_encoded(selected_encoded)
     new_state = merge_ticket_into_global_state(current_global_state, ticket)
     banner = dbc.Alert(
         f"Staged TradeTicket [{ticket.ticket_id}]: {ticket.direction} {ticket.symbol} "

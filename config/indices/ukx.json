@@ -1,0 +1,478 @@
+{
+  "index_code": "UKX",
+  "index_name": "FTSE 100 Index",
+  "region": "Europe",
+  "country": "United Kingdom",
+  "bloomberg_ticker": "UKX Index",
+  "yahoo_ticker": "^FTSE",
+  "base_level": 10802.32,
+  "currency": "GBP",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 100,
+  "weight_coverage_pct": 85.88,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 40 of 100 FTSE 100 Index constituents (85.9% index weight; source: UKX Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "SHEL LN Equity",
+      "yahoo_symbol": "SHEL.L",
+      "name": "Shell plc",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 8.4831
+    },
+    {
+      "symbol": "HSBA LN Equity",
+      "yahoo_symbol": "HSBA.L",
+      "name": "HSBC Holdings plc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 8.1298
+    },
+    {
+      "symbol": "AZN LN Equity",
+      "yahoo_symbol": "AZN.L",
+      "name": "AstraZeneca PLC",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 8.0848
+    },
+    {
+      "symbol": "RR/ LN Equity",
+      "yahoo_symbol": "RR.L",
+      "name": "Rolls-Royce Holdings plc",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 4.8129
+    },
+    {
+      "symbol": "ULVR LN Equity",
+      "yahoo_symbol": "ULVR.L",
+      "name": "Unilever PLC",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Mega Cap",
+        "Europe"
+      ],
+      "weight_pct": 4.1456
+    },
+    {
+      "symbol": "BATS LN Equity",
+      "yahoo_symbol": "BATS.L",
+      "name": "British American Tobacco p.l.c.",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 3.605
+    },
+    {
+      "symbol": "BP/ LN Equity",
+      "yahoo_symbol": "BP.L",
+      "name": "BP p.l.c.",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 3.4425
+    },
+    {
+      "symbol": "GSK LN Equity",
+      "yahoo_symbol": "GSK.L",
+      "name": "GSK plc",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.9816
+    },
+    {
+      "symbol": "NG/ LN Equity",
+      "yahoo_symbol": "NG.L",
+      "name": "National Grid plc",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.4706
+    },
+    {
+      "symbol": "BA/ LN Equity",
+      "yahoo_symbol": "BA.L",
+      "name": "BAE Systems plc",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.4634
+    },
+    {
+      "symbol": "RIO LN Equity",
+      "yahoo_symbol": "RIO.L",
+      "name": "Rio Tinto Group",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.4502
+    },
+    {
+      "symbol": "REL LN Equity",
+      "yahoo_symbol": "REL.L",
+      "name": "RELX PLC",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.2695
+    },
+    {
+      "symbol": "BARC LN Equity",
+      "yahoo_symbol": "BARC.L",
+      "name": "Barclays PLC",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.1126
+    },
+    {
+      "symbol": "LLOY LN Equity",
+      "yahoo_symbol": "LLOY.L",
+      "name": "Lloyds Banking Group plc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 2.0988
+    },
+    {
+      "symbol": "LSEG LN Equity",
+      "yahoo_symbol": "LSEG.L",
+      "name": "London Stock Exchange Group plc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Europe"
+      ],
+      "weight_pct": 1.9524
+    },
+    {
+      "symbol": "GLEN LN Equity",
+      "yahoo_symbol": "GLEN.L",
+      "name": "Glencore plc",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Europe"
+      ],
+      "weight_pct": 1.9132
+    },
+    {
+      "symbol": "CPG LN Equity",
+      "yahoo_symbol": "CPG.L",
+      "name": "Compass Group PLC",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 1.9065
+    },
+    {
+      "symbol": "NWG LN Equity",
+      "yahoo_symbol": "NWG.L",
+      "name": "NatWest Group plc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 1.8535
+    },
+    {
+      "symbol": "DGE LN Equity",
+      "yahoo_symbol": "DGE.L",
+      "name": "Diageo plc",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 1.6589
+    },
+    {
+      "symbol": "AAL LN Equity",
+      "yahoo_symbol": "AAL.L",
+      "name": "Anglo American plc",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Europe"
+      ],
+      "weight_pct": 1.347
+    },
+    {
+      "symbol": "STAN LN Equity",
+      "yahoo_symbol": "STAN.L",
+      "name": "Standard Chartered PLC",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 1.3
+    },
+    {
+      "symbol": "TSCO LN Equity",
+      "yahoo_symbol": "TSCO.L",
+      "name": "Tesco PLC",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 1.2777
+    },
+    {
+      "symbol": "SSE LN Equity",
+      "yahoo_symbol": "SSE.L",
+      "name": "SSE plc",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 1.2645
+    },
+    {
+      "symbol": "RKT LN Equity",
+      "yahoo_symbol": "RKT.L",
+      "name": "Reckitt Benckiser Group plc",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 1.2577
+    },
+    {
+      "symbol": "HLN LN Equity",
+      "yahoo_symbol": "HLN.L",
+      "name": "Haleon plc",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Europe"
+      ],
+      "weight_pct": 1.2457
+    },
+    {
+      "symbol": "EXPN LN Equity",
+      "yahoo_symbol": "EXPN.L",
+      "name": "Experian plc",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 1.1257
+    },
+    {
+      "symbol": "III LN Equity",
+      "yahoo_symbol": "III.L",
+      "name": "3i Group Ord",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 1.0328
+    },
+    {
+      "symbol": "IMB LN Equity",
+      "yahoo_symbol": "IMB.L",
+      "name": "Imperial Brands PLC",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 1.0313
+    },
+    {
+      "symbol": "PRU LN Equity",
+      "yahoo_symbol": "PRU.L",
+      "name": "Prudential plc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 0.9152
+    },
+    {
+      "symbol": "VOD LN Equity",
+      "yahoo_symbol": "VOD.L",
+      "name": "Vodafone Group Public Limited Company",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Europe"
+      ],
+      "weight_pct": 0.8966
+    },
+    {
+      "symbol": "AV/ LN Equity",
+      "yahoo_symbol": "AV.L",
+      "name": "Aviva plc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 0.8928
+    },
+    {
+      "symbol": "IHG LN Equity",
+      "yahoo_symbol": "IHG.L",
+      "name": "InterContinental Hotels Group PLC",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.7256
+    },
+    {
+      "symbol": "CCEP LN Equity",
+      "yahoo_symbol": "CCEP.L",
+      "name": "Coca-Cola Europacific Partners PLC",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Europe"
+      ],
+      "weight_pct": 0.6944
+    },
+    {
+      "symbol": "NXT LN Equity",
+      "yahoo_symbol": "NXT.L",
+      "name": "NEXT plc",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Europe"
+      ],
+      "weight_pct": 0.6536
+    },
+    {
+      "symbol": "SMT LN Equity",
+      "yahoo_symbol": "SMT.L",
+      "name": "Scottish Mortgage Ord",
+      "sector": "Unknown",
+      "category_tags": [
+        "Europe"
+      ],
+      "weight_pct": 0.648
+    },
+    {
+      "symbol": "LGEN LN Equity",
+      "yahoo_symbol": "LGEN.L",
+      "name": "Legal & General Group Plc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Europe"
+      ],
+      "weight_pct": 0.6266
+    },
+    {
+      "symbol": "IAG LN Equity",
+      "yahoo_symbol": "IAG.L",
+      "name": "International Consolidated Airlines Group S.A.",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 0.5772
+    },
+    {
+      "symbol": "HLMA LN Equity",
+      "yahoo_symbol": "HLMA.L",
+      "name": "Halma plc",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Europe"
+      ],
+      "weight_pct": 0.5307
+    },
+    {
+      "symbol": "SGRO LN Equity",
+      "yahoo_symbol": "SGRO.L",
+      "name": "SEGRO Plc",
+      "sector": "Real Estate",
+      "category_tags": [
+        "REIT/Prop",
+        "Europe"
+      ],
+      "weight_pct": 0.5077
+    },
+    {
+      "symbol": "INF LN Equity",
+      "yahoo_symbol": "INF.L",
+      "name": "Informa plc",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Europe"
+      ],
+      "weight_pct": 0.4931
+    }
+  ]
+}

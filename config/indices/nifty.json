@@ -1,0 +1,586 @@
+{
+  "index_code": "NIFTY",
+  "index_name": "Nifty 50 Index",
+  "region": "Asia",
+  "country": "India",
+  "bloomberg_ticker": "NIFTY Index",
+  "yahoo_ticker": "^NSEI",
+  "base_level": 25465.2,
+  "currency": "INR",
+  "weighting_method": "float_cap",
+  "total_constituent_count": 50,
+  "weight_coverage_pct": 100.0,
+  "as_of_date": "2026-12-24",
+  "constituent_coverage_note": "Top 50 of 50 Nifty 50 Index constituents (100.0% index weight; source: NIFTY Index as of 2026-12-24).",
+  "constituents": [
+    {
+      "symbol": "HDFCB IS Equity",
+      "yahoo_symbol": "HDFCBANK.NS",
+      "name": "HDFC Bank Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 11.4549
+    },
+    {
+      "symbol": "ICICIBC IS Equity",
+      "yahoo_symbol": "ICICIBANK.NS",
+      "name": "ICICI Bank Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 10.0613
+    },
+    {
+      "symbol": "RELIANCE IS Equity",
+      "yahoo_symbol": "RELIANCE.NS",
+      "name": "Reliance Industries Limited",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 7.0694
+    },
+    {
+      "symbol": "BHARTI IS Equity",
+      "yahoo_symbol": "BHARTIARTL.NS",
+      "name": "Bharti Airtel Limited",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 5.1012
+    },
+    {
+      "symbol": "LT IS Equity",
+      "yahoo_symbol": "LT.NS",
+      "name": "Larsen & Toubro Limited",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Mega Cap",
+        "Asia"
+      ],
+      "weight_pct": 4.226
+    },
+    {
+      "symbol": "SBIN IS Equity",
+      "yahoo_symbol": "SBIN.NS",
+      "name": "State Bank of India",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.8328
+    },
+    {
+      "symbol": "INFO IS Equity",
+      "yahoo_symbol": "INFY.NS",
+      "name": "Infosys Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.7089
+    },
+    {
+      "symbol": "AXSB IS Equity",
+      "yahoo_symbol": "AXISBANK.NS",
+      "name": "Axis Bank Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.3981
+    },
+    {
+      "symbol": "KMB IS Equity",
+      "yahoo_symbol": "KOTAKBANK.NS",
+      "name": "Kotak Mahindra Bank Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 3.226
+    },
+    {
+      "symbol": "MM IS Equity",
+      "yahoo_symbol": "M&M.NS",
+      "name": "Mahindra & Mahindra Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.6739
+    },
+    {
+      "symbol": "ITC IS Equity",
+      "yahoo_symbol": "ITC.NS",
+      "name": "ITC Limited",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.5768
+    },
+    {
+      "symbol": "BAF IS Equity",
+      "yahoo_symbol": "BAJFINANCE.NS",
+      "name": "Bajaj Finance Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.5108
+    },
+    {
+      "symbol": "ETERNAL IS Equity",
+      "yahoo_symbol": "ETERNAL.NS",
+      "name": "Eternal Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.3495
+    },
+    {
+      "symbol": "TCS IS Equity",
+      "yahoo_symbol": "TCS.NS",
+      "name": "Tata Consultancy Services Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 2.1974
+    },
+    {
+      "symbol": "HUVR IS Equity",
+      "yahoo_symbol": "HINDUNILVR.NS",
+      "name": "Hindustan Unilever Limited",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Large Cap",
+        "Asia"
+      ],
+      "weight_pct": 1.6739
+    },
+    {
+      "symbol": "SUNP IS Equity",
+      "yahoo_symbol": "SUNPHARMA.NS",
+      "name": "Sun Pharmaceutical Industries Limited",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 1.5425
+    },
+    {
+      "symbol": "TTAN IS Equity",
+      "yahoo_symbol": "TITAN.NS",
+      "name": "Titan Company Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 1.5085
+    },
+    {
+      "symbol": "BSE IS Equity",
+      "yahoo_symbol": "BSE.NS",
+      "name": "BSE Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 1.4443
+    },
+    {
+      "symbol": "ADSEZ IS Equity",
+      "yahoo_symbol": "ADANIPORTS.NS",
+      "name": "Adani Ports and Special Economic Zone Limited",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 1.3727
+    },
+    {
+      "symbol": "MSIL IS Equity",
+      "yahoo_symbol": "MARUTI.NS",
+      "name": "Maruti Suzuki India Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 1.3424
+    },
+    {
+      "symbol": "SHFL IS Equity",
+      "yahoo_symbol": "SHRIRAMFIN.NS",
+      "name": "Shriram Finance Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 1.3337
+    },
+    {
+      "symbol": "HCLT IS Equity",
+      "yahoo_symbol": "HCLTECH.NS",
+      "name": "HCL Technologies Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 1.2885
+    },
+    {
+      "symbol": "BHE IS Equity",
+      "yahoo_symbol": "BEL.NS",
+      "name": "Bharat Electronics Limited",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 1.2737
+    },
+    {
+      "symbol": "NTPC IS Equity",
+      "yahoo_symbol": "NTPC.NS",
+      "name": "NTPC Limited",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "Asia"
+      ],
+      "weight_pct": 1.1936
+    },
+    {
+      "symbol": "UTCEM IS Equity",
+      "yahoo_symbol": "ULTRACEMCO.NS",
+      "name": "UltraTech Cement Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 1.1693
+    },
+    {
+      "symbol": "HNDL IS Equity",
+      "yahoo_symbol": "HINDALCO.NS",
+      "name": "Hindalco Industries Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 1.1198
+    },
+    {
+      "symbol": "TATA IS Equity",
+      "yahoo_symbol": "TATASTEEL.NS",
+      "name": "Tata Steel Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 1.104
+    },
+    {
+      "symbol": "APNT IS Equity",
+      "yahoo_symbol": "ASIANPAINT.NS",
+      "name": "Asian Paints Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 1.0885
+    },
+    {
+      "symbol": "JSTL IS Equity",
+      "yahoo_symbol": "JSWSTEEL.NS",
+      "name": "JSW Steel Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 1.0108
+    },
+    {
+      "symbol": "PWGR IS Equity",
+      "yahoo_symbol": "POWERGRID.NS",
+      "name": "Power Grid Corporation of India Limited",
+      "sector": "Utilities",
+      "category_tags": [
+        "Defensive",
+        "Asia"
+      ],
+      "weight_pct": 0.9998
+    },
+    {
+      "symbol": "EIM IS Equity",
+      "yahoo_symbol": "EICHERMOT.NS",
+      "name": "Eicher Motors Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.974
+    },
+    {
+      "symbol": "INDIGO IS Equity",
+      "yahoo_symbol": "INDIGO.NS",
+      "name": "InterGlobe Aviation Limited",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Asia"
+      ],
+      "weight_pct": 0.9715
+    },
+    {
+      "symbol": "BJAUT IS Equity",
+      "yahoo_symbol": "BAJAJ-AUTO.NS",
+      "name": "Bajaj Auto Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.9629
+    },
+    {
+      "symbol": "GRASIM IS Equity",
+      "yahoo_symbol": "GRASIM.NS",
+      "name": "Grasim Industries Limited",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Asia"
+      ],
+      "weight_pct": 0.9333
+    },
+    {
+      "symbol": "BJFIN IS Equity",
+      "yahoo_symbol": "BAJAJFINSV.NS",
+      "name": "Bajaj Finserv Ltd.",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.8812
+    },
+    {
+      "symbol": "TECHM IS Equity",
+      "yahoo_symbol": "TECHM.NS",
+      "name": "Tech Mahindra Limited",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Asia"
+      ],
+      "weight_pct": 0.856
+    },
+    {
+      "symbol": "TRENT IS Equity",
+      "yahoo_symbol": "TRENT.NS",
+      "name": "Trent Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.8344
+    },
+    {
+      "symbol": "APHS IS Equity",
+      "yahoo_symbol": "APOLLOHOSP.NS",
+      "name": "Apollo Hospitals Enterprise Limited",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.8145
+    },
+    {
+      "symbol": "COAL IS Equity",
+      "yahoo_symbol": "COALINDIA.NS",
+      "name": "Coal India Limited",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Asia"
+      ],
+      "weight_pct": 0.7902
+    },
+    {
+      "symbol": "NEST IS Equity",
+      "yahoo_symbol": "NESTLEIND.NS",
+      "name": "Nestlé India Limited",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Asia"
+      ],
+      "weight_pct": 0.7831
+    },
+    {
+      "symbol": "CIPLA IS Equity",
+      "yahoo_symbol": "CIPLA.NS",
+      "name": "Cipla Limited",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.7692
+    },
+    {
+      "symbol": "ONGC IS Equity",
+      "yahoo_symbol": "ONGC.NS",
+      "name": "Oil and Natural Gas Corporation Limited",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Asia"
+      ],
+      "weight_pct": 0.7278
+    },
+    {
+      "symbol": "ADE IS Equity",
+      "yahoo_symbol": "ADANIENT.NS",
+      "name": "Adani Enterprises Limited",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Asia"
+      ],
+      "weight_pct": 0.7013
+    },
+    {
+      "symbol": "DRRD IS Equity",
+      "yahoo_symbol": "DRREDDY.NS",
+      "name": "Dr. Reddy's Laboratories Limited",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.696
+    },
+    {
+      "symbol": "MAXHEALT IS Equity",
+      "yahoo_symbol": "MAXHEALTH.NS",
+      "name": "Max Healthcare Institute Limited",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Asia"
+      ],
+      "weight_pct": 0.6639
+    },
+    {
+      "symbol": "TATACONS IS Equity",
+      "yahoo_symbol": "TATACONSUM.NS",
+      "name": "Tata Consumer Products Limited",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Defensive",
+        "Asia"
+      ],
+      "weight_pct": 0.6391
+    },
+    {
+      "symbol": "SBILIFE IS Equity",
+      "yahoo_symbol": "SBILIFE.NS",
+      "name": "SBI Life Insurance Company Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.6135
+    },
+    {
+      "symbol": "JIOFIN IS Equity",
+      "yahoo_symbol": "JIOFIN.NS",
+      "name": "Jio Financial Services Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.5748
+    },
+    {
+      "symbol": "HDFCLIFE IS Equity",
+      "yahoo_symbol": "HDFCLIFE.NS",
+      "name": "HDFC Life Insurance Company Limited",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Asia"
+      ],
+      "weight_pct": 0.5127
+    },
+    {
+      "symbol": "TMPV IS Equity",
+      "yahoo_symbol": "TMPV.NS",
+      "name": "Tata Motors Passenger Vehicles Limited",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Asia"
+      ],
+      "weight_pct": 0.4473
+    }
+  ]
+}

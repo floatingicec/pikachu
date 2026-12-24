@@ -561,21 +561,18 @@ class ql_opt:
 
     @staticmethod
     def monthly_roll_down(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0, opt_class='vanilla', barrier=None):
-        import numpy as np
-        if np.isnan(spot) or np.isnan(rf_rate):
-            return {}
-        import numpy as np
-        if np.isnan(spot) or np.isnan(rf_rate):
-            return {}
         """
-        Calculate 1-month roll down: Price(t) - Price(t + 1 month), keeping spot/vol constant.
-        (Advance valuation date by 30 days and re-price).
+        Calculate signed 1-month roll down: Price(t) - Price(t + 1 month), keeping spot/vol constant.
+        Positive = theta decay (option loses value over 30d); Negative = positive carry (option appreciates).
         opt_class can be 'vanilla', 'digital', 'erko', 'rko'.
         """
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
         ql_val = ql_opt._to_ql_date(val_date)
         ql_exp = ql_opt._to_ql_date(expiry)
         days_to_expiry = ql_exp - ql_val
-        
+
         def _price(v_date):
             if opt_class == 'vanilla':
                 return ql_opt.van_opt(spot, strike, expiry, v_date, option_type, rf_rate, vol_structure, div_yield)['price']
@@ -588,53 +585,63 @@ class ql_opt:
             return 0.0
 
         p_initial = _price(val_date)
-        
+
         # Advance 30 days or to 1 day before expiry
         advance_days = min(30, days_to_expiry - 1)
         if advance_days <= 0:
             return {'roll_down': 0.0, 'roll_down_pct': 0.0}
-            
+
         fwd_date = ql_val + ql.Period(advance_days, ql.Days)
         p_fwd = _price(fwd_date)
-        
+
         ql.Settings.instance().evaluationDate = ql_val # reset
-        
+
         roll_down_abs = p_initial - p_fwd
-        roll_down_pct = (roll_down_abs / p_initial * 100.0) if p_initial > 0.000001 else 0.0
-        
+        roll_down_pct = (roll_down_abs / p_initial * 100.0) if p_initial > 1e-7 else 0.0
+
         return {
             'roll_down': roll_down_abs,
-            'roll_down_pct': max(0.0, roll_down_pct)
+            'roll_down_pct': roll_down_pct,
         }
 
     @staticmethod
-    def halfway_decay(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0):
+    def halfway_decay(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0, opt_class='vanilla'):
+        """Calculate signed percentage of option premium lost exactly halfway to maturity.
+
+        Positive = option decays with time; Negative = positive carry / option gains value.
+        Supports ``opt_class='vanilla'`` (default) and ``opt_class='digital'``.
+        """
         import numpy as np
         if np.isnan(spot) or np.isnan(rf_rate):
             return {}
-        """Calculate percentage of option premium lost exactly halfway to maturity."""
-        res = ql_opt.van_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield)
+
+        def _price(v_date):
+            if opt_class == 'digital':
+                return ql_opt.digital_opt(spot, strike, expiry, v_date, option_type, rf_rate, vol_structure, div_yield)
+            return ql_opt.van_opt(spot, strike, expiry, v_date, option_type, rf_rate, vol_structure, div_yield)
+
+        res = _price(val_date)
         if "price" not in res:
             return {}
         p_initial = res["price"]
-        
+
         # Advance valuation date halfway
         ql_val = ql_opt._to_ql_date(val_date)
         ql_exp = ql_opt._to_ql_date(expiry)
         days_to_expiry = ql_exp - ql_val
         half_days = int(days_to_expiry / 2)
-        
-        if half_days <= 0 or p_initial <= 0.0001:
+
+        if half_days <= 0 or p_initial <= 1e-7:
             return {'halfway_decay_pct': 0.0}
-            
+
         half_date = ql_val + ql.Period(half_days, ql.Days)
-        
-        p_half = ql_opt.van_opt(spot, strike, expiry, half_date, option_type, rf_rate, vol_structure, div_yield)['price']
-        
+
+        p_half = _price(half_date)['price']
+
         # Reset eval date to original to avoid side effects
         ql.Settings.instance().evaluationDate = ql_val
-        
-        decay_pct = max(0.0, (p_initial - p_half) / p_initial * 100.0)
+
+        decay_pct = (p_initial - p_half) / p_initial * 100.0
         return {'halfway_decay_pct': decay_pct}
 
     @staticmethod

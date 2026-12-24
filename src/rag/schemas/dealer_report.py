@@ -65,6 +65,7 @@ RegionLiteral = Literal[
 ]
 
 MacroTopic = Literal[
+    "Strategy",
     "Rates",
     "Macro",
     "Economics",
@@ -145,6 +146,9 @@ class StrictDealerExtraction(BaseModel):
     )
     money_markets_summary: Optional[StrictSectionSummary] = Field(
         default=None, description="Synthesis of repo, liquidity, Fed balance sheet / QT, and bill issuance"
+    )
+    strategy_summary: Optional[StrictSectionSummary] = Field(
+        default=None, description="Synthesis of macro strategy, cross-asset allocation, equity strategy, and actionable trade frameworks"
     )
     supply_notes: Optional[str] = Field(
         default=None, description="Specific auction sizes, supply schedules, or debt management office notes"
