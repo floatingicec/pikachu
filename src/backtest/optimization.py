@@ -251,133 +251,65 @@ class WalkForwardAnalysis(ParameterOptimizer):
                  metric: str = "sharpe_ratio",
                  maximize: bool = True,
                  initial_capital: float = 100000.0,
-                 commission_rate: float = 0.0):
-        """
-        Initialize walk-forward optimizer
-        
-        Args:
-            data: BacktestData object
-            strategy_type: Strategy type string
-            train_size: Training window size (days)
-            test_size: Testing window size (days)
-            step_size: Step size between windows (days)
-            metric: Metric to optimize
-            maximize: Whether to maximize metric
-            initial_capital: Starting capital
-            commission_rate: Commission rate
-        """
+                 commission_rate: float = 0.0,
+                 purge_gap: int = 5,
+                 embargo_pct: float = 0.01,
+                 warmup_bars: Optional[int] = None):
         super().__init__(data, strategy_type, metric, maximize)
         self.train_size = train_size
         self.test_size = test_size
         self.step_size = step_size
         self.initial_capital = initial_capital
         self.commission_rate = commission_rate
-        
-    def optimize(self,
-                param_grid: Dict[str, List],
-                verbose: bool = True) -> Dict[str, Any]:
-        """
-        Run walk-forward analysis
-        
-        Args:
-            param_grid: Parameter grid for optimization
-            verbose: Print progress
-            
-        Returns:
-            Dictionary with walk-forward results
-        """
-        # Get common dates from data
-        all_dates = set()
-        for df in self.data.data.values():
-            all_dates.update(df.index)
-            
-        dates = sorted(all_dates)
-        
-        if len(dates) < self.train_size + self.test_size:
-            raise ValueError("Insufficient data for walk-forward analysis")
-            
-        # Create windows
-        windows = []
+        self.purge_gap = max(0, int(purge_gap))
+        self.embargo_pct = float(embargo_pct)
+        self.warmup_bars = warmup_bars
+
+    def _build_wf_windows(self, dates: List[Any]) -> List[Dict[str, Any]]:
+        windows: List[Dict[str, Any]] = []
         start = 0
-        
-        while start + self.train_size + self.test_size <= len(dates):
+        while start + self.train_size + self.purge_gap + self.test_size <= len(dates):
             train_end = start + self.train_size
-            test_end = train_end + self.test_size
-            
-            train_dates = dates[start:train_end]
-            test_dates = dates[train_end:test_end]
-            
+            test_start = train_end + self.purge_gap
+            test_end = test_start + self.test_size
             windows.append({
-                'train_start': train_dates[0],
-                'train_end': train_dates[-1],
-                'test_start': test_dates[0],
-                'test_end': test_dates[-1],
-                'train_idx': (start, train_end),
-                'test_idx': (train_end, test_end)
+                'train_start': dates[start], 'train_end': dates[train_end - 1],
+                'test_start': dates[test_start], 'test_end': dates[test_end - 1],
+                'train_idx': (start, train_end), 'test_idx': (test_start, test_end),
             })
-            
             start += self.step_size
-            
-        if verbose:
-            print(f"Walk-Forward: {len(windows)} windows")
-            
-        # Run optimization for each window
+        return windows
+
+    def optimize(self, param_grid: Dict[str, List], verbose: bool = True) -> Dict[str, Any]:
+        """Run purged rolling walk-forward analysis with trailing indicator warmup."""
+        from .metrics import PerformanceMetrics
+
+        dates = sorted({d for df in self.data.data.values() for d in df.index})
+        if len(dates) < self.train_size + self.purge_gap + self.test_size:
+            raise ValueError("Insufficient data for walk-forward analysis")
+        warmup = _infer_warmup_bars(param_grid, None, self.warmup_bars)
         window_results = []
-        
-        for i, window in enumerate(windows):
-            if verbose:
-                print(f"\nWindow {i+1}/{len(windows)}")
-                print(f"  Train: {window['train_start'].date()} - {window['train_end'].date()}")
-                print(f"  Test:  {window['test_start'].date()} - {window['test_end'].date()}")
-                
-            # Split data
-            train_data = self._split_data(window['train_idx'])
-            test_data = self._split_data(window['test_idx'])
-            
-            # Optimize on training data
-            optimizer = GridSearch(
-                data=train_data,
-                strategy_type=self.strategy_type,
-                metric=self.metric,
-                maximize=self.maximize,
-                initial_capital=self.initial_capital,
-                commission_rate=self.commission_rate
-            )
-            
-            opt_result = optimizer.optimize(param_grid, verbose=False)
-            
-            if verbose:
-                print(f"  Best params: {opt_result.best_params}")
-                print(f"  Train score: {opt_result.best_score:.4f}")
-                
-            # Test on out-of-sample data
+        for i, window in enumerate(self._build_wf_windows(dates)):
+            opt_result = GridSearch(
+                data=self._split_data(window['train_idx']), strategy_type=self.strategy_type,
+                metric=self.metric, maximize=self.maximize,
+                initial_capital=self.initial_capital, commission_rate=self.commission_rate,
+            ).optimize(param_grid, verbose=False)
+            t_lo, t_hi = window['test_idx']
             test_result = run_backtest(
-                data=test_data,
-                strategy=self.strategy_type,
+                data=self._split_data((max(0, t_lo - warmup), t_hi)), strategy=self.strategy_type,
                 strategy_params=opt_result.best_params,
-                initial_capital=self.initial_capital,
-                commission_rate=self.commission_rate,
-                verbose=False
+                initial_capital=self.initial_capital, commission_rate=self.commission_rate, verbose=False,
             )
-            
-            test_score = self._extract_metric(test_result)
-            
-            if verbose:
-                print(f"  Test score: {test_score:.4f}")
-                
+            scored_ret = test_result.returns.reindex(dates[t_lo:t_hi]).dropna() if test_result.returns is not None else pd.Series(dtype=float)
+            pm = PerformanceMetrics(returns=scored_ret, risk_free_rate=0.0) if len(scored_ret) > 0 else test_result.performance_metrics
             window_results.append({
-                'window': i + 1,
-                'train_start': window['train_start'],
-                'train_end': window['train_end'],
-                'test_start': window['test_start'],
-                'test_end': window['test_end'],
-                'best_params': opt_result.best_params,
-                'train_score': opt_result.best_score,
-                'test_score': test_score,
-                'test_return': test_result.performance_metrics.total_return if test_result.performance_metrics else 0,
-                'test_sharpe': test_result.performance_metrics.sharpe_ratio if test_result.performance_metrics else 0,
+                'window': i + 1, 'train_start': window['train_start'], 'train_end': window['train_end'],
+                'test_start': window['test_start'], 'test_end': window['test_end'],
+                'best_params': opt_result.best_params, 'train_score': opt_result.best_score,
+                'test_score': pm.to_dict().get(self.metric) if pm else 0.0,
+                'test_return': pm.total_return if pm else 0, 'test_sharpe': pm.sharpe_ratio if pm else 0,
             })
-            
         return {
             'windows': window_results,
             'avg_train_score': np.mean([r['train_score'] for r in window_results]),
@@ -584,8 +516,38 @@ def _stitch_returns_and_equity(
     return stitched, equity
 
 
+def _infer_warmup_bars(
+    param_grid: Dict[str, List],
+    base_params: Optional[Dict[str, Any]],
+    explicit_warmup: Optional[int],
+) -> int:
+    if explicit_warmup is not None:
+        return max(0, int(explicit_warmup))
+    window_keys = ("slow_period", "rolling_window", "z_window", "bb_period", "lookback", "mom_period", "window", "rsi_period")
+    max_w = 0
+    for key in window_keys:
+        vals = list(param_grid.get(key, []))
+        if base_params and key in base_params:
+            vals.append(base_params[key])
+        for v in vals:
+            try:
+                max_w = max(max_w, int(round(float(v))))
+            except (TypeError, ValueError):
+                continue
+    return max(0, max_w)
+
+
+def _split_contiguous_segments(indices: np.ndarray) -> List[np.ndarray]:
+    """Partition sorted integer indices into maximal contiguous runs (critical for kfold)."""
+    idx = np.sort(np.asarray(indices, dtype=int))
+    if len(idx) == 0:
+        return []
+    breaks = np.where(np.diff(idx) > 1)[0] + 1
+    return [seg for seg in np.split(idx, breaks) if len(seg) > 0]
+
+
 class PurgedWalkForwardAnalysis(ParameterOptimizer):
-    """Purged & embargoed walk-forward optimization supporting expanding and rolling windows."""
+    """Purged & embargoed walk-forward optimization supporting expanding, rolling, and kfold."""
 
     def __init__(
         self,
@@ -607,6 +569,9 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
         symbol: Optional[str] = None,
         strategy_factory: Optional[Callable] = None,
         base_params: Optional[Dict[str, Any]] = None,
+        warmup_bars: Optional[int] = None,
+        nested: bool = False,
+        inner_splits: int = 3,
     ):
         super().__init__(data, strategy_type, metric, maximize)
         self.n_splits = int(n_splits)
@@ -614,7 +579,8 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
         self.embargo_pct = float(embargo_pct)
         self.initial_capital = float(initial_capital)
         self.commission_rate = float(commission_rate)
-        self.wf_mode = "rolling" if str(wf_mode).lower() == "rolling" else "expanding"
+        wf_tok = str(wf_mode or "expanding").strip().lower()
+        self.wf_mode = wf_tok if wf_tok in {"expanding", "rolling", "kfold"} else "expanding"
         self.train_window = train_window
         self.mode = mode
         self.slippage = float(slippage)
@@ -622,6 +588,9 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
         self.symbol = symbol or (next(iter(data.data.keys()), None) if getattr(data, "data", None) else None)
         self._strategy_factory = strategy_factory or _default_strategy_factory
         self.base_params = dict(base_params or {})
+        self.warmup_bars = warmup_bars
+        self.nested = bool(nested)
+        self.inner_splits = max(2, int(inner_splits))
 
     def _slice_data(self, indices: np.ndarray) -> BacktestData:
         new_data = BacktestData(data_access=self.data._dao)
@@ -636,6 +605,12 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
         if not result or not result.performance_metrics:
             return 0.0
         val = result.performance_metrics.to_dict().get(self.metric)
+        return float(val) if val is not None and np.isfinite(val) else 0.0
+
+    def _extract_metric_from_pm(self, pm: Any) -> float:
+        if pm is None:
+            return 0.0
+        val = pm.to_dict().get(self.metric)
         return float(val) if val is not None and np.isfinite(val) else 0.0
 
     def _build_strategy(self, params: Dict[str, Any], bt_data: BacktestData) -> Strategy:
@@ -658,27 +633,83 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
             verbose=False,
         )
 
-    def _optimize_train_fold(
-        self, train_data: BacktestData, param_grid: Dict[str, List]
-    ) -> Tuple[Dict[str, Any], float, float, Optional[pd.Series]]:
+    def _evaluate_segment_with_warmup(
+        self, seg_idx: np.ndarray, params: Dict[str, Any], warmup: int, all_dates: List[Any], allowed_start: int = 0
+    ) -> Tuple[pd.Series, Any]:
+        from .metrics import PerformanceMetrics
+
+        full_start = max(int(allowed_start), int(seg_idx[0]) - int(warmup))
+        full_idx = np.arange(full_start, int(seg_idx[-1]) + 1, dtype=int)
+        res = self._evaluate_candidate(self._slice_data(full_idx), params)
+        eval_dates = [all_dates[int(i)] for i in seg_idx]
+        scored = res.returns.reindex(eval_dates).dropna().astype(float) if (res is not None and res.returns is not None) else pd.Series(dtype=float)
+        pm = PerformanceMetrics(returns=scored, risk_free_rate=0.0) if len(scored) > 0 else (res.performance_metrics if res else None)
+        return scored, pm
+
+    def _evaluate_indices(
+        self, indices: np.ndarray, params: Dict[str, Any], warmup: int, all_dates: List[Any]
+    ) -> Tuple[pd.Series, Any]:
+        from .metrics import PerformanceMetrics
+
+        segments = _split_contiguous_segments(indices)
+        if not segments:
+            return pd.Series(dtype=float), None
+        chunks: List[pd.Series] = []
+        for seg_i, seg in enumerate(segments):
+            allowed = 0 if seg_i == 0 else int(seg[0])
+            seg_ret, _ = self._evaluate_segment_with_warmup(seg, params, warmup, all_dates, allowed_start=allowed)
+            if len(seg_ret) > 0:
+                chunks.append(seg_ret)
+        if not chunks:
+            return pd.Series(dtype=float), None
+        stitched = pd.concat(chunks).sort_index()
+        stitched = stitched[~stitched.index.duplicated(keep="last")].astype(float)
+        return stitched, PerformanceMetrics(returns=stitched, risk_free_rate=0.0)
+
+    def _select_params_for_fold(
+        self, train_idx: np.ndarray, param_grid: Dict[str, List], warmup: int, all_dates: List[Any]
+    ) -> Tuple[Dict[str, Any], float, float, Optional[pd.Series], Optional[float], List[float]]:
         names = list(param_grid.keys())
         combos = [dict(zip(names, c)) for c in product(*param_grid.values())] if names else [{}]
         best_params: Dict[str, Any] = dict(combos[0]) if combos else {}
         best_score = -1e18 if self.maximize else 1e18
-        best_sharpe, best_ret = 0.0, None
+        best_sh, best_ret, inner_best = 0.0, None, None
+        trial_sr_daily: List[float] = []
 
+        use_nested = self.nested and len(train_idx) >= max(25, self.inner_splits * (self.purge_gap + 5))
+        inner_splits_idx = (
+            PurgedWalkForwardCV(n_splits=self.inner_splits, purge_gap=self.purge_gap, embargo_pct=self.embargo_pct, mode="walk_forward").split(len(train_idx))
+            if use_nested else []
+        )
         for cand in combos:
             try:
-                res = self._evaluate_candidate(train_data, cand)
-                score = self._extract_metric(res)
-                pm = res.performance_metrics if res else None
-                sh = float(pm.sharpe_ratio) if pm and np.isfinite(pm.sharpe_ratio) else 0.0
+                if use_nested and inner_splits_idx:
+                    in_chunks = [
+                        self._evaluate_indices(train_idx[te_local], cand, warmup, all_dates)[0]
+                        for _, te_local in inner_splits_idx
+                    ]
+                    in_chunks = [c for c in in_chunks if len(c) > 0]
+                    if in_chunks:
+                        from .metrics import PerformanceMetrics
+                        in_ret = pd.concat(in_chunks).sort_index()
+                        in_pm = PerformanceMetrics(returns=in_ret, risk_free_rate=0.0)
+                        score = self._extract_metric_from_pm(in_pm)
+                        sh = float(in_pm.sharpe_ratio)
+                        cand_ret = in_ret
+                    else:
+                        cand_ret, pm = self._evaluate_indices(train_idx, cand, warmup, all_dates)
+                        score, sh = self._extract_metric_from_pm(pm), float(pm.sharpe_ratio) if pm else 0.0
+                else:
+                    cand_ret, pm = self._evaluate_indices(train_idx, cand, warmup, all_dates)
+                    score, sh = self._extract_metric_from_pm(pm), float(pm.sharpe_ratio) if pm else 0.0
+                if np.isfinite(sh):
+                    trial_sr_daily.append(sh / float(np.sqrt(252.0)))
                 if (score > best_score) if self.maximize else (score < best_score):
-                    best_params, best_score, best_sharpe = cand, float(score), sh
-                    best_ret = res.returns if res is not None else None
+                    best_params, best_score, best_sh, best_ret = cand, float(score), sh, cand_ret
+                    inner_best = float(score) if use_nested else None
             except Exception as exc:
                 logger.debug("Walk-forward candidate %s failed: %s", cand, exc)
-        return best_params, (0.0 if abs(best_score) > 1e17 else best_score), best_sharpe, best_ret
+        return best_params, (0.0 if abs(best_score) > 1e17 else best_score), best_sh, best_ret, inner_best, trial_sr_daily
 
     def _run_fold(
         self,
@@ -687,13 +718,13 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
         train_idx: np.ndarray,
         test_idx: np.ndarray,
         param_grid: Dict[str, List],
-    ) -> Tuple[Dict[str, Any], Optional[pd.Series], Optional[pd.Series]]:
-        train_data = self._slice_data(train_idx)
-        test_data = self._slice_data(test_idx)
-        best_p, train_score, train_sh, train_ret = self._optimize_train_fold(train_data, param_grid)
-        test_res = self._evaluate_candidate(test_data, best_p)
-        pm = test_res.performance_metrics if test_res else None
-        rec = {
+        warmup: int,
+    ) -> Tuple[Dict[str, Any], Optional[pd.Series], Optional[pd.Series], List[float]]:
+        best_p, train_score, train_sh, train_ret, inner_score, trial_sr = self._select_params_for_fold(
+            train_idx, param_grid, warmup, all_dates
+        )
+        test_ret, pm = self._evaluate_segment_with_warmup(test_idx, best_p, warmup, all_dates, allowed_start=0)
+        rec: Dict[str, Any] = {
             "window": fold_num,
             "train_start": all_dates[int(train_idx[0])],
             "train_end": all_dates[int(train_idx[-1])],
@@ -704,12 +735,14 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
             "best_params": best_p,
             "train_score": float(train_score),
             "train_sharpe": float(train_sh),
-            "test_score": self._extract_metric(test_res),
+            "test_score": self._extract_metric_from_pm(pm),
             "test_sharpe": float(pm.sharpe_ratio) if pm else 0.0,
             "test_return": float(pm.total_return) if pm else 0.0,
             "test_max_dd": float(pm.max_drawdown) if pm else 0.0,
         }
-        return rec, train_ret, (test_res.returns if test_res is not None else None)
+        if self.nested:
+            rec["inner_oos_score"] = float(inner_score) if inner_score is not None else float(train_score)
+        return rec, train_ret, (test_ret if len(test_ret) > 0 else None), trial_sr
 
     def _assemble_summary(
         self,
@@ -717,13 +750,19 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
         is_chunks: List[pd.Series],
         oos_chunks: List[pd.Series],
         n_combos: int,
+        warmup: int,
+        all_trial_sr_daily: List[float],
     ) -> Dict[str, Any]:
         is_ret, is_eq = _stitch_returns_and_equity(is_chunks, self.initial_capital)
         oos_ret, oos_eq = _stitch_returns_and_equity(oos_chunks, self.initial_capital)
         avg_tr_sh = float(np.mean([r["train_sharpe"] for r in windows])) if windows else 0.0
         avg_te_sh = float(np.mean([r["test_sharpe"] for r in windows])) if windows else 0.0
         degrad_ratio = (avg_te_sh / avg_tr_sh) if abs(avg_tr_sh) > 1e-12 else (1.0 if abs(avg_te_sh) <= 1e-12 else 0.0)
-        dsr_res = deflated_sharpe_ratio(oos_ret, n_trials=n_combos, annualization=252)
+        trials_sr_var = float(np.var(all_trial_sr_daily, ddof=1)) if len(all_trial_sr_daily) > 1 else 0.0
+        dsr_res = deflated_sharpe_ratio(
+            oos_ret, n_trials=n_combos, annualization=252,
+            trials_sr_var=trials_sr_var if trials_sr_var > 0.0 else None,
+        )
         return {
             "data_status": "VALID", "warning": None, "windows": windows,
             "avg_train_score": float(np.mean([r["train_score"] for r in windows])) if windows else 0.0,
@@ -739,26 +778,29 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
             "dsr": dsr_res, "overfit_warning": bool(dsr_res.get("overfit_warning", False)),
             "wf_mode": self.wf_mode, "purge_gap": self.purge_gap,
             "embargo_pct": self.embargo_pct, "n_splits": self.n_splits, "n_trials": n_combos,
+            "warmup_bars": int(warmup), "nested": bool(self.nested), "trials_sr_var": float(trials_sr_var),
         }
 
     def optimize(self, param_grid: Dict[str, List], verbose: bool = False) -> Dict[str, Any]:
         all_dates = sorted({d for df in self.data.data.values() for d in df.index})
-        cv_mode = "rolling" if self.wf_mode == "rolling" else "walk_forward"
+        cv_mode = "kfold" if self.wf_mode == "kfold" else ("rolling" if self.wf_mode == "rolling" else "walk_forward")
         cv = PurgedWalkForwardCV(
             n_splits=self.n_splits, purge_gap=self.purge_gap,
             embargo_pct=self.embargo_pct, mode=cv_mode, train_window=self.train_window,
         )
         splits = cv.split(len(all_dates))
+        warmup = _infer_warmup_bars(param_grid, self.base_params, self.warmup_bars)
         n_combos = max(1, int(np.prod([max(1, len(v)) for v in param_grid.values()]))) if param_grid else 1
-        windows, is_chunks, oos_chunks = [], [], []
+        windows, is_chunks, oos_chunks, all_trial_sr = [], [], [], []
         for i, (train_idx, test_idx) in enumerate(splits):
-            rec, is_r, oos_r = self._run_fold(i + 1, all_dates, train_idx, test_idx, param_grid)
+            rec, is_r, oos_r, trial_sr = self._run_fold(i + 1, all_dates, train_idx, test_idx, param_grid, warmup)
             windows.append(rec)
+            all_trial_sr.extend(trial_sr)
             if is_r is not None and len(is_r) > 0:
                 is_chunks.append(is_r)
             if oos_r is not None and len(oos_r) > 0:
                 oos_chunks.append(oos_r)
-        return self._assemble_summary(windows, is_chunks, oos_chunks, n_combos)
+        return self._assemble_summary(windows, is_chunks, oos_chunks, n_combos, warmup, all_trial_sr)
 
 
 def run_walk_forward_backtest(
@@ -781,6 +823,9 @@ def run_walk_forward_backtest(
     symbol: Optional[str] = None,
     base_params: Optional[Dict[str, Any]] = None,
     strategy_factory: Optional[Callable] = None,
+    warmup_bars: Optional[int] = None,
+    nested: bool = False,
+    inner_splits: int = 3,
 ) -> Dict[str, Any]:
     """Unified purged/embargoed walk-forward backtest entrypoint with safe empty-data guards."""
     empty_res = {
@@ -801,6 +846,7 @@ def run_walk_forward_backtest(
             commission_rate=commission_rate, wf_mode=wf_mode, train_window=train_window,
             mode=mode, slippage=slippage, roll_spec=roll_spec, symbol=symbol,
             strategy_factory=strategy_factory, base_params=base_params,
+            warmup_bars=warmup_bars, nested=nested, inner_splits=inner_splits,
         )
         return analyzer.optimize(param_grid, verbose=False)
     except Exception as exc:
@@ -904,7 +950,15 @@ class VectorizedGridSearch(ParameterOptimizer):
             min(all_results, key=lambda r: r["score"]) if all_results else {"params": {}, "score": 0.0, "trial": ""}
         )
         best_ret = ret_matrix[best_rec["trial"]] if best_rec.get("trial") in ret_matrix.columns else pd.Series(dtype=float)
-        dsr_res = deflated_sharpe_ratio(best_ret, n_trials=max(1, len(all_results)))
+        sr_daily = []
+        if not ret_matrix.empty:
+            for col in ret_matrix.columns:
+                arr = ret_matrix[col].to_numpy(dtype=float)
+                sd = float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0
+                if sd > 1e-12:
+                    sr_daily.append(float(np.mean(arr)) / sd)
+        trials_sr_var = float(np.var(sr_daily, ddof=1)) if len(sr_daily) > 1 else None
+        dsr_res = deflated_sharpe_ratio(best_ret, n_trials=max(1, len(all_results)), trials_sr_var=trials_sr_var)
         pbo_res = probability_of_backtest_overfitting(ret_matrix, n_subsamples=self.n_subsamples)
         warn_flag = bool(dsr_res.get("overfit_warning", False) or pbo_res.get("overfit_warning", False))
         return OptimizationResult(

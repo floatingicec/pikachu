@@ -27,8 +27,8 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
+from scipy.stats import chi2, norm, pearsonr, rankdata, spearmanr
 from scipy.stats import kurtosis as scipy_kurtosis
-from scipy.stats import norm, pearsonr, spearmanr
 from scipy.stats import skew as scipy_skew
 from scipy.stats import t as student_t
 
@@ -445,6 +445,28 @@ def _build_pbo_summary(
     }
 
 
+def _clean_pbo_matrix(mat: np.ndarray) -> Tuple[np.ndarray, List[str]]:
+    """Drop non-finite trial columns and rows containing non-finite entries before CSCV PBO."""
+    warnings_list: List[str] = []
+    if mat.size == 0:
+        return mat, warnings_list
+    finite_mask = np.isfinite(mat)
+    min_finite_rows = max(8, int(math.ceil(0.5 * mat.shape[0])))
+    col_valid = np.sum(finite_mask, axis=0) >= min_finite_rows
+    dropped_cols = int(np.sum(~col_valid))
+    if dropped_cols > 0:
+        warnings_list.append(f"Dropped {dropped_cols} non-finite trial column(s) before CSCV PBO.")
+        mat = mat[:, col_valid]
+    if mat.shape[1] == 0:
+        return mat, warnings_list
+    row_valid = np.all(np.isfinite(mat), axis=1)
+    dropped_rows = int(np.sum(~row_valid))
+    if dropped_rows > 0:
+        warnings_list.append(f"Dropped {dropped_rows} non-finite observation row(s) before CSCV PBO.")
+        mat = mat[row_valid]
+    return mat, warnings_list
+
+
 def probability_of_backtest_overfitting(
     returns_matrix: Union[pd.DataFrame, np.ndarray],
     n_subsamples: int = 16,
@@ -454,19 +476,18 @@ def probability_of_backtest_overfitting(
     mat = np.asarray(returns_matrix, dtype=float)
     if mat.ndim == 1:
         mat = mat[:, None]
-    mat = np.nan_to_num(mat, nan=0.0, posinf=0.0, neginf=0.0)
+    mat, warnings_list = _clean_pbo_matrix(mat)
     t_len, n_trials = mat.shape
 
-    warnings_list: List[str] = []
     if n_trials < 2:
-        warnings_list.append("At least 2 strategy trials are required for CSCV PBO.")
-        return _degenerate_pbo_result(n_trials, 0, False, warnings_list)
+        warnings_list.append("At least 2 valid finite strategy trials are required for CSCV PBO.")
+        return _degenerate_pbo_result(n_trials, 0, True, warnings_list, gate_status="UNAVAILABLE")
 
     s_eff = min(int(n_subsamples), t_len // 2)
     s_eff = s_eff - (s_eff % 2)
     if s_eff < 4:
-        warnings_list.append(f"Insufficient observations ({t_len}) for CSCV (need >= 8).")
-        return _degenerate_pbo_result(n_trials, 0, True, warnings_list)
+        warnings_list.append(f"Insufficient finite observations ({t_len}) for CSCV (need >= 8).")
+        return _degenerate_pbo_result(n_trials, 0, True, warnings_list, gate_status="UNAVAILABLE")
 
     block_sums, block_sq, col_mean, block_len = _subsample_sufficient_stats(mat, s_eff)
     combos = _select_cscv_combinations(s_eff, max(1, int(max_combinations)))
@@ -484,10 +505,14 @@ def probability_of_backtest_overfitting(
 
 
 def _degenerate_pbo_result(
-    n_trials: int, s_eff: int, warn_flag: bool, warnings_list: List[str]
+    n_trials: int,
+    s_eff: int,
+    warn_flag: bool,
+    warnings_list: List[str],
+    gate_status: str = "UNAVAILABLE",
 ) -> Dict[str, Any]:
     return {
-        "pbo": 1.0 if warn_flag else 0.0,
+        "pbo": float("nan") if gate_status == "UNAVAILABLE" else (1.0 if warn_flag else 0.0),
         "logits": [],
         "logit_mean": 0.0,
         "logit_median": 0.0,
@@ -498,7 +523,7 @@ def _degenerate_pbo_result(
         "n_subsamples": int(s_eff),
         "n_trials": int(n_trials),
         "overfit_warning": bool(warn_flag),
-        "gate_status": "FAIL" if warn_flag else "PASS",
+        "gate_status": gate_status,
         "warnings": warnings_list,
     }
 
@@ -1019,14 +1044,14 @@ def _compute_tearsheet_kpis(
         years = max(1e-9, n / 252.0)
         ann = float((1.0 + tot) ** (1.0 / years) - 1.0) if (1.0 + tot) > 0.0 else -1.0
         vol = float(np.std(arr, ddof=1) * math.sqrt(252.0)) if n > 1 else 0.0
-        sharpe = ann / vol if vol > 1e-12 else 0.0
-        down = arr[arr < 0.0]
-        down_vol = float(np.std(down, ddof=1) * math.sqrt(252.0)) if len(down) > 1 else 0.0
-        sortino = ann / down_vol if down_vol > 1e-12 else 0.0
+        mean_r = float(np.mean(arr))
+        sharpe = (mean_r / float(np.std(arr, ddof=1)) * math.sqrt(252.0)) if (n > 1 and float(np.std(arr, ddof=1)) > 1e-12) else 0.0
+        down_semi = float(np.sqrt(np.mean(np.minimum(arr, 0.0) ** 2)))
+        sortino = (mean_r / down_semi * math.sqrt(252.0)) if down_semi > 1e-12 else 0.0
         peaks = equity_curve.cummax()
         dd_series = (equity_curve - peaks) / peaks.replace(0.0, np.nan)
         max_dd = float(dd_series.min()) if len(dd_series) else 0.0
-        calmar = abs(ann / max_dd) if abs(max_dd) > 1e-12 else 0.0
+        calmar = (ann / abs(max_dd)) if abs(max_dd) > 1e-12 else 0.0
         _, _, g3, g4 = _compute_return_moments(arr)
         var95 = float(np.quantile(arr, 0.05))
         cvar95 = float(np.mean(arr[arr <= var95])) if np.any(arr <= var95) else var95
@@ -1295,6 +1320,62 @@ def _render_bootstrap_section_html(bootstrap_result: Optional[Dict[str, Any]]) -
     )
 
 
+def _render_provenance_and_promotion_html(
+    data_snapshot_ids: Optional[Sequence[str]],
+    data_grading: Optional[int],
+    promotion_decision: Optional[Dict[str, Any]],
+    pit_warnings: Optional[Sequence[str]] = None,
+) -> str:
+    """Render PIT snapshot provenance, grading, PIT warnings, and PromotionDecision banner."""
+    if not data_snapshot_ids and data_grading is None and not promotion_decision and not pit_warnings:
+        return ""
+    snaps = ", ".join(escape(str(s)) for s in (data_snapshot_ids or ())) or "N/A"
+    grade_str = f"Grading={int(data_grading)}" if data_grading is not None else "Grading=N/A"
+    parts = [f"<section><h2>PIT Provenance &amp; Promotion Governance</h2><p class='meta'>Snapshots: {snaps} | {grade_str}</p>"]
+    if pit_warnings:
+        w_txt = " | ".join(escape(str(w)) for w in pit_warnings)
+        parts.append(f"<p class='meta' style='color:#fde68a;'>PIT Warnings: {w_txt}</p>")
+    if promotion_decision:
+        st = str(promotion_decision.get("status", "BLOCKED")).upper()
+        badge = _badge_html("PASS" if st == "APPROVED" else "FAIL")
+        failed = ", ".join(escape(str(g)) for g in (promotion_decision.get("failed_gates") or ())) or "None"
+        parts.append(f"<div class='card'><div class='k'>Promotion Decision</div><div class='v'>{escape(st)} {badge}</div><div class='meta'>Failed Gates: {failed}</div></div>")
+    parts.append("</section>")
+    return "".join(parts)
+
+
+def _render_stress_and_rand_wf_html(
+    stress_result: Optional[Dict[str, Any]], randomized_wf_result: Optional[Dict[str, Any]]
+) -> str:
+    """Render Pillar 3 randomized WF & Pillar 4 crisis/regime stress summaries."""
+    blocks: List[str] = []
+    if randomized_wf_result and randomized_wf_result.get("data_status") == "VALID":
+        sh = randomized_wf_result.get("sharpe") or {}
+        blocks.append(
+            "<section><h2>Pillar 3: Randomized Multi-Window Walk-Forward</h2><div class='grid'>"
+            f"<div class='card'><div class='k'>Valid Draws</div><div class='v'>{int(randomized_wf_result.get('n_valid_draws', 0))}</div></div>"
+            f"<div class='card'><div class='k'>% Positive Sharpe</div><div class='v'>{float(randomized_wf_result.get('pct_positive_sharpe', 0.0)):.1%}</div></div>"
+            f"<div class='card'><div class='k'>Median Sharpe</div><div class='v'>{float(sh.get('median', 0.0)):.2f}</div></div>"
+            f"<div class='card'><div class='k'>5th Pct Sharpe</div><div class='v'>{float(sh.get('p05', 0.0)):.2f}</div></div>"
+            "</div></section>"
+        )
+    if stress_result and stress_result.get("data_status") == "VALID":
+        cw = stress_result.get("crisis_windows") or {}
+        rows = "".join(
+            f"<tr><td>{escape(k)}</td><td>{escape(str(v.get('data_status', 'N/A')))}</td>"
+            f"<td>{v['sharpe']:.2f}</td><td>{v['total_return']:+.2%}</td><td>{v['max_drawdown']:.2%}</td></tr>"
+            if v.get("data_status") == "VALID"
+            else f"<tr><td>{escape(k)}</td><td class='muted'>UNAVAILABLE</td><td>—</td><td>—</td><td>—</td></tr>"
+            for k, v in cw.items()
+        )
+        blocks.append(
+            "<section><h2>Pillar 4: Historical Crisis Replay</h2>"
+            "<table><thead><tr><th>Crisis Window</th><th>Status</th><th>Sharpe</th><th>Total Ret</th><th>Max DD</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table></section>"
+        )
+    return "".join(blocks)
+
+
 def _assemble_tearsheet_html(
     title: str,
     date_span: str,
@@ -1307,6 +1388,12 @@ def _assemble_tearsheet_html(
     drawdowns: List[Dict[str, Any]],
     factor_report: Optional[Dict[str, Any]],
     bootstrap_result: Optional[Dict[str, Any]] = None,
+    data_snapshot_ids: Optional[Sequence[str]] = None,
+    data_grading: Optional[int] = None,
+    promotion_decision: Optional[Dict[str, Any]] = None,
+    stress_result: Optional[Dict[str, Any]] = None,
+    randomized_wf_result: Optional[Dict[str, Any]] = None,
+    pit_warnings: Optional[Sequence[str]] = None,
 ) -> str:
     generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     safe_title = escape(str(title))
@@ -1317,9 +1404,11 @@ def _assemble_tearsheet_html(
         f"<body><div class='wrap'><h1>{safe_title}</h1>"
         f"<div class='meta'>Period: {escape(date_span)} | Observations: {n_obs:,} | "
         f"Generated: {generated_at}</div>"
+        + _render_provenance_and_promotion_html(data_snapshot_ids, data_grading, promotion_decision, pit_warnings)
         + _render_kpi_grid_html(kpis)
         + _render_validation_section_html(dsr, pbo_result)
         + _render_bootstrap_section_html(bootstrap_result)
+        + _render_stress_and_rand_wf_html(stress_result, randomized_wf_result)
         + "<section><h2>Cumulative Equity Curve</h2>" + _render_svg_equity_curve(eq) + "</section>"
         + _render_monthly_heatmap_html(ret_clean)
         + _render_drawdowns_html(drawdowns)
@@ -1338,6 +1427,12 @@ def export_html_tearsheet(
     title: str = "Pikachu Institutional Backtest Tearsheet",
     output_path: Optional[Union[Path, str]] = None,
     bootstrap_result: Optional[Dict[str, Any]] = None,
+    data_snapshot_ids: Optional[Sequence[str]] = None,
+    data_grading: Optional[int] = None,
+    promotion_decision: Optional[Dict[str, Any]] = None,
+    stress_result: Optional[Dict[str, Any]] = None,
+    randomized_wf_result: Optional[Dict[str, Any]] = None,
+    pit_warnings: Optional[Sequence[str]] = None,
 ) -> str:
     """Build a standalone institutional HTML5 tearsheet and optionally write to disk."""
     ret_series = pd.Series(returns, dtype=float) if not isinstance(returns, pd.Series) else returns.astype(float)
@@ -1352,17 +1447,10 @@ def export_html_tearsheet(
     drawdowns = _extract_top_drawdowns(eq, top_n=5)
     date_span = f"{str(ret_clean.index[0])[:10]} to {str(ret_clean.index[-1])[:10]}" if len(ret_clean) > 0 else "N/A"
     html_doc = _assemble_tearsheet_html(
-        title,
-        date_span,
-        len(ret_clean),
-        kpis,
-        dsr,
-        pbo_result,
-        eq,
-        ret_clean,
-        drawdowns,
-        factor_report,
-        bootstrap_result=bootstrap_result,
+        title, date_span, len(ret_clean), kpis, dsr, pbo_result, eq, ret_clean, drawdowns, factor_report,
+        bootstrap_result=bootstrap_result, data_snapshot_ids=data_snapshot_ids, data_grading=data_grading,
+        promotion_decision=promotion_decision, stress_result=stress_result,
+        randomized_wf_result=randomized_wf_result, pit_warnings=pit_warnings,
     )
     if output_path is not None:
         dest = Path(output_path)
@@ -1801,23 +1889,139 @@ def _resolve_sensitivity_axes(base: Dict[str, Any], px: str, xv: Optional[Sequen
     return xl, py_c, yl
 
 
-def analyze_parameter_sensitivity(
+def _eval_oos_candidate(
+    data: Any,
+    all_dates: List[Any],
+    splits: List[Tuple[np.ndarray, np.ndarray]],
+    strategy_type: str,
+    cand: Dict[str, Any],
+    trial_name: str,
+    param_x: str,
+    param_y: Optional[str],
+    initial_capital: float,
+    commission_rate: float,
+    slippage: float,
+    mode: str,
+    roll_spec: Any,
+    symbol: Optional[str],
+    strategy_factory: Any,
+) -> Optional[Tuple[Dict[str, Any], pd.Series]]:
+    from .data import BacktestData
+    from .engine import run_backtest
+    from .metrics import PerformanceMetrics
+
+    warmup = max(20, max((int(v) for v in cand.values() if isinstance(v, (int, np.integer))), default=20))
+    chunks: List[pd.Series] = []
+    for _, test_idx in splits:
+        full_idx = np.arange(max(0, int(test_idx[0]) - warmup), int(test_idx[-1]) + 1, dtype=int)
+        sub_bt = BacktestData()
+        for s_name, s_df in data.data.items():
+            sub_bt.load_from_dataframe(s_df.iloc[full_idx[full_idx < len(s_df)]].copy(), symbol=s_name)
+        try:
+            strat = _build_strategy_for_sweep(strategy_factory, strategy_type, cand, sub_bt, symbol)
+            res = run_backtest(
+                data=sub_bt, strategy=strat, initial_capital=initial_capital,
+                commission_rate=commission_rate, slippage=slippage, mode=mode, roll_spec=roll_spec, verbose=False,
+            )
+            if res is not None and res.returns is not None:
+                seg = res.returns.reindex([all_dates[i] for i in test_idx]).dropna()
+                if len(seg) > 0:
+                    chunks.append(seg)
+        except Exception:
+            continue
+    if not chunks:
+        return None
+    stitched = pd.concat(chunks).sort_index()
+    stitched = stitched[~stitched.index.duplicated(keep="last")].astype(float)
+    pm = PerformanceMetrics(returns=stitched, risk_free_rate=0.0)
+    rec: Dict[str, Any] = {
+        param_x: cand[param_x], "trial": trial_name, "total_return": float(pm.total_return),
+        "annualized_return": float(pm.annualized_return), "volatility": float(pm.volatility),
+        "sharpe_ratio": float(pm.sharpe_ratio), "max_drawdown": float(pm.max_drawdown),
+        **({param_y: cand[param_y]} if (param_y and param_y in cand) else {}),
+    }
+    return rec, stitched
+
+
+def _run_oos_sensitivity(
     data: Any,
     strategy_type: str,
-    *,
-    base_params: Optional[Dict[str, Any]] = None,
+    base_params: Dict[str, Any],
     param_x: str,
-    x_values: Optional[Sequence[Any]] = None,
-    param_y: Optional[str] = None,
-    y_values: Optional[Sequence[Any]] = None,
-    initial_capital: float = 100000.0,
-    commission_rate: float = 0.0,
-    slippage: float = 0.0,
-    mode: str = "vectorized",
-    roll_spec: Any = None,
-    symbol: Optional[str] = None,
-    n_subsamples: int = 16,
-    strategy_factory: Any = None,
+    x_vals: List[Any],
+    param_y: Optional[str],
+    y_vals: Optional[List[Any]],
+    initial_capital: float,
+    commission_rate: float,
+    slippage: float,
+    mode: str,
+    roll_spec: Any,
+    symbol: Optional[str],
+    n_subsamples: int,
+    strategy_factory: Any,
+    oos_splits: int,
+    purge_gap: int,
+) -> Dict[str, Any]:
+    """Evaluate every (x, y) parameter pair strictly on stitched OOS folds with warmup."""
+    all_dates = sorted({d for df in data.data.values() for d in df.index})
+    splits = PurgedWalkForwardCV(n_splits=max(2, int(oos_splits)), purge_gap=max(0, int(purge_gap)), mode="walk_forward").split(len(all_dates))
+    y_iter = y_vals if (param_y and y_vals is not None and param_y != param_x) else [None]
+    rows, ret_cols = [], {}
+    for iy, yv in enumerate(y_iter):
+        for ix, xv in enumerate(x_vals):
+            cand = {**base_params, param_x: xv, **({param_y: yv} if (yv is not None and param_y) else {})}
+            res = _eval_oos_candidate(
+                data, all_dates, splits, strategy_type, cand, f"OOS_{iy}_{ix}", param_x, param_y,
+                initial_capital, commission_rate, slippage, mode, roll_spec, symbol, strategy_factory,
+            )
+            if res is not None:
+                rows.append(res[0])
+                ret_cols[res[0]["trial"]] = res[1]
+    if not rows:
+        return {}
+    sdf = pd.DataFrame(rows).sort_values("sharpe_ratio", ascending=False).reset_index(drop=True)
+    rmat = pd.DataFrame(ret_cols).fillna(0.0)
+    btrial = str(sdf.iloc[0]["trial"])
+    sr_v = sdf["sharpe_ratio"].to_numpy(dtype=float) / math.sqrt(252.0)
+    best_p = {param_x: sdf.iloc[0][param_x], **({param_y: sdf.iloc[0][param_y]} if (param_y and param_y in sdf.columns) else {})}
+    return {
+        "summary_df": sdf, "returns_matrix": rmat, "best_trial": btrial, "best_params": best_p,
+        "dsr": deflated_sharpe_ratio(rmat[btrial], n_trials=len(sdf), trials_sr_var=float(np.var(sr_v, ddof=1)) if len(sr_v) > 1 else None),
+        "pbo": probability_of_backtest_overfitting(rmat, n_subsamples=n_subsamples), "n_trials": len(sdf),
+    }
+
+
+def _dispatch_sensitivity_sweep(
+    data: Any, close_s: pd.Series, strategy_type: str, base: Dict[str, Any],
+    param_x: str, x_list: List[Any], py_c: Optional[str], y_list: Optional[List[Any]],
+    initial_capital: float, commission_rate: float, slippage: float, mode: str,
+    roll_spec: Any, sym: Optional[str], n_subsamples: int, strategy_factory: Any,
+    use_oos: bool, use_vec: bool, oos_splits: Optional[int], purge_gap: int,
+) -> Dict[str, Any]:
+    if use_oos:
+        return _run_oos_sensitivity(
+            data, strategy_type, base, param_x, x_list, py_c, y_list,
+            initial_capital, commission_rate, slippage, mode, roll_spec, sym,
+            n_subsamples, strategy_factory, int(oos_splits or 2), int(purge_gap),
+        )
+    if use_vec:
+        return _run_vectorized_sensitivity(
+            close_s, strategy_type, param_x, x_list, py_c, y_list,
+            (float(commission_rate) + float(slippage)) * 10000.0, n_subsamples,
+        )
+    return _run_adapter_sensitivity(
+        data, strategy_type, base, param_x, x_list, py_c, y_list,
+        initial_capital, commission_rate, slippage, mode, roll_spec, sym, n_subsamples, strategy_factory,
+    )
+
+
+def analyze_parameter_sensitivity(
+    data: Any, strategy_type: str, *, base_params: Optional[Dict[str, Any]] = None,
+    param_x: str, x_values: Optional[Sequence[Any]] = None, param_y: Optional[str] = None,
+    y_values: Optional[Sequence[Any]] = None, initial_capital: float = 100000.0,
+    commission_rate: float = 0.0, slippage: float = 0.0, mode: str = "vectorized",
+    roll_spec: Any = None, symbol: Optional[str] = None, n_subsamples: int = 16,
+    strategy_factory: Any = None, oos_splits: Optional[int] = None, purge_gap: int = 5,
 ) -> Dict[str, Any]:
     """Run 1D/2D parameter sensitivity sweep returning matrices, plateau score, DSR & PBO."""
     close_s, sym = _extract_primary_close(data, symbol)
@@ -1825,18 +2029,319 @@ def analyze_parameter_sensitivity(
         return _unavailable_sensitivity(f"Insufficient price data ({len(close_s) if close_s is not None else 0} < 20 bars) for parameter sensitivity analysis.")
     base = dict(base_params or {})
     x_list, py_c, y_list = _resolve_sensitivity_axes(base, param_x, x_values, param_y, y_values)
-    use_vec = _can_use_vectorized_sweep(strategy_type, param_x, py_c, roll_spec, mode, strategy_factory)
-    sweep = (
-        _run_vectorized_sensitivity(close_s, strategy_type, param_x, x_list, py_c, y_list, (float(commission_rate) + float(slippage)) * 10000.0, n_subsamples)
-        if use_vec else _run_adapter_sensitivity(data, strategy_type, base, param_x, x_list, py_c, y_list, initial_capital, commission_rate, slippage, mode, roll_spec, sym, n_subsamples, strategy_factory)
+    use_oos = oos_splits is not None and int(oos_splits) >= 2
+    use_vec = (not use_oos) and _can_use_vectorized_sweep(strategy_type, param_x, py_c, roll_spec, mode, strategy_factory)
+    sweep = _dispatch_sensitivity_sweep(
+        data, close_s, strategy_type, base, param_x, x_list, py_c, y_list,
+        initial_capital, commission_rate, slippage, mode, roll_spec, sym,
+        n_subsamples, strategy_factory, use_oos, use_vec, oos_splits, purge_gap,
     )
     if not sweep or sweep.get("summary_df") is None or sweep["summary_df"].empty:
         return _unavailable_sensitivity("No valid parameter combinations produced usable backtest results.")
     sh_mat, ret_mat, dd_mat = _pivot_sensitivity_matrices(sweep["summary_df"], param_x, py_c)
     return {
-        "data_status": "VALID", "warning": None, "engine": "vectorized" if use_vec else "adapter",
+        "data_status": "VALID", "warning": None, "evaluation_scope": "OOS" if use_oos else "IS",
+        "engine": "oos_purged_wf" if use_oos else ("vectorized" if use_vec else "adapter"),
         "param_x": param_x, "param_y": py_c, "summary_df": sweep["summary_df"],
         "returns_matrix": sweep["returns_matrix"], "sharpe_matrix": sh_mat,
         "return_matrix": ret_mat, "max_dd_matrix": dd_mat, "best_params": sweep["best_params"],
         "plateau": compute_plateau_score(sh_mat), "dsr": sweep["dsr"], "pbo": sweep["pbo"], "n_trials": sweep["n_trials"],
     }
+
+
+# ---------------------------------------------------------------------------
+# 9. Canonical Econometric Inference (HAC DM, Clark-West, Hansen SPA, CSCV Loss PBO, Coverage)
+# ---------------------------------------------------------------------------
+
+
+def _bartlett_hac_variance(series: np.ndarray, horizon: int) -> Tuple[float, float]:
+    """Compute sample mean and Bartlett-kernel Newey-West long-run variance."""
+    t_len = len(series)
+    mean_val = float(np.mean(series))
+    centered = series - mean_val
+    gamma_0 = float(np.dot(centered, centered) / float(t_len))
+    max_lag = min(max(int(horizon) - 1, 0), max(t_len - 1, 0))
+    var_hac = gamma_0
+    for lag in range(1, max_lag + 1):
+        weight = 1.0 - float(lag) / float(max_lag + 1)
+        gamma_l = float(np.dot(centered[lag:], centered[:-lag]) / float(t_len))
+        var_hac += 2.0 * weight * gamma_l
+    var_eff = var_hac if var_hac > 0.0 else max(var_hac, gamma_0)
+    return mean_val, var_eff
+
+
+def diebold_mariano_hac(
+    e_model: Sequence[float] | np.ndarray,
+    e_bench: Sequence[float] | np.ndarray,
+    *,
+    horizon: int = 1,
+    power: int = 2,
+    hln_adjust: bool = True,
+) -> Dict[str, float]:
+    """Diebold-Mariano test with Bartlett HAC variance and Harvey-Leybourne-Newbold adjustment."""
+    em = np.asarray(e_model, dtype=np.float64).ravel()
+    eb = np.asarray(e_bench, dtype=np.float64).ravel()
+    if len(em) != len(eb):
+        raise ValueError(f"Length mismatch in diebold_mariano_hac: {len(em)} vs {len(eb)}")
+    mask = np.isfinite(em) & np.isfinite(eb)
+    em, eb = em[mask], eb[mask]
+    t_len = int(len(em))
+    if t_len < 3:
+        return {
+            "dm_stat": 0.0, "p_value_two_sided": 1.0, "p_value_one_sided": 0.5,
+            "mean_loss_diff": 0.0, "hln_factor": 1.0, "hac_var": 0.0, "n_obs": float(t_len),
+        }
+    diff = (np.abs(em) ** int(power)) - (np.abs(eb) ** int(power))
+    mean_d, var_eff = _bartlett_hac_variance(diff, horizon)
+    if var_eff <= 1e-18:
+        return {
+            "dm_stat": 0.0, "p_value_two_sided": 1.0, "p_value_one_sided": 0.5,
+            "mean_loss_diff": mean_d, "hln_factor": 1.0, "hac_var": 0.0, "n_obs": float(t_len),
+        }
+    h = max(1, int(horizon))
+    hln_factor = (
+        math.sqrt(max((t_len + 1.0 - 2.0 * h + (h * (h - 1.0)) / float(t_len)) / float(t_len), 1e-12))
+        if hln_adjust else 1.0
+    )
+    dm_stat = float((mean_d / math.sqrt(var_eff / float(t_len))) * hln_factor)
+    return {
+        "dm_stat": dm_stat,
+        "p_value_two_sided": float(2.0 * student_t.sf(abs(dm_stat), df=t_len - 1)),
+        "p_value_one_sided": float(student_t.cdf(dm_stat, df=t_len - 1)),
+        "mean_loss_diff": mean_d, "hln_factor": float(hln_factor),
+        "hac_var": float(var_eff), "n_obs": float(t_len),
+    }
+
+
+def clark_west_test(
+    actual: Sequence[float] | np.ndarray,
+    pred_nested: Sequence[float] | np.ndarray,
+    pred_bench: Sequence[float] | np.ndarray,
+    *,
+    horizon: int = 1,
+) -> Dict[str, float]:
+    """Clark-West (2007) MSPE-adjusted test for nested forecast models with HAC variance."""
+    y = np.asarray(actual, dtype=np.float64).ravel()
+    y1 = np.asarray(pred_nested, dtype=np.float64).ravel()
+    y0 = np.asarray(pred_bench, dtype=np.float64).ravel()
+    if not (len(y) == len(y1) == len(y0)):
+        raise ValueError("Input arrays in clark_west_test must have equal length.")
+    mask = np.isfinite(y) & np.isfinite(y1) & np.isfinite(y0)
+    y, y1, y0 = y[mask], y1[mask], y0[mask]
+    t_len = int(len(y))
+    if t_len < 3:
+        return {
+            "cw_stat": 0.0, "p_value_one_sided": 0.5, "p_value_two_sided": 1.0,
+            "mean_f": 0.0, "hac_var": 0.0, "n_obs": float(t_len),
+        }
+    f_t = (y - y0) ** 2 - ((y - y1) ** 2 - (y0 - y1) ** 2)
+    mean_f, var_eff = _bartlett_hac_variance(f_t, horizon)
+    if var_eff <= 1e-18:
+        return {
+            "cw_stat": 0.0, "p_value_one_sided": 0.5, "p_value_two_sided": 1.0,
+            "mean_f": mean_f, "hac_var": 0.0, "n_obs": float(t_len),
+        }
+    cw_stat = float(mean_f / math.sqrt(var_eff / float(t_len)))
+    return {
+        "cw_stat": cw_stat,
+        "p_value_one_sided": float(student_t.sf(cw_stat, df=t_len - 1)),
+        "p_value_two_sided": float(2.0 * student_t.sf(abs(cw_stat), df=t_len - 1)),
+        "mean_f": mean_f, "hac_var": float(var_eff), "n_obs": float(t_len),
+    }
+
+
+def _evaluate_loss_cscv_chunks(
+    combos: np.ndarray, block_means: np.ndarray, s_eff: int, n_trials: int, chunk_size: int = 1024
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Evaluate CSCV loss logits (lower loss = better rank) in bounded chunks."""
+    n_combos = len(combos)
+    half_s = float(s_eff // 2)
+    total_sum = np.sum(block_means, axis=0)
+    logits = np.empty(n_combos, dtype=np.float64)
+    is_best = np.empty(n_combos, dtype=np.float64)
+    oos_best = np.empty(n_combos, dtype=np.float64)
+    for start in range(0, n_combos, chunk_size):
+        end = min(n_combos, start + chunk_size)
+        is_sum = np.sum(block_means[combos[start:end]], axis=1)
+        is_mean = is_sum / half_s
+        oos_mean = (total_sum[None, :] - is_sum) / half_s
+        best_idx = np.argmin(is_mean, axis=1)
+        for row_i in range(end - start):
+            b_i = int(best_idx[row_i])
+            ranks = rankdata(-oos_mean[row_i], method="average")
+            omega = float(np.clip(ranks[b_i] / float(n_trials + 1), 1e-6, 1.0 - 1e-6))
+            logits[start + row_i] = math.log(omega / (1.0 - omega))
+            is_best[start + row_i] = float(is_mean[row_i, b_i])
+            oos_best[start + row_i] = float(oos_mean[row_i, b_i])
+    return logits, is_best, oos_best
+
+
+def cscv_loss_pbo(
+    loss_matrix: np.ndarray,
+    *,
+    n_subsamples: int = 16,
+    max_combinations: int = 12870,
+) -> Dict[str, Any]:
+    """Compute Bailey et al. (2017) CSCV PBO on a ``(T, N_trials)`` loss matrix."""
+    mat = np.asarray(loss_matrix, dtype=np.float64)
+    if mat.ndim == 1:
+        mat = mat[:, None]
+    mat = mat[np.all(np.isfinite(mat), axis=1)]
+    t_len, n_trials = mat.shape
+    warnings_list: List[str] = []
+    s_eff = min(int(n_subsamples), t_len // 2)
+    s_eff -= s_eff % 2
+    if n_trials < 2 or t_len < 8 or s_eff < 4:
+        warnings_list.append("Insufficient trials (<2) or observations (<8) for CSCV loss PBO.")
+        return {
+            "pbo": 0.0, "logits": [], "degradation_slope": 0.0,
+            "n_subsamples": max(0, int(s_eff)), "n_trials": int(n_trials),
+            "n_combinations": 0, "gate_status": "UNAVAILABLE", "warnings": warnings_list,
+        }
+    block_len = t_len // s_eff
+    trimmed = mat[t_len - (block_len * s_eff) :]
+    block_means = np.mean(trimmed.reshape(s_eff, block_len, n_trials), axis=1)
+    combos = _select_cscv_combinations(s_eff, max(1, int(max_combinations)))
+    logits, is_best, oos_best = _evaluate_loss_cscv_chunks(combos, block_means, s_eff, n_trials)
+    pbo_val = float(np.mean(logits <= 0.0))
+    slope, _ = _ols_slope_intercept(is_best, oos_best)
+    return {
+        "pbo": pbo_val, "logits": logits.tolist(), "degradation_slope": float(slope),
+        "n_subsamples": int(s_eff), "n_trials": int(n_trials),
+        "n_combinations": int(len(logits)), "gate_status": _pbo_gate_status(pbo_val),
+        "warnings": warnings_list,
+    }
+
+
+def _run_spa_bootstrap_loop(
+    d_centered: np.ndarray, se_k: np.ndarray, n_obs: int, n_boot: int, eff_block: int, seed: int
+) -> np.ndarray:
+    """Compute stationary block-bootstrap distribution of max-t SPA statistics."""
+    rng = np.random.default_rng(seed)
+    t_boot_all = np.empty(n_boot, dtype=np.float64)
+    denom = np.maximum(se_k, 1e-12)[None, :]
+    valid_col = se_k[None, :] > 1e-12
+    for start in range(0, n_boot, 100):
+        end = min(n_boot, start + 100)
+        idx = _draw_bootstrap_indices(n_obs, end - start, "stationary", eff_block, rng)
+        d_boot_mean = np.mean(d_centered[idx], axis=1)
+        t_boot_mat = np.where(valid_col, d_boot_mean / denom, 0.0)
+        t_boot_all[start:end] = np.max(np.maximum(t_boot_mat, 0.0), axis=1)
+    return t_boot_all
+
+
+def hansen_spa_bootstrap(
+    loss_matrix: np.ndarray,
+    bench_loss: Sequence[float] | np.ndarray,
+    *,
+    n_bootstrap: int = 500,
+    block_size: Optional[int] = None,
+    horizon: int = 1,
+    seed: int = 42,
+) -> Dict[str, Any]:
+    """Hansen (2005) consistent Superior Predictive Ability max-t stationary bootstrap."""
+    l_mat = np.asarray(loss_matrix, dtype=np.float64)
+    if l_mat.ndim == 1:
+        l_mat = l_mat[:, None]
+    b_loss = np.asarray(bench_loss, dtype=np.float64).ravel()
+    if len(b_loss) != l_mat.shape[0]:
+        raise ValueError(f"Length mismatch: bench_loss {len(b_loss)} vs loss_matrix {l_mat.shape[0]}")
+    valid = np.isfinite(b_loss) & np.all(np.isfinite(l_mat), axis=1)
+    l_mat, b_loss = l_mat[valid], b_loss[valid]
+    t_len, n_trials = l_mat.shape
+    if t_len < 5 or n_trials < 1:
+        return {
+            "spa_stat": 0.0, "p_value": 1.0, "best_trial_idx": 0,
+            "best_mean_diff": 0.0, "n_obs": int(t_len), "n_trials": int(n_trials), "block_size": 0,
+        }
+    d_mat = b_loss[:, None] - l_mat
+    d_bar = np.mean(d_mat, axis=0)
+    se_k = np.array(
+        [math.sqrt(max(_bartlett_hac_variance(d_mat[:, k], horizon)[1], 0.0) / float(t_len)) for k in range(n_trials)],
+        dtype=np.float64,
+    )
+    t_vec = np.where(se_k > 1e-12, d_bar / np.maximum(se_k, 1e-12), 0.0)
+    t_obs, best_idx = float(max(0.0, float(np.max(t_vec)))), int(np.argmax(t_vec))
+    auto_block = _auto_block_size(t_len)
+    eff_block = int(block_size) if block_size is not None else min(max(auto_block, int(horizon)), max(5, t_len // 4))
+    thresh = se_k * math.sqrt(2.0 * math.log(math.log(max(t_len, 3))))
+    d_centered = d_mat - np.where(d_bar >= -thresh, d_bar, 0.0)[None, :]
+    t_boot_all = _run_spa_bootstrap_loop(d_centered, se_k, t_len, max(10, int(n_bootstrap)), eff_block, seed)
+    return {
+        "spa_stat": t_obs, "p_value": float(np.mean(t_boot_all >= t_obs)),
+        "best_trial_idx": best_idx, "best_mean_diff": float(d_bar[best_idx]),
+        "n_obs": int(t_len), "n_trials": int(n_trials), "block_size": int(eff_block),
+    }
+
+
+def _safe_binom_ll(k: int, n: int, prob: float) -> float:
+    if n <= 0:
+        return 0.0
+    ll = 0.0
+    if k > 0:
+        ll += float(k) * math.log(max(float(prob), 1e-15))
+    if n - k > 0:
+        ll += float(n - k) * math.log(max(1.0 - float(prob), 1e-15))
+    return ll
+
+
+def kupiec_pof_test(
+    hits_in_band: Sequence[int] | np.ndarray, nominal_coverage: float
+) -> Dict[str, float]:
+    """Kupiec (1995) Proportion-of-Failures unconditional coverage test."""
+    hits = np.asarray(hits_in_band, dtype=np.float64).ravel()
+    hits = hits[np.isfinite(hits)]
+    n_obs = int(len(hits))
+    if n_obs == 0:
+        return {"lr_pof": 0.0, "p_value": 1.0, "empirical_coverage": 0.0, "nominal_coverage": float(nominal_coverage), "n_obs": 0.0, "n_violations": 0.0}
+    n_in = int(np.sum(hits >= 0.5))
+    n_viol = n_obs - n_in
+    alpha = float(np.clip(1.0 - float(nominal_coverage), 1e-6, 1.0 - 1e-6))
+    p_hat = float(n_viol) / float(n_obs)
+    lr_pof = max(0.0, 2.0 * (_safe_binom_ll(n_viol, n_obs, p_hat) - _safe_binom_ll(n_viol, n_obs, alpha)))
+    return {
+        "lr_pof": float(lr_pof), "p_value": float(chi2.sf(lr_pof, df=1)),
+        "empirical_coverage": float(n_in) / float(n_obs), "nominal_coverage": float(nominal_coverage),
+        "n_obs": float(n_obs), "n_violations": float(n_viol),
+    }
+
+
+def christoffersen_independence_test(
+    hits_in_band: Sequence[int] | np.ndarray, nominal_coverage: float
+) -> Dict[str, float]:
+    """Christoffersen (1998) Markov independence and conditional coverage test."""
+    kup = kupiec_pof_test(hits_in_band, nominal_coverage)
+    hits = np.asarray(hits_in_band, dtype=np.float64).ravel()
+    hits = hits[np.isfinite(hits)]
+    if len(hits) < 2:
+        return {"lr_ind": 0.0, "p_value_ind": 1.0, "lr_pof": kup["lr_pof"], "lr_cc": kup["lr_pof"], "p_value_cc": kup["p_value"], "empirical_coverage": kup["empirical_coverage"]}
+    viol = (hits < 0.5).astype(int)
+    prev_v, curr_v = viol[:-1], viol[1:]
+    n00, n01 = int(np.sum((prev_v == 0) & (curr_v == 0))), int(np.sum((prev_v == 0) & (curr_v == 1)))
+    n10, n11 = int(np.sum((prev_v == 1) & (curr_v == 0))), int(np.sum((prev_v == 1) & (curr_v == 1)))
+    n0, n1 = n00 + n01, n10 + n11
+    n_trans = n0 + n1
+    pi = float(n01 + n11) / float(n_trans) if n_trans > 0 else 0.0
+    pi0 = float(n01) / float(n0) if n0 > 0 else 0.0
+    pi1 = float(n11) / float(n1) if n1 > 0 else 0.0
+    ll_null = _safe_binom_ll(n01 + n11, n_trans, pi)
+    ll_alt = _safe_binom_ll(n01, n0, pi0) + _safe_binom_ll(n11, n1, pi1)
+    lr_ind = max(0.0, 2.0 * (ll_alt - ll_null))
+    lr_cc = float(kup["lr_pof"] + lr_ind)
+    return {
+        "lr_ind": float(lr_ind), "p_value_ind": float(chi2.sf(lr_ind, df=1)),
+        "lr_pof": kup["lr_pof"], "lr_cc": lr_cc,
+        "p_value_cc": float(chi2.sf(lr_cc, df=2)), "empirical_coverage": kup["empirical_coverage"],
+    }
+
+
+from .validation_pillars import (  # noqa: E402, F401
+    NAMED_CRISIS_WINDOWS,
+    PromotionDecision,
+    bootstrap_input_series_strategy,
+    evaluate_strategy_promotion,
+    run_cost_stress_from_pnl_vector,
+    run_cost_stress_sweep,
+    run_crisis_and_regime_stress,
+    run_multiple_randomized_backtests,
+)

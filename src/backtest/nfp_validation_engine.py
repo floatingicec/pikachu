@@ -37,20 +37,19 @@ class NFPValidationSummary:
     data_status: str = DataStatus.VALID.value
 
 
+def compute_diebold_mariano(
+    e1: object, e2: object, power: int = 2, horizon: int = 1
+) -> tuple[float, float]:
+    """Compute Bartlett HAC + HLN Diebold-Mariano statistic and two-sided p-value."""
+    from src.backtest.validation import diebold_mariano_hac
+
+    res = diebold_mariano_hac(e1, e2, horizon=horizon, power=power, hln_adjust=True)
+    return float(res["dm_stat"]), float(res["p_value_two_sided"])
+
+
 def _diebold_mariano(err_model: np.ndarray, err_naive: np.ndarray) -> tuple[float, float]:
     """Compute 1-step-ahead Diebold-Mariano statistic and two-sided p-value (squared loss)."""
-    d = (err_model ** 2) - (err_naive ** 2)
-    n = len(d)
-    if n < 2:
-        return 0.0, 1.0
-    mean_d = float(np.mean(d))
-    var_d = float(np.var(d, ddof=1))
-    if not math.isfinite(var_d) or var_d <= 1e-12:
-        return (0.0, 1.0) if abs(mean_d) <= 1e-12 else (float(np.sign(mean_d) * 10.0), 0.0)
-    se = math.sqrt(var_d / n)
-    dm = mean_d / se
-    pval = float(2.0 * (1.0 - norm.cdf(abs(dm))))
-    return float(dm), pval
+    return compute_diebold_mariano(err_model, err_naive, power=2, horizon=1)
 
 
 def _estimate_cscv_pbo(err_model: np.ndarray, err_naive: np.ndarray, n_blocks: int = 6) -> float:
