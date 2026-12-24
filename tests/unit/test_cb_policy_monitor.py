@@ -302,16 +302,35 @@ def test_global_cb_snapshots_2027_calendars_and_ois_date_guard():
     assert float(by_cb.loc["ECB", "current_rate"]) == pytest.approx(2.75)
 
     sec = cb_policy_tab._build_global_cb_snapshots_section(type("_M", (), {"get_global_cb_snapshots": lambda s: df})())
-    payload = json.dumps(sec, cls=PlotlyJSONEncoder, allow_nan=False)
+    payload = json.dumps(sec, cls=PlotlyJSONEncoder, allow_nan=False, ensure_ascii=False)
     assert "BOJ" in payload and "ECB" in payload and "2027-01-22" in payload
     for bench in ("SOFR", "EFFR", "SONIA", "TONAR", "CORRA", "SORA", "DR007"):
         assert bench in payload, f"Expected market benchmark {bench} in global CB table"
     # Verify date-aligned TONAR spread (Dec 17 1.228% vs Dec 17 1.25% = -2.2bp, not vs Dec 18 1.50%)
     assert abs(float(by_cb.loc["BOJ", "market_spread_bps"])) < 10.0
 
-    from src.risk.cb_policy_monitor import fetch_policy_market_rates
+    from src.risk.cb_policy_monitor import fetch_global_ois_curves, fetch_policy_market_rates
     mkt_ts = fetch_policy_market_rates(days=90)
     assert not mkt_ts.empty and {"USD SOFR", "GBP SONIA", "EUR €STR", "JPY TONAR"}.issubset(set(mkt_ts.columns))
     chart = cb_policy_tab._build_policy_market_rates_chart(type("_M", (), {"get_policy_market_rates": lambda s: mkt_ts})())
     assert chart is not None
     json.dumps(chart.to_plotly_json(), cls=PlotlyJSONEncoder, allow_nan=False)
+
+    ois_curves = fetch_global_ois_curves()
+    for cb in ("FED", "ECB", "BOE", "BOJ", "RBA", "BOK", "PBOC", "RBNZ", "BOC", "MAS"):
+        assert cb in ois_curves, f"Missing OIS curve for {cb}"
+        assert ois_curves[cb]["ois_3m"] is not None and ois_curves[cb]["ois_1y"] is not None
+    assert ois_curves["RBA"]["curve_label"] == "AONIA OIS"
+    assert ois_curves["PBOC"]["curve_label"] == "7D-Repo OIS"
+    assert ois_curves["BOK"]["curve_label"] == "KRW NDIRS"
+    assert ois_curves["RBNZ"]["as_of_date"] >= "2026-12-01"
+    for label in ("AONIA OIS", "7D-Repo OIS", "KRW NDIRS", "NZD 3M Swap", "SOFR OIS", "€STR OIS", "SORA OIS"):
+        assert label in payload, f"Expected OIS curve label {label} in global CB table"
+    ois_chart = cb_policy_tab._build_global_ois_curves_chart(
+        type("_M", (), {"get_global_ois_curves": lambda s: ois_curves})()
+    )
+    assert ois_chart is not None
+    ois_fig_json = ois_chart.figure.to_plotly_json()
+    assert ois_fig_json["layout"]["xaxis"]["type"] == "linear"
+    assert len(ois_fig_json["data"]) >= 10
+    json.dumps(ois_fig_json, cls=PlotlyJSONEncoder, allow_nan=False)

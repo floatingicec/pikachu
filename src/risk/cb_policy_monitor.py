@@ -34,16 +34,18 @@ SWAP_TENOR_ORDER = ["2Y", "5Y", "10Y", "30Y"]
 SWAP_TENOR_LABELS = {"2Y": "2Y", "5Y": "5Y", "10Y": "10Y", "30Y": "30Y"}
 
 _USD_OIS_SYMBOL_TENOR_MAP: dict[str, str] = {
-    "USSO1Z Curncy": "1M",
-    "USSO2Z Curncy": "2M",
-    "USSO3Z Curncy": "3M",
-    "USSOF Curncy": "6M",
-    "USSO1 Curncy": "1Y",
+    "USOSFRA Curncy": "1M",
+    "USOSFRB Curncy": "2M",
+    "USOSFRC Curncy": "3M",
+    "USOSFRF Curncy": "6M",
+    "USOSFRI Curncy": "9M",
+    "USOSFR1 Curncy": "1Y",
     "USOSFR2 Curncy": "2Y",
     "USOSFR5 Curncy": "5Y",
     "USOSFR10 Curncy": "10Y",
+    "USOSFR30 Curncy": "30Y",
 }
-_USD_OIS_TENOR_ORDER: tuple[str, ...] = ("1M", "2M", "3M", "6M", "1Y", "2Y", "5Y", "10Y", "30Y")
+_USD_OIS_TENOR_ORDER: tuple[str, ...] = ("1M", "2M", "3M", "6M", "9M", "1Y", "2Y", "5Y", "10Y", "30Y")
 
 CB_METADATA = {
     "USD": {"name": "Federal Reserve", "code": "FOMC", "currency": "USD"},
@@ -1048,6 +1050,228 @@ def get_latest_yield_comparison() -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values("yield_2Y_pct", ascending=False).reset_index(drop=True)
 
 
+OIS_TENOR_YEARS: dict[str, float] = {
+    "1W": 7.0 / 365.0,
+    "2W": 14.0 / 365.0,
+    "1M": 1.0 / 12.0,
+    "2M": 2.0 / 12.0,
+    "3M": 0.25,
+    "4M": 4.0 / 12.0,
+    "5M": 5.0 / 12.0,
+    "6M": 0.5,
+    "9M": 0.75,
+    "1Y": 1.0,
+    "18M": 1.5,
+    "2Y": 2.0,
+    "3Y": 3.0,
+    "5Y": 5.0,
+}
+
+_CB_CCY_MAP: dict[str, str] = {
+    "FED": "USD", "ECB": "EUR", "BOE": "GBP", "BOJ": "JPY", "BOC": "CAD",
+    "RBA": "AUD", "BOK": "KRW", "PBOC": "CNY", "RBNZ": "NZD", "MAS": "SGD",
+}
+
+_GLOBAL_OIS_DAILY_SPECS: dict[str, tuple[str, dict[str, str]]] = {
+    "FED": ("SOFR OIS", {"1W": "USOSFR1Z Curncy", "1M": "USOSFRA Curncy", "2M": "USOSFRB Curncy", "3M": "USOSFRC Curncy", "6M": "USOSFRF Curncy", "9M": "USOSFRI Curncy", "1Y": "USOSFR1 Curncy", "2Y": "USOSFR2 Curncy", "3Y": "USOSFR3 Curncy", "5Y": "USOSFR5 Curncy"}),
+    "ECB": ("€STR OIS", {"1W": "EESWE1Z Curncy", "1M": "EESWEA Curncy", "3M": "EESWEC Curncy", "6M": "EESWEF Curncy", "1Y": "EESWE1 Curncy", "2Y": "EESWE2 Curncy", "3Y": "EESWE3 Curncy", "5Y": "EESWE5 Curncy"}),
+    "BOE": ("SONIA OIS", {"1W": "BPSWS1Z Curncy", "1M": "BPSWSA Curncy", "3M": "BPSWSC Curncy", "6M": "BPSWSF Curncy", "1Y": "BPSWS1 Curncy", "2Y": "BPSWS2 Curncy", "3Y": "BPSWS3 Curncy", "5Y": "BPSWS5 Curncy"}),
+    "BOJ": ("TONAR OIS", {"1W": "JYSO1Z Curncy", "1M": "JYSOA Curncy", "3M": "JYSOC Curncy", "6M": "JYSOF Curncy", "1Y": "JYSO1 Curncy", "2Y": "JYSO2 Curncy", "3Y": "JYSO3 Curncy", "5Y": "JYSO5 Curncy"}),
+    "PBOC": ("7D-Repo OIS", {"1M": "CCSWNIA Curncy", "3M": "CCSWNIC Curncy", "6M": "CCSWNIF Curncy", "9M": "CCSWNII Curncy", "1Y": "CCSWNI1 Curncy", "2Y": "CCSWNI2 Curncy", "3Y": "CCSWNI3 Curncy", "5Y": "CCSWNI5 Curncy"}),
+    "BOK": ("KRW NDIRS", {"3M": "KWCDC Index", "6M": "KWSWOF Curncy", "9M": "KWSWOI Curncy", "1Y": "KWSWO1 Curncy", "2Y": "KWSWO2 Curncy", "3Y": "KWSWO3 Curncy", "5Y": "KWSWO5 Curncy"}),
+    "MAS": ("SORA OIS", {"1M": "SDSOAA Curncy", "3M": "SDSOAC Curncy", "6M": "SDSOAF Curncy", "1Y": "SDSOA1 Curncy", "2Y": "SDSOA2 Curncy", "3Y": "SDSOA3 Curncy", "5Y": "SDSOA5 Curncy"}),
+}
+
+_GLOBAL_OIS_CURVE_OBJECT_SPECS: dict[str, tuple[tuple[str, str], ...]] = {
+    "FED": (("USD-OIS", "SOFR OIS"), ("USD_SOFR_OIS", "SOFR OIS")),
+    "ECB": (("EUR-OIS", "€STR OIS"), ("EUR_ESTER_OIS", "€STR OIS")),
+    "BOE": (("GBP-OIS", "SONIA OIS"), ("GBP_SONIA_OIS", "SONIA OIS")),
+    "BOJ": (("JPY-OIS", "TONAR OIS"), ("JPY_TONA_OIS", "TONAR OIS")),
+    "RBA": (("AUD-OIS", "AONIA OIS"), ("AUD-IRS", "AUD 3M Swap")),
+    "PBOC": (("CNY_REPO_FIX", "7D-Repo OIS"), ("CNY-ONSHORE", "CNY Onshore"), ("CNY-OIS", "CNY OIS")),
+    "BOK": (("KRW_MSB_CURVE", "KRW NDIRS"), ("KRW-3m-Offsh", "KRW NDIRS")),
+    "RBNZ": (("NZD-OIS", "NZD OIS"), ("NZD-IRS", "NZD 3M Swap")),
+    "BOC": (("CAD-OIS", "CORRA OIS"), ("CAD-IRS", "CAD 3M Swap")),
+    "MAS": (("SGD-OIS", "SORA OIS"),),
+}
+
+
+def _normalize_ois_tenor_dict(raw: Mapping[str, Any]) -> dict[str, float]:
+    """Normalize tenor keys (12M->1Y) and keep finite rates within realistic OIS bounds."""
+    out: dict[str, float] = {}
+    for k, v in raw.items():
+        if v is None:
+            continue
+        key = "1Y" if str(k).strip().upper() == "12M" else str(k).strip().upper()
+        if key not in OIS_TENOR_YEARS:
+            continue
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            continue
+        if np.isfinite(fv) and -2.0 <= fv <= 40.0:
+            out[key] = round(fv, 4)
+    return dict(sorted(out.items(), key=lambda kv: OIS_TENOR_YEARS[kv[0]]))
+
+
+def _read_curve_objects_latest_rows() -> list[tuple[Any, Any, Any]]:
+    """Load latest curve_objects rows via DAO dataset first, falling back to DAO SQLAlchemy query."""
+    try:
+        res = dao.datasets.load("curves.latest_all", max_age_hours=8760.0)
+        df = getattr(res, "data", None)
+        if df is not None and not df.empty:
+            return list(df[["curve_key", "as_of_date", "tenor_rates"]].itertuples(index=False, name=None))
+    except Exception as exc:
+        logger.debug("curves.latest_all dataset unavailable, trying DAO canonical query: %s", exc)
+    sql = text(
+        "SELECT c.curve_key, c.as_of_date, c.tenor_rates FROM curve_objects c "
+        "INNER JOIN (SELECT curve_key, MAX(as_of_date) AS mx FROM curve_objects GROUP BY curve_key) m "
+        "ON c.curve_key = m.curve_key AND c.as_of_date = m.mx"
+    )
+    try:
+        with dao.canonical_transaction() as conn:
+            return list(conn.execute(sql).fetchall())
+    except Exception as exc:
+        logger.debug("curve_objects canonical query unavailable: %s", exc)
+        return []
+
+
+def _load_latest_curve_objects_map() -> dict[str, tuple[date, dict[str, float]]]:
+    """Parse latest curve_objects snapshots into {curve_key: (as_of_date, normalized_tenors)}."""
+    out: dict[str, tuple[date, dict[str, float]]] = {}
+    for ck, as_of_raw, raw_json in _read_curve_objects_latest_rows():
+        try:
+            parsed = json.loads(str(raw_json or "{}")) if isinstance(raw_json, str) else (raw_json or {})
+            tenors = _normalize_ois_tenor_dict(parsed) if isinstance(parsed, Mapping) else {}
+            if len(tenors) < 2:
+                continue
+            out[str(ck)] = (pd.Timestamp(as_of_raw).date(), tenors)
+        except Exception:
+            continue
+    return out
+
+
+def _pick_curve_object_ois(
+    cb_code: str,
+    co_map: Mapping[str, tuple[date, dict[str, float]]],
+) -> dict[str, Any] | None:
+    """Pick pure OIS curve from curve_objects unless a fallback swap curve is >45 days fresher."""
+    best: dict[str, Any] | None = None
+    for curve_key, label in _GLOBAL_OIS_CURVE_OBJECT_SPECS.get(cb_code, ()):
+        entry = co_map.get(curve_key)
+        if entry is None:
+            continue
+        dt_val, tenors = entry
+        cand = {"curve_label": label, "source": f"curve_objects:{curve_key}", "as_of": dt_val, "tenors": tenors}
+        if best is None or (dt_val - best["as_of"]).days > 45:
+            best = cand
+    return best
+
+
+def _pick_daily_prices_ois(cb_code: str, ois_wide: pd.DataFrame) -> dict[str, Any] | None:
+    """Extract live short-end OIS/NDIRS curve from daily_prices for a central bank."""
+    spec = _GLOBAL_OIS_DAILY_SPECS.get(cb_code)
+    if spec is None or ois_wide.empty:
+        return None
+    label, tenor_syms = spec
+    raw_vals: dict[str, float] = {}
+    dates: list[date] = []
+    for tenor, sym in tenor_syms.items():
+        val, dt_val = _latest_scalar(ois_wide, sym)
+        if val is not None and dt_val is not None:
+            raw_vals[tenor] = val
+            dates.append(dt_val)
+    tenors = _normalize_ois_tenor_dict(raw_vals)
+    if len(tenors) < 2 or not dates:
+        return None
+    return {"curve_label": label, "source": "daily_prices", "as_of": max(dates), "tenors": tenors}
+
+
+def fetch_global_ois_curves(lookback_days: int = 45) -> dict[str, dict[str, Any]]:
+    """Fetch freshest live OIS/short-end swap curves across G10 + Asia CBs via DAO."""
+    daily_syms = sorted({s for _, m in _GLOBAL_OIS_DAILY_SPECS.values() for s in m.values()})
+    ois_wide = _read_daily_prices_latest(tuple(daily_syms), lookback_days=lookback_days, allow_ingest=False)
+    co_map = _load_latest_curve_objects_map()
+    result: dict[str, dict[str, Any]] = {}
+    for cb_code, ccy in _CB_CCY_MAP.items():
+        dp_cand = _pick_daily_prices_ois(cb_code, ois_wide)
+        co_cand = _pick_curve_object_ois(cb_code, co_map)
+        chosen = dp_cand
+        if chosen is None or (co_cand is not None and co_cand["as_of"] > chosen["as_of"]):
+            chosen = co_cand
+        if chosen is None:
+            continue
+        t = chosen["tenors"]
+        result[cb_code] = {
+            "cb_code": cb_code,
+            "currency": ccy,
+            "curve_label": chosen["curve_label"],
+            "source": chosen["source"],
+            "as_of_date": chosen["as_of"].isoformat(),
+            "tenors": t,
+            "ois_1m": t.get("1M"),
+            "ois_3m": t.get("3M"),
+            "ois_6m": t.get("6M"),
+            "ois_1y": t.get("1Y"),
+            "ois_2y": t.get("2Y"),
+            "ois_5y": t.get("5Y"),
+        }
+    return result
+
+
+def _policy_rate_at_or_before(
+    wide: pd.DataFrame,
+    policy_syms: Sequence[str],
+    target_dt: date | None,
+    fallback_rate: float | None,
+) -> float | None:
+    """Resolve official policy/benchmark rate on or before ``target_dt`` for date-aligned spreads."""
+    if target_dt is not None and not wide.empty:
+        cutoff = pd.Timestamp(target_dt)
+        for sym in policy_syms:
+            if sym in wide.columns:
+                s = pd.to_numeric(wide[sym], errors="coerce").dropna()
+                s = s.loc[s.index <= cutoff]
+                if not s.empty:
+                    return float(s.iloc[-1])
+    return fallback_rate
+
+
+def _attach_ois_fields(
+    row: dict[str, Any],
+    ois_curve: Mapping[str, Any] | None,
+    wide: pd.DataFrame,
+    policy_syms: Sequence[str],
+    fallback_ref: float | None,
+) -> dict[str, Any]:
+    """Attach live OIS tenors and date-aligned 1Y OIS − Policy pricing bps to a CB snapshot."""
+    out = dict(row)
+    if not ois_curve:
+        out.update({
+            "ois_curve_label": None, "ois_as_of": None, "ois_3m": None,
+            "ois_6m": None, "ois_1y": None, "ois_2y": None, "ois_1y_implied_bps": None,
+        })
+        return out
+    ois_dt = date.fromisoformat(str(ois_curve["as_of_date"])[:10]) if ois_curve.get("as_of_date") else None
+    ois_1y = ois_curve.get("ois_1y")
+    ref_pol = _policy_rate_at_or_before(wide, policy_syms, ois_dt, fallback_ref)
+    implied_1y_bps = (
+        round((float(ois_1y) - float(ref_pol)) * 100.0, 1)
+        if (ois_1y is not None and ref_pol is not None)
+        else None
+    )
+    out.update({
+        "ois_curve_label": ois_curve.get("curve_label"),
+        "ois_as_of": ois_curve.get("as_of_date"),
+        "ois_3m": ois_curve.get("ois_3m"),
+        "ois_6m": ois_curve.get("ois_6m"),
+        "ois_1y": ois_1y,
+        "ois_2y": ois_curve.get("ois_2y"),
+        "ois_1y_implied_bps": implied_1y_bps,
+    })
+    return out
+
+
 _CB_MARKET_BENCHMARKS: dict[str, tuple[tuple[str, str], ...]] = {
     "FED": (("SOFR", "SOFRRATE Index"), ("EFFR", "FEDL01 Index")),
     "ECB": (("€STR", "ESTRON Index"), ("3M Euribor", "EUR003M Index")),
@@ -1139,7 +1363,7 @@ def fetch_policy_market_rates(days: int = 180) -> pd.DataFrame:
 
 
 _NON_US_CB_SPECS: tuple[tuple[str, str, str, str | None], ...] = (
-    ("ECB", "EZ", "EUR", None),
+    ("ECB", "EZ", "EUR", "EESWEC Curncy"),
     ("BOJ", "JP", "JPY", "JYSOC Curncy"),
     ("BOE", "GB", "GBP", "BPSWSC Curncy"),
     ("BOC", "CA", "CAD", None),
@@ -1149,12 +1373,18 @@ _NON_US_CB_SPECS: tuple[tuple[str, str, str, str | None], ...] = (
     ("RBNZ", "NZ", "NZD", None),
 )
 
+_NON_US_OIS_ANCHOR_SYMS: dict[str, str] = {
+    "ECB": "EESWE1Z Curncy",
+}
+
 
 def _compute_non_us_ois_probs(
     wide: pd.DataFrame,
     ois_sym: str | None,
     curr_rate: float,
     rate_dt: date | None,
+    *,
+    anchor_sym: str | None = None,
 ) -> tuple[dict[str, float | None], str | None]:
     """Derive 25bp implied probabilities from 3M OIS only when quote date >= policy rate date."""
     empty = {"hold_prob": None, "cut_25bp_prob": None, "cut_50bp_prob": None, "hike_25bp_prob": None}
@@ -1165,7 +1395,12 @@ def _compute_non_us_ois_probs(
         return empty, None
     if rate_dt is not None and ois_dt < rate_dt:
         return empty, None
-    probs = _bucket_probabilities_from_bps((float(ois_val) - float(curr_rate)) * 100.0)
+    base_rate = float(curr_rate)
+    if anchor_sym:
+        anc_val, anc_dt = _latest_scalar(wide, anchor_sym)
+        if anc_val is not None and anc_dt == ois_dt:
+            base_rate = float(anc_val)
+    probs = _bucket_probabilities_from_bps((float(ois_val) - base_rate) * 100.0)
     return (
         {
             "hold_prob": round(float(probs["hold_prob"]), 2),
@@ -1221,7 +1456,9 @@ def _build_non_us_cb_snapshot(
     unemp, _ = _latest_point(wide, cfg.get("unemp", ()))
     gdp, _ = _latest_point(wide, cfg.get("gdp", ()))
     ogap, taylor = _compute_non_us_taylor_fields(country_code, cpi, unemp, gdp)
-    probs, ois_used = _compute_non_us_ois_probs(wide, ois_sym, float(rate), rate_dt)
+    probs, ois_used = _compute_non_us_ois_probs(
+        wide, ois_sym, float(rate), rate_dt, anchor_sym=_NON_US_OIS_ANCHOR_SYMS.get(cb_code)
+    )
     mkt_info = _extract_market_benchmark(wide, cb_code, cfg.get("policy", ()), float(rate))
     as_of_dt = rate_dt or cpi_dt or ref_date
     src = f"Live DAO ({cfg['policy'][0]}" + (f" + {ois_used}" if ois_used else "") + ")"
@@ -1270,12 +1507,14 @@ def get_global_cb_snapshots(
     as_of: date | None = None,
     *,
     include_fed: bool = True,
+    ois_curves: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> pd.DataFrame:
-    """Compute live policy, market benchmark & Taylor snapshots across major global CBs."""
+    """Compute live policy, market benchmark, OIS curve & Taylor snapshots across major global CBs."""
     from src.data.ingestion.taylor_inputs_sync import TAYLOR_LIVE_TICKER_MAP
 
     ref_date = as_of or date.today()
     syms: set[str] = {"FDTR Index", "FDTRMID Index", "FEDL01 Index", "SOFRRATE Index"}
+    syms.update(_NON_US_OIS_ANCHOR_SYMS.values())
     for _, cc, _, ois_sym in _NON_US_CB_SPECS:
         cfg = TAYLOR_LIVE_TICKER_MAP.get(cc, {})
         for k in ("policy", "cpi", "gdp", "unemp"):
@@ -1286,6 +1525,7 @@ def get_global_cb_snapshots(
         syms.update(s for _, s in specs)
 
     wide = _read_daily_prices_latest(tuple(sorted(syms)), lookback_days=450, allow_ingest=False)
+    ois_map = ois_curves if ois_curves is not None else fetch_global_ois_curves()
     rows: list[dict[str, Any]] = []
     if include_fed:
         try:
@@ -1295,6 +1535,7 @@ def get_global_cb_snapshots(
                 fed_row.update({"central_bank": "FED", "country_code": "US", "currency": "USD"})
                 fed_ref = float(fed["current_rate"])
                 fed_row.update(_extract_market_benchmark(wide, "FED", (), fed_ref))
+                fed_row = _attach_ois_fields(fed_row, ois_map.get("FED"), wide, ("FEDL01 Index", "FDTRMID Index"), fed_ref)
                 rows.append(fed_row)
         except Exception as exc:
             logger.warning("FED snapshot failed during global CB load: %s", exc)
@@ -1302,10 +1543,11 @@ def get_global_cb_snapshots(
     for cb_code, cc, ccy, ois_sym in _NON_US_CB_SPECS:
         snap = _build_non_us_cb_snapshot(cb_code, cc, ccy, ois_sym, wide, ref_date)
         if snap is not None:
-            rows.append(snap)
+            pol_syms = TAYLOR_LIVE_TICKER_MAP.get(cc, {}).get("policy", ())
+            rows.append(_attach_ois_fields(snap, ois_map.get(cb_code), wide, pol_syms, snap.get("current_rate")))
     mas_snap = _build_mas_snapshot(wide, ref_date)
     if mas_snap is not None:
-        rows.append(mas_snap)
+        rows.append(_attach_ois_fields(mas_snap, ois_map.get("MAS"), wide, ("SIBCSORA Index",), mas_snap.get("market_rate")))
     return pd.DataFrame(rows)
 
 
@@ -1319,7 +1561,8 @@ class CBPolicyMonitor:
         """Fetch all policy components with per-component isolation."""
         for key, loader in (
             ("fed_snapshot", get_fed_rate_snapshot),
-            ("global_cb_snapshots", get_global_cb_snapshots),
+            ("global_ois_curves", fetch_global_ois_curves),
+            ("global_cb_snapshots", lambda: get_global_cb_snapshots(ois_curves=self._cache.get("global_ois_curves"))),  # type: ignore[arg-type]
             ("policy_market_rates", fetch_policy_market_rates),
             ("fomc_path", get_fomc_meeting_path),
             ("ff_curve", lambda: fetch_ff_curve()[0]),
@@ -1334,7 +1577,7 @@ class CBPolicyMonitor:
                 self._cache[key] = loader()
             except Exception as exc:
                 logger.warning("CBPolicyMonitor.%s refresh failed: %s", key, exc)
-                self._cache[key] = {} if key in {"fed_snapshot", "ff_curve", "ff_curve_snapshots"} else pd.DataFrame()
+                self._cache[key] = {} if key in {"fed_snapshot", "ff_curve", "ff_curve_snapshots", "global_ois_curves"} else pd.DataFrame()
 
         try:
             yields_df = self._cache.get("govt_yields")
@@ -1354,6 +1597,11 @@ class CBPolicyMonitor:
         if "global_cb_snapshots" not in self._cache:
             self.refresh()
         return self._cache.get("global_cb_snapshots", pd.DataFrame())  # type: ignore[return-value]
+
+    def get_global_ois_curves(self) -> Dict[str, Dict[str, Any]]:
+        if "global_ois_curves" not in self._cache:
+            self.refresh()
+        return self._cache.get("global_ois_curves", {})  # type: ignore[return-value]
 
     def get_policy_market_rates(self) -> pd.DataFrame:
         if "policy_market_rates" not in self._cache:
@@ -1487,6 +1735,7 @@ __all__ = [
     "CB_METADATA",
     "CBPolicyMonitor",
     "CURVE_COMPARE_OFFSETS",
+    "OIS_TENOR_YEARS",
     "SWAP_TENOR_LABELS",
     "SWAP_TENOR_ORDER",
     "build_fomc_path_comparison",
@@ -1496,6 +1745,7 @@ __all__ = [
     "fetch_breakeven_rates",
     "fetch_ff_curve",
     "fetch_ff_curve_snapshots",
+    "fetch_global_ois_curves",
     "fetch_policy_market_rates",
     "get_global_cb_snapshots",
     "fetch_government_yields",

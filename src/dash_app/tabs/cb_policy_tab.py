@@ -24,7 +24,11 @@ from src.dash_app.app import cache
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from src.dash_app.utils import apply_plotly_theme
 from src.rag.scorers.hawk_dove_cascade import HawkDoveCascadeScorer
-from src.risk.cb_policy_monitor import CBPolicyMonitor, build_fomc_path_comparison
+from src.risk.cb_policy_monitor import (
+    CBPolicyMonitor,
+    OIS_TENOR_YEARS,
+    build_fomc_path_comparison,
+)
 
 _COMPARE_STYLE: dict[str, tuple[str, str, str]] = {
     "1W": ("1W Ago", "#ffd43b", "dash"),
@@ -500,36 +504,83 @@ def _build_fomc_path_section(monitor, snap: dict | None, compare_offsets: list[s
 def _format_global_cb_row(r: dict) -> dict[str, str]:
     rate = _finite_float(r.get("current_rate"))
     taylor = _finite_float(r.get("taylor_rule_estimate"))
-    ogap = _finite_float(r.get("output_gap"))
-    unemp = _finite_float(r.get("unemployment"))
     mkt_spread = _finite_float(r.get("market_spread_bps"))
+    ois_3m, ois_1y = _finite_float(r.get("ois_3m")), _finite_float(r.get("ois_1y"))
+    ois_1y_bps = _finite_float(r.get("ois_1y_implied_bps"))
     hike_p, cut_p, hold_p = _finite_float(r.get("hike_25bp_prob")), _finite_float(r.get("cut_25bp_prob")), _finite_float(r.get("hold_prob"))
     if hike_p is not None and hold_p is not None:
         imp = f"Hike {hike_p:.0f}% / Hold {hold_p:.0f}%" if hike_p >= (cut_p or 0.0) else f"Cut {cut_p:.0f}% / Hold {hold_p:.0f}%"
     else:
         imp = "N/A"
-    u_gap = (
-        f"{unemp:.1f}% / {ogap:+.2f}pp" if (unemp is not None and ogap is not None)
-        else (f"N/A / {ogap:+.2f}pp" if ogap is not None else "N/A")
-    )
+    pol_dt = str(r.get("as_of_date") or "")[:10]
     pol_disp = f"{rate:.2f}%" if rate is not None else str(r.get("current_range") or "N/A")
+    if rate is not None and pol_dt:
+        pol_disp = f"{pol_disp} ({pol_dt[5:]})"
     mkt_disp = str(r.get("market_rate_display") or "N/A")
     mkt_dt = str(r.get("market_rate_as_of") or "")[:10]
     if mkt_disp != "N/A" and mkt_dt:
         mkt_disp = f"{mkt_disp} ({mkt_dt[5:]})"
+    ois_lbl = str(r.get("ois_curve_label") or "")
+    ois_dt = str(r.get("ois_as_of") or "")[:10]
+    ois_disp = f"{ois_lbl} ({ois_dt[5:]})" if (ois_lbl and ois_dt) else (ois_lbl or "N/A")
     return {
         "Central Bank": str(r.get("central_bank") or ""),
         "CCY": str(r.get("currency") or ""),
-        "As-Of": str(r.get("as_of_date") or "")[:10],
         "Policy Rate": pol_disp,
-        "Market Rate (O/N / Bench)": mkt_disp,
+        "Market Rate (Bench)": mkt_disp,
         "Mkt − Pol (bps)": f"{mkt_spread:+.1f}" if mkt_spread is not None else "N/A",
+        "OIS / Swap Curve": ois_disp,
+        "3M OIS": f"{ois_3m:.2f}%" if ois_3m is not None else "N/A",
+        "1Y OIS": f"{ois_1y:.2f}%" if ois_1y is not None else "N/A",
+        "1Y − Pol (bps)": f"{ois_1y_bps:+.1f}" if ois_1y_bps is not None else "N/A",
         "Next Meeting": str(r.get("next_meeting") or "TBD")[:10],
         "Market Implied": imp,
         "Taylor Rule": f"{taylor:.2f}%" if taylor is not None else "N/A",
-        "Gap (Taylor − Pol)": f"{taylor - rate:+.2f}%" if (taylor is not None and rate is not None) else "N/A",
-        "Unemp / Gap": u_gap,
+        "Gap (T − P)": f"{taylor - rate:+.2f}%" if (taylor is not None and rate is not None) else "N/A",
     }
+
+
+def _build_global_ois_curves_chart(monitor):
+    """Build multi-currency short-end OIS/swap curve chart on continuous maturity years."""
+    curves = {}
+    if monitor is not None and hasattr(monitor, "get_global_ois_curves"):
+        try:
+            curves = monitor.get_global_ois_curves() or {}
+        except Exception:
+            curves = {}
+    if not curves:
+        return None
+    fig = go.Figure()
+    for cb_code, entry in curves.items():
+        pts = sorted(
+            ((OIS_TENOR_YEARS[t], float(v), t) for t, v in (entry.get("tenors") or {}).items()
+             if t in OIS_TENOR_YEARS and _finite_float(v) is not None),
+            key=lambda item: item[0],
+        )
+        if len(pts) < 2:
+            continue
+        ccy, lbl = str(entry.get("currency") or cb_code), str(entry.get("curve_label") or "OIS")
+        dt_s = str(entry.get("as_of_date") or "")[:10]
+        fig.add_trace(go.Scatter(
+            x=[p[0] for p in pts], y=[p[1] for p in pts], text=[p[2] for p in pts],
+            mode="lines+markers", marker=dict(size=5), name=f"{ccy} {lbl}",
+            hovertemplate=f"{ccy} {lbl} ({dt_s})<br>Tenor: %{{text}} (%{{x:.2f}}Y)<br>Rate: %{{y:.2f}}%<extra></extra>",
+        ))
+    if not fig.data:
+        return None
+    fig.update_layout(
+        title="Global Short-End OIS & Swap Curves (1W–5Y, Numeric Time Axis)",
+        height=410,
+        margin=dict(t=48, b=115, l=50, r=20),
+        xaxis=dict(
+            title="Maturity (Years)", type="linear",
+            tickvals=[1.0 / 12.0, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0],
+            ticktext=["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y"],
+        ),
+        yaxis_title="Rate (%)",
+        legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="left", x=0.0),
+    )
+    return dcc.Graph(id="cb-global-ois-curves-graph", figure=apply_plotly_theme(fig), className="mt-3")
 
 
 def _build_policy_market_rates_chart(monitor):
@@ -554,16 +605,16 @@ def _build_policy_market_rates_chart(monitor):
             ))
     fig.update_layout(
         title="Policy-Linked Money Market Benchmark Rates (180D)",
-        height=390,
-        margin=dict(t=48, b=95, l=50, r=20),
+        height=410,
+        margin=dict(t=48, b=115, l=50, r=20),
         yaxis_title="Rate (%)",
-        legend=dict(orientation="h", yanchor="top", y=-0.18, xanchor="left", x=0.0),
+        legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="left", x=0.0),
     )
     return dcc.Graph(id="cb-policy-market-rates-graph", figure=apply_plotly_theme(fig), className="mt-3")
 
 
 def _build_global_cb_snapshots_section(monitor):
-    """Render live global central bank policy rates, market benchmarks, next meetings, and Taylor gaps."""
+    """Render live global central bank policy rates, market benchmarks, OIS curves, and Taylor gaps."""
     df = pd.DataFrame()
     if monitor is not None and hasattr(monitor, "get_global_cb_snapshots"):
         try:
@@ -572,7 +623,7 @@ def _build_global_cb_snapshots_section(monitor):
             df = pd.DataFrame()
     if df is None or df.empty:
         return html.Div([
-            html.H4("Global Central Bank Policy & Money Market Benchmarks (Live DAO)", className="mt-4"),
+            html.H4("Global Central Bank Policy, Benchmarks & OIS Curves (Live DAO)", className="mt-4"),
             _unavailable_alert("Global central bank policy snapshots"),
         ])
     rows = [_format_global_cb_row(r) for r in df.to_dict("records")]
@@ -585,13 +636,24 @@ def _build_global_cb_snapshots_section(monitor):
         style_data={"backgroundColor": "rgb(50, 50, 50)", "color": "white"},
     )
     children = [
-        html.H4("Global Central Bank Policy & Money Market Benchmarks (Live DAO)", className="mt-4"),
-        html.P("Official policy rates paired with live overnight/short-term market benchmarks (SOFR, EFFR, €STR, SONIA, TONAR, CORRA, 3M BBSW, CD 91D, DR007/SHIBOR, SORA) and date-aligned spreads.", className="text-muted mb-2"),
+        html.H4("Global Central Bank Policy, Benchmarks & OIS Curves (Live DAO)", className="mt-4"),
+        html.P(
+            "Official policy rates paired with live overnight benchmarks and short-end OIS/swap curves "
+            "(SOFR OIS, €STR OIS, SONIA OIS, TONAR OIS, AONIA OIS, 7D-Repo OIS, KRW NDIRS, NZD/CAD 3M Swaps, SORA OIS) "
+            "with date-aligned spreads.",
+            className="text-muted mb-2",
+        ),
         tbl,
     ]
+    ois_chart = _build_global_ois_curves_chart(monitor)
     mkt_chart = _build_policy_market_rates_chart(monitor)
+    chart_cols = []
+    if ois_chart is not None:
+        chart_cols.append(dbc.Col(ois_chart, lg=6 if mkt_chart is not None else 12))
     if mkt_chart is not None:
-        children.append(mkt_chart)
+        chart_cols.append(dbc.Col(mkt_chart, lg=6 if ois_chart is not None else 12))
+    if chart_cols:
+        children.append(dbc.Row(chart_cols))
     return html.Div(children)
 
 
