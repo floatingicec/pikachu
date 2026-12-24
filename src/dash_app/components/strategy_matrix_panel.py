@@ -12,7 +12,7 @@ import logging
 from typing import Any, Sequence
 
 import dash
-from dash import Input, Output, State, callback, callback_context, dcc, dash_table, html, no_update
+from dash import ALL, Input, Output, State, callback, callback_context, dcc, dash_table, html, no_update
 import dash_bootstrap_components as dbc
 import numpy as np
 import pandas as pd
@@ -385,6 +385,7 @@ def render_strategy_matrix_panel(initial_command: dict[str, Any] | None = None) 
 
     selected_row_id = initial_rows[selected_idx]["row_id"] if (initial_rows and selected_idx < len(initial_rows)) else None
     stores = [
+        dcc.Store(id={"type": "smx-cmd-relay", "index": "main"}, storage_type="memory", data=None),
         dcc.Store(id="smx-data-store", storage_type="memory", data={"cache_key": cache_key, "rows": sanitize_strict_json(store_rows)}),
         dcc.Store(id="smx-selected-row-store", storage_type="session", data=selected_row_id),
         dcc.Store(id="smx-last-cmd-id", storage_type="session", data=last_cmd_id),
@@ -707,6 +708,20 @@ def smx_export_html_callback(n_clicks, selected_row_id, store_data):
 
 
 @callback(
+    Output({"type": "smx-cmd-relay", "index": ALL}, "data"),
+    Input("copilot-page-command", "data"),
+    State({"type": "smx-cmd-relay", "index": ALL}, "id"),
+    prevent_initial_call=True,
+)
+def _relay_copilot_command_to_mounted_matrix(command, relay_ids):
+    """Forward Copilot commands only when Strategy Matrix is mounted, avoiding nonexistent-Output errors."""
+    if not relay_ids:
+        return []
+    payload = command if _is_matrix_copilot_command(command) else no_update
+    return [payload for _ in relay_ids]
+
+
+@callback(
     [
         Output("smx-start", "date"),
         Output("smx-end", "date"),
@@ -732,7 +747,7 @@ def smx_export_html_callback(n_clicks, selected_row_id, store_data):
         Output("smx-last-cmd-id", "data"),
         Output("copilot-page-context", "data", allow_duplicate=True),
     ],
-    Input("copilot-page-command", "data"),
+    Input({"type": "smx-cmd-relay", "index": "main"}, "data"),
     [State("smx-last-cmd-id", "data"), State("smx-data-store", "data")],
     prevent_initial_call=True,
 )

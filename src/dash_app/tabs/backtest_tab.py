@@ -1220,6 +1220,7 @@ _single_portfolio_backtest_layout = html.Div([
 
 def _build_backtest_layout():
     return html.Div([
+        dcc.Store(id={"type": "bt-cmd-relay", "index": "main"}, storage_type="memory", data=None),
         dbc.Tabs(
             id="bt-main-tabs",
             active_tab="bt-tab-single",
@@ -1250,9 +1251,25 @@ from src.dash_app.components.strategy_matrix_panel import render_strategy_matrix
 
 
 @app.callback(
+    Output({"type": "bt-cmd-relay", "index": ALL}, "data"),
+    [Input("copilot-page-command", "data"), Input("url", "pathname")],
+    State({"type": "bt-cmd-relay", "index": ALL}, "id"),
+)
+def _relay_copilot_command_to_backtest(command, pathname, relay_ids):
+    """Forward Copilot commands only when /backtest is mounted, avoiding nonexistent-Output errors."""
+    if not relay_ids:
+        return []
+    norm_path = str(pathname or "").strip().rstrip("/") or "/"
+    if norm_path != "/backtest" or not isinstance(command, dict) or command.get("target_route") != "/backtest":
+        return [no_update for _ in relay_ids]
+    return [command for _ in relay_ids]
+
+
+@app.callback(
     Output("bt-main-tabs", "active_tab"),
-    Input("copilot-page-command", "data"),
-    Input("url", "pathname"),
+    Input({"type": "bt-cmd-relay", "index": "main"}, "data"),
+    State("url", "pathname"),
+    prevent_initial_call=True,
 )
 def apply_backtest_tab_command(command, pathname):
     """Switch /backtest sub-tab when a typed Copilot page command targets /backtest."""
@@ -1293,8 +1310,8 @@ def _lazy_mount_strategy_matrix(active_tab, existing_children, page_command=None
         Output('bt-run-btn', 'n_clicks'),
         Output('bt-last-cmd-id', 'data'),
     ],
-    [Input('copilot-page-command', 'data'), Input('url', 'pathname')],
-    [State('bt-last-cmd-id', 'data'), State('bt-run-btn', 'n_clicks')],
+    Input({"type": "bt-cmd-relay", "index": "main"}, "data"),
+    [State('url', 'pathname'), State('bt-last-cmd-id', 'data'), State('bt-run-btn', 'n_clicks')],
     prevent_initial_call="initial_duplicate",
 )
 def apply_single_backtest_command(command, pathname, last_cmd_id, current_clicks):

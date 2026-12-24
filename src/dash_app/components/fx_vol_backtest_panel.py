@@ -2614,7 +2614,13 @@ def _register_compare_and_replay_callbacks(app: dash.Dash, p: str) -> None:
 
         if chosen_cid is None:
             return dash.no_update, dash.no_update
-        return _build_trade_replay_view(bt_data, chosen_cid), chosen_cid
+        # Avoid circular self-update loop (React #185) when dropdown itself triggered or value is unchanged
+        next_select = (
+            dash.no_update
+            if (trig.endswith(".value") or (bool(trig) and str(chosen_cid) == str(select_val)))
+            else chosen_cid
+        )
+        return _build_trade_replay_view(bt_data, chosen_cid), next_select
 
 
 def _register_sweep_callbacks(app: dash.Dash, p: str, custom_legs_store_id: str | None) -> None:
