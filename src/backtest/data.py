@@ -195,6 +195,11 @@ class BacktestData:
         self._bar_size: Optional[str] = None
         self._asset_class: str = "fx"
         self.data_snapshot_ids: list[str] = []
+        self.data_grading: int = 1
+        self.data_status: str = "VALID"
+        self.degraded_datasets: list[str] = []
+        self.pit_warnings: list[str] = []
+        self.knowledge_cutoff: Optional[datetime] = None
         self.decision_clock: Optional[DecisionClock] = decision_clock
         self.max_stale_days: int = max_stale_days
         
@@ -372,6 +377,31 @@ class BacktestData:
         self._merged_data = None
         return self
 
+    def _record_pit_metadata(
+        self, res: object, ctx: object, dataset_name: str = "market.daily_prices"
+    ) -> None:
+        self._record_snapshot_id(res, ctx)
+        raw_status = getattr(res, "status", None)
+        status_str = str(getattr(raw_status, "value", raw_status) or "").upper()
+        raw_grading = getattr(res, "pit_grading", None)
+        warn_codes: list[str] = []
+        for w in getattr(res, "warnings", ()) or ():
+            code = str(getattr(w, "code", w) or "").strip()
+            if code:
+                warn_codes.append(code)
+                if code not in self.pit_warnings:
+                    self.pit_warnings.append(code)
+        is_degraded = (
+            status_str == "DEGRADED"
+            or (raw_grading is not None and int(raw_grading) >= 2)
+            or "REVISED_PROXY_LAG_SHIFTED" in warn_codes
+        )
+        if is_degraded:
+            self.data_grading = max(self.data_grading, int(raw_grading) if raw_grading is not None else 2)
+            self.data_status = "DEGRADED"
+            if dataset_name not in self.degraded_datasets:
+                self.degraded_datasets.append(dataset_name)
+
     def _record_snapshot_id(self, res: object, ctx: object) -> None:
         snap = getattr(res, "snapshot_id", None)
         if snap:
@@ -439,11 +469,12 @@ class BacktestData:
         }
         if eff_cutoff is not None:
             kwargs["knowledge_cutoff"] = eff_cutoff
+            self.knowledge_cutoff = eff_cutoff
         if eff_snapshot is not None:
             kwargs["snapshot_id"] = eff_snapshot
         res = _invoke_market_history(self._unified_dao.market, kwargs)
-        self._record_snapshot_id(res, ctx)
-        frame = res.require_usable()
+        self._record_pit_metadata(res, ctx, "market.daily_prices")
+        frame = res.require_usable() if hasattr(res, "require_usable") else getattr(res, "data", None)
         self._store_loaded_symbols(symbols, frame)
         return self
     

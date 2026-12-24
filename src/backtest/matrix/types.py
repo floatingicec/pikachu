@@ -49,6 +49,7 @@ FlyWeightMode = Literal["duration_neutral", "equal_50_50"]
 EntryMode = Literal["unconditional", "signal"]
 SamplingMode = Literal["non_overlapping", "overlapping"]
 NativeUnit = Literal["%", "% notional", "bps"]
+ValidationTier = Literal["none", "fast", "full"]
 
 _VALID_STRIKE_MODES = frozenset({"fixed", "floating"})
 _VALID_MONEYNESS_MODES = frozenset({"delta", "pct_otm"})
@@ -56,6 +57,7 @@ _VALID_HEDGE_MODES = frozenset({"both", "unhedged", "delta_hedged"})
 _VALID_FLY_WEIGHT_MODES = frozenset({"duration_neutral", "equal_50_50"})
 _VALID_ENTRY_MODES = frozenset({"unconditional", "signal"})
 _VALID_SAMPLING_MODES = frozenset({"non_overlapping", "overlapping"})
+_VALID_VALIDATION_TIERS = frozenset({"none", "fast", "full"})
 _VALID_FLOATING_ROLL_DAYS = frozenset({1, 5, 10, 21})
 
 
@@ -117,6 +119,7 @@ class MatrixConfig:
     rates_tc_bps: float = 0.5
     include_dnt: bool = True
     execution_lag_bars: int = 1
+    validation_tier: ValidationTier = "none"
 
     def __post_init__(self) -> None:
         self.asset_classes = tuple(str(a) for a in self.asset_classes)
@@ -144,6 +147,7 @@ class MatrixConfig:
         _validate_enum("fly_weight_mode", self.fly_weight_mode, _VALID_FLY_WEIGHT_MODES)
         _validate_enum("entry_mode", self.entry_mode, _VALID_ENTRY_MODES)
         _validate_enum("sampling_mode", self.sampling_mode, _VALID_SAMPLING_MODES)
+        _validate_enum("validation_tier", self.validation_tier, _VALID_VALIDATION_TIERS)
         if isinstance(self.floating_roll_days, bool) or self.floating_roll_days not in _VALID_FLOATING_ROLL_DAYS:
             raise ValueError(
                 f"Invalid floating_roll_days={self.floating_roll_days!r}; "
@@ -234,6 +238,10 @@ class MatrixRunResult:
     n_trials: int = 0
     generated_at: str = field(default_factory=lambda: dt.datetime.now(dt.timezone.utc).isoformat())
     data_status: str = "VALID"
+    data_snapshot_ids: list[str] = field(default_factory=list)
+    data_grading: int = 1
+    pit_warnings: list[str] = field(default_factory=list)
+    validation_report: dict[str, Any] | None = None
 
     def to_frame(self) -> pd.DataFrame:
         """Convert strategy rows into a tabular DataFrame."""
@@ -300,3 +308,6 @@ class MatrixMarketBundle:
     usd_ois_rate: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
     warnings: list[str] = field(default_factory=list)
     available_symbols: set[str] = field(default_factory=set)
+    data_snapshot_ids: list[str] = field(default_factory=list)
+    data_grading: int = 1
+    pit_warnings: list[str] = field(default_factory=list)

@@ -20,7 +20,6 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from src.backtest.data import BacktestData
-from src.backtest.matrix.signal_regime import compute_causal_hmm_regimes
 
 logger = logging.getLogger(__name__)
 
@@ -402,6 +401,8 @@ def run_crisis_and_regime_stress(
         v_ser = pd.to_numeric(vol_series, errors="coerce").reindex(s.index).ffill()
     else:
         v_ser = s.rolling(21, min_periods=5).std(ddof=1) * math.sqrt(252.0) * 100.0
+    from src.backtest.matrix.signal_regime import compute_causal_hmm_regimes
+
     regimes = compute_causal_hmm_regimes(v_ser.fillna(v_ser.expanding().median()))
     hmm_out = {
         reg: _summarize_return_slice(s.loc[regimes == reg], min_obs=max(5, min_window_obs // 2))

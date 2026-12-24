@@ -340,11 +340,39 @@ def _config_knowledge_cutoff(config: MatrixConfig) -> dt.datetime:
     return dt.datetime(end_d.year, end_d.month, end_d.day, 23, 59, 59, tzinfo=dt.timezone.utc)
 
 
+def _collect_pit_meta(res: Any, pit_sink: dict[str, Any] | None) -> None:
+    """Capture snapshot_id, PIT grading, and PIT warning codes from a DAO DataResult."""
+    if pit_sink is None or res is None:
+        return
+    snap = getattr(res, "snapshot_id", None)
+    if snap:
+        s_str = str(snap)
+        if s_str not in pit_sink["snapshots"]:
+            pit_sink["snapshots"].append(s_str)
+    raw_status = getattr(res, "status", None)
+    status_str = str(getattr(raw_status, "value", raw_status) or "").upper()
+    raw_grading = getattr(res, "pit_grading", None)
+    warn_codes: list[str] = []
+    for w in getattr(res, "warnings", ()) or ():
+        code = str(getattr(w, "code", w) or "").strip()
+        if code:
+            warn_codes.append(code)
+            if code not in pit_sink["warnings"]:
+                pit_sink["warnings"].append(code)
+    if (
+        status_str == "DEGRADED"
+        or (raw_grading is not None and int(raw_grading) >= 2)
+        or "REVISED_PROXY_LAG_SHIFTED" in warn_codes
+    ):
+        pit_sink["grading"] = max(int(pit_sink["grading"]), int(raw_grading) if raw_grading is not None else 2)
+
+
 def _resilient_history_query(
     dao_client: Any,
     symbols: Sequence[str],
     config: MatrixConfig,
     fields: tuple[str, ...],
+    pit_sink: dict[str, Any] | None = None,
 ) -> pd.DataFrame:
     """Fetch BACKTEST + knowledge_cutoff history with chunk split salvage on partial missing symbols."""
     clean_syms = list(dict.fromkeys(symbols))
@@ -362,6 +390,7 @@ def _resilient_history_query(
                 policy=AccessPolicy.BACKTEST,
                 knowledge_cutoff=cutoff_utc,
             )
+            _collect_pit_meta(res, pit_sink)
             return _normalize_history_index(getattr(res, "data", None))
         except Exception:
             return pd.DataFrame()
@@ -388,11 +417,12 @@ def _fetch_close_matrix(
     dao_client: Any,
     symbols: Sequence[str],
     config: MatrixConfig,
+    pit_sink: dict[str, Any] | None = None,
 ) -> pd.DataFrame:
     """Single-batch close_price query restricted strictly to existing DB symbols."""
     if not symbols:
         return pd.DataFrame()
-    frame = _resilient_history_query(dao_client, symbols, config, ("close_price",))
+    frame = _resilient_history_query(dao_client, symbols, config, ("close_price",), pit_sink=pit_sink)
     if not frame.empty and isinstance(frame.columns, pd.MultiIndex):
         frame = frame.xs("close_price", axis=1, level=1) if "close_price" in frame.columns.get_level_values(1) else frame
     return frame
@@ -402,11 +432,12 @@ def _fetch_spot_ohlc(
     dao_client: Any,
     spot_symbols: Sequence[str],
     config: MatrixConfig,
+    pit_sink: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, pd.Series]]:
     """Batch-load close/high/low for existing FX spot tickers."""
     if not spot_symbols:
         return {}
-    raw = _resilient_history_query(dao_client, spot_symbols, config, ("close_price", "high_price", "low_price"))
+    raw = _resilient_history_query(dao_client, spot_symbols, config, ("close_price", "high_price", "low_price"), pit_sink=pit_sink)
     return _unpack_ohlc_frame(raw, spot_symbols)
 
 
@@ -432,6 +463,7 @@ def _load_fx_forwards_dataset_fallback(
     dao_client: Any,
     missing_pairs: Sequence[str],
     config: MatrixConfig,
+    pit_sink: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, pd.Series]]:
     """Fallback loader using governed fx_forwards.history_all dataset with BACKTEST cutoff."""
     if not missing_pairs or not hasattr(dao_client, "datasets"):
@@ -447,6 +479,7 @@ def _load_fx_forwards_dataset_fallback(
             policy=AccessPolicy.BACKTEST,
             knowledge_cutoff=cutoff_utc,
         )
+        _collect_pit_meta(res, pit_sink)
     except Exception:
         return {}
     df = getattr(res, "data", None)
@@ -701,16 +734,17 @@ def load_matrix_market_bundle(
     candidates = _collect_candidate_symbols(config)
     available = _discover_available_symbols(dao_client, candidates)
 
+    pit_sink: dict[str, Any] = {"snapshots": [], "grading": 1, "warnings": []}
     spot_syms = _select_existing_spot_symbols(config.fx_pairs, available)
     close_syms = [s for s in candidates if s in available and s not in set(spot_syms)]
-    spot_ohlc = _fetch_spot_ohlc(dao_client, spot_syms, config)
-    close_df = _fetch_close_matrix(dao_client, close_syms, config)
+    spot_ohlc = _fetch_spot_ohlc(dao_client, spot_syms, config, pit_sink=pit_sink)
+    close_df = _fetch_close_matrix(dao_client, close_syms, config, pit_sink=pit_sink)
 
     pairs_missing_dp_fwd = [
         p for p in config.fx_pairs
         if not any(c in available for t in _FWD_TENORS for c in _fx_fwd_candidates(p, t))
     ]
-    fwd_fallback = _load_fx_forwards_dataset_fallback(dao_client, pairs_missing_dp_fwd, config)
+    fwd_fallback = _load_fx_forwards_dataset_fallback(dao_client, pairs_missing_dp_fwd, config, pit_sink=pit_sink)
     usd_ois_dec = _extract_usd_ois_decimal(available, close_df)
 
     warnings_list: list[str] = []
@@ -731,4 +765,7 @@ def load_matrix_market_bundle(
     return MatrixMarketBundle(
         config=config, fx=fx_map, rates=rates_map,
         usd_ois_rate=usd_ois_dec, warnings=warnings_list, available_symbols=available,
+        data_snapshot_ids=list(pit_sink["snapshots"]),
+        data_grading=int(pit_sink["grading"]),
+        pit_warnings=list(pit_sink["warnings"]),
     )

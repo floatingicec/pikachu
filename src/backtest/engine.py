@@ -101,6 +101,23 @@ def align_business_date(date_val: Union[datetime, Any], convention: str = "follo
     return aligned, True
 
 
+def _extract_data_pit_kwargs(data: Optional[BacktestData]) -> Dict[str, Any]:
+    """Propagate canonical PIT provenance metadata from BacktestData onto BacktestResult."""
+    if data is None:
+        return {}
+    clock = getattr(data, "decision_clock", None)
+    clock_str = str(getattr(clock, "name", clock)) if clock is not None else None
+    return {
+        "data_snapshot_ids": list(getattr(data, "data_snapshot_ids", []) or []),
+        "data_grading": int(getattr(data, "data_grading", 1) or 1),
+        "data_status": str(getattr(data, "data_status", "VALID") or "VALID"),
+        "degraded_datasets": list(getattr(data, "degraded_datasets", []) or []),
+        "pit_warnings": list(getattr(data, "pit_warnings", []) or []),
+        "knowledge_cutoff": getattr(data, "knowledge_cutoff", None),
+        "decision_clock": clock_str,
+    }
+
+
 @dataclass
 class BacktestResult:
     """
@@ -129,8 +146,15 @@ class BacktestResult:
     trade_log: List[Dict] = field(default_factory=list)
     order_log: List[Order] = field(default_factory=list)
     
-    # Summary
+    # Summary & PIT Provenance
     summary: Dict[str, Any] = field(default_factory=dict)
+    data_snapshot_ids: List[str] = field(default_factory=list)
+    data_grading: int = 1
+    data_status: str = "VALID"
+    degraded_datasets: List[str] = field(default_factory=list)
+    pit_warnings: List[str] = field(default_factory=list)
+    knowledge_cutoff: Optional[datetime] = None
+    decision_clock: Optional[str] = None
     
     def __repr__(self) -> str:
         if self.performance_metrics:
@@ -144,6 +168,9 @@ class BacktestResult:
             'parameters': self.parameters,
             'initial_capital': self.initial_capital,
             'summary': self.summary,
+            'data_snapshot_ids': list(self.data_snapshot_ids),
+            'data_grading': int(self.data_grading),
+            'data_status': str(self.data_status),
         }
         
         if self.performance_metrics:
@@ -593,6 +620,7 @@ class BacktestEngine:
             trade_log=self.portfolio.trades,
             order_log=self.portfolio.order_history,
             summary=perf_metrics.to_dict(),
+            **_extract_data_pit_kwargs(self.data),
         )
         
     def _print_summary(self):
@@ -782,6 +810,7 @@ class VectorizedBacktestEngine:
                 asset_class=asset_class,
             ),
             summary=perf_metrics.to_dict(),
+            **_extract_data_pit_kwargs(self.data),
         )
 
     def run(

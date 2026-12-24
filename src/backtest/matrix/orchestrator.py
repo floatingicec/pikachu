@@ -35,7 +35,17 @@ from src.backtest.matrix.types import (
     StrategyWindowRow,
     sanitize_json_float,
 )
-from src.backtest.validation import deflated_sharpe_ratio
+from src.backtest.validation import (
+    bootstrap_performance_ci,
+    deflated_sharpe_ratio,
+    export_html_tearsheet,
+    hansen_spa_bootstrap,
+    probability_of_backtest_overfitting,
+)
+from src.backtest.validation_pillars import (
+    evaluate_strategy_promotion,
+    run_crisis_and_regime_stress,
+)
 from src.core.config import PROJECT_ROOT
 from src.data import unified_dao
 
@@ -152,6 +162,10 @@ def save_matrix_snapshot(result: MatrixRunResult, cache_key: str = "default_snap
         "n_trials": int(result.n_trials),
         "generated_at": str(result.generated_at),
         "data_status": str(result.data_status),
+        "data_snapshot_ids": list(result.data_snapshot_ids),
+        "data_grading": int(result.data_grading),
+        "pit_warnings": list(result.pit_warnings),
+        "validation_report": _sanitize_json_obj(result.validation_report),
     }
     json_str = json.dumps(payload, indent=2, default=str, allow_nan=False)
     primary_path = _resolve_cache_path(key, fallback=False)
@@ -191,6 +205,10 @@ def load_matrix_snapshot(cache_key: str = "default_snapshot") -> MatrixRunResult
                 n_trials=int(payload.get("n_trials", 0)),
                 generated_at=str(payload.get("generated_at", "")),
                 data_status=str(payload.get("data_status", "VALID")),
+                data_snapshot_ids=list(payload.get("data_snapshot_ids", [])),
+                data_grading=int(payload.get("data_grading", 1)),
+                pit_warnings=list(payload.get("pit_warnings", [])),
+                validation_report=payload.get("validation_report"),
             )
             _SNAPSHOT_MEMORY_CACHE[key] = res
             return res
@@ -235,15 +253,160 @@ def _run_asset_class_runners(
 def _recompute_cross_matrix_dsr(
     rows: list[StrategyWindowRow], details: dict[str, StrategyDetail]
 ) -> int:
-    """Recompute DSR honestly across all valid strategy rows using total trials."""
-    valid_count = len([r for r in rows if r.data_status == "VALID"])
-    n_trials = max(1, valid_count)
-    for row in rows:
-        if row.row_id in details and row.data_status == "VALID":
-            daily_rets = details[row.row_id].daily_returns
-            dsr_res = deflated_sharpe_ratio(daily_rets, n_trials=n_trials, annualization=252)
-            row.dsr = sanitize_json_float(float(dsr_res.get("dsr", 0.0)))
+    """Recompute DSR honestly across all valid strategy rows using total trials and trial SR variance."""
+    valid_rows = [r for r in rows if r.data_status == "VALID" and r.row_id in details]
+    n_trials = max(1, len(valid_rows))
+    sr_daily: list[float] = []
+    for row in valid_rows:
+        arr = np.asarray(details[row.row_id].daily_returns, dtype=float)
+        arr = arr[np.isfinite(arr)]
+        if len(arr) > 1:
+            sd = float(np.std(arr, ddof=1))
+            if sd > 1e-12:
+                sr_daily.append(float(np.mean(arr)) / sd)
+    trials_sr_var = float(np.var(sr_daily, ddof=1)) if len(sr_daily) > 1 else None
+    for row in valid_rows:
+        dsr_res = deflated_sharpe_ratio(
+            details[row.row_id].daily_returns,
+            n_trials=n_trials,
+            annualization=252,
+            trials_sr_var=trials_sr_var,
+        )
+        row.dsr = sanitize_json_float(float(dsr_res.get("dsr", 0.0)))
     return n_trials
+
+
+def _detail_return_series(detail: StrategyDetail) -> pd.Series:
+    n = min(len(detail.dates), len(detail.daily_returns))
+    if n == 0:
+        return pd.Series(dtype=float)
+    idx = pd.to_datetime(detail.dates[:n], errors="coerce")
+    s = pd.Series(np.asarray(detail.daily_returns[:n], dtype=float), index=idx)
+    return s[s.index.notna()].dropna()
+
+
+def _run_matrix_cost_stress(
+    top_row: StrategyWindowRow,
+    rets: pd.Series,
+    config: MatrixConfig,
+    multipliers: tuple[float, ...],
+    n_trials: int,
+) -> dict[str, Any]:
+    from src.backtest.validation_pillars import _compute_slice_kpis, _estimate_breakeven_multiplier
+
+    arr = rets.to_numpy(dtype=float)
+    if len(arr) < 5:
+        return {"data_status": "UNAVAILABLE", "rows": [], "survives_2x": False, "breakeven_cost_multiplier": None}
+    base_bps = float(config.rates_tc_bps if top_row.asset_class == "Rates" else config.spot_tc_bps)
+    base_drag = (base_bps / 10000.0) * (max(1, int(top_row.n_trades)) * 2.0 / float(len(arr)))
+    rows_out: list[dict[str, Any]] = []
+    for mult in multipliers:
+        adj = arr - (float(mult) - 1.0) * base_drag
+        kpi = _compute_slice_kpis(adj)
+        dsr = deflated_sharpe_ratio(adj, n_trials=max(1, n_trials), annualization=252)
+        rows_out.append({
+            "multiplier": float(mult), "total_cost_bps": round(base_bps * float(mult), 2),
+            "sharpe": kpi["sharpe"], "total_return": kpi["total_return"],
+            "max_drawdown": kpi["max_drawdown"], "dsr": float(dsr.get("dsr", 0.0)),
+        })
+    row_2x = next((r for r in rows_out if abs(float(r["multiplier"]) - 2.0) < 1e-9), None)
+    return {
+        "data_status": "VALID", "rows": rows_out,
+        "survives_2x": bool(row_2x is not None and float(row_2x["sharpe"]) > 0.0),
+        "breakeven_cost_multiplier": _estimate_breakeven_multiplier(rows_out),
+    }
+
+
+def _run_matrix_randomized_windows(
+    panel: pd.DataFrame, *, n_draws: int = 60, seed: int = 42
+) -> dict[str, Any]:
+    from src.backtest.validation_pillars import _compute_slice_kpis, _summarize_distribution
+
+    n_bars, n_cols = panel.shape
+    min_win = min(126, max(20, n_bars // 3))
+    if n_bars < min_win or n_cols < 1:
+        return {"data_status": "UNAVAILABLE", "n_valid_draws": 0, "pct_positive_sharpe": 0.0, "draws": []}
+    rng = np.random.default_rng(seed)
+    hi_win = min(252, n_bars)
+    draws: list[dict[str, Any]] = []
+    for _ in range(max(1, int(n_draws))):
+        k = int(rng.integers(1, n_cols + 1))
+        cols = rng.choice(n_cols, size=k, replace=False)
+        win_len = int(rng.integers(min_win, hi_win + 1))
+        t0 = int(rng.integers(0, max(1, n_bars - win_len + 1)))
+        sl = panel.iloc[t0 : t0 + win_len, cols].mean(axis=1).dropna()
+        if len(sl) < 10:
+            continue
+        draws.append({"start_date": str(sl.index[0])[:10], "end_date": str(sl.index[-1])[:10], **_compute_slice_kpis(sl.to_numpy(dtype=float))})
+    if not draws:
+        return {"data_status": "UNAVAILABLE", "n_valid_draws": 0, "pct_positive_sharpe": 0.0, "draws": []}
+    sh_v = np.asarray([d["sharpe"] for d in draws], dtype=float)
+    return {
+        "data_status": "VALID", "n_valid_draws": len(draws), "pct_positive_sharpe": float(np.mean(sh_v > 0.0)),
+        "sharpe": _summarize_distribution(sh_v), "draws": draws,
+    }
+
+
+def _run_tiered_matrix_validation(
+    result: MatrixRunResult, config: MatrixConfig
+) -> dict[str, Any]:
+    """Run fast or full institutional validation across the matrix output."""
+    valid_rows = [r for r in result.rows if r.data_status == "VALID" and r.row_id in result.details]
+    if not valid_rows:
+        return {"tier": config.validation_tier, "data_status": "UNAVAILABLE", "warning": "No valid matrix rows."}
+    top_row = max(valid_rows, key=lambda r: float(r.sharpe) if r.sharpe is not None else -1e9)
+    top_rets = _detail_return_series(result.details[top_row.row_id])
+    panel = pd.DataFrame({r.row_id: _detail_return_series(result.details[r.row_id]) for r in valid_rows}).dropna(how="all").fillna(0.0)
+    is_full = config.validation_tier == "full"
+    boot = bootstrap_performance_ci(top_rets, method="stationary", n_bootstrap=1000 if is_full else 200, seed=42)
+    crisis = run_crisis_and_regime_stress(top_rets)
+    cost = _run_matrix_cost_stress(top_row, top_rets, config, (1.0, 2.0, 3.0, 5.0) if is_full else (1.0, 2.0, 3.0), result.n_trials)
+    pbo = probability_of_backtest_overfitting(panel) if panel.shape[1] >= 2 else {"pbo": float("nan"), "gate_status": "UNAVAILABLE"}
+    rand_wf = _run_matrix_randomized_windows(panel, n_draws=60, seed=42) if is_full else None
+    spa = hansen_spa_bootstrap(-panel.to_numpy(dtype=float), np.zeros(len(panel)), n_bootstrap=300, seed=42) if is_full and len(panel) >= 10 else None
+    row_2x = next((r for r in cost.get("rows", []) if abs(float(r["multiplier"]) - 2.0) < 1e-9), None)
+    decision = evaluate_strategy_promotion(
+        data_status=result.data_status, grading=result.data_grading, n_obs=len(top_rets),
+        sharpe=float(top_row.sharpe or 0.0), dsr=top_row.dsr,
+        pbo=float(pbo["pbo"]) if np.isfinite(pbo.get("pbo", float("nan"))) else None,
+        bootstrap_p_value=float(boot["p_value"]) if boot.get("data_status") == "VALID" else None,
+        spa_p_value=float(spa["p_value"]) if spa is not None else None,
+        randomized_wf_pct_positive=float(rand_wf["pct_positive_sharpe"]) if (rand_wf and rand_wf.get("data_status") == "VALID") else None,
+        cost_stress_2x_sharpe=float(row_2x["sharpe"]) if row_2x is not None else None,
+    )
+    return _sanitize_json_obj({
+        "tier": config.validation_tier, "data_status": "VALID", "top_row_id": top_row.row_id,
+        "bootstrap": boot, "crisis_stress": crisis, "cost_stress": cost, "pbo": pbo,
+        "randomized_wf": rand_wf, "spa": spa, "promotion_decision": decision.model_dump(),
+    })
+
+
+def export_matrix_html_tearsheet(
+    result: MatrixRunResult,
+    *,
+    row_id: str | None = None,
+    output_path: Path | str | None = None,
+) -> str:
+    """Export standalone HTML5 tearsheet for a matrix row with PIT snapshots & PromotionDecision."""
+    valid_rows = [r for r in result.rows if r.row_id in result.details]
+    if not valid_rows:
+        raise ValueError("MatrixRunResult has no rows with detail series to export.")
+    target = next((r for r in valid_rows if r.row_id == row_id), None) if row_id else max(valid_rows, key=lambda r: float(r.sharpe) if r.sharpe is not None else -1e9)
+    if target is None:
+        raise ValueError(f"row_id={row_id!r} not found in MatrixRunResult.")
+    detail = result.details[target.row_id]
+    rets = _detail_return_series(detail)
+    eq = pd.Series(np.cumprod(1.0 + rets.to_numpy(dtype=float)) * 100000.0, index=rets.index)
+    rep = result.validation_report or {}
+    return export_html_tearsheet(
+        rets, equity_curve=eq, title=f"Strategy Matrix Tearsheet — {target.row_id}",
+        dsr_result={"dsr": target.dsr, "n_trials": result.n_trials} if target.dsr is not None else None,
+        pbo_result=rep.get("pbo"), bootstrap_result=rep.get("bootstrap"),
+        data_snapshot_ids=result.data_snapshot_ids, data_grading=result.data_grading,
+        promotion_decision=rep.get("promotion_decision"), stress_result=rep.get("crisis_stress"),
+        randomized_wf_result=rep.get("randomized_wf"), pit_warnings=result.pit_warnings,
+        output_path=output_path,
+    )
 
 
 def _latest_detail_date(result: MatrixRunResult) -> dt.date | None:
@@ -357,7 +520,7 @@ def run_strategy_matrix(
     valid_rows = [r for r in rows if r.data_status == "VALID"]
     if not rows or not valid_rows:
         data_status = "UNAVAILABLE"
-    elif len(valid_rows) < len(rows):
+    elif len(valid_rows) < len(rows) or int(bundle.data_grading) >= 2:
         data_status = "DEGRADED"
     else:
         data_status = "VALID"
@@ -369,7 +532,12 @@ def run_strategy_matrix(
         warnings=list(bundle.warnings),
         n_trials=n_trials,
         data_status=data_status,
+        data_snapshot_ids=list(bundle.data_snapshot_ids),
+        data_grading=int(bundle.data_grading),
+        pit_warnings=list(bundle.pit_warnings),
     )
+    if config.validation_tier != "none":
+        result.validation_report = _run_tiered_matrix_validation(result, config)
 
     if use_cache:
         save_matrix_snapshot(result, cache_key=cache_key)
