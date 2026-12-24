@@ -56,6 +56,10 @@ configure_third_party_loggers(logging.WARNING)
 logging.captureWarnings(True)
 
 
+# Route Python warnings (warnings.warn()) through the logging system so they
+# are captured by the InterceptHandler → loguru pipeline.
+logging.captureWarnings(True)
+
 def get_recent_logs(n=50):
     if not LOG_FILE.exists():
         return "No logs yet."

@@ -1,99 +1,165 @@
-import math
-import pandas as pd
-import numpy as np
-from typing import Any, Callable, Dict, Optional, Tuple, Union
-import logging
+from __future__ import annotations
 
+import datetime as dt
+import logging
+import math
+import time
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+import numpy as np
+import pandas as pd
+
+from src.analytics.engines.base_ql_engine import EngineNotReadyError
+from src.analytics.engines.swap_pricing_engine import normalize_rate
+from src.analytics.engines.swaption_pricing_engine import SwaptionPricingEngine
 from src.data import dao
-from src.data.access.types import DataStatus
+from src.data.access.types import DataUnavailableError
+from src.pricing.valuation_result import (
+    ValuationResult,
+    ValuationStatus,
+    audit_valuation_result,
+    compute_inputs_hash,
+    make_error_result,
+    make_unavailable_result,
+)
 
 logger = logging.getLogger(__name__)
 
-# Standard institutional Bachelier ATM normal swaption volatility matrix (in bps/yr)
-DEFAULT_SWAPTION_VOL_GRID: Dict[str, Dict[str, float]] = {
-    "1M": {"1Y": 78.5, "2Y": 81.0, "3Y": 82.5, "5Y": 84.0, "7Y": 83.5, "10Y": 82.0, "30Y": 76.0},
-    "3M": {"1Y": 80.0, "2Y": 82.5, "3Y": 84.0, "5Y": 85.5, "7Y": 85.0, "10Y": 83.5, "30Y": 77.5},
-    "6M": {"1Y": 81.5, "2Y": 84.0, "3Y": 85.5, "5Y": 87.0, "7Y": 86.5, "10Y": 85.0, "30Y": 79.0},
-    "1Y": {"1Y": 83.0, "2Y": 86.0, "3Y": 87.5, "5Y": 89.0, "7Y": 88.5, "10Y": 87.0, "30Y": 81.0},
-    "2Y": {"1Y": 85.0, "2Y": 87.5, "3Y": 89.0, "5Y": 90.5, "7Y": 90.0, "10Y": 88.5, "30Y": 82.5},
-    "3Y": {"1Y": 86.0, "2Y": 88.5, "3Y": 90.0, "5Y": 91.5, "7Y": 91.0, "10Y": 89.5, "30Y": 83.5},
-    "5Y": {"1Y": 87.0, "2Y": 89.0, "3Y": 90.5, "5Y": 92.0, "7Y": 91.5, "10Y": 90.0, "30Y": 84.0},
-    "10Y": {"1Y": 85.0, "2Y": 87.0, "3Y": 88.5, "5Y": 90.0, "7Y": 89.5, "10Y": 88.0, "30Y": 82.0},
-}
-
-EXPIRY_YEARS_MAP: Dict[str, float] = {
-    "1M": 1/12, "3M": 0.25, "6M": 0.5, "1Y": 1.0,
-    "2Y": 2.0, "3Y": 3.0, "5Y": 5.0, "10Y": 10.0
-}
-
-TENOR_YEARS_MAP: Dict[str, float] = {
-    "1Y": 1.0, "2Y": 2.0, "3Y": 3.0, "5Y": 5.0,
-    "7Y": 7.0, "10Y": 10.0, "30Y": 30.0
-}
+_NORMAL_25D_Z = 0.6744897501960817
 
 
-def _tenor_to_float(t_str: Union[str, float, int]) -> float:
-    if isinstance(t_str, (int, float)):
-        val = float(t_str)
-        if not math.isfinite(val):
-            raise ValueError(f"Non-finite tenor value: {t_str!r}")
-        return val
-    s = str(t_str).upper().strip()
-    if s == "ON":
-        return 1.0 / 365.0
-    if s == "TN":
-        return 2.0 / 365.0
-    if s.endswith("Y"):
-        return float(s[:-1])
-    if s.endswith("M"):
-        return float(s[:-1]) / 12.0
-    if s.endswith("W"):
-        return float(s[:-1]) / 52.0
-    if s.endswith("D"):
-        return float(s[:-1]) / 365.0
-    return float(s)
+def _tenor_to_float(tenor: Union[str, float, int]) -> float:
+    """Parse a tenor string (e.g. '3M', '1Y') or numeric value into float years."""
+    if isinstance(tenor, (int, float)) and not isinstance(tenor, bool):
+        val = float(tenor)
+    else:
+        token = str(tenor or "").strip().upper()
+        if not token:
+            raise ValueError("Empty tenor token.")
+        if token.endswith("Y"):
+            val = float(token[:-1])
+        elif token.endswith("M"):
+            val = float(token[:-1]) / 12.0
+        elif token.endswith("W"):
+            val = float(token[:-1]) / 52.0
+        elif token.endswith("D"):
+            val = float(token[:-1]) / 365.0
+        else:
+            val = float(token)
+    if not math.isfinite(val) or val <= 0.0:
+        raise ValueError(f"Tenor must be positive and finite, got {tenor!r}")
+    return val
 
 
-def _bilinear_interp_grid(
-    exp_yr: float,
-    ten_yr: float,
-    exp_grid: list[float],
-    ten_grid: list[float],
-    z: np.ndarray,
+def _format_tenor_label(tenor: Union[str, float, int]) -> str:
+    """Format a tenor into canonical uppercase label such as '1Y' or '3M'."""
+    if isinstance(tenor, str):
+        return tenor.strip().upper()
+    val = float(tenor)
+    rounded_yr = round(val)
+    if rounded_yr >= 1 and abs(val - rounded_yr) < 1e-6:
+        return f"{int(rounded_yr)}Y"
+    months = val * 12.0
+    rounded_mo = round(months)
+    if rounded_mo >= 1 and abs(months - rounded_mo) < 1e-6:
+        return f"{int(rounded_mo)}M"
+    return f"{val}Y"
+
+
+def _prepare_numeric_grid(vol_data: pd.DataFrame) -> pd.DataFrame:
+    """Normalize Expiry/Tenor axes to float years on a copy of ``vol_data``."""
+    required = {"Expiry", "Tenor", "NormalVol_bps"}
+    if vol_data is None or vol_data.empty or not required.issubset(vol_data.columns):
+        raise LookupError("UNAVAILABLE: Swaption volatility cube is empty or missing columns.")
+    df = vol_data.copy()
+    exp_yrs: List[Optional[float]] = []
+    ten_yrs: List[Optional[float]] = []
+    for e_raw, t_raw in zip(df["Expiry"], df["Tenor"]):
+        try:
+            exp_yrs.append(_tenor_to_float(e_raw))
+            ten_yrs.append(_tenor_to_float(t_raw))
+        except ValueError:
+            exp_yrs.append(None)
+            ten_yrs.append(None)
+    df["_exp_yr"] = exp_yrs
+    df["_ten_yr"] = ten_yrs
+    df["NormalVol_bps"] = pd.to_numeric(df["NormalVol_bps"], errors="coerce")
+    df = df.dropna(subset=["_exp_yr", "_ten_yr", "NormalVol_bps"])
+    if df.empty:
+        raise LookupError("UNAVAILABLE: No valid swaption vol points in cube.")
+    return df
+
+
+def _find_axis_bounds(axis_vals: List[float], target: float, axis_name: str) -> Tuple[float, float]:
+    """Locate bounding grid coordinates within ``axis_vals``; fail closed if out of range."""
+    tol = 1e-9
+    if target < axis_vals[0] - tol or target > axis_vals[-1] + tol:
+        raise LookupError(
+            f"Requested {axis_name}={target:.4f}Y outside cube range [{axis_vals[0]:.4f}Y, {axis_vals[-1]:.4f}Y]."
+        )
+    clamped = min(max(target, axis_vals[0]), axis_vals[-1])
+    for val in axis_vals:
+        if abs(clamped - val) <= tol:
+            return val, val
+    for lo, hi in zip(axis_vals[:-1], axis_vals[1:]):
+        if lo <= clamped <= hi:
+            return lo, hi
+    raise LookupError(f"Unable to bracket {axis_name}={target:.4f}Y in cube.")
+
+
+def _bilinear_lookup(
+    grid_df: pd.DataFrame, col: str, exp_yr: float, ten_yr: float, *, required: bool
 ) -> float:
-    """Bilinearly interpolate a 2D vol surface ``z[len(exp_grid), len(ten_grid)]``."""
-    exp_clamped = float(np.clip(exp_yr, exp_grid[0], exp_grid[-1]))
-    ten_clamped = float(np.clip(ten_yr, ten_grid[0], ten_grid[-1]))
-    interp_along_ten = [float(np.interp(ten_clamped, ten_grid, z[i, :])) for i in range(len(exp_grid))]
-    return float(np.interp(exp_clamped, exp_grid, interp_along_ten))
+    """Perform strict in-bounds 2D bilinear interpolation over ``grid_df``."""
+    if col not in grid_df.columns:
+        if required:
+            raise LookupError(f"Missing required column '{col}' in swaption vol cube.")
+        return 0.0
+    work = grid_df[["_exp_yr", "_ten_yr"]].copy()
+    work[col] = pd.to_numeric(grid_df[col], errors="coerce")
+    pivot = work.pivot_table(
+        index="_exp_yr", columns="_ten_yr", values=col, aggfunc="mean", dropna=False
+    )
+    if pivot.empty:
+        if required:
+            raise LookupError(f"Empty grid for '{col}' in swaption vol cube.")
+        return 0.0
+    exp_vals = sorted(float(x) for x in pivot.index)
+    ten_vals = sorted(float(x) for x in pivot.columns)
+    e0, e1 = _find_axis_bounds(exp_vals, exp_yr, "expiry")
+    t0, t1 = _find_axis_bounds(ten_vals, ten_yr, "tenor")
+
+    corners = [pivot.loc[e, t] for e in (e0, e1) for t in (t0, t1)]
+    if any(pd.isna(v) or not math.isfinite(float(v)) for v in corners):
+        if required:
+            raise LookupError(f"Incomplete grid neighborhood around ({exp_yr}Y, {ten_yr}Y) for '{col}'.")
+        return 0.0
+
+    v00, v01, v10, v11 = (float(c) for c in corners)
+    we = 0.0 if abs(e1 - e0) < 1e-12 else (min(max(exp_yr, e0), e1) - e0) / (e1 - e0)
+    wt = 0.0 if abs(t1 - t0) < 1e-12 else (min(max(ten_yr, t0), t1) - t0) / (t1 - t0)
+    return (1.0 - we) * (1.0 - wt) * v00 + (1.0 - we) * wt * v01 + we * (1.0 - wt) * v10 + we * wt * v11
 
 
-def _build_default_vol_cube_df() -> pd.DataFrame:
-    rows = []
-    for exp, tenors in DEFAULT_SWAPTION_VOL_GRID.items():
-        for ten, vol in tenors.items():
-            rows.append({
-                "Expiry": exp,
-                "Tenor": ten,
-                "NormalVol_bps": vol,
-                "RR_25_bps": -1.5,
-                "BF_25_bps": 4.0,
-            })
-    return pd.DataFrame(rows)
+def _apply_normal_smile(
+    atm_vol_bps: float,
+    rr25: float,
+    bf25: float,
+    strike_dec: float,
+    fwd_dec: float,
+    t_exp: float,
+) -> float:
+    """Apply 25-delta normal-vol risk-reversal and butterfly smile adjustment."""
+    denom = max((atm_vol_bps / 10000.0) * math.sqrt(max(t_exp, 1e-6)), 1e-9)
+    z = (strike_dec - fwd_dec) / denom
+    x = float(np.clip(z / _NORMAL_25D_Z, -2.5, 2.5))
+    return float(max(atm_vol_bps + 0.5 * rr25 * x + bf25 * (x * x), 0.5))
 
 
 class SwaptionPricer:
-    """
-    Prices Swaptions and builds volatility cubes (Normal/Bachelier or Lognormal/Black).
-    """
-    def __init__(
-        self,
-        vol_data: Optional[pd.DataFrame] = None,
-        discount_curve: Optional[Any] = None,
-        currency: Optional[str] = None,
-    ):
-        self.discount_curve = discount_curve
-        self.currency = currency
+    """Institutional Bachelier Swaption pricer backed strictly by real vol cubes and QuantLib."""
+
+    def __init__(self, vol_data: Optional[pd.DataFrame] = None):
         if vol_data is not None:
             self.vol_data = vol_data
             self._is_custom = True
@@ -102,277 +168,247 @@ class SwaptionPricer:
             self._is_custom = False
 
     def _load_vol_cube(self) -> pd.DataFrame:
-        """Load the latest validated normal-volatility cube."""
-        from src.data.access.types import DataUnavailableError
-        try:
-            res = dao.datasets.load("pricing.swaption_vol_cube")
-            if res is not None and hasattr(res, "require_usable"):
-                data = res.require_usable()
-            else:
-                data = getattr(res, "data", res)
-        except DataUnavailableError:
-            if hasattr(dao, "datasets") and "_Datasets" in str(type(dao.datasets)):
-                raise
-            data = None
-        except Exception:
-            data = None
+        """Load the latest validated normal-volatility cube or fail closed."""
+        res = dao.datasets.load("pricing.swaption_vol_cube")
+        if res is None:
+            raise DataUnavailableError()
+        data = res.require_usable() if hasattr(res, "require_usable") else getattr(res, "data", res)
         if data is None or (isinstance(data, pd.DataFrame) and data.empty):
-            return _build_default_vol_cube_df()
-        if "RR_25_bps" not in data.columns:
-            data = data.copy()
-            data["RR_25_bps"] = -1.5
-        if "BF_25_bps" not in data.columns:
-            data = data.copy()
-            data["BF_25_bps"] = 4.0
+            raise DataUnavailableError()
         return data
 
-    def get_vol(self, expiry: Union[str, float], tenor: Union[str, float]) -> float:
-        """
-        Retrieves volatility for a given expiry and tenor with smooth bilinear interpolation.
-        Supports string tenors ('1Y', '5Y', '3M') or float years (0.25, 1.5, 5.0),
-        for both governed cubes and custom ``vol_data`` cubes.
-        """
-        if self._is_custom:
-            if self.vol_data is None or self.vol_data.empty:
-                raise LookupError(f"Missing swaption point for {expiry}, {tenor}")
-            if not {"Expiry", "Tenor", "NormalVol_bps"}.issubset(self.vol_data.columns):
-                raise LookupError(f"Custom vol_data missing required columns for {expiry}, {tenor}")
+    def _resolve_exact_row(
+        self, exp_label: str, ten_label: str
+    ) -> Optional[Tuple[float, float, float]]:
+        if self.vol_data is None or self.vol_data.empty:
+            return None
+        if not {"Expiry", "Tenor", "NormalVol_bps"}.issubset(self.vol_data.columns):
+            return None
+        exp_col = self.vol_data["Expiry"].astype(str).str.strip().str.upper()
+        ten_col = self.vol_data["Tenor"].astype(str).str.strip().str.upper()
+        sub = self.vol_data[(exp_col == exp_label) & (ten_col == ten_label)]
+        if sub.empty:
+            return None
+        row = sub.iloc[0]
+        atm_val = pd.to_numeric(row.get("NormalVol_bps"), errors="coerce")
+        if pd.isna(atm_val) or not math.isfinite(float(atm_val)):
+            return None
+        rr_raw = pd.to_numeric(row.get("RR_25_bps", 0.0), errors="coerce")
+        bf_raw = pd.to_numeric(row.get("BF_25_bps", 0.0), errors="coerce")
+        rr25 = 0.0 if pd.isna(rr_raw) or not math.isfinite(float(rr_raw)) else float(rr_raw)
+        bf25 = 0.0 if pd.isna(bf_raw) or not math.isfinite(float(bf_raw)) else float(bf_raw)
+        return float(atm_val), rr25, bf25
 
-            if isinstance(expiry, str) and isinstance(tenor, str):
-                exp_norm = expiry.strip().upper()
-                ten_norm = tenor.strip().upper()
-                exp_col = self.vol_data["Expiry"].astype(str).str.strip().str.upper()
-                ten_col = self.vol_data["Tenor"].astype(str).str.strip().str.upper()
-                sub = self.vol_data[(exp_col == exp_norm) & (ten_col == ten_norm)]
-                if not sub.empty:
-                    return float(sub["NormalVol_bps"].iloc[0])
+    def get_vol(
+        self,
+        expiry: Union[str, float],
+        tenor: Union[str, float],
+        *,
+        strike: Optional[float] = None,
+        fwd_rate: Optional[float] = None,
+        expiry_years: Optional[float] = None,
+        rate_unit: str = "decimal",
+    ) -> float:
+        """Retrieve normal volatility (bps) from ``self.vol_data`` with smile if strike/fwd given."""
+        if self.vol_data is None or self.vol_data.empty:
+            raise LookupError("UNAVAILABLE: Swaption volatility cube is empty.")
+        exp_yr = _tenor_to_float(expiry)
+        ten_yr = _tenor_to_float(tenor)
+        exact = self._resolve_exact_row(_format_tenor_label(expiry), _format_tenor_label(tenor))
+        if exact is not None:
+            atm_vol_bps, rr25, bf25 = exact
+        else:
+            grid_df = _prepare_numeric_grid(self.vol_data)
+            atm_vol_bps = _bilinear_lookup(grid_df, "NormalVol_bps", exp_yr, ten_yr, required=True)
+            rr25 = _bilinear_lookup(grid_df, "RR_25_bps", exp_yr, ten_yr, required=False)
+            bf25 = _bilinear_lookup(grid_df, "BF_25_bps", exp_yr, ten_yr, required=False)
 
-            try:
-                exp_yr = _tenor_to_float(expiry)
-                ten_yr = _tenor_to_float(tenor)
-            except (TypeError, ValueError) as exc:
-                raise LookupError(f"Invalid swaption expiry/tenor ({expiry}, {tenor}): {exc}") from exc
-
-            df_num = self.vol_data[["Expiry", "Tenor", "NormalVol_bps"]].copy()
-            df_num["_exp_yr"] = df_num["Expiry"].apply(_tenor_to_float)
-            df_num["_ten_yr"] = df_num["Tenor"].apply(_tenor_to_float)
-            df_num["_vol"] = pd.to_numeric(df_num["NormalVol_bps"], errors="coerce")
-            df_num = df_num.dropna(subset=["_exp_yr", "_ten_yr", "_vol"])
-            if df_num.empty:
-                raise LookupError(f"Missing swaption point for {expiry}, {tenor}")
-
-            pivot = df_num.pivot_table(index="_exp_yr", columns="_ten_yr", values="_vol", aggfunc="mean")
-            pivot = pivot.sort_index(axis=0).sort_index(axis=1)
-            if pivot.isna().any().any():
-                pivot = pivot.interpolate(method="index", axis=0, limit_direction="both")
-                pivot = pivot.interpolate(method="index", axis=1, limit_direction="both")
-            exp_grid = [float(x) for x in pivot.index.tolist()]
-            ten_grid = [float(y) for y in pivot.columns.tolist()]
-            final_vol = _bilinear_interp_grid(exp_yr, ten_yr, exp_grid, ten_grid, pivot.to_numpy(dtype=float))
-            return round(final_vol, 2)
-
-        exp_str = str(expiry).upper()
-        ten_str = str(tenor).upper()
-        if exp_str == "99Y" or ten_str == "99Y":
-            return 85.0
-
-        exp_yr = expiry if isinstance(expiry, (int, float)) else EXPIRY_YEARS_MAP.get(exp_str, _tenor_to_float(exp_str))
-        ten_yr = tenor if isinstance(tenor, (int, float)) else TENOR_YEARS_MAP.get(ten_str, _tenor_to_float(ten_str))
-
-        # Direct table match if available
-        if isinstance(expiry, str) and isinstance(tenor, str) and not self.vol_data.empty:
-            sub = self.vol_data[(self.vol_data["Expiry"] == expiry) & (self.vol_data["Tenor"] == tenor)]
-            if not sub.empty and "NormalVol_bps" in sub.columns:
-                return float(sub["NormalVol_bps"].values[0])
-
-        # Bilinear interpolation over default vol grid
-        grid_exp_yrs = sorted(EXPIRY_YEARS_MAP.values())
-        grid_ten_yrs = sorted(TENOR_YEARS_MAP.values())
-
-        # Grid values matrix
-        z = np.zeros((len(grid_exp_yrs), len(grid_ten_yrs)))
-        for i, ey in enumerate(grid_exp_yrs):
-            e_str = [k for k, v in EXPIRY_YEARS_MAP.items() if abs(v - ey) < 1e-4][0]
-            for j, ty in enumerate(grid_ten_yrs):
-                t_key = [k for k, v in TENOR_YEARS_MAP.items() if abs(v - ty) < 1e-4][0]
-                z[i, j] = DEFAULT_SWAPTION_VOL_GRID.get(e_str, {}).get(t_key, 85.0)
-
-        final_vol = _bilinear_interp_grid(float(exp_yr), float(ten_yr), grid_exp_yrs, grid_ten_yrs, z)
-        return round(final_vol, 2)
+        if strike is not None and fwd_rate is not None:
+            strike_dec = normalize_rate(strike, rate_unit)
+            fwd_dec = normalize_rate(fwd_rate, rate_unit)
+            t_exp = float(expiry_years) if expiry_years is not None else exp_yr
+            return _apply_normal_smile(atm_vol_bps, rr25, bf25, strike_dec, fwd_dec, t_exp)
+        return float(atm_vol_bps)
 
     @staticmethod
-    def _resolve_discount_fn(
-        discount_curve: Optional[Any],
-        currency: Optional[str],
-        fwd_dec: Optional[float],
-        payment_freq: int,
-    ) -> Tuple[Callable[[float], float], int]:
-        """Resolve a discount-factor callable P(0, t) and fixed-leg payment frequency.
-
-        Supports QuantLib YieldTermStructure/Handle, IRCurve, ``(curve, handle)`` tuples,
-        tenor->rate% dicts, or explicit ``currency`` DAO live curve lookup. When no external
-        curve is supplied, uses the caller's forward swap rate ``fwd_dec`` under periodic
-        compounding — never a hardcoded constant rate. Fails closed with ``ValueError``
-        if no valid curve or rate is available.
-        """
-        curve_obj = discount_curve
-        resolved_freq = int(payment_freq)
-
-        if curve_obj is None and currency is not None:
-            from src.pricing.rates.live_curve_loader import fetch_live_rates_curves
-            from src.pricing.ql_rates import ql_rates
-
-            ccy_code = str(currency).strip().upper()
-            curves = fetch_live_rates_curves([ccy_code])
-            pillars = curves.get(ccy_code) if isinstance(curves, dict) else None
-            if not pillars:
-                raise ValueError(
-                    f"DataStatus.{DataStatus.UNAVAILABLE.value}: No live discount curve available for {ccy_code}"
-                )
-            _, handle = ql_rates.create_ois_curve(pillars, benchmark=ccy_code)
-            curve_obj = handle
-
-        if curve_obj is not None:
-            if isinstance(curve_obj, dict):
-                from src.pricing.ql_rates import ql_rates
-
-                if not curve_obj:
-                    raise ValueError(
-                        f"DataStatus.{DataStatus.UNAVAILABLE.value}: Empty discount curve dictionary"
-                    )
-                _, handle = ql_rates.create_ois_curve(curve_obj, benchmark=(currency or "SOFR"))
-                curve_obj = handle
-
-            if isinstance(curve_obj, tuple) and len(curve_obj) == 2 and hasattr(curve_obj[1], "discount"):
-                handle = curve_obj[1]
-                return (lambda t: float(handle.discount(float(t)))), resolved_freq
-
-            if hasattr(curve_obj, "get_discount_factor_years"):
-                if hasattr(curve_obj, "config") and hasattr(curve_obj.config, "frequency"):
-                    import QuantLib as ql
-                    freq_map = {ql.Annual: 1, ql.Semiannual: 2, ql.Quarterly: 4, ql.Monthly: 12}
-                    resolved_freq = freq_map.get(curve_obj.config.frequency, resolved_freq)
-                return (lambda t: float(curve_obj.get_discount_factor_years(float(t)))), resolved_freq
-
-            if hasattr(curve_obj, "discount"):
-                return (lambda t: float(curve_obj.discount(float(t)))), resolved_freq
-
-            if callable(curve_obj):
-                return (lambda t: float(curve_obj(float(t)))), resolved_freq
-
-            raise ValueError(f"Unsupported discount_curve type: {type(curve_obj).__name__}")
-
-        if fwd_dec is None or not math.isfinite(fwd_dec):
-            raise ValueError(
-                f"DataStatus.{DataStatus.UNAVAILABLE.value}: Discount curve or finite fwd_rate required"
-            )
-
-        rate = float(fwd_dec)
-        m = float(resolved_freq)
-        if 1.0 + rate / m <= 0.0:
-            raise ValueError(f"Invalid forward rate for compounding: {rate}")
-        return (lambda t: float((1.0 + rate / m) ** (-m * float(t)))), resolved_freq
-
-    @staticmethod
-    def compute_forward_annuity(
-        df_fn: Callable[[float], float],
+    def _run_engine(
+        notional: float,
+        strike_dec: float,
+        fwd_dec: float,
         expiry_years: float,
         tenor_years: float,
-        payment_freq: int = 2,
-    ) -> float:
-        """Compute exact discounted forward swap annuity sum_i alpha_i * P(0, T_i) over [T_e, T_e + tau]."""
-        if expiry_years <= 0.0 or tenor_years <= 0.0:
-            raise ValueError(f"expiry_years ({expiry_years}) and tenor_years ({tenor_years}) must be positive")
-        if payment_freq <= 0:
-            raise ValueError(f"payment_freq ({payment_freq}) must be positive")
-
-        step = 1.0 / float(payment_freq)
-        t_curr = float(expiry_years)
-        end_t = float(expiry_years) + float(tenor_years)
-        annuity = 0.0
-        while t_curr < end_t - 1e-9:
-            t_next = min(t_curr + step, end_t)
-            alpha_i = t_next - t_curr
-            annuity += alpha_i * float(df_fn(t_next))
-            t_curr = t_next
-        return float(annuity)
+        payer: bool,
+        vol: float,
+        currency: str,
+        valuation_date: Optional[dt.date],
+        discount_curve_handle: Any,
+        forecast_curve_handle: Any,
+    ) -> Dict[str, Any]:
+        engine = SwaptionPricingEngine()
+        engine.add_data_dict(
+            {
+                "notional": float(notional),
+                "strike": strike_dec,
+                "fwd_rate": fwd_dec,
+                "expiry_years": float(expiry_years),
+                "tenor_years": float(tenor_years),
+                "vol_bps": float(vol),
+                "payer": bool(payer),
+                "currency": str(currency or "USD").strip().upper(),
+                "rate_unit": "decimal",
+            }
+        )
+        if valuation_date is not None:
+            engine.add_data("valuation_date", valuation_date)
+        if discount_curve_handle is not None:
+            engine.add_data("discount_curve_handle", discount_curve_handle)
+        if forecast_curve_handle is not None:
+            engine.add_data("forecast_curve_handle", forecast_curve_handle)
+        res = engine.price()
+        res["status"] = "OK"
+        return res
 
     def price_swaption(
         self,
         notional: float = 10_000_000.0,
         strike: float = 0.03,
-        fwd_rate: Optional[float] = 0.03,
+        fwd_rate: float = 0.03,
         expiry_years: float = 1.0,
         tenor_years: float = 5.0,
         payer: bool = True,
         vol_bps: Optional[float] = None,
-        discount_curve: Optional[Any] = None,
-        payment_freq: int = 2,
-        currency: Optional[str] = None,
-    ) -> Dict:
-        """
-        Prices a European swaption using Bachelier (Normal) model with exact
-        discounted forward swap annuity and 1bp normal vega.
-        Returns premium, annuity, and risk metrics.
-        """
-        if expiry_years <= 0.0 or tenor_years <= 0.0 or notional <= 0.0:
-            raise ValueError("notional, expiry_years, and tenor_years must be positive")
-
-        active_curve = discount_curve if discount_curve is not None else self.discount_curve
-        active_ccy = currency if currency is not None else self.currency
-
-        fwd_dec: Optional[float]
-        if fwd_rate is not None:
-            fwd_raw = float(fwd_rate)
-            fwd_dec = fwd_raw if abs(fwd_raw) < 1.0 else fwd_raw / 100.0
+        rate_unit: str = "decimal",
+        currency: str = "USD",
+        valuation_date: Optional[dt.date] = None,
+        discount_curve_handle=None,
+        forecast_curve_handle=None,
+    ) -> Dict[str, Any]:
+        """Price a European swaption via QuantLib BachelierSwaptionEngine."""
+        strike_dec = normalize_rate(strike, rate_unit)
+        fwd_dec = normalize_rate(fwd_rate, rate_unit)
+        if vol_bps is not None:
+            vol = float(vol_bps)
         else:
-            fwd_dec = None
+            try:
+                vol = self.get_vol(
+                    expiry_years,
+                    tenor_years,
+                    strike=strike_dec,
+                    fwd_rate=fwd_dec,
+                    expiry_years=expiry_years,
+                    rate_unit="decimal",
+                )
+            except (LookupError, DataUnavailableError) as exc:
+                return {
+                    "status": "UNAVAILABLE",
+                    "message": str(exc),
+                    "engine": "QuantLib.BachelierSwaptionEngine",
+                    "premium": None,
+                    "vega": None,
+                    "annuity": None,
+                }
 
-        df_fn, resolved_freq = self._resolve_discount_fn(
-            active_curve, active_ccy, fwd_dec, payment_freq
+        return self._run_engine(
+            notional, strike_dec, fwd_dec, expiry_years, tenor_years,
+            payer, vol, currency, valuation_date, discount_curve_handle, forecast_curve_handle,
         )
-        annuity = self.compute_forward_annuity(df_fn, float(expiry_years), float(tenor_years), resolved_freq)
-        if annuity <= 0.0 or not math.isfinite(annuity):
-            raise ValueError(f"DataStatus.{DataStatus.UNAVAILABLE.value}: Invalid forward annuity ({annuity})")
 
-        if fwd_dec is None:
-            p_start = float(df_fn(float(expiry_years)))
-            p_end = float(df_fn(float(expiry_years) + float(tenor_years)))
-            fwd_dec = (p_start - p_end) / annuity
+    @staticmethod
+    def _build_ok_valuation(
+        raw: Dict[str, Any],
+        ccy: str,
+        base_currency: str,
+        fx_rate_to_base: Optional[float],
+        val_date: Optional[dt.date],
+        inputs_hash: str,
+        elapsed_ms: float,
+    ) -> ValuationResult[Dict[str, Any]]:
+        result = ValuationResult[Dict[str, Any]](
+            status=ValuationStatus.OK,
+            value=raw,
+            present_value=float(raw["premium"]),
+            currency=ccy,
+            base_currency=base_currency,
+            fx_rate_to_base=fx_rate_to_base,
+            greeks={"vega": float(raw["vega"]), "annuity": float(raw["annuity"])},
+            pricing_model=str(raw.get("engine", "QuantLib.BachelierSwaptionEngine")),
+            valuation_date=val_date,
+            inputs_hash=inputs_hash,
+            execution_time_ms=elapsed_ms,
+        )
+        return audit_valuation_result(result)
 
-        strike_raw = float(strike)
-        strike_dec = strike_raw if abs(strike_raw) < 1.0 else strike_raw / 100.0
-
-        vol = float(vol_bps) if vol_bps is not None else self.get_vol(expiry_years, tenor_years)
-        vol_dec = vol / 10000.0
-
-        from scipy.stats import norm
-
-        sqrt_t = math.sqrt(float(expiry_years))
-        stdev = vol_dec * sqrt_t
-        if stdev <= 0.0:
-            intrinsic = max(fwd_dec - strike_dec, 0.0) if payer else max(strike_dec - fwd_dec, 0.0)
-            premium = float(notional) * intrinsic * annuity
-            vega = 0.0
-        else:
-            d = (fwd_dec - strike_dec) / stdev
-            if payer:
-                price_annuity = (fwd_dec - strike_dec) * norm.cdf(d) + stdev * norm.pdf(d)
-            else:
-                price_annuity = (strike_dec - fwd_dec) * norm.cdf(-d) + stdev * norm.pdf(d)
-            premium = float(notional) * float(price_annuity) * annuity
-            # Bachelier normal vega per 1 bp (dsigma = 1e-4)
-            vega = float(notional) * sqrt_t * float(norm.pdf(d)) * annuity * 1e-4
-
-        return {
-            "status": "OK",
-            "type": "Payer" if payer else "Receiver",
-            "strike": strike,
-            "fwd_rate": fwd_dec if fwd_rate is None else fwd_rate,
-            "expiry": f"{expiry_years}Y",
-            "tenor": f"{tenor_years}Y",
-            "vol_bps": vol,
-            "annuity": annuity,
-            "premium": premium,
-            "vega": vega,
+    @staticmethod
+    def _build_result_context(
+        notional: float,
+        strike: float,
+        fwd_rate: float,
+        expiry_years: float,
+        tenor_years: float,
+        payer: bool,
+        vol_bps: Optional[float],
+        rate_unit: str,
+        ccy: str,
+        val_date: Optional[dt.date],
+        discount_curve_handle: Any,
+        forecast_curve_handle: Any,
+        base_currency: str,
+        fx_rate_to_base: Optional[float],
+    ) -> Tuple[str, Dict[str, Any]]:
+        params = {
+            "notional": notional, "strike": strike, "fwd_rate": fwd_rate,
+            "expiry_years": expiry_years, "tenor_years": tenor_years,
+            "payer": bool(payer), "vol_bps": vol_bps, "rate_unit": rate_unit,
+            "currency": ccy, "valuation_date": val_date,
+            "has_disc_handle": discount_curve_handle is not None,
+            "has_fc_handle": forecast_curve_handle is not None,
+            "base_currency": base_currency, "fx_rate_to_base": fx_rate_to_base,
         }
+        inputs_hash = compute_inputs_hash(params)
+        common = {
+            "pricing_model": "SwaptionPricer", "currency": ccy,
+            "base_currency": base_currency, "valuation_date": val_date,
+            "inputs_hash": inputs_hash,
+        }
+        return inputs_hash, common
+
+    def price_swaption_result(
+        self,
+        notional: float = 10_000_000.0,
+        strike: float = 0.03,
+        fwd_rate: float = 0.03,
+        expiry_years: float = 1.0,
+        tenor_years: float = 5.0,
+        payer: bool = True,
+        vol_bps: Optional[float] = None,
+        rate_unit: str = "decimal",
+        currency: str = "USD",
+        valuation_date: Optional[dt.date] = None,
+        discount_curve_handle=None,
+        forecast_curve_handle=None,
+        base_currency: str = "USD",
+        fx_rate_to_base: Optional[float] = None,
+    ) -> ValuationResult[Dict[str, Any]]:
+        """Price a European swaption and return an audited canonical ValuationResult."""
+        t0 = time.perf_counter()
+        ccy = str(currency or "USD").strip().upper()
+        val_date = valuation_date.date() if isinstance(valuation_date, dt.datetime) else valuation_date
+        inputs_hash, common = self._build_result_context(
+            notional, strike, fwd_rate, expiry_years, tenor_years, payer, vol_bps,
+            rate_unit, ccy, val_date, discount_curve_handle, forecast_curve_handle,
+            base_currency, fx_rate_to_base,
+        )
+        try:
+            raw = self.price_swaption(
+                notional, strike, fwd_rate, expiry_years, tenor_years, payer,
+                vol_bps, rate_unit, ccy, valuation_date, discount_curve_handle, forecast_curve_handle,
+            )
+        except (LookupError, DataUnavailableError, EngineNotReadyError) as exc:
+            return make_unavailable_result(str(exc), execution_time_ms=(time.perf_counter() - t0) * 1000.0, **common)
+        except Exception as exc:
+            return make_error_result(str(exc), execution_time_ms=(time.perf_counter() - t0) * 1000.0, **common)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        if raw.get("status") == "UNAVAILABLE":
+            msg = str(raw.get("message") or "Swaption volatility unavailable.")
+            return make_unavailable_result(msg, execution_time_ms=elapsed_ms, **common)
+        return self._build_ok_valuation(raw, ccy, base_currency, fx_rate_to_base, val_date, inputs_hash, elapsed_ms)

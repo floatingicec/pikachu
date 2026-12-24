@@ -27,7 +27,13 @@ logger = logging.getLogger(__name__)
 _VOL_TENORS: tuple[str, ...] = ("1W", "2W", "1M", "3M")
 _VOL_QUOTE_TYPES: tuple[str, ...] = ("ATM", "25R", "25B", "10R", "10B")
 _FWD_TENORS: tuple[str, ...] = ("1W", "1M", "3M")
-_USD_OIS_CANDIDATES: tuple[str, ...] = ("USOSFR1 Curncy", "USGG3M Index")
+_USD_OIS_CANDIDATES: tuple[str, ...] = (
+    "SOFRRATE Index",
+    "USOSFR1Z Curncy",
+    "USOSFR1M Curncy",
+    "USOSFR1 Curncy",
+    "USGG3M Index",
+)
 _MIN_SERIES_OBS: int = 20
 
 _PIP_SCALE_1: frozenset[str] = frozenset({"KRW", "IDR", "TWD", "PHP", "CLP", "COP", "VND", "ARS"})
@@ -172,20 +178,29 @@ def _select_best_vol_alias(
     candidates: Sequence[str],
     available_symbols: set[str],
     close_df: pd.DataFrame | None,
+    end_date: dt.date | dt.datetime | pd.Timestamp | None = None,
 ) -> str | None:
-    """Pick the deepest, freshest candidate in close_df (or first available if close_df is None)."""
+    """Pick the deepest, freshest candidate up to ``end_date`` (or first available if close_df is None)."""
     present = [(idx, c) for idx, c in enumerate(candidates) if c in available_symbols]
     if not present:
         return None
     if close_df is None:
         return present[0][1]
 
+    if end_date is not None:
+        end_ts = pd.Timestamp(end_date)
+        end_d = end_ts.tz_convert("UTC").date() if end_ts.tzinfo is not None else end_ts.date()
+        dt_idx = pd.DatetimeIndex(close_df.index)
+        idx_dates = dt_idx.tz_convert("UTC").date if dt_idx.tz is not None else dt_idx.date
+        scoped_df = close_df.loc[idx_dates <= end_d]
+    else:
+        scoped_df = close_df
     best_key: tuple[int, Any, int] | None = None
     best_sym: str | None = None
     for pref_idx, sym in present:
-        if sym not in close_df.columns:
+        if sym not in scoped_df.columns:
             continue
-        ser = pd.to_numeric(close_df[sym], errors="coerce").dropna()
+        ser = pd.to_numeric(scoped_df[sym], errors="coerce").dropna()
         if ser.empty:
             continue
         key = (int(ser.shape[0]), ser.index.max(), -pref_idx)
@@ -199,18 +214,15 @@ def resolve_fx_vol_aliases(
     pair: str,
     available_symbols: set[str],
     close_df: pd.DataFrame | None = None,
+    end_date: dt.date | dt.datetime | pd.Timestamp | None = None,
 ) -> dict[str, str]:
-    """Map 'TENOR:QUOTE' keys to the best canonical Bloomberg ticker present in DB.
-
-    When ``close_df`` is provided, ranks aliases by non-null row count, then latest
-    non-null observation date, then full-pair prefix preference.
-    """
+    """Map 'TENOR:QUOTE' keys to the best canonical Bloomberg ticker present in DB up to ``end_date``."""
     resolved: dict[str, str] = {}
     prefixes = _fx_vol_prefixes(pair)
     for tenor in _VOL_TENORS:
         for quote_type in _VOL_QUOTE_TYPES:
             cands = _fx_vol_node_candidates(prefixes, tenor, quote_type)
-            chosen = _select_best_vol_alias(cands, available_symbols, close_df)
+            chosen = _select_best_vol_alias(cands, available_symbols, close_df, end_date=end_date)
             if chosen is not None:
                 resolved[f"{tenor}:{quote_type}"] = chosen
     return resolved
@@ -322,6 +334,12 @@ def _normalize_history_index(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _config_knowledge_cutoff(config: MatrixConfig) -> dt.datetime:
+    """Return end-of-day UTC knowledge cutoff derived strictly from ``config.end_date``."""
+    end_d = config.end_date
+    return dt.datetime(end_d.year, end_d.month, end_d.day, 23, 59, 59, tzinfo=dt.timezone.utc)
+
+
 def _resilient_history_query(
     dao_client: Any,
     symbols: Sequence[str],
@@ -332,7 +350,7 @@ def _resilient_history_query(
     clean_syms = list(dict.fromkeys(symbols))
     if not clean_syms:
         return pd.DataFrame()
-    now_utc = dt.datetime.now(dt.timezone.utc)
+    cutoff_utc = _config_knowledge_cutoff(config)
 
     def _fetch_chunk(chunk: Sequence[str]) -> pd.DataFrame:
         try:
@@ -342,7 +360,7 @@ def _resilient_history_query(
                 end=config.end_date,
                 fields=fields,
                 policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=now_utc,
+                knowledge_cutoff=cutoff_utc,
             )
             return _normalize_history_index(getattr(res, "data", None))
         except Exception:
@@ -415,13 +433,19 @@ def _load_fx_forwards_dataset_fallback(
     missing_pairs: Sequence[str],
     config: MatrixConfig,
 ) -> dict[str, dict[str, pd.Series]]:
-    """Fallback loader using governed fx_forwards.history_all dataset when daily_prices lacks forwards."""
+    """Fallback loader using governed fx_forwards.history_all dataset with BACKTEST cutoff."""
     if not missing_pairs or not hasattr(dao_client, "datasets"):
         return {}
+    cutoff_utc = _config_knowledge_cutoff(config)
     try:
         res = dao_client.datasets.load(
             "fx_forwards.history_all",
-            filters={"start_date": config.start_date.isoformat()},
+            filters={
+                "start_date": config.start_date.isoformat(),
+                "end_date": config.end_date.isoformat(),
+            },
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=cutoff_utc,
         )
     except Exception:
         return {}
@@ -475,24 +499,21 @@ def _compute_implied_rates(
     """Compute decimal (carry_diff = rd - rf, rd, rf) satisfying F = S * exp((rd - rf) * T)."""
     idx = spot.index
     r_usd = _align_causal_rate(usd_ois_dec, idx)
+    clean = normalize_fx_pair(pair)
+    is_usd_quote = len(clean) == 6 and clean[3:] == "USD"
     chosen_tenor = next((t for t in ("1M", "3M", "1W") if t in fwd_points and not fwd_points[t].dropna().empty), None)
     if chosen_tenor is None:
-        return pd.Series(0.0, index=idx), r_usd.copy(), r_usd.copy(), f"{pair}: no forward points found; carry set to 0.0"
+        nan_ser = pd.Series(np.nan, index=idx, dtype=float)
+        rd, rf = (r_usd.copy(), nan_ser.copy()) if is_usd_quote else (nan_ser.copy(), r_usd.copy())
+        return nan_ser, rd, rf, f"{pair}: no forward points found; carry_diff marked NaN (carry UNAVAILABLE)"
 
     t_yr = HORIZON_SPECS[chosen_tenor][1]
     pts = fwd_points[chosen_tenor].reindex(idx).ffill()
     fwd = spot + pts / pip_scale
     valid = (spot > 0.0) & (fwd > 0.0) & np.isfinite(fwd)
-    carry_vals = np.where(valid, np.log(fwd / spot) / t_yr, 0.0)
+    carry_vals = np.where(valid, np.log(fwd / spot) / t_yr, np.nan)
     carry_diff = pd.Series(carry_vals, index=idx, dtype=float)
-
-    clean = normalize_fx_pair(pair)
-    if len(clean) == 6 and clean[3:] == "USD":
-        rd = r_usd.copy()
-        rf = rd - carry_diff
-    else:
-        rf = r_usd.copy()
-        rd = rf + carry_diff
+    rd, rf = (r_usd.copy(), r_usd - carry_diff) if is_usd_quote else (r_usd + carry_diff, r_usd.copy())
     return carry_diff, rd, rf, None
 
 
@@ -545,13 +566,27 @@ def _assemble_fx_vols(
     return vols, clamped_2w, used_2w_interp
 
 
+def _extract_pair_forwards(
+    pair: str, available: set[str], close_df: pd.DataFrame, fwd_fallback: dict[str, dict[str, pd.Series]],
+) -> tuple[dict[str, pd.Series], dict[str, str]]:
+    """Extract available forward point series for one FX pair with fallback."""
+    fwd_points: dict[str, pd.Series] = {}
+    resolved: dict[str, str] = {}
+    for tenor in _FWD_TENORS:
+        fsym = next((c for c in _fx_fwd_candidates(pair, tenor) if c in available), None)
+        if fsym and fsym in close_df.columns:
+            ser = pd.to_numeric(close_df[fsym], errors="coerce").dropna()
+            if not ser.empty:
+                fwd_points[tenor], resolved[f"fwd:{tenor}"] = ser, fsym
+    if not fwd_points and pair in fwd_fallback:
+        fwd_points, resolved["fwd:source"] = dict(fwd_fallback[pair]), "fx_forwards.history_all"
+    return fwd_points, resolved
+
+
 def _build_fx_dataset(
-    pair: str,
-    available: set[str],
-    spot_ohlc: dict[str, dict[str, pd.Series]],
-    close_df: pd.DataFrame,
-    fwd_fallback: dict[str, dict[str, pd.Series]],
-    usd_ois_dec: pd.Series,
+    pair: str, available: set[str], spot_ohlc: dict[str, dict[str, pd.Series]],
+    close_df: pd.DataFrame, fwd_fallback: dict[str, dict[str, pd.Series]],
+    usd_ois_dec: pd.Series, end_date: dt.date | None = None,
 ) -> FXPairDataset:
     """Assemble one FXPairDataset with strict Zero-Mock UNAVAILABLE semantics."""
     pip_scale = get_fx_pip_scale(pair)
@@ -565,24 +600,13 @@ def _build_fx_dataset(
             data_status="UNAVAILABLE", data_provenance="Missing Spot", warnings=[msg],
         )
 
-    resolved: dict[str, str] = {"spot": spot_sym or ""}
-    fwd_points: dict[str, pd.Series] = {}
-    for tenor in _FWD_TENORS:
-        fsym = next((c for c in _fx_fwd_candidates(pair, tenor) if c in available), None)
-        if fsym and fsym in close_df.columns:
-            ser = pd.to_numeric(close_df[fsym], errors="coerce").dropna()
-            if not ser.empty:
-                fwd_points[tenor] = ser
-                resolved[f"fwd:{tenor}"] = fsym
-    if not fwd_points and pair in fwd_fallback:
-        fwd_points = dict(fwd_fallback[pair])
-        resolved["fwd:source"] = "fx_forwards.history_all"
-
+    fwd_points, fwd_res = _extract_pair_forwards(pair, available, close_df, fwd_fallback)
     carry_diff, rd, rf, carry_warn = _compute_implied_rates(pair, spot, fwd_points, pip_scale, usd_ois_dec)
-    vol_map = resolve_fx_vol_aliases(pair, available, close_df=close_df)
-    resolved.update({f"vol:{k}": v for k, v in vol_map.items()})
+    vol_map = resolve_fx_vol_aliases(pair, available, close_df=close_df, end_date=end_date)
+    resolved: dict[str, str] = {"spot": spot_sym or "", **fwd_res, **{f"vol:{k}": v for k, v in vol_map.items()}}
     vols, clamped_2w, used_2w = _assemble_fx_vols(vol_map, close_df, spot.index)
-    provenance = _classify_smile_provenance(vols, used_2w)
+    base_prov = _classify_smile_provenance(vols, used_2w)
+    provenance = f"{base_prov} [No Forwards]" if carry_warn else base_prov
     warnings_list = [carry_warn] if carry_warn else []
     if int(clamped_2w.sum()) > 0:
         warnings_list.append(f"{pair}: 2W total variance clamped on {int(clamped_2w.sum())} inverted days")
@@ -644,7 +668,7 @@ def _build_rates_dataset(
 
 
 def _extract_usd_ois_decimal(available: set[str], close_df: pd.DataFrame) -> pd.Series:
-    """Splice USD OIS anchor candidates via combine_first (USOSFR1 preferred, USGG3M fills gaps)."""
+    """Splice USD OIS anchor candidates in _USD_OIS_CANDIDATES order (SOFRRATE Index first, USGG3M fallback)."""
     spliced: pd.Series | None = None
     for sym in _USD_OIS_CANDIDATES:
         if sym in available and sym in close_df.columns:
@@ -692,7 +716,9 @@ def load_matrix_market_bundle(
     warnings_list: list[str] = []
     fx_map: dict[str, FXPairDataset] = {}
     for pair in config.fx_pairs:
-        ds = _build_fx_dataset(pair, available, spot_ohlc, close_df, fwd_fallback, usd_ois_dec)
+        ds = _build_fx_dataset(
+            pair, available, spot_ohlc, close_df, fwd_fallback, usd_ois_dec, end_date=config.end_date
+        )
         fx_map[pair] = ds
         warnings_list.extend(ds.warnings)
 

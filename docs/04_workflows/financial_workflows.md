@@ -18,6 +18,7 @@
     - [Workflow 1.2: Central Bank FX Intervention Detection \& Volatility Smile Shock (e.g. MOF/BOJ JPY)](#workflow-12-central-bank-fx-intervention-detection--volatility-smile-shock-eg-mofboj-jpy)
     - [Workflow 1.3: Central Bank Taylor Rule Discrepancy \& Policy Rate Mispricing](#workflow-13-central-bank-taylor-rule-discrepancy--policy-rate-mispricing)
     - [Workflow 1.4: Macro Surprise Momentum \& Economic Trend Trading](#workflow-14-macro-surprise-momentum--economic-trend-trading)
+    - [Workflow 1.5: US Nonfarm Payrolls (NFP) Nowcasting \& Walk-Forward Calibration (/nfp-nowcast)](#workflow-15-us-nonfarm-payrolls-nfp-nowcasting--walk-forward-calibration-nfp-nowcast)
   - [2. Market Microstructure, Flows \& Positioning Evidence](#2-market-microstructure-flows--positioning-evidence)
     - [Workflow 2.1: CFTC COT Speculative Positioning Extreme Squeeze Scanner](#workflow-21-cftc-cot-speculative-positioning-extreme-squeeze-scanner)
     - [Workflow 2.2: Asian Market Microstructure \& Flow Spikes (Korea KOSPI / USD-KRW, China Flows)](#workflow-22-asian-market-microstructure--flow-spikes-korea-kospi--usd-krw-china-flows)
@@ -278,6 +279,63 @@ where $r^*$ is the Laubach-Williams / Holston-Laubach-Williams neutral real rate
 2. Select **Region** $\rightarrow$ `US vs Eurozone Differential`.
 3. Check the **Surprise Index Inflection Scanner**: identifies days where rolling 10-day momentum of $\text{CESI}_{\text{US}} - \text{CESI}_{\text{EUR}}$ crosses zero.
 4. Navigate to **Macro Alert System** (`/macro-alert`) to view live triggered alerts on major upcoming release deviations (NFP, CPI, Retail Sales).
+
+---
+
+#### Workflow 1.5: US Nonfarm Payrolls (NFP) Nowcasting & Walk-Forward Calibration (/nfp-nowcast)
+
+> [!NOTE]
+> **PM Objective / Question**: *"What is the point-in-time NFP nowcast and calibrated 80% prediction interval ahead of Friday's BLS Employment Situation release, which macro indicators drive the latest sequential revision, and does the model outperform a trailing 12-month naive benchmark without backtest overfitting?"*
+
+##### 1. Target Assets & Canonical Symbology
+| Asset Class | Indicator / Target | Series Role | FRED Series ID | Cache / Engine Module |
+| :--- | :--- | :--- | :--- | :--- |
+| Labor Target | Total Nonfarm Payrolls (MoM k) | Headline Target | `PAYEMS` | `src/data/macro_nfp_fetcher.py` |
+| Sectoral Targets | Goods, Private Services, Government | 3-Sector Sum (`USGOOD + CES0800000001 + USGOVT`) | `USGOOD`, `CES0800000001`, `USGOVT` | `data/cache/macro/fred_*.parquet` |
+| Weekly Labor | Initial Jobless Claims (Ref Week & 4W MA) | Reference-Week Anchor (`<= ref_sat`) | `ICSA` | `align_jobless_claims_to_ref_week` |
+| Private Payrolls | ADP National Employment Change | Private Payroll Proxy (NSA) | `ADPMNUSNERSA` | `src/data/macro_nfp_fetcher.py` |
+| Regional Survey | Philadelphia Fed Employment Index | Monthly Activity Diffusion | `GACDFSA066MSFRBPHI` | `src/data/macro_nfp_fetcher.py` |
+| Inflation & Rates | Core CPI, PPI, AHE, 10Y TIPS Breakeven | Transmission & Regime Bridge | `CPILFESL`, `PPIACO`, `CES0500000003`, `T10YIE` | `macro_inflation_nfp_bridge.py` |
+| Labor Slack | JOLTS Job Openings & Unemployed Persons | Beveridge Curve ($V/U$, `T-2` lag) | `JTSJOL`, `UNEMPLOY` | `macro_inflation_nfp_bridge.py` |
+| Business Birth-Death | Census Business Applications | Birth-Death Proxy (`T-1` lag) | `BABATOTALSAUS` | `nfp_feature_engine.py` |
+
+##### 2. Input Parameters & Analytical Setup
+- **Model Selection**:
+  - `ensemble` (Default): 50/50 blend of top-down `ElasticNetCV` and bottom-up 3-sector `ElasticNetCV` regressions.
+  - `elastic_net`: Top-down regularized `ElasticNetCV` directly on `PAYEMS`.
+  - `dfm`: 3-factor PCA Dynamic Factor Model with `Ridge(alpha=1.0)`.
+  - `sectoral_bottom_up`: Sum of independent Goods, Private Services, and Government regressions.
+- **Regime Window Options**:
+  - `post_covid` (`2021+`): Excludes 2020 lockdown outliers for narrower post-pandemic residual quantiles.
+  - `full_10y` (`2016+`): Standard 10-year window including 2020 COVID shocks.
+  - `full_2015` (`2015+`): Full-cycle validation window (`94` OOS months as of `2026-12-02`).
+- **Point-in-Time Alignment**: Features are strictly sliced prior to `get_nfp_release_date(year, month)` and `ICSA` is aligned to `get_bls_survey_reference_week(year, month)` with no backward fill (`bfill`).
+
+##### 3. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **NFP Nowcasting & Calibration** (`/nfp-nowcast`). Cold load defers live network fetches (`prevent_initial_call=True`).
+2. Inspect the **Upcoming Release Schedule Banner** to confirm the target employment month and first-Friday BLS release date.
+3. Select **Model Type** (`id='nfp-model-type-select'`) and choose a **Regime Window** (`post_covid`, `full_10y`, or `full_2015`).
+4. Click **Run Nowcast** (`id='nfp-nowcast-refresh-btn'`) to fetch cached FRED series, standardize features causally, fit the nowcaster, and run expanding walk-forward validation.
+5. Review the three top KPI cards:
+   - **Point Nowcast (80% CI)**: Headline payroll projection, empirical quantile bounds, standard error, and whisper delta (`id='nfp-point-forecast-kpi'`).
+   - **Inflation-Labor Regime**: Four-quadrant badge (`Stagflationary`, `Reflationary`, `Goldilocks`, `Disinflationary`), Beveridge $V/U$ ratio, and real wage growth (`id='nfp-inflation-regime-badge'`).
+   - **Walk-Forward MSE / PBO Audit**: Model MSE/RMSE/MAE vs trailing 12-month naive MSE, Student-$t$ Diebold-Mariano statistic, directional hit rate, 80% coverage, and direct MSE-loss CSCV PBO (`id='nfp-mse-tracking-card'`).
+6. Inspect the **Out-of-Sample Walk-Forward & 80% Fan Chart**, **Bottom-Up 3-Sector Decomposition**, **Ragged-Edge News Revisions & Feature Attributions** waterfall, **4-Model Matrix Comparison**, and **Live FRED Telemetry Table**.
+
+##### 4. Quantitative Formulation & Engine Contract
+- **Accounting Identity**:
+  $$\Delta \text{PAYEMS}_t = \Delta \text{USGOOD}_t + \Delta \text{CES0800000001}_t + \Delta \text{USGOVT}_t$$
+- **Causal Feature Standardization**: Expanding mean/std with `min_periods=2`, first-differences on `claims_ref_week`, `claims_4w_avg`, and `census_business_apps`, and `50.0`-centering on ISM diffusion series.
+- **Validation Benchmark (`2026-12-02` Live FRED Cache)**:
+  - **2015–2026 Full Cycle (94 OOS months)**: `Naive` MSE `5,403,454.9` (`RMSE 2,324.5k`) vs `ensemble` MSE `4,838,405.1` (`RMSE 2,199.6k`, `MAE 497.0k`, `DM -2.54, p=0.013`, `Hit 66.0%`, `80% Cov 70.2%`, `CSCV PBO 42.9%`) and `dfm` MSE `4,677,534.7` (`RMSE 2,162.8k`, `PBO 100.0%`).
+  - **2021–2026 Post-COVID (40 OOS months, ex-2020)**: `Naive` MSE `9,799.7` (`RMSE 99.0k`) vs `ensemble` MSE `16,995.3` (`RMSE 130.4k`, `MAE 104.3k`, `DM +2.50, p=0.017`, `Hit 65.0%`, `80% Cov 75.0%`, `CSCV PBO 0.0%`) and `dfm` MSE `14,889.3` (`RMSE 122.0k`, `MAE 96.0k`, `DM +1.74, p=0.089`, `Hit 70.0%`, `80% Cov 85.0%`, `CSCV PBO 2.9%`).
+
+##### 5. Expected Visual Outputs & PM Decision Framework
+- **Reference Snapshot (`2026-12-02`, Target `2026-11-01`, Release `2026-12-04`)**: Post-COVID `ensemble` prints `+158.6k` (`80% CI [+5.5k, +319.1k]`) vs 10Y `ensemble` `+64.0k` (`80% CI [-121.0k, +482.3k]`), `Reflationary` regime (`V/U 1.06`, `Real Wage +0.074%`), ref-week `ICSA 202.0k` (`4W avg 197.5k`), `Philly Fed +6.30`, `10Y BE 2.15%`.
+- **PM Takeaway**: Compare the `post_covid` interval against the `full_10y` interval before sizing event risk; 2020 COVID outliers widen 10-year empirical quantiles by roughly `2x`. When `whisper_delta` diverges sharply from sell-side consensus and `CSCV PBO` stays low on the active regime window, stage front-end SOFR or USD curve steepener expressions ahead of the 8:30 AM ET release.
+
+##### 6. Degraded State Handling
+- If FRED endpoints are unreachable and `data/cache/macro/fred_*.parquet` has fewer than 16 monthly observations, `/nfp-nowcast` renders `DataStatus.UNAVAILABLE` via `dbc.Alert` without generating synthetic payroll series. Verify outbound HTTPS access to `fred.stlouisfed.org` or refresh cached Parquet files under `data/cache/macro/`.
 
 ---
 

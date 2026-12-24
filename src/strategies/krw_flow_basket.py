@@ -1,9 +1,12 @@
+from typing import Optional
 import pandas as pd
 import numpy as np
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 import statsmodels.api as sm
 import logging
+
+from src.backtest.pit_clock import CLOCK_ASIA_CLOSE, DecisionClock, align_cross_tz_panel
 
 logger = logging.getLogger(__name__)
 
@@ -14,8 +17,15 @@ class KRWFlowBasketSignal:
     leaving the idiosyncratic Korean Won flow residual.
     """
     
-    def __init__(self, rolling_window: int = 60, variance_threshold: float = 0.90, ridge_alpha: float = 1.0):
-        self.window = rolling_window
+    def __init__(
+        self,
+        rolling_window: int = 60,
+        variance_threshold: float = 0.90,
+        ridge_alpha: float = 1.0,
+        *,
+        window: Optional[int] = None,
+    ):
+        self.window = int(window if window is not None else rolling_window)
         self.variance_threshold = variance_threshold
         self.ridge_alpha = ridge_alpha
         
@@ -65,54 +75,82 @@ class KRWFlowBasketSignal:
         
         return X, y, df_returns.index
 
-    def calculate_residuals_pca(self, df_prices: pd.DataFrame) -> pd.Series:
-        """Original PCA method: Extracts orthogonal factors before OLS."""
-        X, y, idx = self._prep_regression_data(df_prices)
-        if X is None: return pd.Series(dtype=float)
-        
+    def _resolve_xy(
+        self,
+        df_prices: pd.DataFrame,
+        y_series: Optional[pd.Series] = None,
+    ):
+        if y_series is None:
+            return self._prep_regression_data(df_prices)
+        common = df_prices.index.intersection(y_series.index)
+        if common.empty:
+            return None, None, None
+        return df_prices.loc[common], y_series.loc[common], common
+
+    def _window_train_and_curr(self, X: pd.DataFrame, y: pd.Series, i: int):
+        if X.iloc[i].isna().any() or pd.isna(y.iloc[i]):
+            return None, None, None
+        X_train = X.iloc[i - self.window : i]
+        y_train = y.iloc[i - self.window : i]
+        valid = X_train.notna().all(axis=1) & y_train.notna()
+        if int(valid.sum()) < max(2, self.window - 1):
+            return None, None, None
+        X_tr = X_train.loc[valid]
+        y_tr = y_train.loc[valid]
+        mean = X_tr.mean()
+        std = X_tr.std().replace(0.0, np.nan)
+        X_tr_s = ((X_tr - mean) / std).fillna(0.0)
+        X_curr_s = ((X.iloc[[i]] - mean) / std).fillna(0.0)
+        return X_tr_s, y_tr, X_curr_s
+
+    def calculate_residuals_pca(
+        self,
+        df_prices: pd.DataFrame,
+        y_series: Optional[pd.Series] = None,
+    ) -> pd.Series:
+        """Original PCA method: fits strictly on [i - window : i] and predicts bar i."""
+        X, y, idx = self._resolve_xy(df_prices, y_series)
+        if X is None:
+            return pd.Series(dtype=float)
+
         residuals = pd.Series(index=idx, dtype=float, name='krw_residual_pca')
-        
-        for i in range(self.window - 1, len(X)):
-            X_w = X.iloc[i - self.window + 1 : i + 1]
-            y_w = y.iloc[i - self.window + 1 : i + 1]
-            
-            X_scaled = ((X_w - X_w.mean()) / X_w.std()).fillna(0)
-            
+        for i in range(self.window, len(X)):
+            X_tr_s, y_tr, X_curr_s = self._window_train_and_curr(X, y, i)
+            if X_tr_s is None:
+                continue
             try:
                 pca = PCA(n_components=self.variance_threshold)
-                X_pca = pca.fit_transform(X_scaled)
-                X_pca_with_const = sm.add_constant(X_pca)
-                model = sm.OLS(y_w.values, X_pca_with_const).fit()
-                
-                expected_y = model.predict(X_pca_with_const[-1])
-                residuals.iloc[i] = y_w.iloc[-1] - expected_y[0]
+                X_pca_tr = sm.add_constant(pca.fit_transform(X_tr_s), has_constant='add')
+                X_pca_curr = sm.add_constant(pca.transform(X_curr_s), has_constant='add')
+                model = sm.OLS(y_tr.to_numpy(dtype=float), X_pca_tr).fit()
+                expected_y = float(model.predict(X_pca_curr)[0])
+                residuals.iloc[i] = float(y.iloc[i]) - expected_y
             except Exception:
                 continue
-                
         return residuals
 
-    def calculate_residuals_ridge(self, df_prices: pd.DataFrame) -> pd.Series:
-        """Ridge method: Shrinks correlated basket coefficients natively."""
-        X, y, idx = self._prep_regression_data(df_prices)
-        if X is None: return pd.Series(dtype=float)
-        
+    def calculate_residuals_ridge(
+        self,
+        df_prices: pd.DataFrame,
+        y_series: Optional[pd.Series] = None,
+    ) -> pd.Series:
+        """Ridge method: fits strictly on [i - window : i] and predicts bar i."""
+        X, y, idx = self._resolve_xy(df_prices, y_series)
+        if X is None:
+            return pd.Series(dtype=float)
+
         residuals = pd.Series(index=idx, dtype=float, name='krw_residual_ridge')
         model = Ridge(alpha=self.ridge_alpha)
-        
-        for i in range(self.window - 1, len(X)):
-            X_w = X.iloc[i - self.window + 1 : i + 1]
-            y_w = y.iloc[i - self.window + 1 : i + 1]
-            
-            X_scaled = ((X_w - X_w.mean()) / X_w.std()).fillna(0)
-            
+        for i in range(self.window, len(X)):
+            X_tr_s, y_tr, X_curr_s = self._window_train_and_curr(X, y, i)
+            if X_tr_s is None:
+                continue
             try:
-                model.fit(X_scaled, y_w)
-                # Predict today using today's scaled data
-                expected_y = model.predict([X_scaled.iloc[-1]])[0]
-                residuals.iloc[i] = y_w.iloc[-1] - expected_y
+                model.fit(X_tr_s, y_tr)
+                expected_y = float(model.predict(X_curr_s)[0])
+                residuals.iloc[i] = float(y.iloc[i]) - expected_y
             except Exception:
                 continue
-                
         return residuals
 
     def calculate_residuals_kalman(self, df_prices: pd.DataFrame) -> pd.Series:
@@ -163,37 +201,51 @@ class KRWFlowBasketSignal:
                 
         return residuals
 
-    def generate_flow_signal(self, df_prices: pd.DataFrame, df_kospfnet: pd.Series, 
-                             method: str = 'ridge', z_window: int = 21) -> pd.DataFrame:
+    def generate_flow_signal(
+        self,
+        df_prices: pd.DataFrame,
+        df_kospfnet: pd.Series,
+        method: str = 'ridge',
+        z_window: int = 21,
+        align_clock: Optional[DecisionClock] = CLOCK_ASIA_CLOSE,
+        pre_shifted: bool = False,
+    ) -> pd.DataFrame:
         """
         Combines the chosen statistical residual with equity flows to generate the final signal.
         method: 'pca', 'ridge', or 'kalman'
         """
+        aligned_prices = df_prices
+        if align_clock is not None and not pre_shifted and df_prices is not None and not df_prices.empty:
+            aligned_prices, _ = align_cross_tz_panel(df_prices, align_clock, max_stale_days=3)
+
         if method == 'pca':
-            residuals = self.calculate_residuals_pca(df_prices)
+            residuals = self.calculate_residuals_pca(aligned_prices)
         elif method == 'kalman':
-            residuals = self.calculate_residuals_kalman(df_prices)
+            residuals = self.calculate_residuals_kalman(aligned_prices)
         else:
-            residuals = self.calculate_residuals_ridge(df_prices)
-            
+            residuals = self.calculate_residuals_ridge(aligned_prices)
+
+        if df_prices is not None and not df_prices.empty:
+            residuals = residuals.reindex(df_prices.index)
+
         if df_kospfnet is None:
             logger.warning("KOSPFNET flow data is None; signal generation will lack flow component.")
             df_sig = pd.DataFrame({'krw_residual': residuals})
             df_sig['kospfnet_flow'] = np.nan
         else:
             df_sig = pd.DataFrame({'krw_residual': residuals}).join(df_kospfnet.rename('kospfnet_flow'))
-        
+
         res_mean = df_sig['krw_residual'].rolling(z_window).mean().shift(1)
-        res_std = df_sig['krw_residual'].rolling(z_window).std().shift(1)
+        res_std = df_sig['krw_residual'].rolling(z_window).std().shift(1).replace(0.0, np.nan)
         df_sig['residual_zscore'] = (df_sig['krw_residual'] - res_mean) / res_std
-        
+
         flow_mean = df_sig['kospfnet_flow'].rolling(z_window).mean().shift(1)
-        flow_std = df_sig['kospfnet_flow'].rolling(z_window).std().shift(1)
+        flow_std = df_sig['kospfnet_flow'].rolling(z_window).std().shift(1).replace(0.0, np.nan)
         df_sig['flow_zscore'] = (df_sig['kospfnet_flow'] - flow_mean) / flow_std
-        
+
         buy_krw_cond = (df_sig['flow_zscore'] > 1.5) & (df_sig['residual_zscore'] > 0)
         sell_krw_cond = (df_sig['flow_zscore'] < -1.5) & (df_sig['residual_zscore'] < 0)
-        
+
         df_sig['target_position'] = np.select([buy_krw_cond, sell_krw_cond], [-1, 1], default=0)
-        
+
         return df_sig

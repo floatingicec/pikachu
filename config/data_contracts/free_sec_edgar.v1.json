@@ -42,5 +42,9 @@
   ],
   "reconciliation_tolerance_bps": 10.0,
   "timezone": "America/New_York",
-  "manual_override_allowed": true
+  "manual_override_allowed": true,
+  "vintage_mode": "bitemporal",
+  "eop_lag_days": 0,
+  "release_time_local": "17:00",
+  "default_grading": 1
 }

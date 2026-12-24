@@ -123,6 +123,14 @@ _TOOL_CATALOG: tuple[dict[str, str], ...] = (
         "asset_classes": "Cross-Asset",
         "handoff": "Risk review before scenario or expression selection.",
     },
+    {
+        "id": "trading_agents_debate",
+        "route": "tagents",
+        "name": "TradingAgents Multi-Agent Debate",
+        "purpose": "Live LangGraph multi-agent market evidence, bull/bear debate, risk sizing, and PM verdict.",
+        "asset_classes": "FX, Rates, Equities, Commodities, Macro",
+        "handoff": "Research-only multi-agent verdict, risk metrics, and audit trail.",
+    },
 )
 
 _COMMITTEE_PRESETS: tuple[dict[str, Any], ...] = (
@@ -471,3 +479,28 @@ def workflow_to_backtest_prefill(state: AgenticWorkflowState) -> dict[str, Any]:
     if 'rates_rv_scanner' in selected_tools or 'rates' in prompt:
         return {'bt_symbol': 'USGG10YR Index', 'bt_strategy': 'global_rates_pca', 'bt_mode': 'vectorized'}
     return {'bt_symbol': 'EURUSD Curncy', 'bt_strategy': 'momentum', 'bt_mode': 'vectorized'}
+
+
+def run_multi_agent_debate(
+    ticker: str,
+    as_of_date: str | None = None,
+    provider: str = "active",
+    use_llm: bool = True,
+    debate_rounds: int = 1,
+    dao_client: Any = None,
+    sidecar_store: Any = None,
+    llm_invoker: Any = None,
+) -> dict[str, Any]:
+    """Run the live LangGraph TradingAgents multi-agent debate workflow (research-only)."""
+    from src.core.trading_agents_graph import run_trading_agents_debate
+
+    return run_trading_agents_debate(
+        ticker=ticker,
+        as_of_date=as_of_date,
+        provider=provider,
+        use_llm=use_llm,
+        debate_rounds=debate_rounds,
+        dao_client=dao_client,
+        sidecar_store=sidecar_store,
+        llm_invoker=llm_invoker,
+    )

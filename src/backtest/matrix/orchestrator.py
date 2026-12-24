@@ -11,7 +11,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
-import pickle
 import tempfile
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -74,11 +73,27 @@ def _deserialize_config(data: dict[str, Any]) -> MatrixConfig:
     return MatrixConfig(**d)
 
 
+def _sanitize_json_obj(obj: Any) -> Any:
+    """Recursively convert NaN/Inf floats to None for strict RFC-8259 JSON (allow_nan=False)."""
+    if isinstance(obj, float):
+        return obj if np.isfinite(obj) else None
+    if isinstance(obj, (np.floating,)):
+        val = float(obj)
+        return val if np.isfinite(val) else None
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_obj(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json_obj(v) for v in obj]
+    return obj
+
+
 def _serialize_detail(detail: StrategyDetail) -> dict[str, Any]:
     """Serialize StrategyDetail to a JSON-safe dictionary."""
     ledger_records: list[dict[str, Any]] = []
     if isinstance(detail.trade_ledger, pd.DataFrame) and not detail.trade_ledger.empty:
-        ledger_records = detail.trade_ledger.to_dict(orient="records")
+        ledger_records = _sanitize_json_obj(detail.trade_ledger.to_dict(orient="records"))
     return {
         "row_id": detail.row_id,
         "dates": list(detail.dates),
@@ -86,7 +101,7 @@ def _serialize_detail(detail: StrategyDetail) -> dict[str, Any]:
         "vol_target_equity": [sanitize_json_float(v) for v in detail.vol_target_equity],
         "drawdown_pct": [sanitize_json_float(v) for v in detail.drawdown_pct],
         "daily_returns": [sanitize_json_float(v) for v in detail.daily_returns],
-        "regime_stats": detail.regime_stats,
+        "regime_stats": _sanitize_json_obj(detail.regime_stats),
         "trade_ledger": ledger_records,
     }
 
@@ -111,26 +126,13 @@ _SNAPSHOT_MEMORY_CACHE: dict[str, MatrixRunResult] = {}
 
 
 def _normalize_cache_key(cache_key: str) -> str:
-    """Strip .json or .pkl extension from a snapshot cache key."""
+    """Strip .json extension from a snapshot cache key."""
     key = str(cache_key)
-    if key.endswith(".json"):
-        return key[:-5]
-    if key.endswith(".pkl"):
-        return key[:-4]
-    return key
-
-
-def _resolve_pickle_path(cache_key: str, fallback: bool = False) -> Path:
-    """Resolve binary pickle snapshot path for primary (.dash_background_cache) or temp fallback."""
-    key = _normalize_cache_key(cache_key)
-    filename = f"{key}.pkl"
-    if fallback:
-        return Path(tempfile.gettempdir()) / "dash_matrix_cache" / filename
-    return PROJECT_ROOT / ".dash_background_cache" / "matrix" / filename
+    return key[:-5] if key.endswith(".json") else key
 
 
 def _resolve_cache_path(cache_key: str, fallback: bool = False) -> Path:
-    """Resolve legacy JSON snapshot path for primary (.dash_background_cache) or temp fallback."""
+    """Resolve JSON snapshot path for primary (.dash_background_cache) or temp fallback."""
     key = _normalize_cache_key(cache_key)
     filename = f"{key}.json"
     if fallback:
@@ -139,43 +141,38 @@ def _resolve_cache_path(cache_key: str, fallback: bool = False) -> Path:
 
 
 def save_matrix_snapshot(result: MatrixRunResult, cache_key: str = "default_snapshot") -> Path:
-    """Save MatrixRunResult to in-memory cache and binary pickle with tempdir fallback."""
+    """Save MatrixRunResult to in-memory cache and strict JSON cache with tempdir fallback."""
     key = _normalize_cache_key(cache_key)
     _SNAPSHOT_MEMORY_CACHE[key] = result
-    primary_path = _resolve_pickle_path(key, fallback=False)
+    payload = {
+        "config": _serialize_config(result.config),
+        "rows": [r.to_dict() for r in result.rows],
+        "details": {k: _serialize_detail(v) for k, v in result.details.items()},
+        "warnings": list(result.warnings),
+        "n_trials": int(result.n_trials),
+        "generated_at": str(result.generated_at),
+        "data_status": str(result.data_status),
+    }
+    json_str = json.dumps(payload, indent=2, default=str, allow_nan=False)
+    primary_path = _resolve_cache_path(key, fallback=False)
     try:
         primary_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(primary_path, "wb") as f:
-            pickle.dump(result, f, protocol=pickle.HIGHEST_PROTOCOL)
+        primary_path.write_text(json_str, encoding="utf-8")
         return primary_path
     except (OSError, IOError, PermissionError) as exc:
-        logger.warning("Primary snapshot save failed at %s (%s); trying temp fallback", primary_path, exc)
-        fallback_path = _resolve_pickle_path(key, fallback=True)
+        logger.warning("Primary cache write failed at %s (%s); trying temp fallback", primary_path, exc)
+        fallback_path = _resolve_cache_path(key, fallback=True)
         fallback_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(fallback_path, "wb") as f:
-            pickle.dump(result, f, protocol=pickle.HIGHEST_PROTOCOL)
+        fallback_path.write_text(json_str, encoding="utf-8")
         return fallback_path
 
 
 def load_matrix_snapshot(cache_key: str = "default_snapshot") -> MatrixRunResult | None:
-    """Load cached MatrixRunResult from memory cache, binary pickle, or legacy JSON."""
+    """Load cached MatrixRunResult from memory cache or strict JSON snapshot if valid."""
     key = _normalize_cache_key(cache_key)
     mem_hit = _SNAPSHOT_MEMORY_CACHE.get(key)
     if mem_hit is not None:
         return mem_hit
-
-    for fallback in (False, True):
-        pkl_path = _resolve_pickle_path(key, fallback=fallback)
-        if pkl_path.is_file():
-            try:
-                with open(pkl_path, "rb") as f:
-                    res = pickle.load(f)
-                if isinstance(res, MatrixRunResult):
-                    _SNAPSHOT_MEMORY_CACHE[key] = res
-                    return res
-            except Exception as exc:
-                logger.warning("Failed loading pickle snapshot at %s: %s", pkl_path, exc)
-
     for fallback in (False, True):
         path = _resolve_cache_path(key, fallback=fallback)
         if not path.is_file():
@@ -270,11 +267,7 @@ def _has_new_market_data_since(
     config: MatrixConfig,
     after_date: dt.date,
 ) -> bool:
-    """Return True if canonical DB has any matrix-relevant bar in (after_date, config.end_date].
-
-    Fails closed (returns True -> force recompute) whenever canonical DB access is
-    unavailable or mocked, so explicit tests and live data updates never receive stale snapshots.
-    """
+    """Return True if canonical DB has any matrix-relevant bar in (after_date, config.end_date]."""
     if not hasattr(dao_client, "canonical_connection"):
         return True
     symbols = _collect_candidate_symbols(config)
@@ -292,29 +285,18 @@ def _has_new_market_data_since(
             if (
                 conn.execute(
                     dp_query,
-                    {
-                        "after_dt": after_date,
-                        "end_dt": config.end_date,
-                        "syms": list(symbols),
-                    },
+                    {"after_dt": after_date, "end_dt": config.end_date, "syms": list(symbols)},
                 ).first()
                 is not None
             ):
                 return True
-
             if "FX Spot" in config.asset_classes or "FX Options" in config.asset_classes:
                 try:
                     fwd_query = text(
                         "SELECT 1 FROM fx_forwards "
                         "WHERE quote_date > :after_dt AND quote_date <= :end_dt LIMIT 1"
                     )
-                    if (
-                        conn.execute(
-                            fwd_query,
-                            {"after_dt": after_date, "end_dt": config.end_date},
-                        ).first()
-                        is not None
-                    ):
+                    if conn.execute(fwd_query, {"after_dt": after_date, "end_dt": config.end_date}).first() is not None:
                         return True
                 except Exception:
                     pass

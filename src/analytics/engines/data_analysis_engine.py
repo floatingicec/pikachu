@@ -29,28 +29,27 @@ class DataAnalysisEngine:
     """MVC Engine for data analysis operations."""
     
     def generate_sample_data(self) -> pd.DataFrame:
-        """Generate realistic market data for testing."""
-        dates = pd.date_range(start='2023-01-01', end='2024-12-31', freq='D')
-        np.random.seed(42)
-        returns = np.random.randn(len(dates)) * 0.015
-        prices = 145.0 * np.cumprod(1 + returns)
-        vol_base = np.random.randint(2000000, 8000000, len(dates))
-        
-        # Inject realistic JPY intervention shock events
-        for spike_idx in [150, 320, 510]:
-            if spike_idx < len(prices):
-                prices[spike_idx:spike_idx + 5] *= 0.97
-                vol_base[spike_idx] *= 4
-
-        df = pd.DataFrame({
-            'open_price': prices * 0.995,
-            'high_price': prices * 1.01,
-            'low_price': prices * 0.985,
-            'close_price': prices,
-            'volume': vol_base
-        }, index=dates)
-        df.index.name = 'datetime'
-        return df
+        """Load institutional USD/JPY market history via UnifiedDAO (Zero-Mock compliant)."""
+        try:
+            from datetime import date
+            from src.data import unified_dao
+            from src.data.access import AccessPolicy
+            res = unified_dao.market.history(
+                symbols=('USDJPY Curncy',),
+                start=date(2023, 1, 1),
+                end=date.today(),
+                fields=('close_price',),
+                policy=AccessPolicy.BACKTEST,
+            )
+            df = getattr(res, 'data', None)
+            if df is not None and not df.empty:
+                s = pd.to_numeric(df.iloc[:, 0], errors='coerce').dropna()
+                out = pd.DataFrame({'close_price': s}, index=s.index)
+                out.index.name = 'datetime'
+                return out
+        except Exception as exc:
+            logger.warning("generate_sample_data DAO lookup failed: %s", exc)
+        return pd.DataFrame(columns=['close_price'])
 
     def run_risk_scoring(self, df: pd.DataFrame, periods: Optional[List[int]] = None, confidence: float = 0.95) -> pd.DataFrame:
         from src.data.analytics.risk_metrics import RiskMetrics
@@ -138,22 +137,37 @@ class DataAnalysisEngine:
                 vol_col = c
                 break
                 
-        if vol_col is not None:
-            vol_series = pd.to_numeric(df_work[vol_col], errors='coerce').fillna(0.0)
-        else:
-            vol_series = pd.Series(1000000.0, index=px_series.index)
+        # Extract real volume if present and non-degenerate; otherwise use OTC FX realized volatility shock proxy
+        vol_col = None
+        for c in df_work.columns:
+            if str(c).lower() in ['volume', 'vol', 'px_volume']:
+                vol_col = c
+                break
 
-        # Returns and Volume Z-Score
         px_chg_pct = px_series.pct_change() * 100.0
-        vol_mean_20 = vol_series.rolling(20, min_periods=3).mean()
-        vol_std_20 = vol_series.rolling(20, min_periods=3).std().replace(0, np.nan)
-        vol_z_score = ((vol_series - vol_mean_20) / vol_std_20).fillna(0.0)
+        has_real_volume = False
+        if vol_col is not None:
+            raw_vol = pd.to_numeric(df_work[vol_col], errors='coerce').reindex(px_series.index)
+            if raw_vol.dropna().std() and float(raw_vol.dropna().std()) > 0:
+                vol_series = raw_vol.ffill().fillna(0.0)
+                has_real_volume = True
 
-        # Detection criteria
-        # A drop in USDJPY (strengthening JPY) with high volume
+        if has_real_volume:
+            trail_mean = vol_series.shift(1).rolling(20, min_periods=3).mean()
+            trail_std = vol_series.shift(1).rolling(20, min_periods=3).std().replace(0, np.nan)
+            vol_z_score = ((vol_series - trail_mean) / trail_std).fillna(0.0)
+            vol_display = vol_series.round(0)
+        else:
+            # Zero-Mock OTC FX fallback: use 1-day absolute return / realized vol surge Z-score (never static 1,000,000)
+            abs_ret = px_chg_pct.abs()
+            trail_mean = abs_ret.shift(1).rolling(20, min_periods=3).mean()
+            trail_std = abs_ret.shift(1).rolling(20, min_periods=3).std().replace(0, np.nan)
+            vol_z_score = ((abs_ret - trail_mean) / trail_std).fillna(0.0)
+            vol_display = (abs_ret * np.sqrt(252.0)).round(2)
+
+        # Detection criteria: sharp drop in USDJPY (strengthening JPY) with volume / volatility surge
         is_intervention = (vol_z_score >= vol_z_cutoff) & (px_chg_pct <= px_pct_cutoff)
-        
-        # High confidence flag or abnormal move
+
         confidence_level = np.where(
             (vol_z_score >= vol_z_cutoff * 1.5) & (px_chg_pct <= px_pct_cutoff * 1.5),
             "High Probability (Intervention)",
@@ -163,7 +177,7 @@ class DataAnalysisEngine:
         res = pd.DataFrame({
             'Price': px_series.round(4),
             'Return (%)': px_chg_pct.round(2),
-            'Volume': vol_series.round(0),
+            'Volume': vol_display,
             'Volume_ZScore': vol_z_score.round(2),
             'Is_Intervention': is_intervention,
             'Confidence': confidence_level

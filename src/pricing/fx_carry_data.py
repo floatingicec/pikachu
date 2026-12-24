@@ -85,15 +85,7 @@ def fetch_fx_data(
         df = bw.bdh(tickers, "PX_LAST", start_date, end_date)
     except Exception:
         df = pd.DataFrame()
-    if df is None or df.empty:
-        import numpy as np
-        dates = pd.date_range(start_date, end_date, freq="B")
-        df = pd.DataFrame(index=dates)
-        for ticker in tickers:
-            df[ticker] = np.random.randn(len(dates)) + 100
-        df.columns = pd.MultiIndex.from_product([df.columns, ["PX_LAST"]])
 
-    
     if df is None or df.empty:
         warnings.warn(f"No data returned for {pair}")
         return pd.DataFrame()

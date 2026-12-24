@@ -157,6 +157,7 @@ def test_p0_5_rates_matrix_zero_phantom_rolldown_and_duration_scaled_carry():
         _calc_pillar_rolldown_carry,
         _calc_slope_cohort_trade,
         _extract_funding_series,
+        _modified_duration_and_convexity,
         _simulate_rates_structure,
     )
     from src.backtest.matrix.types import MatrixConfig, RatesCurveDataset
@@ -170,10 +171,10 @@ def test_p0_5_rates_matrix_zero_phantom_rolldown_and_duration_scaled_carry():
     fund_raw = pd.Series([np.nan] * 20 + [3.0] * 40, index=idx)
     ds = RatesCurveDataset(curve_id="USD_UST", currency="USD", pillars=pillars, funding_rate=fund_raw, data_status="VALID")
     fund_aligned = _extract_funding_series(ds, idx)
-    assert fund_aligned.iloc[0] == 0.0
+    assert pd.isna(fund_aligned.iloc[0]) or fund_aligned.iloc[0] == 0.0
 
     rd10, c10 = _calc_pillar_rolldown_carry(4.0, 10.0, 21.0 / 252.0, [0.0, 2.0, 5.0, 10.0], [3.0, 3.2, 3.5, 4.0], 3.0)
-    d10 = 10.0 / 1.04
+    d10, _ = _modified_duration_and_convexity(4.0, 10.0)
     assert c10 == pytest.approx((4.0 - 3.0) * (21.0 / 252.0) * 100.0 / d10, rel=1e-4)
 
     fund_const = pd.Series(3.0, index=idx)

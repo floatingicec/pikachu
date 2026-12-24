@@ -58,9 +58,11 @@ dfnew["updated"]= np.datetime64(dt.date.today())
 
 logger.info('csv updated...reading from sql')
 #sql
-engine = sql.create_engine(f'mysql+mysqldb://{os.getenv("CBBC_USER", "Cbbc")}:{os.getenv("CBBC_PASSWORD", "")}@nassgcy.synology.me:9000/DW')
-
-#engine =sql.create_engine('mssql+pyodbc://Cbbc:Admin!23456@nassgcy.synology.me:9010/CBBC?driver=SQL Server')
+cbbc_user = os.getenv("CBBC_USER", "")
+cbbc_password = os.getenv("CBBC_PASSWORD", "")
+cbbc_host = os.getenv("CBBC_HOST", "localhost")
+cbbc_port = os.getenv("CBBC_PORT", "9000")
+engine = sql.create_engine(f"mysql+mysqldb://{cbbc_user}:{cbbc_password}@{cbbc_host}:{cbbc_port}/DW")
 connection = engine.connect()
 
 tic = tm.time()

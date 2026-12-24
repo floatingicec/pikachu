@@ -1,6 +1,6 @@
 """
 Central Bank Hawk/Dove Policy Scoring & 2-Tier Escalation Cascade.
-Faithfully models Capula's Slide 18, 19, 20 & 21 scoring rubrics,
+Faithfully models Institutional Slide 18, 19, 20 & 21 scoring rubrics,
 abstention gates, and cost-efficient 79% cheap / 21% flagship escalation ladder.
 """
 

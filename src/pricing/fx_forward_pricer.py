@@ -13,8 +13,20 @@ Provides mathematically rigorous pricing for:
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import math
+import time
 from typing import Any, Dict, List, Optional, Tuple, Union
+
+from src.pricing.valuation_result import (
+    ValuationResult,
+    ValuationStatus,
+    audit_valuation_result,
+    compute_inputs_hash,
+    make_error_result,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class FXForwardPricer:
@@ -31,6 +43,13 @@ class FXForwardPricer:
         "GBP", "AUD", "NZD", "CAD", "HKD", "SGD", "ZAR",
         "MYR", "THB", "INR", "KRW", "TWD", "ILS", "PLN",
     })
+    _TENOR_MILESTONES: Dict[int, str] = {
+        0: "Spot", 1: "ON", 2: "TN", 3: "SN",
+        7: "1W", 14: "2W", 21: "3W",
+        30: "1M", 60: "2M", 90: "3M",
+        120: "4M", 150: "5M", 180: "6M",
+        270: "9M", 360: "1Y", 365: "1Y",
+    }
 
     @classmethod
     def _clean_pair(cls, pair: str) -> str:
@@ -59,6 +78,18 @@ class FXForwardPricer:
             return cls.currency_day_count_basis(base_ccy), cls.currency_day_count_basis(quote_ccy)
         div = cls.currency_day_count_basis(clean)
         return div, div
+
+    @classmethod
+    def _resolve_leg_bases(
+        cls, pair: str, day_count_basis: float | None
+    ) -> Tuple[float, float]:
+        """Return (base_basis, quote_basis) honoring per-currency bases unless overridden."""
+        if day_count_basis is not None:
+            basis = float(day_count_basis)
+            if basis <= 0:
+                raise ValueError(f"day_count_basis must be positive, got {basis}")
+            return basis, basis
+        return cls.pair_day_count_bases(pair)
 
     @classmethod
     def _resolve_cip_leg_taus(
@@ -153,6 +184,40 @@ class FXForwardPricer:
         scale = cls.pip_scale(pair)
         return float((outright - spot) * scale)
 
+    @staticmethod
+    def _ensure_finite(**named_values: Optional[float]) -> None:
+        """Raise ValueError if any non-None numeric input is NaN or infinite."""
+        for name, val in named_values.items():
+            if val is not None and not math.isfinite(float(val)):
+                raise ValueError(f"{name} must be finite, got {val}")
+
+    @classmethod
+    def _evaluate_cip_forward(
+        cls,
+        spot: float,
+        r_base: float,
+        r_quote: float,
+        t_base: float,
+        t_quote: float,
+        convention: str,
+    ) -> float:
+        """Evaluate money-market or continuous CIP forward from resolved per-leg year fractions."""
+        if t_base < 0 or t_quote < 0:
+            raise ValueError(
+                f"Leg year fractions cannot be negative, got tau_base={t_base}, tau_quote={t_quote}"
+            )
+        if t_base == 0 and t_quote == 0:
+            return float(spot)
+        if convention == "continuous":
+            return float(spot * math.exp(r_quote * t_quote - r_base * t_base))
+        base_factor = 1.0 + r_base * t_base
+        quote_factor = 1.0 + r_quote * t_quote
+        if base_factor <= 0:
+            raise ValueError(
+                f"Base discount factor 1 + r_base*tau_base must be positive, got {base_factor}"
+            )
+        return float(spot * (quote_factor / base_factor))
+
     @classmethod
     def cip_theoretical_forward(
         cls,
@@ -170,51 +235,23 @@ class FXForwardPricer:
     ) -> float:
         """
         Calculates theoretical forward rate via Covered Interest Parity (CIP) with per-currency
-        ACT/365 vs ACT/360 day-count conventions per leg:
-        Money Market convention:
-            F = Spot * (1 + r_quote * tau_quote) / (1 + r_base * tau_base)
-        Continuous convention:
-            F = Spot * exp(r_quote * tau_quote - r_base * tau_base)
-
-        Parameters:
-        - spot: Current spot rate (e.g. 1.0850 EURUSD or 155.00 USDJPY)
-        - r_base: Base currency interest rate / zero rate in decimal (e.g. 0.035 for 3.5%)
-        - r_quote: Quote currency interest rate / zero rate in decimal (e.g. 0.050 for 5.0%)
-        - tenor_years: Time to maturity as year fraction (e.g. 90/360 = 0.25)
-        - convention: 'money_market' (default linear) or 'continuous'
-        - pair: Optional FX pair (e.g. 'GBPUSD') to resolve per-leg ACT/365 vs ACT/360 bases
-        - days: Optional exact calendar days to maturity (computes tau_base=days/base_basis, tau_quote=days/quote_basis)
-        - base_basis / quote_basis: Optional explicit day-count divisors (360.0 or 365.0) per leg
-        - tau_base / tau_quote: Optional explicit per-leg year fractions
+        ACT/365 vs ACT/360 day-count conventions per leg ('money_market' or 'continuous').
         """
+        cls._ensure_finite(
+            spot=spot, r_base=r_base, r_quote=r_quote, tenor_years=tenor_years,
+            days=days, base_basis=base_basis, quote_basis=quote_basis,
+            tau_base=tau_base, tau_quote=tau_quote,
+        )
         if spot <= 0:
             raise ValueError(f"Spot must be positive, got {spot}")
         if tenor_years < 0:
             raise ValueError(f"tenor_years cannot be negative, got {tenor_years}")
-
         t_base, t_quote = cls._resolve_cip_leg_taus(
-            tenor_years=tenor_years,
-            pair=pair,
-            days=days,
-            base_basis=base_basis,
-            quote_basis=quote_basis,
-            tau_base=tau_base,
-            tau_quote=tau_quote,
+            tenor_years=tenor_years, pair=pair, days=days,
+            base_basis=base_basis, quote_basis=quote_basis,
+            tau_base=tau_base, tau_quote=tau_quote,
         )
-        if t_base < 0 or t_quote < 0:
-            raise ValueError(f"Leg year fractions cannot be negative, got tau_base={t_base}, tau_quote={t_quote}")
-        if t_base == 0 and t_quote == 0:
-            return float(spot)
-
-        if convention == "continuous":
-            return float(spot * math.exp(r_quote * t_quote - r_base * t_base))
-
-        # Money Market linear CIP with per-currency leg day-count fractions
-        base_factor = 1.0 + r_base * t_base
-        quote_factor = 1.0 + r_quote * t_quote
-        if base_factor <= 0:
-            raise ValueError(f"Base discount factor 1 + r_base*tau_base must be positive, got {base_factor}")
-        return float(spot * (quote_factor / base_factor))
+        return cls._evaluate_cip_forward(spot, r_base, r_quote, t_base, t_quote, convention)
 
     @classmethod
     def implied_quote_yield(
@@ -255,37 +292,69 @@ class FXForwardPricer:
         return float((quote_factor - 1.0) / t_quote)
 
     @classmethod
+    def _discount_factor(
+        cls, rate: Optional[float], tenor_years: float, convention: str
+    ) -> float:
+        """Compute a discount factor under simple or continuous compounding."""
+        if rate is None:
+            return 1.0
+        r = float(rate)
+        t = float(tenor_years)
+        conv = str(convention or "simple").strip().lower()
+        if conv == "continuous":
+            return float(math.exp(-r * t))
+        if conv == "simple":
+            denom = 1.0 + r * t
+            if denom <= 0:
+                raise ValueError(f"Discount denominator 1 + r*t must be positive, got {denom}")
+            return float(1.0 / denom)
+        raise ValueError(f"Unsupported discount_convention: {convention!r}")
+
+    @classmethod
     def calendar_spread(
         cls,
         near_outright: float,
         far_outright: float,
         near_tenor_years: float,
         far_tenor_years: float,
+        *,
+        r_quote: Optional[float] = None,
+        r_base: Optional[float] = None,
+        notional_base: float = 1.0,
+        discount_convention: str = "simple",
     ) -> Dict[str, float]:
         """
-        Computes forward-forward rate F(t1, t2) and annualized forward spread.
-        spread_outright = F(t2) - F(t1)
-        annualized_roll_yield = (F(t2) - F(t1)) / F(t1) * (1 / (t2 - t1))
+        Computes forward-forward rate F(t1, t2), annualized roll yield, and
+        quote-currency discounted calendar spread / PV.
         """
+        cls._ensure_finite(
+            near_outright=near_outright, far_outright=far_outright,
+            near_tenor_years=near_tenor_years, far_tenor_years=far_tenor_years,
+            r_quote=r_quote, r_base=r_base, notional_base=notional_base,
+        )
+        if near_tenor_years < 0:
+            raise ValueError(f"near_tenor_years cannot be negative, got {near_tenor_years}")
         if far_tenor_years <= near_tenor_years:
             raise ValueError(
                 f"far_tenor_years ({far_tenor_years}) must be strictly greater than near_tenor_years ({near_tenor_years})"
             )
         if near_outright <= 0 or far_outright <= 0:
             raise ValueError("Forward outrights must be positive")
-
-        dt = far_tenor_years - near_tenor_years
+        _ = r_base
+        dt_yrs = far_tenor_years - near_tenor_years
         spread_outright = far_outright - near_outright
         forward_forward_rate = far_outright / near_outright
-        annualized_spread = (spread_outright / near_outright) / dt
-
+        annualized_spread = (spread_outright / near_outright) / dt_yrs
+        df_near = cls._discount_factor(r_quote, near_tenor_years, discount_convention)
+        df_far = cls._discount_factor(r_quote, far_tenor_years, discount_convention)
+        disc_spread = far_outright * (df_far / df_near) - near_outright
+        pv_quote = float(notional_base) * (far_outright * df_far - near_outright * df_near)
         return {
-            "near_outright": float(near_outright),
-            "far_outright": float(far_outright),
-            "delta_tenor_years": float(dt),
-            "spread_outright": float(spread_outright),
-            "forward_forward_ratio": float(forward_forward_rate),
-            "annualized_roll_yield": float(annualized_spread),
+            "near_outright": float(near_outright), "far_outright": float(far_outright),
+            "delta_tenor_years": float(dt_yrs), "spread_outright": float(spread_outright),
+            "forward_forward_ratio": float(forward_forward_rate), "annualized_roll_yield": float(annualized_spread),
+            "df_quote_near": float(df_near), "df_quote_far": float(df_far),
+            "discounted_spread_outright": float(disc_spread), "pv_quote": float(pv_quote),
         }
 
     @classmethod
@@ -731,6 +800,138 @@ class FXForwardPricer:
         }
 
     @classmethod
+    def _resolve_meetings_for_interval(
+        cls,
+        pair: str,
+        start_date: dt.date,
+        end_date: dt.date,
+        meetings: list[dict[str, Any]] | None,
+    ) -> list[dict[str, Any]]:
+        """Return provided meetings or load scheduled central bank meetings for [start_date, end_date]."""
+        if meetings is not None:
+            return meetings
+        try:
+            from src.strategies.turn_detector import get_central_bank_meetings
+            return get_central_bank_meetings(pair, start_date=start_date, end_date=end_date)
+        except Exception as exc:
+            logger.warning("Failed to resolve central bank meetings for %s: %s", pair, exc)
+            return []
+
+    @classmethod
+    def _collect_straddling_meetings(
+        cls,
+        meetings: list[dict[str, Any]],
+        t1: dt.date,
+        t2: dt.date,
+        spot: float,
+        scale: float,
+        base_basis: float,
+        quote_basis: float,
+    ) -> Tuple[list[dict[str, Any]], float]:
+        """Collect central bank meetings in (t1, t2] using per-leg day-count bases."""
+        straddling_meetings: list[dict[str, Any]] = []
+        sum_delta_m_x_rem = 0.0
+        for m in meetings:
+            m_date = cls._to_date(m.get("meeting_date", t1))
+            if not (t1 < m_date <= t2):
+                continue
+            delta = (
+                float(m["delta_bps"]) * 1e-4
+                if "delta_bps" in m
+                else float(m.get("delta_rate", 0.0))
+            )
+            leg = str(m.get("leg", "quote")).lower()
+            leg_sign = -1.0 if leg == "base" else 1.0
+            leg_basis = base_basis if leg == "base" else quote_basis
+            delta_eff = delta * leg_sign
+            delta_m = spot * (delta_eff / leg_basis) * scale
+            rem_days = (t2 - m_date).days
+            sum_delta_m_x_rem += delta_m * rem_days
+            straddling_meetings.append({
+                **m,
+                "meeting_date": m_date,
+                "delta_rate_eff": delta_eff,
+                "delta_m": delta_m,
+                "rem_days": rem_days,
+            })
+        straddling_meetings.sort(key=lambda x: x["meeting_date"])
+        return straddling_meetings, sum_delta_m_x_rem
+
+    @classmethod
+    def _collect_interval_turns(
+        cls,
+        turns: list[dict[str, Any]] | None,
+        t: dt.date,
+        t1: dt.date,
+        t2: dt.date,
+        spot: float,
+        pair: str,
+        quote_basis: float,
+    ) -> Tuple[float, float, list[dict[str, Any]]]:
+        """Collect calendar turns in (t1, t2] and accrued turns up to broken_date t."""
+        total_turn_jump = 0.0
+        accrued_turn_jump = 0.0
+        applied_turns: list[dict[str, Any]] = []
+        if turns is None:
+            return total_turn_jump, accrued_turn_jump, applied_turns
+        for turn in turns:
+            td = cls._resolve_turn_accrual_date(turn, t1)
+            if t1 < td <= t2:
+                jk = cls._resolve_turn_jump_points(
+                    turn, spot=spot, pair=pair, day_count_basis=quote_basis
+                )
+                total_turn_jump += jk
+                if td <= t:
+                    accrued_turn_jump += jk
+                    applied_turns.append({**turn, "turn_date": td, "jump_points_calc": jk})
+        return total_turn_jump, accrued_turn_jump, applied_turns
+
+    @classmethod
+    def _evaluate_meeting_step_points(
+        cls,
+        t: dt.date,
+        t1: dt.date,
+        t2: dt.date,
+        near_points: float,
+        far_points: float,
+        spot: float,
+        pair: str,
+        straddling_meetings: list[dict[str, Any]],
+        sum_delta_m_x_rem: float,
+        total_turn_jump: float,
+        accrued_turn_jump: float,
+        applied_turns: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Evaluate piecewise meeting-step and turn-adjusted forward points at broken_date t."""
+        total_days = (t2 - t1).days
+        elapsed_days = (t - t1).days
+        m0 = ((far_points - near_points) - total_turn_jump - sum_delta_m_x_rem) / float(total_days)
+        broken_points = near_points + (m0 * float(elapsed_days)) + accrued_turn_jump
+        current_slope = m0
+        applied_meetings: list[dict[str, Any]] = []
+        for m in straddling_meetings:
+            m_date = m["meeting_date"]
+            if m_date <= t:
+                broken_points += m["delta_m"] * float((t - m_date).days)
+                current_slope += m["delta_m"]
+                applied_meetings.append(m)
+        broken_outright = cls.points_to_outright(spot, broken_points, pair)
+        m_naive = (far_points - near_points) / float(total_days)
+        naive_points = near_points + (m_naive * float(elapsed_days))
+        adjustment = broken_points - naive_points
+        return {
+            "broken_date": t,
+            "broken_points": float(round(broken_points, 5)),
+            "broken_outright": float(round(broken_outright, 6)),
+            "naive_points": float(round(naive_points, 5)),
+            "meeting_adjustment": float(round(adjustment, 5)),
+            "initial_slope_daily": float(m0),
+            "current_slope_daily": float(current_slope),
+            "meetings_applied": applied_meetings,
+            "turns_applied": applied_turns,
+        }
+
+    @classmethod
     def interpolate_broken_date_with_meeting_steps(
         cls,
         broken_date: dt.date | str,
@@ -746,122 +947,114 @@ class FXForwardPricer:
     ) -> dict[str, Any]:
         """
         Interpolates broken dates along the front end of the curve by accounting for discrete
-        central bank meeting dates and policy rate shifts (OIS steps).
-
-        Matches both surrounding market pillars (FP1 and FP2) exactly, while modeling the
-        slope shifts at each central bank meeting:
-            m(t) = m_0 + sum_{tau_k <= t} Delta m_k
-            FP(t) = FP1 + m_0 * (t - t1) + sum_{tau_k <= t} Delta m_k * (t - tau_k) + sum J_turn
+        central bank meeting dates and policy rate shifts (OIS steps), respecting per-leg
+        ACT/360 vs ACT/365 day-count conventions.
         """
         t = cls._to_date(broken_date)
         t1 = cls._to_date(near_pillar_date)
         t2 = cls._to_date(far_pillar_date)
-
         if t1 > t2:
             raise ValueError(f"near_pillar_date ({t1}) must be <= far_pillar_date ({t2})")
-
-        total_days = (t2 - t1).days
-        elapsed_days = (t - t1).days
-
-        if total_days == 0:
+        if (t2 - t1).days == 0:
             outright = cls.points_to_outright(spot, near_points, pair)
             return {
-                "broken_date": t,
-                "broken_points": float(near_points),
-                "broken_outright": float(outright),
-                "naive_points": float(near_points),
-                "meeting_adjustment": 0.0,
-                "initial_slope_daily": 0.0,
-                "current_slope_daily": 0.0,
-                "meetings_applied": [],
-                "turns_applied": [],
+                "broken_date": t, "broken_points": float(near_points),
+                "broken_outright": float(outright), "naive_points": float(near_points),
+                "meeting_adjustment": 0.0, "initial_slope_daily": 0.0,
+                "current_slope_daily": 0.0, "meetings_applied": [], "turns_applied": [],
             }
-
         scale = cls.pip_scale(pair)
-        basis = day_count_basis if day_count_basis is not None else cls.basis_divisor(pair)
+        base_basis, quote_basis = cls._resolve_leg_bases(pair, day_count_basis)
+        eff_meetings = cls._resolve_meetings_for_interval(pair, t1, t2, meetings)
+        straddling, sum_dm_rem = cls._collect_straddling_meetings(
+            eff_meetings, t1, t2, spot, scale, base_basis, quote_basis
+        )
+        total_turn, accrued_turn, applied_turns = cls._collect_interval_turns(
+            turns, t, t1, t2, spot, pair, quote_basis
+        )
+        return cls._evaluate_meeting_step_points(
+            t, t1, t2, near_points, far_points, spot, pair,
+            straddling, sum_dm_rem, total_turn, accrued_turn, applied_turns,
+        )
 
-        if meetings is None:
-            try:
-                from src.strategies.turn_detector import get_central_bank_meetings
-                meetings = get_central_bank_meetings(pair, start_date=t1, end_date=t2)
-            except Exception:
-                meetings = []
-
-        # Process straddling central bank meetings
-        straddling_meetings = []
-        sum_delta_m_x_rem = 0.0
-
-        for m in meetings:
-            m_date = cls._to_date(m.get("meeting_date", t1))
-            if t1 < m_date <= t2:
-                delta = float(m["delta_bps"]) * 1e-4 if "delta_bps" in m else float(m.get("delta_rate", 0.0))
-                # Leg orientation: quote rate hike increases forward points (+), base rate hike lowers points (-)
-                leg = m.get("leg", "quote")
-                leg_sign = -1.0 if leg == "base" else 1.0
-                delta_eff = delta * leg_sign
-                delta_m = spot * (delta_eff / basis) * scale
-                rem_days = (t2 - m_date).days
-                sum_delta_m_x_rem += delta_m * rem_days
-
-                straddling_meetings.append({
-                    **m,
-                    "meeting_date": m_date,
-                    "delta_rate_eff": delta_eff,
-                    "delta_m": delta_m,
-                    "rem_days": rem_days,
-                })
-
-        straddling_meetings.sort(key=lambda x: x["meeting_date"])
-
-        # Process any discrete calendar turn jumps (Year-End, Quarter-End)
-        total_turn_jump = 0.0
-        accrued_turn_jump = 0.0
-        applied_turns = []
-        if turns is not None:
-            for turn in turns:
-                td = cls._resolve_turn_accrual_date(turn, t1)
-                if t1 < td <= t2:
-                    jk = cls._resolve_turn_jump_points(
-                        turn, spot=spot, pair=pair, day_count_basis=basis
-                    )
-                    total_turn_jump += jk
-                    if td <= t:
-                        accrued_turn_jump += jk
-                        applied_turns.append({**turn, "turn_date": td, "jump_points_calc": jk})
-
-        # Solve initial slope m_0
-        m0 = ((far_points - near_points) - total_turn_jump - sum_delta_m_x_rem) / float(total_days)
-
-        # Evaluate at broken date t
-        broken_points = near_points + (m0 * float(elapsed_days)) + accrued_turn_jump
-        current_slope = m0
-        applied_meetings = []
-
-        for m in straddling_meetings:
-            m_date = m["meeting_date"]
-            if m_date <= t:
-                broken_points += m["delta_m"] * float((t - m_date).days)
-                current_slope += m["delta_m"]
-                applied_meetings.append(m)
-
-        broken_outright = cls.points_to_outright(spot, broken_points, pair)
-
-        # Naive linear benchmark
-        m_naive = (far_points - near_points) / float(total_days)
-        naive_points = near_points + (m_naive * float(elapsed_days))
-        adjustment = broken_points - naive_points
-
+    @classmethod
+    def _resolve_ois_curve_context(
+        cls,
+        pair: str,
+        val_date: dt.date | str | None,
+        days_lookahead: int,
+        meetings: list[dict[str, Any]] | None,
+        turns: list[dict[str, Any]] | None,
+        day_count_basis: float | None,
+    ) -> dict[str, Any]:
+        """Resolve day-count bases, per-leg meeting schedules, and turn lookup for OIS curves."""
+        t0 = cls._to_date(val_date) if val_date else dt.date.today()
+        scale = cls.pip_scale(pair)
+        base_basis, quote_basis = cls._resolve_leg_bases(pair, day_count_basis)
+        basis = float(day_count_basis) if day_count_basis is not None else quote_basis
+        eff_meetings = cls._resolve_meetings_for_interval(
+            pair, t0, t0 + dt.timedelta(days=days_lookahead + 14), meetings
+        )
+        base_meetings = [m for m in eff_meetings if str(m.get("leg", "quote")).lower() == "base"]
+        quote_meetings = [m for m in eff_meetings if str(m.get("leg", "quote")).lower() == "quote"]
+        turns_by_date: dict[dt.date, list[dict[str, Any]]] = {}
+        if turns:
+            for tr in turns:
+                td = cls._resolve_turn_accrual_date(tr, t0)
+                turns_by_date.setdefault(td, []).append(tr)
         return {
-            "broken_date": t,
-            "broken_points": float(round(broken_points, 5)),
-            "broken_outright": float(round(broken_outright, 6)),
-            "naive_points": float(round(naive_points, 5)),
-            "meeting_adjustment": float(round(adjustment, 5)),
-            "initial_slope_daily": float(m0),
-            "current_slope_daily": float(current_slope),
-            "meetings_applied": applied_meetings,
-            "turns_applied": applied_turns,
+            "t0": t0, "scale": scale, "base_basis": base_basis, "quote_basis": quote_basis,
+            "basis": basis, "eff_meetings": eff_meetings, "base_meetings": base_meetings,
+            "quote_meetings": quote_meetings, "turns_by_date": turns_by_date,
         }
+
+    @classmethod
+    def _compute_ois_curve_step(
+        cls,
+        d: int,
+        spot: float,
+        pair: str,
+        base_rate: float,
+        quote_rate: float,
+        ctx: dict[str, Any],
+        cumulative_points: float,
+    ) -> Tuple[dict[str, Any], float]:
+        """Compute one daily OIS forward curve step including 1W roll and turn jumps."""
+        t0, scale, basis = ctx["t0"], ctx["scale"], ctx["basis"]
+        b_basis, q_basis = ctx["base_basis"], ctx["quote_basis"]
+        b_mtgs, q_mtgs = ctx["base_meetings"], ctx["quote_meetings"]
+        cur_date = t0 + dt.timedelta(days=d)
+        res_b = cls.ois_meeting_step_rate(t0, cur_date, base_rate, b_mtgs, day_count_basis=b_basis)
+        res_q = cls.ois_meeting_step_rate(t0, cur_date, quote_rate, q_mtgs, day_count_basis=q_basis)
+        r_b_inst, r_q_inst = res_b["instantaneous_rate"], res_q["instantaneous_rate"]
+        daily_slope = spot * ((r_q_inst / q_basis) - (r_b_inst / b_basis)) * scale
+        turns_by_date = ctx["turns_by_date"]
+        turn_jump_today = (
+            sum(cls._resolve_turn_jump_points(tr, spot=spot, pair=pair, day_count_basis=basis) for tr in turns_by_date.get(cur_date, []))
+            if d > 0 else 0.0
+        )
+        end_1w = cur_date + dt.timedelta(days=7)
+        res_1w_b = cls.ois_meeting_step_rate(cur_date, end_1w, r_b_inst, b_mtgs, day_count_basis=b_basis)
+        res_1w_q = cls.ois_meeting_step_rate(cur_date, end_1w, r_q_inst, q_mtgs, day_count_basis=q_basis)
+        turn_jump_1w = sum(
+            cls._resolve_turn_jump_points(tr, spot=spot, pair=pair, day_count_basis=basis)
+            for off in range(1, 8) for tr in turns_by_date.get(cur_date + dt.timedelta(days=off), [])
+        )
+        fwd_1w = spot * (((res_1w_q["ois_rate"] / q_basis) - (res_1w_b["ois_rate"] / b_basis)) * 7.0) * scale + turn_jump_1w
+        cum_pts = 0.0 if d == 0 else cumulative_points + daily_slope + turn_jump_today
+        meeting_today = [m for m in ctx["eff_meetings"] if cls._to_date(m.get("meeting_date")) == cur_date]
+        row = {
+            "date": cur_date, "days": d, "forward_points": float(round(cum_pts, 4)),
+            "daily_slope": float(round(daily_slope, 5)), "turn_jump_points": float(round(turn_jump_today, 5)),
+            "effective_daily_slope": float(round(daily_slope + turn_jump_today, 5)),
+            "fwd_1w_points": float(round(fwd_1w, 4)), "outright": float(round(cls.points_to_outright(spot, cum_pts, pair), 6)),
+            "base_ois_rate": float(round(res_b["ois_rate"] * 100.0, 4)),
+            "quote_ois_rate": float(round(res_q["ois_rate"] * 100.0, 4)),
+            "base_inst_rate": float(round(r_b_inst * 100.0, 4)), "quote_inst_rate": float(round(r_q_inst * 100.0, 4)),
+            "is_meeting": bool(meeting_today),
+            "meeting_event": cls._distinct_joined_labels(meeting_today, "description"),
+        }
+        return row, cum_pts
 
     @classmethod
     def front_end_ois_forward_curve(
@@ -880,100 +1073,250 @@ class FXForwardPricer:
         Generates the full front-end forward curve taking into account central bank meeting dates
         and OIS step pricing, producing discrete steps in forward slopes and 1W roll points.
         """
-        t0 = cls._to_date(val_date) if val_date else dt.date.today()
-        scale = cls.pip_scale(pair)
-        if day_count_basis is not None:
-            base_basis = float(day_count_basis)
-            quote_basis = float(day_count_basis)
-            basis = float(day_count_basis)
-        else:
-            base_basis, quote_basis = cls.pair_day_count_bases(pair)
-            basis = quote_basis
-
-        if meetings is None:
-            try:
-                from src.strategies.turn_detector import get_central_bank_meetings
-                meetings = get_central_bank_meetings(
-                    pair, start_date=t0, end_date=t0 + dt.timedelta(days=days_lookahead + 14)
-                )
-            except Exception:
-                meetings = []
-
-        # Split meetings by leg
-        base_meetings = [m for m in meetings if m.get("leg") == "base"]
-        quote_meetings = [m for m in meetings if m.get("leg") == "quote"]
-
-        # Map explicit turns by accrual settlement date when provided
-        turns_by_date: dict[dt.date, list[dict[str, Any]]] = {}
-        if turns:
-            for tr in turns:
-                td = cls._resolve_turn_accrual_date(tr, t0)
-                turns_by_date.setdefault(td, []).append(tr)
-
-        results = []
+        ctx = cls._resolve_ois_curve_context(pair, val_date, days_lookahead, meetings, turns, day_count_basis)
+        results: list[dict[str, Any]] = []
         cumulative_points = 0.0
+        for d in range(days_lookahead + 1):
+            row, cumulative_points = cls._compute_ois_curve_step(
+                d, spot, pair, base_rate, quote_rate, ctx, cumulative_points
+            )
+            results.append(row)
+        return results
 
+    @classmethod
+    def _resolve_ladder_events(
+        cls,
+        pair: str,
+        t0: dt.date,
+        end_date: dt.date,
+        spot: float,
+        basis: float,
+        meetings: list[dict[str, Any]] | None,
+        turns: list[dict[str, Any]] | None,
+    ) -> Tuple[list[dict[str, Any]], list[dict[str, Any]], dict[dt.date, list[dict[str, Any]]]]:
+        """Resolve meetings, turns, and multi-event turns_by_date lookup for the ladder horizon."""
+        eff_meetings = cls._resolve_meetings_for_interval(
+            pair, t0, end_date + dt.timedelta(days=7), meetings
+        )
+        if turns is None:
+            try:
+                from src.pricing.turn_predictor import TurnPredictor
+                eff_turns = TurnPredictor.resolve_turns(
+                    pair=pair,
+                    start_date=t0,
+                    end_date=end_date + dt.timedelta(days=7),
+                    spot=spot,
+                    day_count_basis=basis,
+                )
+            except Exception as exc:
+                logger.warning("TurnPredictor.resolve_turns failed for %s: %s; falling back to turn_detector", pair, exc)
+                try:
+                    from src.strategies.turn_detector import get_turns_in_interval
+                    eff_turns = get_turns_in_interval(t0, end_date + dt.timedelta(days=7), pair=pair)
+                except Exception as fallback_exc:
+                    logger.warning("Fallback get_turns_in_interval failed for %s: %s", pair, fallback_exc)
+                    eff_turns = []
+        else:
+            eff_turns = turns
+        turns_by_date: dict[dt.date, list[dict[str, Any]]] = {}
+        for tr in eff_turns:
+            td = cls._resolve_turn_accrual_date(tr, t0)
+            turns_by_date.setdefault(td, []).append(tr)
+        return eff_meetings, eff_turns, turns_by_date
+
+    @staticmethod
+    def _distinct_joined_labels(items: list[dict[str, Any]], key: str) -> str:
+        """Join non-empty distinct string values for a field using ' + '."""
+        labels = [str(item.get(key) or "").strip() for item in items]
+        return " + ".join(dict.fromkeys(lbl for lbl in labels if lbl))
+
+    @classmethod
+    def _format_ladder_day_events(
+        cls,
+        cur_date: dt.date,
+        meetings: list[dict[str, Any]],
+        turns_by_date: dict[dt.date, list[dict[str, Any]]],
+        spot: float,
+        pair: str,
+        basis: float,
+        d: int,
+    ) -> dict[str, Any]:
+        """Aggregate all same-day turns and central bank meetings for a ladder date."""
+        day_turns = turns_by_date.get(cur_date, [])
+        turn_type = cls._distinct_joined_labels(day_turns, "turn_type")
+        turn_jump_today = (
+            sum(
+                cls._resolve_turn_jump_points(tr, spot=spot, pair=pair, day_count_basis=basis)
+                for tr in day_turns
+            )
+            if (d > 0 and day_turns)
+            else 0.0
+        )
+        m_today = [m for m in meetings if cls._to_date(m.get("meeting_date")) == cur_date]
+        cb_meeting = cls._distinct_joined_labels(m_today, "central_bank")
+        step_bps = float(sum(float(m.get("delta_bps", 0.0)) for m in m_today)) if m_today else 0.0
+        parts = []
+        if cb_meeting:
+            parts.append(f"[CB] {cb_meeting} ({step_bps:+g} bps)")
+        if turn_type:
+            parts.append(f"[Turn] {turn_type}")
+        return {
+            "turn_type": turn_type,
+            "turn_jump_today": float(turn_jump_today),
+            "cb_meeting": cb_meeting,
+            "cb_step_bps": step_bps if cb_meeting else None,
+            "event": " | ".join(parts),
+            "is_turn": bool(turn_type),
+            "is_meeting": bool(cb_meeting),
+        }
+
+    @classmethod
+    def _build_ladder_row(
+        cls,
+        cur_date: dt.date,
+        d: int,
+        pts: float,
+        outright: float,
+        daily_slope: float,
+        spot: float,
+        scale: float,
+        basis: float,
+        events: dict[str, Any],
+        turn_jump_override: float | None = None,
+    ) -> dict[str, Any]:
+        """Construct a standardized daily points ladder row."""
+        implied_carry = (daily_slope / (spot * scale)) * basis * 100.0
+        turn_jump = events["turn_jump_today"] if turn_jump_override is None else turn_jump_override
+        return {
+            "date": cur_date,
+            "days": d,
+            "tenor": cls._TENOR_MILESTONES.get(d, f"+{d}d"),
+            "forward_points": float(round(pts, 4)),
+            "outright": float(round(outright, 6)),
+            "daily_slope": float(round(daily_slope, 4)),
+            "turn_jump_points": float(round(turn_jump, 4)),
+            "implied_carry_pct": float(round(implied_carry, 3)),
+            "turn_type": events["turn_type"],
+            "cb_meeting": events["cb_meeting"],
+            "cb_step_bps": events["cb_step_bps"],
+            "event": events["event"],
+            "is_turn": events["is_turn"],
+            "is_meeting": events["is_meeting"],
+        }
+
+    @classmethod
+    def _build_pillar_ladder(
+        cls,
+        spot: float,
+        pair: str,
+        t0: dt.date,
+        days_lookahead: int,
+        pillar_dates: list[dt.date | str],
+        pillar_points: list[float],
+        meetings: list[dict[str, Any]],
+        turns: list[dict[str, Any]],
+        turns_by_date: dict[dt.date, list[dict[str, Any]]],
+        day_count_basis: float | None,
+        scale: float,
+        basis: float,
+    ) -> list[dict[str, Any]]:
+        """Build daily ladder by piecewise meeting-step & turn interpolation across pillars."""
+        sorted_pillars = sorted(
+            [(cls._to_date(d), float(p)) for d, p in zip(pillar_dates, pillar_points)],
+            key=lambda x: x[0],
+        )
+        p_dates = [p[0] for p in sorted_pillars]
+        p_points = [p[1] for p in sorted_pillars]
+        ladder: list[dict[str, Any]] = []
+        prev_points = 0.0
         for d in range(days_lookahead + 1):
             cur_date = t0 + dt.timedelta(days=d)
-
-            # OIS rate calculations with per-currency leg day-count bases
-            res_base = cls.ois_meeting_step_rate(t0, cur_date, base_rate, base_meetings, day_count_basis=base_basis)
-            res_quote = cls.ois_meeting_step_rate(t0, cur_date, quote_rate, quote_meetings, day_count_basis=quote_basis)
-
-            r_base_inst = res_base["instantaneous_rate"]
-            r_quote_inst = res_quote["instantaneous_rate"]
-
-            # Daily incremental slope (pure OIS carry slope using per-leg day count)
-            daily_slope = spot * ((r_quote_inst / quote_basis) - (r_base_inst / base_basis)) * scale
-
-            # Discrete turn jump landing on cur_date (for d >= 1)
-            turn_jump_today = 0.0
-            if d > 0 and cur_date in turns_by_date:
-                turn_jump_today = sum(
-                    cls._resolve_turn_jump_points(tr, spot=spot, pair=pair, day_count_basis=basis)
-                    for tr in turns_by_date[cur_date]
-                )
-
-            # 1W forward points starting at cur_date
-            res_1w_base = cls.ois_meeting_step_rate(cur_date, cur_date + dt.timedelta(days=7), r_base_inst, base_meetings, day_count_basis=base_basis)
-            res_1w_quote = cls.ois_meeting_step_rate(cur_date, cur_date + dt.timedelta(days=7), r_quote_inst, quote_meetings, day_count_basis=quote_basis)
-            turn_jump_1w = sum(
-                cls._resolve_turn_jump_points(tr, spot=spot, pair=pair, day_count_basis=basis)
-                for offset in range(1, 8)
-                for tr in turns_by_date.get(cur_date + dt.timedelta(days=offset), [])
-            )
-            fwd_1w_points = spot * (((res_1w_quote["ois_rate"] / quote_basis) - (res_1w_base["ois_rate"] / base_basis)) * 7.0) * scale + turn_jump_1w
-
-            # Cumulative CIP forward points + discrete turn jumps
-            if d == 0:
-                cumulative_points = 0.0
+            if cur_date <= p_dates[0]:
+                bi = 0
+            elif cur_date >= p_dates[-1]:
+                bi = len(p_dates) - 2
             else:
-                cumulative_points += daily_slope + turn_jump_today
+                bi = next((i for i in range(len(p_dates) - 1) if p_dates[i] <= cur_date <= p_dates[i + 1]), 0)
+            res = cls.interpolate_broken_date_with_meeting_steps(
+                broken_date=cur_date, near_pillar_date=p_dates[bi], far_pillar_date=p_dates[bi + 1],
+                near_points=p_points[bi], far_points=p_points[bi + 1],
+                spot=spot, pair=pair, meetings=meetings, turns=turns, day_count_basis=day_count_basis,
+            )
+            pts = res["broken_points"]
+            daily_slope = (pts - prev_points) if d > 0 else res["current_slope_daily"]
+            prev_points = pts
+            events = cls._format_ladder_day_events(cur_date, meetings, turns_by_date, spot, pair, basis, d)
+            ladder.append(cls._build_ladder_row(cur_date, d, pts, res["broken_outright"], daily_slope, spot, scale, basis, events))
+        return ladder
 
-            outright = cls.points_to_outright(spot, cumulative_points, pair)
+    @classmethod
+    def _build_ois_ladder(
+        cls,
+        spot: float,
+        pair: str,
+        t0: dt.date,
+        days_lookahead: int,
+        base_rate: float | None,
+        quote_rate: float | None,
+        meetings: list[dict[str, Any]],
+        turns: list[dict[str, Any]],
+        turns_by_date: dict[dt.date, list[dict[str, Any]]],
+        day_count_basis: float | None,
+        scale: float,
+        basis: float,
+    ) -> list[dict[str, Any]]:
+        """Build daily ladder from front-end OIS step curve and discrete turn jumps."""
+        if base_rate is None or quote_rate is None:
+            raise ValueError(
+                "UNAVAILABLE: base_rate and quote_rate must be provided for OIS ladder mode"
+            )
+        raw_curve = cls.front_end_ois_forward_curve(
+            spot=spot,
+            pair=pair,
+            val_date=t0,
+            days_lookahead=days_lookahead,
+            base_rate=base_rate,
+            quote_rate=quote_rate,
+            meetings=meetings,
+            turns=turns,
+            day_count_basis=day_count_basis,
+        )
+        ladder: list[dict[str, Any]] = []
+        for d, item in enumerate(raw_curve):
+            cur_date = item["date"]
+            daily_slope = item.get("effective_daily_slope", item["daily_slope"])
+            events = cls._format_ladder_day_events(cur_date, meetings, turns_by_date, spot, pair, basis, d)
+            ladder.append(cls._build_ladder_row(
+                cur_date, d, item["forward_points"], item["outright"], daily_slope,
+                spot, scale, basis, events, turn_jump_override=float(item.get("turn_jump_points", 0.0)),
+            ))
+        return ladder
 
-            # Meeting on this day?
-            meeting_today = [m for m in meetings if cls._to_date(m.get("meeting_date")) == cur_date]
-            meeting_event = meeting_today[0].get("description", "") if meeting_today else ""
+    @classmethod
+    def _filter_value_dates_ladder(
+        cls, ladder: list[dict[str, Any]], pair: str
+    ) -> list[dict[str, Any]]:
+        """Filter ladder rows to joint business value dates and compute period accrual metrics."""
+        from src.strategies.turn_detector import is_joint_business_day
 
-            results.append({
-                "date": cur_date,
-                "days": d,
-                "forward_points": float(round(cumulative_points, 4)),
-                "daily_slope": float(round(daily_slope, 5)),
-                "turn_jump_points": float(round(turn_jump_today, 5)),
-                "effective_daily_slope": float(round(daily_slope + turn_jump_today, 5)),
-                "fwd_1w_points": float(round(fwd_1w_points, 4)),
-                "outright": float(round(outright, 6)),
-                "base_ois_rate": float(round(res_base["ois_rate"] * 100.0, 4)),
-                "quote_ois_rate": float(round(res_quote["ois_rate"] * 100.0, 4)),
-                "base_inst_rate": float(round(r_base_inst * 100.0, 4)),
-                "quote_inst_rate": float(round(r_quote_inst * 100.0, 4)),
-                "is_meeting": bool(meeting_today),
-                "meeting_event": meeting_event,
-            })
-
-        return results
+        vd_ladder: list[dict[str, Any]] = []
+        prev_row: dict[str, Any] | None = None
+        for row in ladder:
+            if not is_joint_business_day(row["date"], pair=pair):
+                continue
+            rec = dict(row)
+            if prev_row is None:
+                p_days, p_pts, pts_per_day = 0, 0.0, float(rec["daily_slope"])
+            else:
+                p_days = max((rec["date"] - prev_row["date"]).days, 1)
+                p_pts = float(rec["forward_points"]) - float(prev_row["forward_points"])
+                pts_per_day = p_pts / float(p_days)
+            rec["period_days"] = int(p_days)
+            rec["period_points"] = float(round(p_pts, 4))
+            rec["pts_per_day"] = float(round(pts_per_day, 5))
+            vd_ladder.append(rec)
+            prev_row = rec
+        return vd_ladder
 
     @classmethod
     def build_daily_points_ladder(
@@ -992,224 +1335,119 @@ class FXForwardPricer:
         schedule_mode: str = "calendar",
     ) -> list[dict[str, Any]]:
         """
-        Builds a comprehensive day-by-day FX forward points ladder, explicitly flagging
-        any dates encountering calendar turns (Year-End, Quarter-End, IMM) or central bank
-        meeting policy rate steps (FOMC, ECB, BOJ, etc.).
-
-        Returns a list of structured daily records ready for tabular and graphical display.
+        Builds a comprehensive day-by-day FX forward points ladder, preserving per-leg
+        day-count bases and aggregating multi-event same-day turns and CB meetings.
         """
         t0 = cls._to_date(val_date) if val_date else dt.date.today()
         end_date = t0 + dt.timedelta(days=days_lookahead)
         scale = cls.pip_scale(pair)
         basis = day_count_basis if day_count_basis is not None else cls.basis_divisor(pair)
-
-        # 1. Resolve central bank meetings
-        if meetings is None:
-            try:
-                from src.strategies.turn_detector import get_central_bank_meetings
-                meetings = get_central_bank_meetings(
-                    pair, start_date=t0, end_date=end_date + dt.timedelta(days=7)
-                )
-            except Exception:
-                meetings = []
-
-        # 2. Resolve calendar turns
-        if turns is None:
-            try:
-                from src.pricing.turn_predictor import TurnPredictor
-                turns = TurnPredictor.resolve_turns(
-                    pair=pair,
-                    start_date=t0,
-                    end_date=end_date + dt.timedelta(days=7),
-                    spot=spot,
-                    day_count_basis=basis,
-                )
-            except Exception:
-                try:
-                    from src.strategies.turn_detector import get_turns_in_interval
-                    turns = get_turns_in_interval(
-                        t0, end_date + dt.timedelta(days=7), pair=pair
-                    )
-                except Exception:
-                    turns = []
-
-        turn_map = {cls._resolve_turn_accrual_date(t, t0): t for t in turns}
-
-        # Standard milestone labels
-        tenor_milestones = {
-            0: "Spot", 1: "ON", 2: "TN", 3: "SN",
-            7: "1W", 14: "2W", 21: "3W",
-            30: "1M", 60: "2M", 90: "3M",
-            120: "4M", 150: "5M", 180: "6M",
-            270: "9M", 360: "1Y", 365: "1Y"
-        }
-
-        ladder = []
-        prev_points = 0.0
-
-        # Scenario A: Interpolate across user/market pillars
+        eff_meetings, eff_turns, turns_by_date = cls._resolve_ladder_events(
+            pair, t0, end_date, spot, basis, meetings, turns
+        )
         if pillar_dates and pillar_points and len(pillar_dates) == len(pillar_points) and len(pillar_dates) >= 2:
-            sorted_pillars = sorted(
-                [(cls._to_date(d), float(p)) for d, p in zip(pillar_dates, pillar_points)],
-                key=lambda x: x[0],
+            ladder = cls._build_pillar_ladder(
+                spot, pair, t0, days_lookahead, pillar_dates, pillar_points,
+                eff_meetings, eff_turns, turns_by_date, day_count_basis, scale, basis,
             )
-            p_dates = [p[0] for p in sorted_pillars]
-            p_points = [p[1] for p in sorted_pillars]
-
-            for d in range(days_lookahead + 1):
-                cur_date = t0 + dt.timedelta(days=d)
-
-                # Find bracket
-                if cur_date <= p_dates[0]:
-                    bi = 0
-                elif cur_date >= p_dates[-1]:
-                    bi = len(p_dates) - 2
-                else:
-                    bi = 0
-                    for i in range(len(p_dates) - 1):
-                        if p_dates[i] <= cur_date <= p_dates[i + 1]:
-                            bi = i
-                            break
-
-                res = cls.interpolate_broken_date_with_meeting_steps(
-                    broken_date=cur_date,
-                    near_pillar_date=p_dates[bi],
-                    far_pillar_date=p_dates[bi + 1],
-                    near_points=p_points[bi],
-                    far_points=p_points[bi + 1],
-                    spot=spot,
-                    pair=pair,
-                    meetings=meetings,
-                    turns=turns,
-                    day_count_basis=basis,
-                )
-
-                pts = res["broken_points"]
-                outright = res["broken_outright"]
-                daily_slope = (pts - prev_points) if d > 0 else res["current_slope_daily"]
-                prev_points = pts
-
-                # Check turn and meetings
-                turn_entry = turn_map.get(cur_date)
-                turn_type = str(turn_entry.get("turn_type", "")) if turn_entry else ""
-
-                m_today = [m for m in meetings if cls._to_date(m.get("meeting_date")) == cur_date]
-                cb_meeting = str(m_today[0].get("central_bank", "")) if m_today else ""
-                step_bps = float(m_today[0].get("delta_bps", 0.0)) if m_today else 0.0
-
-                # Form badge
-                if cb_meeting and turn_type:
-                    event_badge = f"[CB] {cb_meeting} ({step_bps:+g} bps) | [Turn] {turn_type}"
-                elif cb_meeting:
-                    event_badge = f"[CB] {cb_meeting} ({step_bps:+g} bps)"
-                elif turn_type:
-                    event_badge = f"[Turn] {turn_type}"
-                else:
-                    event_badge = ""
-
-                implied_carry = (daily_slope / (spot * scale)) * basis * 100.0
-
-                turn_jump_today = (
-                    cls._resolve_turn_jump_points(turn_entry, spot=spot, pair=pair, day_count_basis=basis)
-                    if (d > 0 and turn_entry)
-                    else 0.0
-                )
-
-                ladder.append({
-                    "date": cur_date,
-                    "days": d,
-                    "tenor": tenor_milestones.get(d, f"+{d}d"),
-                    "forward_points": float(round(pts, 4)),
-                    "outright": float(round(outright, 6)),
-                    "daily_slope": float(round(daily_slope, 4)),
-                    "turn_jump_points": float(round(turn_jump_today, 4)),
-                    "implied_carry_pct": float(round(implied_carry, 3)),
-                    "turn_type": turn_type,
-                    "cb_meeting": cb_meeting,
-                    "cb_step_bps": step_bps if cb_meeting else None,
-                    "event": event_badge,
-                    "is_turn": bool(turn_type),
-                    "is_meeting": bool(cb_meeting),
-                })
-
-        # Scenario B: Front-end OIS model
         else:
-            raw_curve = cls.front_end_ois_forward_curve(
-                spot=spot,
-                pair=pair,
-                val_date=t0,
-                days_lookahead=days_lookahead,
-                base_rate=base_rate if base_rate is not None else 0.05,
-                quote_rate=quote_rate if quote_rate is not None else 0.03,
-                meetings=meetings,
-                turns=turns,
-                day_count_basis=basis,
+            ladder = cls._build_ois_ladder(
+                spot, pair, t0, days_lookahead, base_rate, quote_rate,
+                eff_meetings, eff_turns, turns_by_date, day_count_basis, scale, basis,
             )
-
-            for d, item in enumerate(raw_curve):
-                cur_date = item["date"]
-                pts = item["forward_points"]
-                outright = item["outright"]
-                daily_slope = item.get("effective_daily_slope", item["daily_slope"])
-                turn_jump_today = float(item.get("turn_jump_points", 0.0))
-
-                turn_entry = turn_map.get(cur_date)
-                turn_type = str(turn_entry.get("turn_type", "")) if turn_entry else ""
-
-                m_today = [m for m in meetings if cls._to_date(m.get("meeting_date")) == cur_date]
-                cb_meeting = str(m_today[0].get("central_bank", "")) if m_today else ""
-                step_bps = float(m_today[0].get("delta_bps", 0.0)) if m_today else 0.0
-
-                if cb_meeting and turn_type:
-                    event_badge = f"[CB] {cb_meeting} ({step_bps:+g} bps) | [Turn] {turn_type}"
-                elif cb_meeting:
-                    event_badge = f"[CB] {cb_meeting} ({step_bps:+g} bps)"
-                elif turn_type:
-                    event_badge = f"[Turn] {turn_type}"
-                else:
-                    event_badge = ""
-
-                implied_carry = (daily_slope / (spot * scale)) * basis * 100.0
-
-                ladder.append({
-                    "date": cur_date,
-                    "days": d,
-                    "tenor": tenor_milestones.get(d, f"+{d}d"),
-                    "forward_points": float(round(pts, 4)),
-                    "outright": float(round(outright, 6)),
-                    "daily_slope": float(round(daily_slope, 4)),
-                    "turn_jump_points": float(round(turn_jump_today, 4)),
-                    "implied_carry_pct": float(round(implied_carry, 3)),
-                    "turn_type": turn_type,
-                    "cb_meeting": cb_meeting,
-                    "cb_step_bps": step_bps if cb_meeting else None,
-                    "event": event_badge,
-                    "is_turn": bool(turn_type),
-                    "is_meeting": bool(cb_meeting),
-                })
-
         if str(schedule_mode or "calendar").lower() == "value_dates":
-            from src.strategies.turn_detector import is_joint_business_day
-
-            vd_ladder: list[dict[str, Any]] = []
-            prev_row: dict[str, Any] | None = None
-            for row in ladder:
-                if not is_joint_business_day(row["date"], pair=pair):
-                    continue
-                rec = dict(row)
-                if prev_row is None:
-                    p_days = 0
-                    p_pts = 0.0
-                    pts_per_day = float(rec["daily_slope"])
-                else:
-                    p_days = max((rec["date"] - prev_row["date"]).days, 1)
-                    p_pts = float(rec["forward_points"]) - float(prev_row["forward_points"])
-                    pts_per_day = p_pts / float(p_days)
-                rec["period_days"] = int(p_days)
-                rec["period_points"] = float(round(p_pts, 4))
-                rec["pts_per_day"] = float(round(pts_per_day, 5))
-                vd_ladder.append(rec)
-                prev_row = rec
-            return vd_ladder
-
+            return cls._filter_value_dates_ladder(ladder, pair)
         return ladder
+
+    @classmethod
+    def _compute_forward_valuation_payload(
+        cls, spot: float, strike_outright: float, r_base: float, r_quote: float,
+        tenor_years: float, pair: str, notional_base: float, direction: float,
+        base_curr_norm: str, fx_rate_quote_to_base: Optional[float], days: Optional[float],
+    ) -> Tuple[Dict[str, Any], float, str, Optional[float], Dict[str, float]]:
+        """Compute exact CIP forward valuation, quote-currency PV, delta, and FX conversion."""
+        cls._ensure_finite(
+            spot=spot, strike_outright=strike_outright, r_base=r_base, r_quote=r_quote,
+            tenor_years=tenor_years, notional_base=notional_base, direction=direction,
+            fx_rate_quote_to_base=fx_rate_quote_to_base, days=days,
+        )
+        clean = cls._clean_pair(pair)
+        if len(clean) < 6:
+            raise ValueError(f"Expected 6-character FX pair, got {pair!r}")
+        base_ccy, quote_ccy = clean[:3], clean[-3:]
+        fair_outright = cls.cip_theoretical_forward(spot, r_base, r_quote, tenor_years, pair=pair, days=days)
+        t_base, t_quote = cls._resolve_cip_leg_taus(tenor_years=tenor_years, pair=pair, days=days)
+        quote_factor, base_factor = 1.0 + float(r_quote) * t_quote, 1.0 + float(r_base) * t_base
+        if quote_factor <= 0:
+            raise ValueError(f"Quote discount denominator must be positive, got {quote_factor}")
+        df_quote = 1.0 / quote_factor
+        pv_quote = float(direction) * float(notional_base) * (fair_outright - float(strike_outright)) * df_quote
+        delta_quote = float(direction) * float(notional_base) * (1.0 / base_factor)
+        cls._ensure_finite(pv_quote=pv_quote, delta_quote=delta_quote)
+        if fx_rate_quote_to_base is not None:
+            fx_to_base: Optional[float] = float(fx_rate_quote_to_base)
+        elif quote_ccy == base_curr_norm:
+            fx_to_base = 1.0
+        elif base_ccy == base_curr_norm:
+            fx_to_base = 1.0 / float(spot)
+        else:
+            fx_to_base = None
+        raw = {
+            "pair": clean, "base_currency": base_ccy, "quote_currency": quote_ccy,
+            "spot": float(spot), "strike_outright": float(strike_outright),
+            "fair_outright": float(fair_outright), "df_quote": float(df_quote),
+            "tau_base": float(t_base), "tau_quote": float(t_quote),
+            "notional_base": float(notional_base), "direction": float(direction),
+            "pv_quote": float(pv_quote), "delta_quote": float(delta_quote),
+        }
+        return raw, float(pv_quote), quote_ccy, fx_to_base, {"delta_quote": float(delta_quote), "fair_outright": float(fair_outright)}
+
+    @classmethod
+    def price_forward_result(
+        cls,
+        spot: float,
+        strike_outright: float,
+        r_base: float,
+        r_quote: float,
+        tenor_years: float,
+        pair: str,
+        *,
+        notional_base: float = 1_000_000.0,
+        direction: float = 1.0,
+        base_currency: str = "USD",
+        fx_rate_quote_to_base: Optional[float] = None,
+        valuation_date: Optional[dt.date | str] = None,
+        days: Optional[float] = None,
+    ) -> ValuationResult[Dict[str, Any]]:
+        """Price an outright FX forward and return an audited canonical ValuationResult."""
+        t0 = time.perf_counter()
+        clean = cls._clean_pair(pair)
+        quote_ccy = clean[-3:] if len(clean) >= 6 else clean
+        base_curr_norm = str(base_currency or "USD").strip().upper()
+        val_date: Optional[dt.date] = None
+        inputs_hash = compute_inputs_hash({
+            "spot": spot, "strike_outright": strike_outright, "r_base": r_base,
+            "r_quote": r_quote, "tenor_years": tenor_years, "pair": clean,
+            "notional_base": notional_base, "direction": direction,
+            "base_currency": base_curr_norm, "fx_rate_quote_to_base": fx_rate_quote_to_base,
+            "valuation_date": valuation_date, "days": days,
+        })
+        try:
+            val_date = cls._to_date(valuation_date) if valuation_date is not None else None
+            raw, pv_quote, q_ccy, fx_to_base, greeks = cls._compute_forward_valuation_payload(
+                spot, strike_outright, r_base, r_quote, tenor_years, pair,
+                notional_base, direction, base_curr_norm, fx_rate_quote_to_base, days,
+            )
+        except Exception as exc:
+            return make_error_result(
+                str(exc), pricing_model="FXForwardPricer.CIP", currency=quote_ccy,
+                base_currency=base_curr_norm, valuation_date=val_date,
+                inputs_hash=inputs_hash, execution_time_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+        result = ValuationResult[Dict[str, Any]](
+            status=ValuationStatus.OK, value=raw, present_value=pv_quote,
+            currency=q_ccy, base_currency=base_curr_norm, fx_rate_to_base=fx_to_base,
+            greeks=greeks, pricing_model="FXForwardPricer.CIP", valuation_date=val_date,
+            inputs_hash=inputs_hash, execution_time_ms=(time.perf_counter() - t0) * 1000.0,
+        )
+        return audit_valuation_result(result)

@@ -1,4 +1,10 @@
 
+"""Legacy cash-flow ledger retained only for backward compatibility.
+
+Deprecated: new multi-leg and base-currency backtests should use
+``src.backtest.accounting.AccountingLedger`` instead of ``CashFlowLedger``.
+"""
+
 import datetime as dt
 import QuantLib as ql
 
@@ -9,6 +15,7 @@ class CashFlow:
         self.cf_type = cf_type
 
 class CashFlowLedger:
+    """Deprecated QuantLib cash-flow helper; prefer ``src.backtest.accounting.AccountingLedger``."""
     def __init__(self, currency: str):
         self.currency = currency
         self.flows = []

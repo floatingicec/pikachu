@@ -376,7 +376,7 @@ class RatesRVEngine:
 
         if QUANTLIB_AVAILABLE:
             ql_val_date = ql.Date(val_d.day, val_d.month, val_d.year)
-            ql.Settings.instance().evaluation_date = ql_val_date
+            ql.Settings.instance().evaluationDate = ql_val_date
             calendar = ql.UnitedStates(ql.UnitedStates.GovernmentBond) if ccy == Currency.USD else ql.TARGET()
             day_counter = ql.Actual360() if ccy in (Currency.USD, Currency.EUR) else ql.Actual365Fixed()
 

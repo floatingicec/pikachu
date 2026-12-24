@@ -58,6 +58,14 @@ def _dnt_scaled_norm_diff(log_scale: float, z_lo: float, z_hi: float) -> float:
     """Safely evaluate ``exp(log_scale) * (N(z_hi) - N(z_lo))`` in log-space without overflow."""
     if z_hi <= z_lo:
         return 0.0
+    if -25.0 < z_lo and z_hi < 25.0 and -700.0 < log_scale < 700.0:
+        inv_s2 = 0.7071067811865475
+        if z_lo >= 0.0:
+            diff = 0.5 * (math.erfc(z_lo * inv_s2) - math.erfc(z_hi * inv_s2))
+        else:
+            diff = 0.5 * (math.erfc(-z_hi * inv_s2) - math.erfc(-z_lo * inv_s2))
+        return math.exp(log_scale) * diff if diff > 0.0 else 0.0
+
     from scipy.special import log_ndtr, ndtr
 
     if z_hi <= 0.0:
@@ -100,21 +108,17 @@ def _dnt_method_of_images_prob(
         x_end = x0 + mu * tenor_years
         return 1.0 if (0.0 < x_end < H) else 0.0
     alpha = mu / (vol ** 2)
-    n_max = min(80, max(12, int(math.ceil(8.0 * st / H)) + 4))
     drift_t = mu * tenor_years
+    n_max = min(80, max(4, int(math.ceil((5.0 * st + abs(drift_t)) / H)) + 2))
+    inv_st = 1.0 / st
     total = 0.0
     for n in range(-n_max, n_max + 1):
         c1 = x0 + 2.0 * n * H
-        z1_lo = (-c1 - drift_t) / st
-        z1_hi = (H - c1 - drift_t) / st
-        t1 = _dnt_scaled_norm_diff(2.0 * n * alpha * H, z1_lo, z1_hi)
-
+        t1 = _dnt_scaled_norm_diff(2.0 * n * alpha * H, (-c1 - drift_t) * inv_st, (H - c1 - drift_t) * inv_st)
         c2 = -x0 + 2.0 * n * H
-        z2_lo = (-c2 - drift_t) / st
-        z2_hi = (H - c2 - drift_t) / st
-        t2 = _dnt_scaled_norm_diff(2.0 * alpha * (n * H - x0), z2_lo, z2_hi)
+        t2 = _dnt_scaled_norm_diff(2.0 * alpha * (n * H - x0), (-c2 - drift_t) * inv_st, (H - c2 - drift_t) * inv_st)
         total += t1 - t2
-    return float(np.clip(total, 0.0, 1.0))
+    return 0.0 if total < 0.0 else (1.0 if total > 1.0 else total)
 
 
 def _analytical_dnt_probability(
@@ -156,27 +160,35 @@ def _analytical_dnt_probability(
         prob = _dnt_method_of_images_prob(x0, H, mu, vol, tenor_years)
     else:
         prob = 0.0
+        ah2 = (alpha * H) ** 2
+        a2_half_s2t = -0.5 * (alpha * alpha) * s2T
+        inv_H = 1.0 / H
+        pi_over_H = math.pi * inv_H
+        neg_a_x0 = -alpha * x0
+        a_h_x0 = alpha * (H - x0)
         for n in range(1, n_terms + 1):
             n_pi = n * math.pi
-            lambda_n = n_pi / H
-            denom = (n_pi ** 2) + ((alpha * H) ** 2)
-            coeff = (2.0 * n_pi) / denom
-            decay_exp = -0.5 * ((alpha ** 2) + (lambda_n ** 2)) * s2T
-
-            e1 = -alpha * x0 + decay_exp
-            e2 = alpha * (H - x0) + decay_exp
-            t1 = math.exp(min(e1, 700.0)) if e1 > -700.0 else 0.0
-            t2 = math.exp(min(e2, 700.0)) if e2 > -700.0 else 0.0
-            sign_n = -1.0 if (n % 2 == 1) else 1.0  # (-1)^n
+            lambda_n = n * pi_over_H
+            decay_exp = a2_half_s2t - 0.5 * (lambda_n * lambda_n) * s2T
+            e1 = neg_a_x0 + decay_exp
+            e2 = a_h_x0 + decay_exp
+            if e1 < -45.0 and e2 < -45.0:
+                break
+            coeff = (2.0 * n_pi) / ((n_pi * n_pi) + ah2)
+            t1 = math.exp(700.0 if e1 > 700.0 else e1) if e1 > -700.0 else 0.0
+            t2 = math.exp(700.0 if e2 > 700.0 else e2) if e2 > -700.0 else 0.0
+            sign_n = -1.0 if (n & 1) else 1.0
             prob += coeff * math.sin(lambda_n * x0) * (t1 - sign_n * t2)
 
-        prob = float(np.clip(prob, 0.0, 1.0))
+        prob = 0.0 if prob < 0.0 else (1.0 if prob > 1.0 else prob)
 
     if not discounted:
         return prob
 
     discount = math.exp(-r * tenor_years)
-    return float(np.clip(discount * prob, 0.0, max(1.0, discount)))
+    val = discount * prob
+    cap = 1.0 if discount < 1.0 else discount
+    return 0.0 if val < 0.0 else (cap if val > cap else val)
 
 
 def compute_ql_dnt_fair_value(
@@ -189,65 +201,61 @@ def compute_ql_dnt_fair_value(
     q: float = 0.04,
     discrete_monitoring: bool = False,
     dt_years: float = 1.0 / 252.0,
+    as_of_date: Any = None,
+    monitoring_mode: str | None = None,
+    rr25: float | None = None,
+    bf25: float | None = None,
 ) -> float:
-    """Compute Double No-Touch (DNT) discounted option NPV via QuantLib.
+    """Compute Double No-Touch (DNT) discounted option NPV via QuantLib with optional BGK & Vanna-Volga.
 
-    Uses AnalyticDoubleBarrierBinaryEngine with KnockOut Cash-or-Nothing payoff.
-    Applies Broadie-Glasserman-Kou discrete barrier continuity shift when discrete_monitoring=True.
-    Falls back gracefully to the exact Sturm-Liouville eigenfunction expansion if QuantLib fails.
+    Uses thread-safe ``ql_eval_date`` lock around QuantLib evaluation date mutations and falls back
+    gracefully to the overflow-free hybrid method-of-images / Sturm-Liouville solver if QuantLib fails.
     """
-    eff_lower, eff_upper = (
-        apply_bgk_barrier_shift(lower_barrier, upper_barrier, vol, dt_years=dt_years)
-        if discrete_monitoring
-        else (float(lower_barrier), float(upper_barrier))
-    )
-    if spot <= eff_lower or spot >= eff_upper or tenor_years <= 0 or vol <= 0:
+    if spot <= lower_barrier or spot >= upper_barrier or tenor_years <= 0 or vol <= 0:
         return 0.0
 
-    try:
-        today = ql.Date(1, 1, 2026)
-        ql.Settings.instance().evaluationDate = today
-        days_int = max(1, int(round(tenor_years * 365.0)))
-        expiry = today + ql.Period(days_int, ql.Days)
+    from src.backtest.ql_curve_cache import ql_eval_date
 
-        spot_handle = ql.QuoteHandle(ql.SimpleQuote(float(spot)))
-        rate_ts = ql.YieldTermStructureHandle(
-            ql.FlatForward(today, ql.QuoteHandle(ql.SimpleQuote(float(r))), ql.Actual365Fixed())
-        )
-        div_ts = ql.YieldTermStructureHandle(
-            ql.FlatForward(today, ql.QuoteHandle(ql.SimpleQuote(float(q))), ql.Actual365Fixed())
-        )
-        vol_ts = ql.BlackVolTermStructureHandle(
-            ql.BlackConstantVol(today, ql.NullCalendar(), ql.QuoteHandle(ql.SimpleQuote(float(vol))), ql.Actual365Fixed())
-        )
+    mode = str(monitoring_mode or ("close" if discrete_monitoring else "continuous")).strip().lower()
+    eff_dt = float(dt_years) if (mode == "close" or discrete_monitoring) else 0.0
 
-        bs_process = ql.BlackScholesMertonProcess(spot_handle, div_ts, rate_ts, vol_ts)
-        payoff = ql.CashOrNothingPayoff(ql.Option.Call, 0.0, 1.0)
-        exercise = ql.EuropeanExercise(expiry)
+    if rr25 is not None or bf25 is not None:
+        try:
+            from src.pricing.ql_opt import ql_opt
 
-        barrier_type = ql.DoubleBarrier.KnockOut
-        opt = ql.DoubleBarrierOption(
-            barrier_type,
-            float(eff_lower),
-            float(eff_upper),
-            0.0,
-            payoff,
-            exercise,
-        )
-        engine = ql.AnalyticDoubleBarrierBinaryEngine(bs_process)
-        opt.setPricingEngine(engine)
-
-        npv = float(opt.NPV())
-        if math.isnan(npv) or npv < 0.0 or npv > 1.0:
-            return _analytical_dnt_probability(
-                spot, eff_lower, eff_upper, vol, days_int / 365.0, r, q, discounted=True
+            res = ql_opt.price_dnt_option(
+                spot=spot,
+                lower_barrier=lower_barrier,
+                upper_barrier=upper_barrier,
+                rd=r,
+                rf=q,
+                vol=vol,
+                tau=tenor_years,
+                notional=1.0,
+                rate_unit="decimal",
+                as_of_date=as_of_date,
+                rr25=rr25,
+                bf25=bf25,
+                monitoring_dt_years=eff_dt,
+                compute_greeks=False,
             )
-        return npv
-    except Exception as exc:
-        logger.debug("QuantLib DNT pricing exception: %s. Using analytical series fallback.", exc)
-        return _analytical_dnt_probability(
-            spot, eff_lower, eff_upper, vol, tenor_years, r, q, discounted=True
-        )
+            val = float(res.get("price", float("nan")))
+            if math.isfinite(val) and 0.0 <= val <= max(1.0, math.exp(-r * tenor_years) + 1e-6):
+                return val
+        except Exception as exc:
+            logger.debug("Vanna-Volga DNT pricing exception: %s. Falling back to flat-vol analytical.", exc)
+
+    eff_lower, eff_upper = (
+        apply_bgk_barrier_shift(lower_barrier, upper_barrier, vol, dt_years=eff_dt)
+        if eff_dt > 0.0
+        else (float(lower_barrier), float(upper_barrier))
+    )
+    if spot <= eff_lower or spot >= eff_upper:
+        return 0.0
+
+    return _analytical_dnt_probability(
+        spot, eff_lower, eff_upper, vol, tenor_years, r, q, discounted=True
+    )
 
 
 def compute_ql_dnt_survival_probability(
@@ -362,7 +370,11 @@ class DNTBarrierBacktester:
 
     def _prepare_data(self, explicit_df: pd.DataFrame | None) -> pd.DataFrame:
         """Fetch or validate OHLC price DataFrame with fail-closed Zero-Mock semantics."""
-        if explicit_df is not None and not explicit_df.empty:
+        if explicit_df is not None:
+            if explicit_df.empty:
+                self.data_status = DataStatus.UNAVAILABLE
+                self.unavailable_reason = f"Explicit input DataFrame for {self.symbol} is empty."
+                return pd.DataFrame(columns=["close", "high", "low", "open"])
             df = explicit_df.copy()
             norm = self._normalize_columns(df)
             if norm.empty:
@@ -486,10 +498,19 @@ class DNTBarrierBacktester:
         rolling = log_rets.rolling(window=self.vol_window, min_periods=min_p).std() * math.sqrt(252.0)
         return rolling.clip(lower=0.01)
 
-    def calculate_realized_vol(self) -> float:
-        """Calculate latest causal annualized historical volatility from log returns."""
+    def calculate_realized_vol(self, as_of_idx: int | None = None) -> float:
+        """Calculate strictly causal annualized historical volatility from log returns."""
         if self.vol_override is not None and self.vol_override > 0:
             return float(self.vol_override)
+        if as_of_idx is not None:
+            hist_df = self.df.iloc[: as_of_idx + 1]
+            if len(hist_df) < 5:
+                return 0.055
+            log_rets = np.log(hist_df["close"] / hist_df["close"].shift(1)).dropna()
+            if len(log_rets) < 2:
+                return 0.055
+            vol = float(log_rets.std() * math.sqrt(252.0))
+            return max(0.01, vol if not math.isnan(vol) else 0.055)
         causal = self.calculate_causal_rolling_vol().dropna()
         if not causal.empty:
             return float(causal.iloc[-1])
@@ -509,11 +530,12 @@ class DNTBarrierBacktester:
                 - 'tunnel_data': Trajectory data for charting the tunnel corridor
                 - 'annualized_vol': Latest causal realized volatility used for implied pricing
                 - 'total_inceptions': Number of rolling test windows evaluated
+                - 'inception_vols': Strictly causal per-inception annualized volatilities
         """
         if self.data_status == DataStatus.UNAVAILABLE or self.df.empty or len(self.df) <= self.trading_tenor:
             reason = self.unavailable_reason or f"Insufficient historical observations for {self.symbol}."
             return {
-                "data_status": DataStatus.UNAVAILABLE.value,
+                "data_status": DataStatus.UNAVAILABLE,
                 "status": DataStatus.UNAVAILABLE.value,
                 "warning": reason,
                 "matrix_df": pd.DataFrame(),
@@ -521,6 +543,7 @@ class DNTBarrierBacktester:
                 "tunnel_data": {},
                 "annualized_vol": None,
                 "total_inceptions": 0,
+                "inception_vols": [],
             }
 
         causal_vols = self.calculate_causal_rolling_vol()
@@ -530,6 +553,16 @@ class DNTBarrierBacktester:
         max_inception_idx = n_obs - self.trading_tenor
         use_discrete_bgk = (self.monitoring_mode == "close") or (not self._has_intraday_hl)
         constant_vol = self.vol_override is not None and self.vol_override > 0
+        inception_vols: list[float] = [
+            float(self.vol_override)
+            if constant_vol
+            else (
+                float(causal_vols.iloc[i])
+                if pd.notna(causal_vols.iloc[i])
+                else self.calculate_realized_vol(as_of_idx=i)
+            )
+            for i in range(max_inception_idx)
+        ]
 
         matrix_rows = []
         ko_days_dict: dict[str, list[int]] = {}
@@ -559,9 +592,8 @@ class DNTBarrierBacktester:
                 )
 
             for i in range(max_inception_idx):
-                vol_i = float(causal_vols.iloc[i]) if pd.notna(causal_vols.iloc[i]) else float("nan")
-                if not constant_vol and not math.isfinite(vol_i):
-                    # Skip warm-up bars where strictly causal vol is not yet defined (zero look-ahead)
+                vol_i = inception_vols[i]
+                if not math.isfinite(vol_i):
                     continue
 
                 s0 = float(self.df["close"].iloc[i])
@@ -659,13 +691,14 @@ class DNTBarrierBacktester:
         tunnel_data = self._generate_tunnel_trajectory(corridor=(-0.015, 0.015))
 
         return {
-            "data_status": self.data_status.value,
+            "data_status": self.data_status,
             "status": self.data_status.value,
             "matrix_df": matrix_df,
             "ko_days_by_corridor": ko_days_dict,
             "tunnel_data": tunnel_data,
             "annualized_vol": round(latest_vol * 100.0, 2),
             "total_inceptions": evaluated_inceptions,
+            "inception_vols": inception_vols,
             "r_domestic": self.r,
             "r_foreign": self.q,
             "bgk_applied": use_discrete_bgk,

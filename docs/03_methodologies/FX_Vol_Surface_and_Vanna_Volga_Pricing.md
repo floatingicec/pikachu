@@ -1,4 +1,4 @@
-﻿# FX Volatility Surface Construction & Vanna-Volga Exotic Option Pricing Methodology
+# FX Volatility Surface Construction & Vanna-Volga Exotic Option Pricing Methodology
 
 ## Overview
 This document details the quantitative methodology used in the platform to construct 2D FX volatility surfaces from 5-point market quotes per tenor pillar (Bloomberg/Database) and price exotic FX options (such as Reverse Knock-Outs, Double Knock-Outs, and European Knock-Outs) using QuantLib and Vanna-Volga smile adjustments.
@@ -47,14 +47,24 @@ Step 4: QuantLib 2D BlackVarianceSurface
   └── Enables VannaVolgaBarrierEngine evaluation
 ```
 
-### Step 1: Garman-Kohlhagen Strike Solving
-For each tenor $T$, the delta equation is inverted to find exact strike levels $K$:
-$$\Delta_{\text{Call}} = e^{-r_{\text{for}} T} N(d_1), \quad \Delta_{\text{Put}} = -e^{-r_{\text{for}} T} N(-d_1)$$
-where $d_1 = \frac{\ln(S/K) + (r_{\text{dom}} - r_{\text{for}} + \frac{1}{2}\sigma^2)T}{\sigma \sqrt{T}}$.
+### Step 1: Garman-Kohlhagen Strike Solving & Delta Conventions (`src/pricing/ql_opt.py`)
+For each tenor $T$ with forward $F = S e^{(r_d - r_f) T}$, `ql_opt.solve_strike_for_delta(..., delta_type=...)` supports all four FX market delta conventions:
+- **Unadjusted Spot (`'spot'`)**: $\Delta_C = e^{-r_f T} N(d_1)$, $\Delta_P = -e^{-r_f T} N(-d_1)$
+- **Unadjusted Forward (`'forward'`)**: $\Delta_C = N(d_1)$, $\Delta_P = -N(-d_1)$
+- **Premium-Adjusted Spot (`'pa_spot'`)**: $\Delta_C = \frac{K}{S} e^{-r_d T} N(d_2)$, $\Delta_P = -\frac{K}{S} e^{-r_d T} N(-d_2)$ *(upper monotone branch bracketed for unimodal calls)*
+- **Premium-Adjusted Forward (`'pa_forward'`)**: $\Delta_C = \frac{K}{F} N(d_2)$, $\Delta_P = -\frac{K}{F} N(-d_2)$
 
-### Step 2: SABR Surface Fitting
-At each pillar, SABR parameters $(\alpha, \beta, \rho, \nu)$ are fitted:
-$$\sigma_{\text{SABR}}(K) = \frac{\alpha}{(FK)^{(1-\beta)/2} \left[1 + \frac{(1-\beta)^2}{24}\ln^2(F/K) + \dots\right]} \cdot \left(\frac{z}{\chi(z)}\right)$$
+The ATM Delta-Neutral Straddle (DNS) strike is $K_{\text{ATM}} = F \exp(\pm \frac{1}{2}\sigma_{\text{ATM}}^2 T)$ (`+` for unadjusted, `-` for premium-adjusted).
+
+### Smile Conventions: Malz vs. Garman-Kohlhagen Market Strangle
+- **`convention='malz'`** *(legacy default)*: $\sigma_{25C} = \sigma_{\text{ATM}} + BF_{25} + \frac{1}{2}RR_{25}$, $\sigma_{25P} = \sigma_{\text{ATM}} + BF_{25} - \frac{1}{2}RR_{25}$.
+- **`convention='gk_straddle'`** (`ql_opt.calibrate_gk_smile`): solves for wing vols $(\sigma_{25C}, \sigma_{25P})$ with $\sigma_{25C} - \sigma_{25P} = RR_{25}$ that exactly reproduce the broker market-strangle price $V_{\text{GK}}(K_{\text{MS},C}, \sigma_{\text{MS}}) + V_{\text{GK}}(K_{\text{MS},P}, \sigma_{\text{MS}})$ ($\sigma_{\text{MS}} = \sigma_{\text{ATM}} + BF_{25}$) via Brent root-finding (`strangle_price_error < 1e-6`).
+
+### Step 2: SABR / SVI Fitting & Arbitrage Auditing (`src/risk/vol_surface_fitting.py`)
+At each pillar, SABR $(\alpha, \beta, \rho, \nu)$ or Gatheral-constrained SVI $(a, b, \rho, m, \sigma)$ parameters are fitted. Before local-volatility extraction, `check_surface_arbitrage` audits:
+1. **Calendar Arbitrage**: total variance $w(k, T) = \sigma^2(k, T) \cdot T$ non-decreasing in $T$ at fixed log-moneyness $k = \ln(K / F(T))$.
+2. **Butterfly Arbitrage**: discrete undiscounted Black-76 call convexity $C''(K) \ge 0$ and Gatheral density factor $g(k) = (1 - \frac{k w'}{2w})^2 - \frac{(w')^2}{4}(\frac{1}{w} + \frac{1}{4}) + \frac{w''}{2} \ge 0$.
+3. **Dupire Diagnostics**: `compute_local_vol_with_diagnostics` explicitly reports negative Dupire denominator or negative $\partial w/\partial T$ fallback points instead of masking them silently.
 
 ### Step 3: QuantLib Integration
 Constructs a `BlackVarianceSurface(ql_val_date, calendar, dates, strikes, vol_matrix, day_counter)` with bicubic spline extrapolation.

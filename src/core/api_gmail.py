@@ -4,7 +4,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-def send_gmail(data,to_email="carson.python@gmail.com,cyiu@capulaglobal.com"):
+def send_gmail(data,to_email="carson.python@gmail.com"):
     import pandas as pd
     import smtplib
     import ssl
@@ -18,7 +18,6 @@ def send_gmail(data,to_email="carson.python@gmail.com,cyiu@capulaglobal.com"):
     import email.encoders as encoders
     import datetime as dt
     my_email = "carson.python@gmail.com"
-    #to_email = "cyiu@capulaglobal.com"
     port=465
     password=os.getenv("GMAIL_APP_PASSWORD", "")
     body=""

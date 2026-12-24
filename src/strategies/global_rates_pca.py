@@ -1,3 +1,4 @@
+from typing import Optional
 import pandas as pd
 import numpy as np
 from sklearn.decomposition import PCA
@@ -13,9 +14,16 @@ class GlobalRatesPCA:
     macro regime signals.
     """
     
-    def __init__(self, rolling_window: int = 120, variance_threshold: float = 0.95):
-        self.window = rolling_window
+    def __init__(
+        self,
+        rolling_window: int = 120,
+        variance_threshold: float = 0.95,
+        *,
+        window: Optional[int] = None,
+    ):
+        self.window = int(window if window is not None else rolling_window)
         self.variance_threshold = variance_threshold
+        self.components_history_: dict = {}
         
         # Define the global sovereign curve proxies (e.g., 2Y and 10Y benchmarks)
         self.target_rates = [
@@ -28,7 +36,10 @@ class GlobalRatesPCA:
 
     def _prep_data(self, df_yields: pd.DataFrame):
         available_rates = [c for c in self.target_rates if c in df_yields.columns]
-        if not available_rates or len(available_rates) < 4:
+        if len(available_rates) < 4:
+            numeric_cols = list(df_yields.select_dtypes(include=[np.number]).columns)
+            available_rates = numeric_cols if len(numeric_cols) >= 4 else []
+        if len(available_rates) < 4:
             logger.error("Insufficient global rates data for PCA.")
             return None, None
             
@@ -37,50 +48,74 @@ class GlobalRatesPCA:
         df_diff = df_yields[available_rates].diff().dropna()
         return df_diff, df_yields[available_rates]
 
+    def _fit_step_pca(
+        self,
+        train_data: pd.DataFrame,
+        curr_row: pd.DataFrame,
+        prev_components: Optional[np.ndarray],
+    ) -> tuple[np.ndarray, np.ndarray, float]:
+        mean = train_data.mean()
+        std = train_data.std().replace(0.0, np.nan)
+        X_train = ((train_data - mean) / std).fillna(0.0)
+        X_curr = ((curr_row - mean) / std).fillna(0.0)
+
+        max_comp = min(X_train.shape[0], X_train.shape[1])
+        pca_full = PCA(n_components=max_comp).fit(X_train)
+        cum_var = np.cumsum(pca_full.explained_variance_ratio_)
+        n_comp = max(1, min(int(np.searchsorted(cum_var, self.variance_threshold) + 1), max_comp))
+
+        pca = PCA(n_components=max(3, n_comp) if max_comp >= 3 else max_comp).fit(X_train)
+        components = pca.components_.copy()
+        pc_scores = pca.transform(X_curr)[0].copy()
+
+        if prev_components is not None:
+            for k in range(min(len(components), len(prev_components))):
+                if float(np.dot(components[k], prev_components[k])) < 0.0:
+                    components[k] = -components[k]
+                    pc_scores[k] = -pc_scores[k]
+        return pc_scores, components, float(cum_var[n_comp - 1])
+
     def extract_principal_components(self, df_yields: pd.DataFrame) -> pd.DataFrame:
         """
-        Runs a rolling PCA over global yield changes.
-        Extracts PC1 (Global Level/Direction) and PC2 (Global Slope).
+        Runs a strictly out-of-sample rolling PCA over [i - window : i] yield changes,
+        transforming bar i with sign-continuous eigenvectors.
         """
         df_diff, _ = self._prep_data(df_yields)
-        if df_diff is None: return pd.DataFrame()
-        
+        if df_diff is None:
+            return pd.DataFrame()
+
+        self.components_history_ = {}
         pca_results = []
-        
-        for i in range(self.window - 1, len(df_diff)):
-            window_data = df_diff.iloc[i - self.window + 1 : i + 1]
-            
-            # Standardize changes to prevent high-volatility curves from dominating
-            X_scaled = (window_data - window_data.mean()) / window_data.std()
-            X_scaled = X_scaled.fillna(0)
-            
+        prev_components: Optional[np.ndarray] = None
+
+        for i in range(self.window, len(df_diff)):
+            train_data = df_diff.iloc[i - self.window : i]
+            curr_row = df_diff.iloc[[i]]
+            curr_dt = df_diff.index[i]
             try:
-                max_comp = min(X_scaled.shape[0], X_scaled.shape[1])
-                pca_full = PCA(n_components=max_comp)
-                pca_full.fit(X_scaled)
-                
-                cum_var = np.cumsum(pca_full.explained_variance_ratio_)
-                n_comp = int(np.searchsorted(cum_var, self.variance_threshold) + 1)
-                n_comp = max(1, min(n_comp, max_comp))
-                
-                pca = PCA(n_components=max(3, n_comp) if max_comp >= 3 else max_comp)
-                pca.fit(X_scaled)
-                
-                current_day = X_scaled.iloc[[-1]]
-                pc_scores = pca.transform(current_day)[0]
-                
+                pc_scores, components, var_exp = self._fit_step_pca(
+                    train_data, curr_row, prev_components
+                )
+                prev_components = components
+                self.components_history_[curr_dt] = components
                 pca_results.append({
-                    'date': window_data.index[-1],
-                    'PC1_Level': pc_scores[0],
-                    'PC2_Slope': pc_scores[1] if len(pc_scores) > 1 else 0.0,
-                    'PC3_Curve': pc_scores[2] if len(pc_scores) > 2 else 0.0,
-                    'Variance_Explained': float(cum_var[n_comp - 1])
+                    'date': curr_dt,
+                    'PC1_Level': float(pc_scores[0]),
+                    'PC2_Slope': float(pc_scores[1]) if len(pc_scores) > 1 else 0.0,
+                    'PC3_Curve': float(pc_scores[2]) if len(pc_scores) > 2 else 0.0,
+                    'Variance_Explained': var_exp,
                 })
             except Exception as e:
-                logger.warning(f"PCA failed on {window_data.index[-1]}: {e}")
+                logger.warning(f"PCA failed on {curr_dt}: {e}")
                 continue
-                
-        return pd.DataFrame(pca_results).set_index('date')
+
+        if not pca_results:
+            return pd.DataFrame(
+                index=df_yields.index,
+                columns=['PC1_Level', 'PC2_Slope', 'PC3_Curve', 'Variance_Explained'],
+                dtype=float,
+            )
+        return pd.DataFrame(pca_results).set_index('date').reindex(df_yields.index)
 
     def generate_signal(self, df_yields: pd.DataFrame, z_window: int = 60) -> pd.DataFrame:
         """
@@ -95,7 +130,7 @@ class GlobalRatesPCA:
         # Shifted by 1 to prevent look-ahead bias
         for col in ['PC1_Level', 'PC2_Slope']:
             roll_mean = df_sig[col].rolling(z_window).mean().shift(1)
-            roll_std = df_sig[col].rolling(z_window).std().shift(1)
+            roll_std = df_sig[col].rolling(z_window).std().shift(1).replace(0.0, np.nan)
             df_sig[f'{col}_Z'] = (df_sig[col] - roll_mean) / roll_std
             
         # ---------------------------------------------------------

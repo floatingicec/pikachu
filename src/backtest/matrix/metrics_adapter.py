@@ -151,40 +151,59 @@ def _compute_risk_ratios(
     return {"sharpe": sharpe, "sortino": sortino, "calmar": calmar, "dsr": _safe_float(dsr_res.get("dsr", 0.0))}
 
 
+def _compute_causal_vol_scale(r_raw: np.ndarray, target_vol: float) -> np.ndarray:
+    """Compute 1-bar-lagged causal rolling vol-target scale clamped to [1e-6, 5.0]."""
+    r_ser = pd.Series(r_raw, dtype=float)
+    roll_std = r_ser.rolling(21, min_periods=10).std(ddof=1).shift(1)
+    exp_std = r_ser.expanding(min_periods=2).std(ddof=1).shift(1)
+    causal_ann_vol = (roll_std.combine_first(exp_std) * _SQRT_252).to_numpy(dtype=float)
+
+    nz_lagged = (
+        pd.Series((np.abs(r_raw) > _PNL_EPS).astype(int)).cumsum().shift(1).fillna(0).to_numpy(dtype=int)
+    )
+    has_vol = (nz_lagged >= 2) & np.isfinite(causal_ann_vol) & (causal_ann_vol > _VOL_EPS)
+    raw_scale = np.where(has_vol, float(target_vol) / np.where(has_vol, causal_ann_vol, 1.0), 0.0)
+    return np.where(has_vol, np.clip(raw_scale, 1e-6, 5.0), 0.0)
+
+
 def _compute_return_kpis(
     r_raw: np.ndarray,
-    n_trades: int,
-    target_vol: float,
-    n_trials: int,
-) -> tuple[dict[str, float], np.ndarray, np.ndarray, np.ndarray]:
-    """Scale daily returns to ``target_vol`` and compute risk-normalized KPIs and curves."""
-    n_days = len(r_raw)
+    n_trades: int = 0,
+    target_vol: float = 0.10,
+    n_trials: int = 1,
+    *,
+    target_vol_pct: float | None = None,
+) -> dict[str, Any]:
+    """Causally scale daily returns to ``target_vol`` and compute KPIs and equity curves."""
+    arr = np.asarray(r_raw, dtype=float)
+    n_days = len(arr)
     if n_days == 0:
         empty = np.array([], dtype=float)
-        return dict(_EMPTY_KPIS), empty, empty, empty
+        return {**dict(_EMPTY_KPIS), "native_equity": empty, "vol_target_equity": empty, "drawdown_pct": empty}
 
-    native_eq = np.cumsum(r_raw)
-    raw_std = float(np.std(r_raw, ddof=1)) if n_days >= 2 else 0.0
-    raw_ann_vol = raw_std * _SQRT_252
-    scale = (float(target_vol) / raw_ann_vol) if raw_ann_vol > _VOL_EPS else 0.0
-    r_scaled = r_raw * scale
+    eff_target_vol = float(target_vol_pct) / 100.0 if target_vol_pct is not None else float(target_vol)
+    native_eq = np.cumsum(arr)
+    scale_arr = _compute_causal_vol_scale(arr, eff_target_vol)
+    r_scaled = arr * scale_arr
 
     vol_eq = np.cumprod(1.0 + np.clip(r_scaled, -0.99, None))
     running_peak = np.maximum.accumulate(np.maximum(1.0, vol_eq))
     dd_pct = (vol_eq / running_peak - 1.0) * 100.0
 
+    raw_std = float(np.std(arr, ddof=1)) if n_days >= 2 else 0.0
     ann_return_pct = _safe_float(float(np.mean(r_scaled) * _TRADING_DAYS_PER_YEAR * 100.0))
     ann_vol_pct = _safe_float(float(np.std(r_scaled, ddof=1) * _SQRT_252 * 100.0)) if n_days >= 2 else 0.0
     max_dd_pct = _safe_float(float(np.min(dd_pct)))
-    ratios = _compute_risk_ratios(r_raw, raw_std, ann_return_pct, max_dd_pct, n_trades, n_trials)
-
-    kpis = {
+    ratios = _compute_risk_ratios(arr, raw_std, ann_return_pct, max_dd_pct, n_trades, n_trials)
+    return {
         "ann_return_pct": ann_return_pct,
         "ann_vol_pct": ann_vol_pct,
         "max_dd_pct": max_dd_pct,
         **ratios,
+        "native_equity": native_eq,
+        "vol_target_equity": vol_eq,
+        "drawdown_pct": dd_pct,
     }
-    return kpis, native_eq, vol_eq, dd_pct
 
 
 def _regime_date_mask(dates: list[str], trades_df: pd.DataFrame, regime: str) -> np.ndarray:
@@ -221,48 +240,10 @@ def _format_iso_series(ser: pd.Series) -> np.ndarray:
     return np.asarray([_format_iso_date(v) for v in ser.tolist()], dtype="U10")
 
 
-def _compute_all_regime_masks(dates: list[str], trades_df: pd.DataFrame) -> dict[str, np.ndarray]:
-    """Compute boolean daily masks for ('Low', 'Normal', 'Crisis') in O(n_days + n_trades)."""
-    n_days = len(dates)
-    empty = {reg: np.zeros(n_days, dtype=bool) for reg in _REGIME_ORDER}
-    if (
-        n_days == 0
-        or trades_df is None
-        or trades_df.empty
-        or "entry_regime" not in trades_df.columns
-        or "entry_date" not in trades_df.columns
-        or "expiry_date" not in trades_df.columns
-    ):
-        return empty
-
-    if not all(dates[i] <= dates[i + 1] for i in range(n_days - 1)):
-        return {reg: _regime_date_mask(dates, trades_df, reg) for reg in _REGIME_ORDER}
-
-    dates_arr = np.asarray(dates, dtype="U10")
-    start_arr = _format_iso_series(trades_df["entry_date"])
-    end_arr = _format_iso_series(trades_df["expiry_date"])
-    reg_vals = trades_df["entry_regime"].astype(str).to_numpy(dtype=object)
-
-    lo_eq = np.searchsorted(dates_arr, start_arr, side="left")
-    lo_gt = np.searchsorted(dates_arr, start_arr, side="right")
-    hi_gt = np.searchsorted(dates_arr, end_arr, side="right")
-    is_gt = end_arr > start_arr
-    lo = np.where(is_gt, lo_gt, lo_eq)
-    hi = np.where(is_gt, hi_gt, lo_gt)
-
-    n_buckets = len(_REGIME_ORDER) + 1
-    diff = np.zeros((n_buckets, n_days + 1), dtype=np.int32)
-    reg_to_idx = {reg: i for i, reg in enumerate(_REGIME_ORDER)}
-    bucket_idx = np.fromiter((reg_to_idx.get(r, n_buckets - 1) for r in reg_vals), dtype=np.int32, count=len(reg_vals))
-
-    valid_span = hi > lo
-    for b in range(n_buckets):
-        sel = valid_span & (bucket_idx == b)
-        if np.any(sel):
-            np.add.at(diff[b], lo[sel], 1)
-            np.add.at(diff[b], hi[sel], -1)
-
-    active = np.cumsum(diff[:, :-1], axis=1) > 0
+def _apply_regime_entry_masks(
+    n_days: int, active: np.ndarray, lo_eq: np.ndarray, lo_gt: np.ndarray, bucket_idx: np.ndarray
+) -> dict[str, np.ndarray]:
+    """Attach entry-date masks where no competing regime is active."""
     total_active_count = active.sum(axis=0)
     entry_valid = lo_gt > lo_eq
     out: dict[str, np.ndarray] = {}
@@ -273,11 +254,40 @@ def _compute_all_regime_masks(dates: list[str], trades_df: pd.DataFrame) -> dict
             e_diff = np.zeros(n_days + 1, dtype=np.int32)
             np.add.at(e_diff, lo_eq[sel_entry], 1)
             np.add.at(e_diff, lo_gt[sel_entry], -1)
-            entry_mask = np.cumsum(e_diff[:-1]) > 0
-            out[reg] = active[k] | (entry_mask & (~other_active))
+            out[reg] = active[k] | ((np.cumsum(e_diff[:-1]) > 0) & (~other_active))
         else:
             out[reg] = active[k].copy()
     return out
+
+
+def _compute_all_regime_masks(dates: list[str], trades_df: pd.DataFrame) -> dict[str, np.ndarray]:
+    """Compute boolean daily masks for ('Low', 'Normal', 'Crisis') in O(n_days + n_trades)."""
+    n_days = len(dates)
+    empty = {reg: np.zeros(n_days, dtype=bool) for reg in _REGIME_ORDER}
+    if n_days == 0 or trades_df is None or trades_df.empty or not {"entry_regime", "entry_date", "expiry_date"}.issubset(trades_df.columns):
+        return empty
+    if not all(dates[i] <= dates[i + 1] for i in range(n_days - 1)):
+        return {reg: _regime_date_mask(dates, trades_df, reg) for reg in _REGIME_ORDER}
+
+    dates_arr = np.asarray(dates, dtype="U10")
+    start_arr, end_arr = _format_iso_series(trades_df["entry_date"]), _format_iso_series(trades_df["expiry_date"])
+    reg_vals = trades_df["entry_regime"].astype(str).to_numpy(dtype=object)
+    lo_eq, lo_gt = np.searchsorted(dates_arr, start_arr, side="left"), np.searchsorted(dates_arr, start_arr, side="right")
+    hi_gt = np.searchsorted(dates_arr, end_arr, side="right")
+    is_gt = end_arr > start_arr
+    lo, hi = np.where(is_gt, lo_gt, lo_eq), np.where(is_gt, hi_gt, lo_gt)
+
+    n_buckets = len(_REGIME_ORDER) + 1
+    diff = np.zeros((n_buckets, n_days + 1), dtype=np.int32)
+    reg_to_idx = {reg: i for i, reg in enumerate(_REGIME_ORDER)}
+    bucket_idx = np.fromiter((reg_to_idx.get(r, n_buckets - 1) for r in reg_vals), dtype=np.int32, count=len(reg_vals))
+    valid_span = hi > lo
+    for b in range(n_buckets):
+        sel = valid_span & (bucket_idx == b)
+        if np.any(sel):
+            np.add.at(diff[b], lo[sel], 1)
+            np.add.at(diff[b], hi[sel], -1)
+    return _apply_regime_entry_masks(n_days, np.cumsum(diff[:, :-1], axis=1) > 0, lo_eq, lo_gt, bucket_idx)
 
 
 def _compute_regime_stats_dict(
@@ -305,7 +315,8 @@ def _compute_regime_stats_dict(
 
     total_pnl = _resolve_total_pnl(sub_daily, sub_trades)
     trade_diag = _compute_trade_diagnostics(sub_trades, total_pnl)
-    kpis, _, _, _ = _compute_return_kpis(sub_daily, trade_diag["n_trades"], target_vol, n_trials)
+    kpi_res = _compute_return_kpis(sub_daily, trade_diag["n_trades"], target_vol, n_trials)
+    kpis = {k: kpi_res[k] for k in _EMPTY_KPIS}
     return {
         "native_total_pnl": total_pnl,
         "native_mean_trade_pnl": trade_diag["native_mean_trade_pnl"],
@@ -377,7 +388,11 @@ def build_strategy_window_row(
     ledger = trades_df.copy() if trades_df is not None else pd.DataFrame()
     total_pnl = _resolve_total_pnl(r_raw, ledger)
     trade_diag = _compute_trade_diagnostics(ledger, total_pnl)
-    kpis, native_eq, vol_eq, dd_pct = _compute_return_kpis(r_raw, trade_diag["n_trades"], target_vol, n_trials)
+    kpi_res = _compute_return_kpis(r_raw, trade_diag["n_trades"], target_vol, n_trials)
+    native_eq = kpi_res["native_equity"]
+    vol_eq = kpi_res["vol_target_equity"]
+    dd_pct = kpi_res["drawdown_pct"]
+    kpis = {k: kpi_res[k] for k in _EMPTY_KPIS}
 
     regime_masks = _compute_all_regime_masks(dates, ledger)
     if not ledger.empty and "entry_regime" in ledger.columns:

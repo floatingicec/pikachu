@@ -41,7 +41,7 @@ class OptionPricingEngine(BaseQuantLibEngine):
         opt_type_str = str(self.get_data('option_type')).lower()
         
         # 2. Setup QuantLib Environment
-        ql.Settings.instance().evaluation_date = val_date
+        ql.Settings.instance().evaluationDate = val_date
         day_count = ql.Actual365Fixed()
         calendar = ql.NullCalendar()
         
