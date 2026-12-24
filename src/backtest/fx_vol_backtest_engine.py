@@ -1549,6 +1549,8 @@ def _open_cohort(
     specs: list[_LegSpec],
     surf: _SurfaceArrays,
     config: FXVolBacktestConfig,
+    *,
+    suppress_spot_tc: bool = False,
 ) -> _OpenCohort | None:
     s0 = float(surf.spot[t])
     rd0 = float(surf.rd[t])
@@ -1725,7 +1727,7 @@ def _open_cohort(
         )
         if abs(delta_opt) > band:
             hedge_pos = -delta_opt
-    if abs(hedge_pos) > 1e-12:
+    if abs(hedge_pos) > 1e-12 and not suppress_spot_tc:
         open_tc_q += abs(hedge_pos) * s0 * spot_tc_frac
 
     prem_abs_q = abs(prem_signed_q)
@@ -1862,6 +1864,7 @@ def _step_cohort(
     *,
     regime_label: str = "Normal",
     bfix_tn_pips: float | None = None,
+    suppress_spot_tc: bool = False,
 ) -> tuple[dict[str, float], bool, str, int, int]:
     """Advance an open cohort from bar ``t-1`` to bar ``t`` with exact 2nd-order attribution."""
     s_prev, s_curr = float(surf.spot[t - 1]), float(surf.spot[t])
@@ -1998,7 +2001,8 @@ def _step_cohort(
                 if not (at_expiry and leg.expiry_date <= cohort.expiry_date):
                     tc_q += _leg_vol_tc_q(leg, regime_label, config)
         if abs(cohort.hedge_pos) > 1e-12:
-            tc_q += abs(cohort.hedge_pos) * s_curr * spot_tc_frac
+            if not suppress_spot_tc:
+                tc_q += abs(cohort.hedge_pos) * s_curr * spot_tc_frac
             cohort.hedge_pos = 0.0
     else:
         hedge_mode = str(config.delta_hedge or "none").strip().lower()
@@ -2018,7 +2022,8 @@ def _step_cohort(
             do_rehedge = abs(net_dl_now) > ww_band
         if do_rehedge:
             dh = -opt_dl_curr - cohort.hedge_pos
-            tc_q += abs(dh) * s_curr * spot_tc_frac
+            if not suppress_spot_tc:
+                tc_q += abs(dh) * s_curr * spot_tc_frac
             cohort.hedge_pos = -opt_dl_curr
 
     cohort.cum_tc_q += tc_q

@@ -250,3 +250,40 @@ def test_p0_7_backtest_tab_no_artificial_094_haircut_or_mock_ko_hist():
     src_text = open("src/dash_app/tabs/backtest_tab.py", encoding="utf-8").read()
     assert "* 0.94" not in src_text
     assert "[5, 10, 15]" not in src_text
+
+
+def test_p0_8_macro_adapters_emit_target_position_and_no_nameerror():
+    from src.strategies.backtest_adapters import CrossFXVECMAdapter
+    from src.backtest.data import BacktestData
+
+    idx = pd.bdate_range("2025-01-01", periods=120)
+    t = np.arange(120, dtype=float)
+    s1 = pd.Series(1.10 + 0.02 * np.sin(t / 7.0), index=idx)
+    s2 = pd.Series(1.25 + 0.02 * np.sin(t / 7.0) + 0.01 * np.cos(t / 3.0), index=idx)
+    bd = BacktestData()
+    bd.load_from_dataframe(pd.DataFrame({"close_price": s1}, index=idx), "EURUSD Curncy")
+    bd.load_from_dataframe(pd.DataFrame({"close_price": s2}, index=idx), "GBPUSD Curncy")
+
+    adapter = CrossFXVECMAdapter(
+        {"window": 30, "z_threshold": 0.5, "symbol": "EURUSD Curncy", "leg2": "GBPUSD Curncy", "bt_data": bd}
+    )
+    sig_df = adapter.generate_signals(bd.get_symbol_data("EURUSD Curncy"))
+    assert "target_position" in sig_df.columns
+
+    src_text = open("src/strategies/backtest_adapters.py", encoding="utf-8").read()
+    assert "df[close_price]" not in src_text
+    assert "df_sig[target_position]" not in src_text
+
+
+def test_p0_9_fx_vol_sweep_val_cut_and_ww_band_under_netting():
+    import inspect
+    from src.backtest.fx_vol_backtest_engine import _open_cohort, _step_cohort
+
+    assert "suppress_spot_tc" in inspect.signature(_step_cohort).parameters
+    assert "suppress_spot_tc" in inspect.signature(_open_cohort).parameters
+
+    sweep_src = open("src/backtest/fx_vol_sweep.py", encoding="utf-8").read()
+    assert 'if bundle is None and ("val_cut" in updates)' not in sweep_src
+
+    port_src = open("src/backtest/fx_vol_portfolio_engine.py", encoding="utf-8").read()
+    assert "replace(rt.config, spot_tc_bps=0.0)" not in port_src

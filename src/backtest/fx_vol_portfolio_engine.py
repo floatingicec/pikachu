@@ -742,12 +742,13 @@ def _execute_portfolio_core(
                 tn_pips = float(rt.bfix_tn_arr[t - 1]) if (rt.bfix_tn_arr is not None and math.isfinite(rt.bfix_tn_arr[t - 1])) else None
                 survivors: list[_OpenCohort] = []
                 # Suppress per-leg spot hedge TC in step when portfolio netting manages spot TC centrally
-                step_cfg = replace(rt.config, spot_tc_bps=0.0) if use_net_hedge else rt.config
+                # while keeping rt.config.spot_tc_bps intact so Whalley-Wilmott band math is preserved.
                 for ch in rt.open_cohorts:
                     force_close_dd = dd_triggered and not is_last
                     step, closing, reason, _, _ = _step_cohort(
-                        ch, rt.surf, t, step_cfg, (is_last or force_close_dd),
+                        ch, rt.surf, t, rt.config, (is_last or force_close_dd),
                         regime_label=str(rt.regimes_arr[t]), bfix_tn_pips=tn_pips,
+                        suppress_spot_tc=use_net_hedge,
                     )
                     if force_close_dd and not closing:
                         closing = True
@@ -847,10 +848,10 @@ def _execute_portfolio_core(
                 if dir_sign == 0.0:
                     continue
 
-                entry_cfg = replace(rt.config, spot_tc_bps=0.0) if use_net_hedge else rt.config
                 ch = _open_cohort(
                     next_cid, t, planned_exit, dir_sign, rt.base_cohort_scale * vol_scale, ev_tag,
-                    rt.regimes_arr[t], float(rt.hv21_arr[t]), rt.specs, rt.surf, entry_cfg,
+                    rt.regimes_arr[t], float(rt.hv21_arr[t]), rt.specs, rt.surf, rt.config,
+                    suppress_spot_tc=use_net_hedge,
                 )
                 if ch is None:
                     continue
@@ -911,6 +912,7 @@ def _execute_portfolio_core(
         bar_gross_vg = 0.0
         bar_cohorts = 0
         standalone_turnover_t = 0.0
+        leg_turnover_t: list[tuple[Any, float]] = []
 
         for rt in runtimes:
             pair_delta_usd = 0.0
@@ -927,15 +929,16 @@ def _execute_portfolio_core(
                     ccy_opt_usd[ccy] = ccy_opt_usd.get(ccy, 0.0) + exp_v
 
             # Standalone per-pair spot hedge turnover benchmark
+            leg_turn = 0.0
             if hedge_mode == "daily":
                 tgt_st = -pair_delta_usd
-                standalone_turnover_t += abs(tgt_st - rt.standalone_hedge_usd)
+                leg_turn = abs(tgt_st - rt.standalone_hedge_usd)
                 rt.standalone_hedge_usd = tgt_st
             elif hedge_mode == "band":
                 res_st = pair_delta_usd + rt.standalone_hedge_usd
                 if abs(res_st) > max(0.0, float(config.hedge_band)) * rt.config.notional_usd:
                     tgt_st = -pair_delta_usd
-                    standalone_turnover_t += abs(tgt_st - rt.standalone_hedge_usd)
+                    leg_turn = abs(tgt_st - rt.standalone_hedge_usd)
                     rt.standalone_hedge_usd = tgt_st
             elif hedge_mode == "whalley_wilmott":
                 res_st = pair_delta_usd + rt.standalone_hedge_usd
@@ -949,8 +952,10 @@ def _execute_portfolio_core(
                 )
                 if abs(res_st) > ww_b:
                     tgt_st = -pair_delta_usd
-                    standalone_turnover_t += abs(tgt_st - rt.standalone_hedge_usd)
+                    leg_turn = abs(tgt_st - rt.standalone_hedge_usd)
                     rt.standalone_hedge_usd = tgt_st
+            standalone_turnover_t += leg_turn
+            leg_turnover_t.append((rt, leg_turn))
 
         standalone_tc_t = standalone_turnover_t * spot_tc_frac
         netted_turnover_t = 0.0
@@ -980,6 +985,11 @@ def _execute_portfolio_core(
             netted_tc_t = min(netted_tc_t, standalone_tc_t)
             p_tc[t] -= netted_tc_t
             p_tot[t] -= netted_tc_t
+            # Attribute centrally netted spot TC pro-rata across legs so leg_attribution_df reconciles
+            if netted_tc_t > 0.0 and standalone_turnover_t > 1e-12:
+                for rt, leg_turn in leg_turnover_t:
+                    if leg_turn > 0.0:
+                        rt.total_tc_usd += netted_tc_t * (leg_turn / standalone_turnover_t)
 
         standalone_spot_tc_arr[t] = standalone_tc_t
         netted_spot_tc_arr[t] = netted_tc_t

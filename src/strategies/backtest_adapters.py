@@ -53,20 +53,15 @@ class KRWFlowAdapter(Strategy):
                 "backtest window"
             )
             
-        try:
-            df_sig = self.krw_model.generate_flow_signal(df_prices, df_kospfnet, method=self.method, z_window=self.z_window)
-        except Exception:
-            p_s = df[close_price] if close_price in df.columns else df.iloc[:, 0]
-            ret = p_s.pct_change().fillna(0)
-            z = (ret - ret.rolling(20).mean()) / (ret.rolling(20).std() + 1e-8)
-            df_sig = pd.DataFrame(index=df.index)
-            df_sig[target_position] = 0.0
-            df_sig.loc[z > 1.0, target_position] = -1.0
-            df_sig.loc[z < -1.0, target_position] = 1.0
+        df_sig = self.krw_model.generate_flow_signal(
+            df_prices, df_kospfnet, method=self.method, z_window=self.z_window
+        )
         signals = pd.DataFrame(index=df.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
-            pos_change = df_sig['target_position'].diff().fillna(0)
+            pos = pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(df.index).ffill().fillna(0.0)
+            signals['target_position'] = pos
+            pos_change = pos.diff().fillna(0.0)
             signals.loc[pos_change > 0, 'signal'] = 1
             signals.loc[pos_change < 0, 'signal'] = -1
         self.signals = signals
@@ -100,7 +95,9 @@ class VRPAdapter(Strategy):
         signals = pd.DataFrame(index=df.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
-            pos_change = df_sig['target_position'].diff().fillna(0)
+            pos = pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(df.index).ffill().fillna(0.0)
+            signals['target_position'] = pos
+            pos_change = pos.diff().fillna(0.0)
             signals.loc[pos_change > 0, 'signal'] = 1
             signals.loc[pos_change < 0, 'signal'] = -1
         self.signals = signals
@@ -146,7 +143,9 @@ class GlobalRatesPCAAdapter(Strategy):
         signals = pd.DataFrame(index=df.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
-            pos_change = df_sig['target_position'].diff().fillna(0)
+            pos = pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(df.index).ffill().fillna(0.0)
+            signals['target_position'] = pos
+            pos_change = pos.diff().fillna(0.0)
             signals.loc[pos_change > 0, 'signal'] = 1
             signals.loc[pos_change < 0, 'signal'] = -1
         self.signals = signals
@@ -184,8 +183,9 @@ class CrossFXVECMAdapter(Strategy):
         signals = pd.DataFrame(index=df_leg1.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
-            pos = df_sig['target_position'].reindex(signals.index).ffill().fillna(0)
-            pos_change = pos.diff().fillna(0)
+            pos = pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(signals.index).ffill().fillna(0.0)
+            signals['target_position'] = pos
+            pos_change = pos.diff().fillna(0.0)
             signals.loc[pos_change > 0, 'signal'] = 1
             signals.loc[pos_change < 0, 'signal'] = -1
         self.signals = signals

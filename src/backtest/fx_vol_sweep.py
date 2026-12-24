@@ -269,7 +269,7 @@ def run_fx_vol_param_sweep(
                 updates["delta_hedge"] = "band"
 
         cfg = replace(base_config, **updates)
-        if bundle is None and ("val_cut" in updates) and updates["val_cut"] != getattr(base_config, "val_cut", "BGN"):
+        if ("val_cut" in updates) and str(updates["val_cut"]).strip().upper() != str(getattr(base_config, "val_cut", "BGN")).strip().upper():
             res = run_fx_vol_backtest(cfg, bundle=None)
         else:
             tk = str(cfg.tenor).strip().upper()
