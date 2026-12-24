@@ -159,3 +159,36 @@ def test_fxvol_trade_replay_avoids_dropdown_self_update_loop():
     }
     view = cb_fn("1", bt_data)
     assert view is not dash.no_update
+
+
+def test_dash_session_store_canonicalizes_negative_zero_and_scopes_fxvol_loading():
+    """Guard against Dash 4.4 dcc.Store React #185 loop on IEEE -0.0 and unscoped fxvol dcc.Loading."""
+    import math
+    from dash import dcc
+    from src.backtest.manifest import compute_config_hash, sanitize_strict_json
+    from src.dash_app.components import fx_vol_backtest_panel as fvp
+    from src.dash_app.tabs import fxvol_tab
+
+    # 1. Canonicalize IEEE -0.0 -> +0.0 across panel and manifest sanitizers
+    sf = fvp._safe_float(-0.0)
+    assert sf == 0.0 and math.copysign(1.0, sf) > 0
+
+    cleaned = fvp._sanitize_json_obj({"a": -0.0, "b": [np.float64(-0.0), -1.25]})
+    assert math.copysign(1.0, cleaned["a"]) > 0
+    assert math.copysign(1.0, cleaned["b"][0]) > 0
+    assert "-0.0" not in json.dumps(cleaned, allow_nan=False)
+
+    m_cleaned = sanitize_strict_json({"pnl_delta": -0.0, "nested": [np.float32(-0.0)]})
+    assert math.copysign(1.0, m_cleaned["pnl_delta"]) > 0
+    assert math.copysign(1.0, m_cleaned["nested"][0]) > 0
+    assert compute_config_hash({"x": -0.0}) == compute_config_hash({"x": 0.0})
+
+    # 2. fxvol_tab outer dcc.Loading must target only fxv-tab-content.children
+    root = fxvol_tab.layout()
+    loading_nodes = [
+        ch for ch in (getattr(root, "children", None) or [])
+        if isinstance(ch, dcc.Loading)
+    ]
+    assert len(loading_nodes) == 1
+    assert loading_nodes[0].target_components == {"fxv-tab-content": "children"}
+    assert (loading_nodes[0].overlay_style or {}).get("visibility") == "visible"

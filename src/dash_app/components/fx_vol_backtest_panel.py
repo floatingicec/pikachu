@@ -286,20 +286,27 @@ def _safe_float(val: Any) -> float | None:
         return None
     try:
         num = float(val)
-        return num if math.isfinite(num) else None
+        if not math.isfinite(num):
+            return None
+        return 0.0 if num == 0.0 else num
     except (TypeError, ValueError):
         return None
 
 
 def _sanitize_json_obj(val: Any) -> Any:
-    """Recursively convert any object into strict JSON-safe primitives (zero NaN/Inf)."""
+    """Recursively convert any object into strict JSON-safe primitives (zero NaN/Inf/-0.0)."""
     if val is None or isinstance(val, bool):
         return val
     if isinstance(val, (int, np.integer)):
         return int(val)
     if isinstance(val, (float, np.floating)):
         fv = float(val)
-        return fv if math.isfinite(fv) else None
+        if not math.isfinite(fv):
+            return None
+        # Canonicalize IEEE -0.0 -> +0.0 so Dash dcc.Store (storage_type='session')
+        # does not loop infinitely in componentDidUpdate when Ramda equals(-0, +0) is false
+        # after JSON.stringify(-0) -> "0".
+        return 0.0 if fv == 0.0 else fv
     if isinstance(val, (pd.Timestamp, _dt.datetime)):
         return None if pd.isna(val) else val.strftime("%Y-%m-%d")
     if isinstance(val, _dt.date):
@@ -1525,7 +1532,7 @@ def _build_backtest_view(payload: dict[str, Any] | None, prefix: str, ev_types: 
     if not leg_df.empty:
         extra_port_blocks.append(create_ag_grid(
             leg_df, id=f"{prefix}-leg-attr-grid", title="Portfolio Leg Attribution",
-            auto_height=True, pagination=False, floating_filter=False, pnl_cols=("total_net_usd",),
+            height=220, pagination=False, floating_filter=False, pnl_cols=("total_net_usd",),
         ))
     if not ccy_df.empty:
         extra_port_blocks.append(create_ag_grid(
@@ -1631,9 +1638,9 @@ def _build_event_regime_view(payload: dict[str, Any] | None, prefix: str) -> htm
 
     return html.Div([
         dbc.Row([dbc.Col(dcc.Graph(figure=ev_fig), md=7), dbc.Col(dcc.Graph(figure=reg_fig), md=5)], className="g-2 mb-3"),
-        create_ag_grid(edf, id=f"{prefix}-ev-grid", title="Event vs Ex-Event Breakdown", auto_height=True, pagination=False, floating_filter=False),
+        create_ag_grid(edf, id=f"{prefix}-ev-grid", title="Event vs Ex-Event Breakdown", height=240, pagination=False, floating_filter=False),
         html.Div(className="mt-3"),
-        create_ag_grid(rdf, id=f"{prefix}-reg-grid", title="Vol Regime Breakdown (Low / Mid / High)", auto_height=True, pagination=False, floating_filter=False),
+        create_ag_grid(rdf, id=f"{prefix}-reg-grid", title="Vol Regime Breakdown (Low / Mid / High)", height=220, pagination=False, floating_filter=False),
     ])
 
 
@@ -1673,7 +1680,7 @@ def _build_wf_section(bt_payload: dict[str, Any] | None, prefix: str) -> html.Di
     fig.update_layout(title=title_wf, barmode="group", height=270)
     return html.Div([
         dcc.Graph(figure=fig, className="mb-2"),
-        create_ag_grid(wdf, id=f"{prefix}-wf-grid", title="Walk-Forward Folds", auto_height=True, pagination=False, floating_filter=False),
+        create_ag_grid(wdf, id=f"{prefix}-wf-grid", title="Walk-Forward Folds", height=240, pagination=False, floating_filter=False),
     ])
 
 
@@ -1897,36 +1904,33 @@ def build_fx_vol_backtest_panel(
         html.Div(id=f"{p}-sweep-status", className="mt-2 small"),
     ], className="py-2"), className="mb-3 border-secondary")
 
-    subtabs = dcc.Loading(
-        dbc.Tabs([
-            dbc.Tab(html.Div([
-                scr_action_bar,
-                html.Div(id=f"{p}-view-screener", children=_build_screener_view(None, p)),
-                rv_action_bar,
-                html.Div(id=f"{p}-view-rv-screeners", children=_build_rv_screeners_view(None, p)),
-            ], className="pt-2"), label="1. Mispricing & RV Screeners", tab_id=f"{p}-sub-screener"),
-            dbc.Tab(html.Div(id=f"{p}-view-backtest", children=_build_backtest_view(None, p, ev_default), className="pt-2"),
-                    label="2. Backtest & Breakevens", tab_id=f"{p}-sub-backtest"),
-            dbc.Tab(html.Div(id=f"{p}-view-greeks", children=_build_greeks_view(None), className="pt-2"),
-                    label="3. Greeks PnL Attribution", tab_id=f"{p}-sub-greeks"),
-            dbc.Tab(html.Div(id=f"{p}-view-events", children=_build_event_regime_view(None, p), className="pt-2"),
-                    label="4. Event Study & Regimes", tab_id=f"{p}-sub-events"),
-            dbc.Tab(html.Div([
-                html.Div(id=f"{p}-view-wf", children=_build_wf_section(None, p), className="mb-3"),
-                html.H6("Async 2D Parameter Sweep (IS vs OOS + BH-FDR q < 0.10 marked * — Click Any Heatmap Cell to Drill Down)", className="mt-2"),
-                sweep_controls,
-                html.Div(id=f"{p}-sweep-summary", className="mb-2"),
-                dbc.Row([
-                    dbc.Col(dcc.Graph(id=f"{p}-sweep-is-graph", figure=_empty_figure("In-Sample (IS) Heatmap", "Click 'Run Sweep' to start async grid.", 330)), md=6),
-                    dbc.Col(dcc.Graph(id=f"{p}-sweep-oos-graph", figure=_empty_figure("Out-of-Sample (OOS) Heatmap (* BH-FDR q < 0.10)", "Click 'Run Sweep' to start async grid.", 330)), md=6),
-                ], className="g-2 mb-2"),
-                html.Div(id=f"{p}-sweep-cell-detail", className="small"),
-            ], className="pt-2"), label="5. IS/OOS Walk-Forward & 2D Sweep", tab_id=f"{p}-sub-wfsweep"),
-            dbc.Tab(html.Div(id=f"{p}-view-compare", children=build_comparison_overlay(None, p), className="pt-2"),
-                    label="6. Compare Pinned Runs", tab_id=f"{p}-sub-compare"),
-        ], id=f"{p}-subtabs", active_tab=init_subtab),
-        type="default",
-    )
+    subtabs = dbc.Tabs([
+        dbc.Tab(html.Div([
+            scr_action_bar,
+            html.Div(id=f"{p}-view-screener", children=_build_screener_view(None, p)),
+            rv_action_bar,
+            html.Div(id=f"{p}-view-rv-screeners", children=_build_rv_screeners_view(None, p)),
+        ], className="pt-2"), label="1. Mispricing & RV Screeners", tab_id=f"{p}-sub-screener"),
+        dbc.Tab(html.Div(id=f"{p}-view-backtest", children=_build_backtest_view(None, p, ev_default), className="pt-2"),
+                label="2. Backtest & Breakevens", tab_id=f"{p}-sub-backtest"),
+        dbc.Tab(html.Div(id=f"{p}-view-greeks", children=_build_greeks_view(None), className="pt-2"),
+                label="3. Greeks PnL Attribution", tab_id=f"{p}-sub-greeks"),
+        dbc.Tab(html.Div(id=f"{p}-view-events", children=_build_event_regime_view(None, p), className="pt-2"),
+                label="4. Event Study & Regimes", tab_id=f"{p}-sub-events"),
+        dbc.Tab(html.Div([
+            html.Div(id=f"{p}-view-wf", children=_build_wf_section(None, p), className="mb-3"),
+            html.H6("Async 2D Parameter Sweep (IS vs OOS + BH-FDR q < 0.10 marked * — Click Any Heatmap Cell to Drill Down)", className="mt-2"),
+            sweep_controls,
+            html.Div(id=f"{p}-sweep-summary", className="mb-2"),
+            dbc.Row([
+                dbc.Col(dcc.Graph(id=f"{p}-sweep-is-graph", figure=_empty_figure("In-Sample (IS) Heatmap", "Click 'Run Sweep' to start async grid.", 330)), md=6),
+                dbc.Col(dcc.Graph(id=f"{p}-sweep-oos-graph", figure=_empty_figure("Out-of-Sample (OOS) Heatmap (* BH-FDR q < 0.10)", "Click 'Run Sweep' to start async grid.", 330)), md=6),
+            ], className="g-2 mb-2"),
+            html.Div(id=f"{p}-sweep-cell-detail", className="small"),
+        ], className="pt-2"), label="5. IS/OOS Walk-Forward & 2D Sweep", tab_id=f"{p}-sub-wfsweep"),
+        dbc.Tab(html.Div(id=f"{p}-view-compare", children=build_comparison_overlay(None, p), className="pt-2"),
+                label="6. Compare Pinned Runs", tab_id=f"{p}-sub-compare"),
+    ], id=f"{p}-subtabs", active_tab=init_subtab)
 
     return html.Div([
         dcc.Store(id=f"{p}-screener-store", storage_type="session"),

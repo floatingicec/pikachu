@@ -31,7 +31,9 @@ def _canonicalize_value(val: Any) -> Any:
         return val
     if isinstance(val, (float, np.floating)):
         fval = float(val)
-        return fval if math.isfinite(fval) else None
+        if not math.isfinite(fval):
+            return None
+        return 0.0 if fval == 0.0 else fval
     if isinstance(val, np.integer):
         return int(val)
     if isinstance(val, (dt.datetime, dt.date)):
