@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, date
 import time
 from src.dash_app.app import app
 from src.dash_app.components.ag_grid import create_ag_grid
+from src.dash_app.components.param_hint import param_label
 from src.dash_app.components.tv_chart import build_line_records, create_tv_chart
 from src.core.trade_ticket import extract_active_ticket
 from src.data import dao, unified_dao
@@ -1013,6 +1014,112 @@ DEFAULT_PB_TRADES = [
 
 _build_strategy = create_strategy_with_adapters if HAS_BACKTEST else None
 
+_BT_HINTS: dict[str, str] = {
+    "symbol": "Canonical Bloomberg / DAO ticker (e.g. EURUSD Curncy, USDJPY Curncy) to backtest.",
+    "start": "Inclusive start date of the historical backtest sample.",
+    "end": "Inclusive end date of the historical backtest sample.",
+    "knowledge-cutoff": "Optional point-in-time (PIT) UTC cutoff date restricting DAO reads to data available on or before this timestamp.",
+    "decision-clock": "Daily market close convention (NY 17:00 ET, London 16:00 LDN, or Asia 17:00 SGT) aligning signal generation and execution.",
+    "template": "One-click institutional baseline preset that pre-fills strategy, horizon, and canonical FX roll assumptions.",
+    "strategy": "Rule-based signal generator to simulate on the selected symbol (FX Options & Exotics live in FX Vol Lab -> Backtest).",
+    "mode": "Vectorized runs fast array simulation; Event-Driven steps bar-by-bar with explicit order & fill ledger tracking.",
+    "capital": "Starting portfolio equity in USD used to compute dollar PnL and position sizing.",
+    "comm": "Round-trip / per-side trading cost in basis points (1 bp = 0.01%) deducted on position turnover.",
+    "roll-mode": "FX forward carry / roll accrual: None (spot only), Canonical annualized bps from DAO, or Manual override.",
+    "roll-value": "Manual carry rate in bps (annualized or per calendar day) — used only when Roll Treatment is set to a Manual mode.",
+    "dnt-pair": "FX currency pair evaluated for empirical Double No-Touch (DNT) barrier survival and knockout distribution.",
+    "dnt-tenor": "Barrier option holding maturity in calendar days (e.g. 30D = 1M window).",
+    "dnt-monitor": "Intraday High/Low checks continuous daily high/low breach; Daily Close checks end-of-day closes only.",
+    "fast-period": "Short-window Simple Moving Average lookback (trading days); crossing above Slow triggers long.",
+    "slow-period": "Long-window Simple Moving Average lookback (trading days) defining the slower baseline trend.",
+    "rsi-period": "Trailing lookback window (trading days) for Wilder's Relative Strength Index.",
+    "upper-bound": "RSI overbought threshold above which the oscillator signals mean-reversion short.",
+    "lower-bound": "RSI oversold threshold below which the oscillator signals mean-reversion long.",
+    "mom-period": "Trailing return lookback window (trading days) measuring directional price momentum.",
+    "mom-threshold": "Minimum absolute cumulative return (%) required over the lookback window to enter a directional position.",
+    "bb-period": "Moving average lookback (trading days) forming the Bollinger Band centerline.",
+    "bb-std": "Number of rolling standard deviations setting the upper and lower mean-reversion bands.",
+    "brk-lookback": "Donchian channel high/low lookback window (trading days) triggering trend breakouts.",
+    "krw-method": "Factor residualization model (Ridge, PCA, or Kalman filter) isolating idiosyncratic KRW flow alpha.",
+    "rolling-window": "Trailing estimation window (trading days) for rolling betas, PCA factors, or cointegration.",
+    "z-window": "Rolling lookback window (trading days) used to standardize residuals into z-scores.",
+    "rv-window": "Trailing trading-day window used to measure realized volatility.",
+    "z-threshold": "Absolute z-score entry trigger threshold for mean-reversion or vol-risk positioning.",
+    "var-threshold": "Cumulative variance fraction explained by retained PCA factors (e.g. 0.95 = 95%).",
+    "dv01-ratio": "DV01-neutral hedge ratio between Leg 1 and Leg 2 rates instruments.",
+    "vecm-window": "Lookback window (trading days) for Johansen / VECM cointegration estimation.",
+    "leg-weight": "Notional allocation percentage assigned to this leg of the cross-FX spread.",
+    "leg2": "Secondary hedge currency pair forming the cointegrated cross-FX spread.",
+}
+
+
+def _bt_lbl(key: str, text: str, *, bold: bool = False, extra_class: str = "") -> html.Span:
+    return param_label(text, _BT_HINTS[key], f"bt-tip-{key}", bold=bold, extra_class=extra_class)
+
+
+def _build_bt_exec_accordion_item() -> dbc.AccordionItem:
+    return dbc.AccordionItem([
+        _bt_lbl("mode", "Engine Mode", bold=True),
+        dcc.RadioItems(
+            id='bt-mode',
+            options=[{'label': ' Vectorized (Fast)', 'value': 'vectorized'}, {'label': ' Event-Driven (Detailed)', 'value': 'event'}],
+            value='vectorized',
+            className='mb-2 small',
+            inputStyle={'margin-right': '5px'},
+        ),
+        dbc.Row([
+            dbc.Col([_bt_lbl("capital", "Initial Capital ($)"), dbc.Input(id='bt-capital', type='number', min=1000, value=100000, step=5000, size='sm')], md=6),
+            dbc.Col([_bt_lbl("comm", "Commission (bps)"), dbc.Input(id='bt-comm', type='number', min=0, value=2, step=0.5, size='sm')], md=6),
+        ], className='g-2 mb-2'),
+        _bt_lbl("roll-mode", "Roll Treatment"),
+        dcc.Dropdown(
+            id='bt-roll-mode',
+            options=[
+                {'label': 'Spot only (no roll)', 'value': 'none'},
+                {'label': 'Canonical FX carry (annualized bps, NY 5pm)', 'value': 'canonical_annualized_bps'},
+                {'label': 'Manual annualized roll (bps/year)', 'value': 'manual_annualized_bps'},
+                {'label': 'Manual daily roll (bps/calendar day)', 'value': 'manual_daily_bps'},
+            ],
+            value='none',
+            clearable=False,
+            className='text-light mb-2',
+        ),
+        _bt_lbl("roll-value", "Manual Roll Value (bps)"),
+        dbc.Input(id='bt-roll-value', type='number', value=None, step=0.1, placeholder='Required only for manual modes', size='sm', className='mb-1'),
+        html.Small('Roll accrues over actual calendar-day gaps. Requested canonical roll blocks the run if observations are missing.', className='text-muted d-block'),
+    ], title="Execution, Capital & FX Roll (Defaults: Vectorized · $100k · 2bp)", item_id="bt-acc-exec")
+
+
+def _build_bt_pit_accordion_item() -> dbc.AccordionItem:
+    return dbc.AccordionItem([
+        _bt_lbl("template", "Institutional Baseline Templates"),
+        dcc.Dropdown(
+            id='bt-template',
+            options=[
+                {'label': 'Cross-Asset Momentum Trend (Canonical)', 'value': 'momentum'},
+                {'label': 'Standard FX Carry (Canonical Roll)', 'value': 'fx_carry_canon'},
+                {'label': 'Vol-Hedged Tail Risk (SPX VRP)', 'value': 'tail_hedge'},
+            ],
+            placeholder="Select a baseline template to pre-fill...",
+            className='text-light mb-2',
+        ),
+        dbc.Row([
+            dbc.Col([_bt_lbl("knowledge-cutoff", "PIT Cutoff"), dbc.Input(id='bt-knowledge-cutoff', type='date', value=None, placeholder='Optional UTC cutoff', size='sm')], md=6),
+            dbc.Col([_bt_lbl("decision-clock", "Decision Clock"), dcc.Dropdown(
+                id='bt-decision-clock',
+                options=[
+                    {'label': 'NY Close (17:00 ET)', 'value': 'NY_CLOSE'},
+                    {'label': 'London Close (16:00 LDN)', 'value': 'LONDON_CLOSE'},
+                    {'label': 'Asia Close (17:00 SGT)', 'value': 'ASIA_CLOSE'},
+                ],
+                value='NY_CLOSE',
+                clearable=False,
+                className='text-light',
+            )], md=6),
+        ], className='g-2'),
+    ], title="Institutional PIT & Presets (Default: NY Close)", item_id="bt-acc-pit")
+
+
 _single_portfolio_backtest_layout = html.Div([
     dcc.Store(id='bt-store-state', storage_type='session'),
     dcc.Store(id='bt-last-cmd-id', storage_type='memory', data=None),
@@ -1022,7 +1129,7 @@ _single_portfolio_backtest_layout = html.Div([
     dcc.Download(id='bt-tearsheet-download'),
     
     html.H3('⚡ Multi-Strategy Backtester & Comparative Optimizer'),
-    html.P('Test single strategies or build a multi-strategy comparison basket with FX Gamma templates, variable frequencies, tenors, and roll policies.', className='text-muted'),
+    html.P('Test single strategies or build a multi-strategy comparison basket with variable frequencies, horizons, costs, and roll policies.', className='text-muted'),
     html.Hr(),
     
     html.Div([dbc.Alert(f'Strategy Backtesting module failed to load: {BACKTEST_ERROR}', color='danger')]) if not HAS_BACKTEST else html.Div(),
@@ -1052,87 +1159,30 @@ _single_portfolio_backtest_layout = html.Div([
     dbc.Row([
         dbc.Col([
             html.H5('⚙️ Strategy Configuration'),
-            html.Label('Ticker Symbol'),
+            _bt_lbl("symbol", "Ticker Symbol", bold=True),
             html.Div(id='bt-prefill-context'),
             dcc.Dropdown(id='bt-symbol', options=[{'label': s, 'value': s} for s in available_symbols], value=default_symbol, className='text-light mb-2'),
             
             dbc.Row([
-                dbc.Col([html.Label('Start Date'), dbc.Input(id='bt-start', type='date', value=(min(date.today(), date(2026, 9, 28)) - timedelta(days=90)).isoformat())]),
-                dbc.Col([html.Label('End Date'), dbc.Input(id='bt-end', type='date', value=min(date.today(), date(2026, 9, 28)).isoformat())])
-            ], className='mb-2'),
-            dbc.Row([
-                dbc.Col([html.Label('PIT Knowledge Cutoff'), dbc.Input(id='bt-knowledge-cutoff', type='date', value=None, placeholder='Optional UTC cutoff')]),
-                dbc.Col([html.Label('Decision Clock'), dcc.Dropdown(
-                    id='bt-decision-clock',
-                    options=[
-                        {'label': 'NY Close (17:00 ET)', 'value': 'NY_CLOSE'},
-                        {'label': 'London Close (16:00 LDN)', 'value': 'LONDON_CLOSE'},
-                        {'label': 'Asia Close (17:00 SGT)', 'value': 'ASIA_CLOSE'},
-                    ],
-                    value='NY_CLOSE',
-                    clearable=False,
-                    className='text-light',
-                )]),
-            ], className='mb-2'),
+                dbc.Col([_bt_lbl("start", "Start Date", bold=True), dbc.Input(id='bt-start', type='date', value=(min(date.today(), date(2026, 9, 28)) - timedelta(days=90)).isoformat(), size='sm')]),
+                dbc.Col([_bt_lbl("end", "End Date", bold=True), dbc.Input(id='bt-end', type='date', value=min(date.today(), date(2026, 9, 28)).isoformat(), size='sm')])
+            ], className='g-2 mb-2'),
             
-            html.Label('Institutional Baseline Templates'),
-            dcc.Dropdown(
-                id='bt-template',
-                options=[
-                    {'label': 'Cross-Asset Momentum Trend (Canonical)', 'value': 'momentum'},
-                    {'label': 'Standard FX Carry (Canonical Roll)', 'value': 'fx_carry_canon'},
-                    {'label': 'Vol-Hedged Tail Risk (SPX VRP)', 'value': 'tail_hedge'},
-                ],
-                placeholder="Select a baseline template to pre-fill...",
-                className='text-light mb-3',
-            ),
-            html.Label('Strategy Template / Type'),
-            dcc.Dropdown(id='bt-strategy', options=strategy_options, value='momentum', className='text-light mb-2'),
+            _bt_lbl("strategy", "Strategy Template / Type", bold=True),
+            dcc.Dropdown(id='bt-strategy', options=strategy_options, value='momentum', className='text-light mb-1'),
             html.Small([
                 'FX Options & Exotics backtesting uses Layer 2 canonical IV surfaces in ',
                 dcc.Link('FX Vol Lab -> Backtest', href='/fxvol?tab=tab-vol-backtest', className='text-info'),
                 '.',
-            ], className='text-muted d-block mb-3'),
-            html.Div(id='bt-dynamic-params'),
-            
-            html.H5('Execution & Costs', className='mt-4'),
-            html.Label('Engine Mode'),
-            dcc.RadioItems(id='bt-mode', options=[
-                {'label': ' Vectorized (Fast)', 'value': 'vectorized'},
-                {'label': ' Event-Driven (Detailed)', 'value': 'event'}
-            ], value='vectorized', className='mb-2', inputStyle={'margin-right': '5px'}),
-            
-            html.Label('Initial Capital ($)'),
-            dbc.Input(id='bt-capital', type='number', min=1000, value=100000, step=5000, className='mb-2'),
-            
-            html.Label('Commission (bps)'),
-            dbc.Input(id='bt-comm', type='number', min=0, value=2, step=0.5, className='mb-2'),
+            ], className='text-muted d-block mb-2'),
+            html.Div(id='bt-dynamic-params', className='mb-2'),
 
-            html.Label('Roll treatment'),
-            dcc.Dropdown(
-                id='bt-roll-mode',
-                options=[
-                    {'label': 'Spot only (no roll)', 'value': 'none'},
-                    {'label': 'Canonical FX carry (annualized bps, NY 5pm)', 'value': 'canonical_annualized_bps'},
-                    {'label': 'Manual annualized roll (bps/year)', 'value': 'manual_annualized_bps'},
-                    {'label': 'Manual daily roll (bps/calendar day)', 'value': 'manual_daily_bps'},
-                ],
-                value='none',
-                clearable=False,
-                className='text-light mb-2',
-            ),
-            html.Label('Manual roll value (bps)'),
-            dbc.Input(
-                id='bt-roll-value',
-                type='number',
-                value=None,
-                step=0.1,
-                placeholder='Required only for manual modes',
-                className='mb-1',
-            ),
-            html.Small(
-                'Roll accrues over actual calendar-day gaps. Requested canonical roll blocks the run if observations are missing.',
-                className='text-muted d-block mb-3',
+            dbc.Accordion(
+                [_build_bt_exec_accordion_item(), _build_bt_pit_accordion_item()],
+                start_collapsed=True,
+                always_open=True,
+                flush=True,
+                class_name='pika-backtest-accordion my-3',
             ),
             
             dbc.Row([
@@ -1183,7 +1233,7 @@ _single_portfolio_backtest_layout = html.Div([
         dbc.CardBody([
             dbc.Row([
                 dbc.Col([
-                    html.Label('FX Pair'),
+                    _bt_lbl("dnt-pair", "FX Pair", bold=True),
                     dcc.Dropdown(
                         id='dnt-pair-select',
                         options=[{'label': p, 'value': p} for p in ['AUDNZD Curncy', 'USDCNH Curncy', 'EURUSD Curncy', 'USDJPY Curncy']],
@@ -1193,11 +1243,11 @@ _single_portfolio_backtest_layout = html.Div([
                     ),
                 ], md=3),
                 dbc.Col([
-                    html.Label('Tenor (Days)'),
+                    _bt_lbl("dnt-tenor", "Tenor (Days)", bold=True),
                     dbc.Input(id='dnt-tenor-days', type='number', value=30, min=5, max=180, step=5),
                 ], md=3),
                 dbc.Col([
-                    html.Label('Monitoring Mode'),
+                    _bt_lbl("dnt-monitor", "Monitoring Mode", bold=True),
                     dcc.Dropdown(
                         id='dnt-monitor-mode',
                         options=[
@@ -1505,83 +1555,83 @@ def render_params(strategy, search=None, page_command=None):
         ])
     elif strategy == 'sma_crossover':
         return html.Div([
-            html.Label('Fast SMA Period'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'fast_period'}, type='number', value=param_value('fast_period', 10)),
-            html.Label('Slow SMA Period', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'slow_period'}, type='number', value=param_value('slow_period', 20))
+            _bt_lbl("fast-period", "Fast SMA Period"),
+            dbc.Input(id={'type': 'bt-param', 'name': 'fast_period'}, type='number', value=param_value('fast_period', 10), size='sm'),
+            _bt_lbl("slow-period", "Slow SMA Period", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'slow_period'}, type='number', value=param_value('slow_period', 20), size='sm')
         ])
     elif strategy == 'rsi_oscillator':
         return html.Div([
-            html.Label('RSI Lookback Period'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'rsi_period'}, type='number', value=param_value('rsi_period', 14)),
-            html.Label('Overbought Threshold', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'upper_bound'}, type='number', value=param_value('upper_bound', 70)),
-            html.Label('Oversold Threshold', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'lower_bound'}, type='number', value=param_value('lower_bound', 30))
+            _bt_lbl("rsi-period", "RSI Lookback Period"),
+            dbc.Input(id={'type': 'bt-param', 'name': 'rsi_period'}, type='number', value=param_value('rsi_period', 14), size='sm'),
+            _bt_lbl("upper-bound", "Overbought Threshold", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'upper_bound'}, type='number', value=param_value('upper_bound', 70), size='sm'),
+            _bt_lbl("lower-bound", "Oversold Threshold", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'lower_bound'}, type='number', value=param_value('lower_bound', 30), size='sm')
         ])
     elif strategy == 'momentum':
         return html.Div([
-            html.Label('Momentum Lookback Period'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'mom_period'}, type='number', value=param_value('mom_period', 10)),
-            html.Label('Momentum Threshold (%)', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'threshold'}, type='number', value=param_value('threshold', 0.2, display_scale=100.0), step=0.1)
+            _bt_lbl("mom-period", "Momentum Lookback Period"),
+            dbc.Input(id={'type': 'bt-param', 'name': 'mom_period'}, type='number', value=param_value('mom_period', 10), size='sm'),
+            _bt_lbl("mom-threshold", "Momentum Threshold (%)", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'threshold'}, type='number', value=param_value('threshold', 0.2, display_scale=100.0), step=0.1, size='sm')
         ])
     elif strategy == 'mean_reversion':
         return html.Div([
-            html.Label('Bollinger Band Period'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'bb_period'}, type='number', value=param_value('bb_period', 20)),
-            html.Label('Band Width (Std Dev)', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'bb_std'}, type='number', value=param_value('bb_std', 2.0), step=0.1)
+            _bt_lbl("bb-period", "Bollinger Band Period"),
+            dbc.Input(id={'type': 'bt-param', 'name': 'bb_period'}, type='number', value=param_value('bb_period', 20), size='sm'),
+            _bt_lbl("bb-std", "Band Width (Std Dev)", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'bb_std'}, type='number', value=param_value('bb_std', 2.0), step=0.1, size='sm')
         ])
     elif strategy == 'breakout':
         return html.Div([
-            html.Label('Channel Lookback Period'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'lookback'}, type='number', value=param_value('lookback', 20))
+            _bt_lbl("brk-lookback", "Channel Lookback Period"),
+            dbc.Input(id={'type': 'bt-param', 'name': 'lookback'}, type='number', value=param_value('lookback', 20), size='sm')
         ])
     elif strategy == 'krw_flow':
         return html.Div([
-            html.Label('Residual Engine'),
+            _bt_lbl("krw-method", "Residual Engine"),
             dcc.Dropdown(id={'type': 'bt-param-str', 'name': 'method'}, options=[{'label': x, 'value': x} for x in ['ridge', 'pca', 'kalman']], value=param_text('method', 'ridge'), className='text-light mb-2'),
-            html.Label('Beta Rolling Window'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'rolling_window'}, type='number', value=param_value('rolling_window', 60)),
-            html.Label('Z-Score Window', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'z_window'}, type='number', value=param_value('z_window', 21))
+            _bt_lbl("rolling-window", "Beta Rolling Window"),
+            dbc.Input(id={'type': 'bt-param', 'name': 'rolling_window'}, type='number', value=param_value('rolling_window', 60), size='sm'),
+            _bt_lbl("z-window", "Z-Score Window", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'z_window'}, type='number', value=param_value('z_window', 21), size='sm')
         ])
     elif strategy == 'vol_risk':
         return html.Div([
-            html.Label('Realized Vol Window'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'rv_window'}, type='number', value=param_value('rv_window', 20)),
-            html.Label('Z-Score Entry Threshold', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'z_threshold'}, type='number', value=param_value('z_threshold', 1.5), step=0.1)
+            _bt_lbl("rv-window", "Realized Vol Window"),
+            dbc.Input(id={'type': 'bt-param', 'name': 'rv_window'}, type='number', value=param_value('rv_window', 20), size='sm'),
+            _bt_lbl("z-threshold", "Z-Score Entry Threshold", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'z_threshold'}, type='number', value=param_value('z_threshold', 1.5), step=0.1, size='sm')
         ])
     elif strategy == 'global_rates_pca':
         return html.Div([
-            html.Label('Rolling Window'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'rolling_window'}, type='number', value=param_value('rolling_window', 120)),
-            html.Label('Variance Threshold', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'variance_threshold'}, type='number', value=param_value('variance_threshold', 0.95), step=0.01),
-            html.Label('Z-Score Window', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'z_window'}, type='number', value=param_value('z_window', 60)),
-            html.Label('DV01 Neutral Ratio (Leg 1 : Leg 2)', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'dv01_ratio'}, type='number', value=param_value('dv01_ratio', 4.2), step=0.1),
+            _bt_lbl("rolling-window", "Rolling Window"),
+            dbc.Input(id={'type': 'bt-param', 'name': 'rolling_window'}, type='number', value=param_value('rolling_window', 120), size='sm'),
+            _bt_lbl("var-threshold", "Variance Threshold", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'variance_threshold'}, type='number', value=param_value('variance_threshold', 0.95), step=0.01, size='sm'),
+            _bt_lbl("z-window", "Z-Score Window", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'z_window'}, type='number', value=param_value('z_window', 60), size='sm'),
+            _bt_lbl("dv01-ratio", "DV01 Neutral Ratio (Leg 1 : Leg 2)", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'dv01_ratio'}, type='number', value=param_value('dv01_ratio', 4.2), step=0.1, size='sm'),
         ])
     elif strategy == 'cross_fx_vecm':
         return html.Div([
-            html.Label('Cointegration Lookback Window'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'window'}, type='number', value=param_value('window', 90)),
-            html.Label('Z-Score Threshold', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'z_threshold'}, type='number', value=param_value('z_threshold', 2.0), step=0.1),
-            html.Label('Primary Leg Weight (%)', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'leg1_weight'}, type='number', value=param_value('leg1_weight', 50), min=0, max=100),
-            html.Label('Hedge Leg (Leg 2)', className='mt-2'),
+            _bt_lbl("vecm-window", "Cointegration Lookback Window"),
+            dbc.Input(id={'type': 'bt-param', 'name': 'window'}, type='number', value=param_value('window', 90), size='sm'),
+            _bt_lbl("z-threshold", "Z-Score Threshold", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'z_threshold'}, type='number', value=param_value('z_threshold', 2.0), step=0.1, size='sm'),
+            _bt_lbl("leg-weight", "Primary Leg Weight (%)", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'leg1_weight'}, type='number', value=param_value('leg1_weight', 50), min=0, max=100, size='sm'),
+            _bt_lbl("leg2", "Hedge Leg (Leg 2)", extra_class='mt-2'),
             dcc.Dropdown(
                 id={'type': 'bt-param-str', 'name': 'leg2'},
                 options=[{'label': s, 'value': s} for s in available_symbols],
                 value=param_text('leg2', 'USDJPY Curncy' if 'USDJPY Curncy' in available_symbols else ('USDTWD Curncy' if 'USDTWD Curncy' in available_symbols else available_symbols[0])),
                 className='text-light mb-2'
             ),
-            html.Label('Hedge Leg Weight (%)', className='mt-2'),
-            dbc.Input(id={'type': 'bt-param', 'name': 'leg2_weight'}, type='number', value=param_value('leg2_weight', 50), min=0, max=100),
+            param_label("Hedge Leg Weight (%)", _BT_HINTS["leg-weight"], "bt-tip-leg2-weight", extra_class='mt-2'),
+            dbc.Input(id={'type': 'bt-param', 'name': 'leg2_weight'}, type='number', value=param_value('leg2_weight', 50), min=0, max=100, size='sm'),
         ])
     return html.Div()
 

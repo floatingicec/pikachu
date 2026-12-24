@@ -192,3 +192,58 @@ def test_dash_session_store_canonicalizes_negative_zero_and_scopes_fxvol_loading
     assert len(loading_nodes) == 1
     assert loading_nodes[0].target_components == {"fxv-tab-content": "children"}
     assert (loading_nodes[0].overlay_style or {}).get("visibility") == "visible"
+
+
+def _collect_tree(root):
+    nodes = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        nodes.append(node)
+        ch = getattr(node, "children", None)
+        if isinstance(ch, (list, tuple)):
+            stack.extend(ch)
+        elif ch is not None and not isinstance(ch, (str, bytes, int, float)):
+            stack.append(ch)
+    return nodes
+
+
+def test_backtest_and_fxvol_folded_groups_and_tooltips():
+    """Verify folded drawers/accordions, unique IDs, valid tooltip targets, and strict JSON."""
+    import dash_bootstrap_components as dbc
+    from src.dash_app.components import fx_vol_backtest_panel as fvp
+
+    # 1. FX Vol Backtest panel
+    fx_layout = fvp.build_fx_vol_backtest_panel(prefix="fxvbt_ux")
+    json.dumps(fx_layout.to_plotly_json(), cls=PlotlyJSONEncoder, allow_nan=False)
+    fx_nodes = _collect_tree(fx_layout)
+    fx_ids = [getattr(n, "id", None) for n in fx_nodes if isinstance(getattr(n, "id", None), str)]
+    assert len(fx_ids) == len(set(fx_ids)), "Duplicate string IDs in fx_vol_backtest_panel"
+    fx_id_set = set(fx_ids)
+
+    for drawer in ("presets", "hedge", "cost", "port", "v2"):
+        c = _find_by_id(fx_layout, f"fxvbt_ux-{drawer}-collapse")
+        assert c is not None and c.is_open is False
+
+    fx_tips = [n for n in fx_nodes if isinstance(n, dbc.Tooltip)]
+    assert len(fx_tips) >= 50
+    for tip in fx_tips:
+        assert tip.target in fx_id_set, f"Missing tooltip target {tip.target}"
+
+    # 2. /backtest Single & DNT layout
+    bt_layout = backtest_tab._single_portfolio_backtest_layout
+    json.dumps(bt_layout.to_plotly_json(), cls=PlotlyJSONEncoder, allow_nan=False)
+    bt_nodes = _collect_tree(bt_layout)
+    bt_ids = [getattr(n, "id", None) for n in bt_nodes if isinstance(getattr(n, "id", None), str)]
+    assert len(bt_ids) == len(set(bt_ids)), "Duplicate string IDs in backtest_tab layout"
+    bt_id_set = set(bt_ids)
+
+    accordions = [n for n in bt_nodes if isinstance(n, dbc.Accordion)]
+    assert accordions and accordions[0].start_collapsed is True
+    for folded_id in ("bt-mode", "bt-capital", "bt-comm", "bt-roll-mode", "bt-knowledge-cutoff", "bt-decision-clock"):
+        assert _find_by_id(accordions[0], folded_id) is not None
+
+    bt_tips = [n for n in bt_nodes if isinstance(n, dbc.Tooltip)]
+    assert len(bt_tips) >= 15
+    for tip in bt_tips:
+        assert tip.target in bt_id_set, f"Missing tooltip target {tip.target}"

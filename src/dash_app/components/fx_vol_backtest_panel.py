@@ -41,6 +41,7 @@ from plotly.subplots import make_subplots
 from src.core.economic_calendar import ASIA_CB_EVENT_TYPES, KNOWN_EVENT_TYPES
 from src.core.trade_ticket import TradeTicket, merge_ticket_into_global_state
 from src.dash_app.components.ag_grid import HAS_AG_GRID, create_ag_grid
+from src.dash_app.components.param_hint import param_label, with_tooltip
 from src.dash_app.utils import add_event_labels, apply_plotly_theme
 
 logger = logging.getLogger(__name__)
@@ -1685,8 +1686,372 @@ def _build_wf_section(bt_payload: dict[str, Any] | None, prefix: str) -> html.Di
 
 
 # ---------------------------------------------------------------------------
+# Parameter Tooltips & Modular Folded Control Builders
+# ---------------------------------------------------------------------------
+
+_FXVBT_HINTS: dict[str, str] = {
+    "port-mode": "Single Pair trades one currency pair; multi-leg modes trade Pair RV spreads, Top-K VRP Baskets, Triangle Correlation Dispersion, or a Custom Book.",
+    "pair": "Primary FX currency pair (or XAUUSD) whose canonical spot and implied volatility surface are loaded from Unified DAO.",
+    "structure": "Option payoff structure priced daily on the full smile (vanilla straddles/strangles/RR/BF, Seagull, 1x2 ratios, barriers, digitals, or variance swap).",
+    "direction": "Long buys volatility/gamma; Short sells volatility/harvests theta; Signal lets the chosen Signal Gate decide direction.",
+    "tenor": "Initial option maturity at cohort entry (e.g. 1W, 1M, 3M), interpolated from the DAO volatility surface.",
+    "lookback": "Historical calendar days loaded from Unified DAO ending at the latest available market date.",
+    "notional": "Base option notional per trade leg in USD when Sizing Mode is Fixed Notional.",
+    "hold-mode": "Expiry holds each option cohort to maturity; Fixed Days rolls after Hold Days; Event Window trades around scheduled macro events.",
+    "hold-days": "Holding period in trading days before rolling when Hold Mode is Fixed Days.",
+    "delta-hedge": "Spot delta-hedging policy: None (unhedged), Daily close, Delta-Band threshold, or Whalley-Wilmott optimal TC-aware band.",
+    "hedge-band": "Absolute portfolio delta threshold that triggers a spot rebalance when Delta Hedge uses Delta Band.",
+    "sl-tp": "Optional cohort Stop-Loss and Take-Profit thresholds expressed as % of initial option premium paid/received.",
+    "signal-gate": "Entry filter gating cohorts on VRP, IV rank/percentile, carry/RV ratios, or None to stay always invested.",
+    "signal-thr": "Minimum numeric threshold required by the active Signal Gate before opening a cohort (units match selected gate).",
+    "hv-win": "Trailing trading-day window used to compute realized volatility (HV) for VRP, breakeven, and screener metrics.",
+    "hv-est": "Realized volatility estimator: C2C (close-to-close), GK (Garman-Klass OHLC), or Park (Parkinson high-low).",
+    "vol-tc": "Implied volatility bid-ask transaction cost in vol points (e.g. 0.15 = 0.15 vol pts) applied on option entry/exit.",
+    "spot-tc": "Spot FX execution cost in basis points (1 bp = 0.01%) applied to every delta-hedge rebalance.",
+    "is-ratio": "Fraction of the lookback sample allocated to In-Sample (IS); the remaining tail is strictly held out as Out-of-Sample (OOS).",
+    "wf-mode": "Walk-forward split scheme (Expanding, Rolling, or Fixed window) and number of cross-validation folds.",
+    "use-bfix": "Overlay Bloomberg Asia BFIX intraday fixing snapshots (e.g. T090 = 09:00 Tokyo) when available in DAO.",
+    "ev-window": "Pre-event entry lead days and post-event exit lag days for Event Window holding and Event Study attribution.",
+    "events": "Macro & central bank calendar events tracked in Event Study IV-crush analysis and vol screeners.",
+    "short-pair": "Second (short vol) leg currency pair used in Pair RV mode against the primary long pair.",
+    "tri-cross": "Cross FX pair (e.g. AUDJPY) decomposed against its two USD legs in Triangle Dispersion mode.",
+    "tri-corr-dir": "Long Cross buys implied correlation (long cross vol vs short legs); Short Cross sells implied correlation.",
+    "basket-pairs": "Universe of FX pairs scanned and ranked for Top-K VRP Basket or Custom Multi-Leg books.",
+    "basket-topk": "Number of top-ranked (long) and bottom-ranked (short) pairs selected in VRP Basket mode.",
+    "use-net-hedge": "Net offsetting currency delta across portfolio legs before hedging in spot to save bid-ask turnover.",
+    "val-cut": "FX volatility surface fixing cut: BGN (generic close), Tokyo 15:00 (T150), NY 10:00 (N100), or Auto by pair hub.",
+    "strict-cut": "Fail-closed guard: refuse fallback to generic BGN surface if the requested regional cut is missing.",
+    "pricing-mode": "Vanna-Volga (Survival) prices full smile + barrier survival adjustment; BS Flat ATM prices at flat ATM vol.",
+    "vv-atten": "Vanna-Volga overhedge attenuation factor for barrier options (Analytical survival probability, Unattenuated, or fixed p).",
+    "smile-dyn": "How the smile moves with spot for hedge ratios: Sticky Delta (market convention), Sticky Strike, or Minimum Variance.",
+    "use-var-cal": "Use causal business-day variance weights (down-weighting weekends/holidays) for theta decay and time-to-expiry.",
+    "weekend-wt": "Relative variance weight assigned to each weekend day (0.0 = ignore weekends, 0.25 = typical FX desk weight, 1.0 = flat).",
+    "sizing-mode": "Fixed Notional keeps constant USD notional; Constant Vega scales notional to hit Target Vega ($ per +1 vol pt).",
+    "target-vega": "Target portfolio vega in USD per 1.0 vol point move when Sizing Mode is Constant Vega.",
+    "ww-ra": "Whalley-Wilmott risk aversion parameter (higher = tighter delta-hedge band, more frequent spot rebalances).",
+    "use-bfix-tn": "Accrue realized BFIX Tom/Next forward-points funding carry on delta-hedge cash balances instead of curve rates.",
+    "dyn-tc": "Scale transaction costs dynamically by option wing delta (OTM wings cost more) and realized vol regime.",
+    "max-vega-cap": "Optional hard cap on net portfolio vega exposure in USD (leave blank for uncapped).",
+    "target-vol": "Optional annualized portfolio volatility target (%) that scales position sizing dynamically.",
+    "max-dd-stop": "Optional portfolio drawdown circuit-breaker (%) that de-risks exposure if cumulative drawdown exceeds the limit.",
+    "nested-wf": "Run nested in-sample re-optimization inside each walk-forward fold to guard against parameter overfitting.",
+    "sw-x-param": "Backtest parameter swept along the horizontal (X) axis of the 2D IS/OOS heatmaps.",
+    "sw-x-vals": "Comma-separated grid values evaluated along the X-axis (total X * Y cells capped at 64).",
+    "sw-y-param": "Backtest parameter swept along the vertical (Y) axis of the 2D IS/OOS heatmaps.",
+    "sw-y-vals": "Comma-separated grid values evaluated along the Y-axis (click any rendered cell to drill down).",
+    "sw-metric": "Performance metric colored across the 2D parameter sweep heatmaps (BH-FDR q < 0.10 cells marked *).",
+}
+
+_PRESET_HINTS: dict[str, str] = {
+    "pair-rv": "Pair RV: Long USDJPY vs Short EURUSD 1M ATM Straddle, constant-vega sized.",
+    "vrp-basket": "Top-K VRP Basket: Ranks multi-pair vol risk premium across the basket universe.",
+    "triangle": "Triangle Dispersion: AUDJPY cross vs AUDUSD & USDJPY legs to trade implied correlation.",
+    "seagull": "Seagull: 3-leg directional/vol combo (long call/put + short OTM spread) on USDJPY.",
+    "ratio": "1x2 Ratio Call Spread: Long 1 ATM/25D call vs short 2 further-OTM calls.",
+    "dnt": "Double No-Touch Barrier: Range-bound exotic payoff with Brownian-bridge survival monitoring.",
+    "rko": "Reverse Knock-Out Call: Cheaper directional call with an upper knock-out barrier.",
+    "varswap": "Variance Swap: Pure realized-vs-implied variance exposure without path-dependent gamma strikes.",
+}
+
+
+def _lbl(p: str, key: str, text: str, *, bold: bool = False, block: bool = False) -> html.Span:
+    return param_label(text, _FXVBT_HINTS[key], f"{p}-tip-{key}", bold=bold, block=block)
+
+
+def _format_config_summary(
+    hold_mode: Any, delta_hedge: Any, signal_gate: Any,
+    vol_tc: Any, spot_tc: Any, pricing_mode: Any, val_cut: Any, sizing_mode: Any,
+) -> str:
+    hm = str(hold_mode or "expiry").replace("_", " ").title()
+    dh = str(delta_hedge or "daily").replace("_", " ").title()
+    sg = str(signal_gate or "none").replace("_", " ").title()
+    pm = "VV" if str(pricing_mode or "vanna_volga") == "vanna_volga" else "BS-Flat"
+    vc = str(val_cut or "BGN").upper()
+    sz = "Const-Vega" if str(sizing_mode or "fixed_notional") == "constant_vega" else "Fixed-Notl"
+    vtc = _fmt_num(vol_tc if vol_tc is not None else 0.15, "v", 2)
+    stc = _fmt_num(spot_tc if spot_tc is not None else 1.0, "bp", 1)
+    return f"Active folded defaults: Hold {hm} · Hedge {dh} · Gate {sg} · TC {vtc}/{stc} · {pm} ({vc}) · {sz}"
+
+
+def _build_primary_trade_row(
+    p: str, pair_list: list[str], init_pair: str, init_struct: str, init_dir: str, init_tenor: str, initial_lookback: int,
+) -> dbc.Row:
+    return dbc.Row([
+        dbc.Col([_lbl(p, "port-mode", "Portfolio Mode", bold=True),
+                 dcc.Dropdown(id=f"{p}-port-mode", options=[{"label": l, "value": v} for l, v in PORTFOLIO_MODE_OPTIONS], value="single_pair", clearable=False)], md=2),
+        dbc.Col([_lbl(p, "pair", "Pair", bold=True),
+                 dcc.Dropdown(id=f"{p}-pair", options=[{"label": x, "value": x} for x in pair_list], value=init_pair, clearable=False)], md=2),
+        dbc.Col([_lbl(p, "structure", "Structure", bold=True),
+                 dcc.Dropdown(id=f"{p}-structure", options=[{"label": s, "value": s} for s in STRUCTURE_OPTIONS], value=init_struct, clearable=False)], md=2),
+        dbc.Col([_lbl(p, "direction", "Direction", bold=True),
+                 dcc.Dropdown(id=f"{p}-direction", options=[{"label": d.title(), "value": d} for d in ("long", "short", "signal")], value=init_dir, clearable=False)], md=1),
+        dbc.Col([_lbl(p, "tenor", "Tenor", bold=True),
+                 dcc.Dropdown(id=f"{p}-tenor", options=[{"label": t, "value": t} for t in TENOR_OPTIONS], value=init_tenor, clearable=False)], md=1),
+        dbc.Col([_lbl(p, "lookback", "Lookback (d)", bold=True),
+                 dbc.Input(id=f"{p}-lookback", type="number", value=int(initial_lookback or 365), min=90, max=3650, size="sm")], md=2),
+        dbc.Col([_lbl(p, "notional", "Notional (USD)", bold=True),
+                 dbc.Input(id=f"{p}-notional", type="number", value=10_000_000, step=1_000_000, size="sm")], md=2),
+    ], className="g-2 mb-2")
+
+
+def _build_drawer_toggle_bar(p: str) -> html.Div:
+    summary = _format_config_summary("expiry", "daily", "none", 0.15, 1.0, "vanna_volga", "BGN", "fixed_notional")
+    return html.Div([
+        html.Div([
+            dbc.Button("⚡ Desk Presets ▾", id=f"{p}-presets-toggle-btn", size="sm", color="info", outline=True),
+            dbc.Button("⚙ Hedging & Signal ▾", id=f"{p}-hedge-toggle-btn", size="sm", color="secondary", outline=True),
+            dbc.Button("💰 Costs, WF & Events ▾", id=f"{p}-cost-toggle-btn", size="sm", color="secondary", outline=True),
+            dbc.Button("📦 Portfolio Book ▾", id=f"{p}-port-toggle-btn", size="sm", color="secondary", outline=True),
+            dbc.Button("🔬 V2 Model & Risk ▾", id=f"{p}-v2-toggle-btn", size="sm", color="secondary", outline=True),
+        ], className="d-flex flex-wrap align-items-center gap-1"),
+        html.Span(summary, id=f"{p}-config-summary", className="small text-muted"),
+    ], className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2 px-2 py-1 rounded bg-dark border border-secondary")
+
+
+def _build_presets_drawer(p: str) -> dbc.Collapse:
+    btn_specs = [
+        ("pair-rv", "Pair RV", "outline-info"), ("vrp-basket", "VRP Basket", "outline-info"),
+        ("triangle", "Triangle Disp.", "outline-info"), ("seagull", "Seagull", "outline-secondary"),
+        ("ratio", "1x2 Ratio", "outline-secondary"), ("dnt", "DNT Barrier", "outline-secondary"),
+        ("rko", "RKO", "outline-secondary"), ("varswap", "Var Swap", "outline-secondary"),
+    ]
+    buttons = [
+        with_tooltip(dbc.Button(lbl, id=f"{p}-preset-{k}-btn", size="sm", color=clr), _PRESET_HINTS[k], f"{p}-preset-{k}-btn")
+        for k, lbl, clr in btn_specs
+    ]
+    return dbc.Collapse(
+        dbc.Card(dbc.CardBody([
+            html.Div([html.Span("One-Click Desk Presets", className="small fw-bold text-info me-2"),
+                      html.Div(buttons, className="d-flex flex-wrap gap-1")], className="d-flex flex-wrap align-items-center gap-1"),
+        ], className="py-2"), className="mb-2 border-info bg-dark"),
+        id=f"{p}-presets-collapse", is_open=False,
+    )
+
+
+def _build_hedge_drawer(p: str) -> dbc.Collapse:
+    return dbc.Collapse(
+        dbc.Card(dbc.CardBody([
+            dbc.Row([
+                dbc.Col([_lbl(p, "hold-mode", "Hold Mode"),
+                         dcc.Dropdown(id=f"{p}-hold-mode", options=[{"label": l, "value": v} for l, v in HOLD_MODE_OPTIONS], value="expiry", clearable=False)], md=2),
+                dbc.Col([_lbl(p, "hold-days", "Hold Days"),
+                         dbc.Input(id=f"{p}-hold-days", type="number", value=21, min=1, max=365, size="sm")], md=2),
+                dbc.Col([_lbl(p, "delta-hedge", "Delta Hedge"),
+                         dcc.Dropdown(id=f"{p}-delta-hedge", options=[{"label": l, "value": v} for l, v in DELTA_HEDGE_OPTIONS], value="daily", clearable=False)], md=3),
+                dbc.Col([_lbl(p, "hedge-band", "Hedge Band"),
+                         dbc.Input(id=f"{p}-hedge-band", type="number", value=0.05, min=0.01, max=0.5, step=0.01, size="sm")], md=2),
+                dbc.Col([_lbl(p, "sl-tp", "SL / TP (%Prem)"),
+                         dbc.InputGroup([dbc.Input(id=f"{p}-sl", type="number", placeholder="SL %", min=1, step=5, size="sm"),
+                                         dbc.Input(id=f"{p}-tp", type="number", placeholder="TP %", min=1, step=5, size="sm")], size="sm")], md=3),
+            ], className="g-2 mb-2"),
+            dbc.Row([
+                dbc.Col([_lbl(p, "signal-gate", "Signal Gate"),
+                         dcc.Dropdown(id=f"{p}-signal-gate", options=[{"label": l, "value": v} for l, v in SIGNAL_GATE_OPTIONS], value="none", clearable=False)], md=4),
+                dbc.Col([_lbl(p, "signal-thr", "Gate Threshold"),
+                         dbc.Input(id=f"{p}-signal-thr", type="number", value=0.0, step=0.1, size="sm")], md=2),
+                dbc.Col([_lbl(p, "hv-win", "HV Window (d)"),
+                         dbc.Input(id=f"{p}-hv-win", type="number", value=21, min=5, max=252, size="sm")], md=3),
+                dbc.Col([_lbl(p, "hv-est", "HV Estimator"),
+                         dcc.Dropdown(id=f"{p}-hv-est", options=[{"label": l, "value": v} for l, v in (("C2C", "close_to_close"), ("GK", "garman_klass"), ("Park", "parkinson"))], value="close_to_close", clearable=False)], md=3),
+            ], className="g-2"),
+        ], className="py-2"), className="mb-2 border-secondary bg-dark"),
+        id=f"{p}-hedge-collapse", is_open=False,
+    )
+
+
+def _build_cost_drawer(p: str, ev_opts: list[str], ev_default: list[str]) -> dbc.Collapse:
+    return dbc.Collapse(
+        dbc.Card(dbc.CardBody([
+            dbc.Row([
+                dbc.Col([_lbl(p, "vol-tc", "Vol TC (pts)"), dbc.Input(id=f"{p}-vol-tc", type="number", value=0.15, min=0, step=0.05, size="sm")], md=2),
+                dbc.Col([_lbl(p, "spot-tc", "Spot TC (bp)"), dbc.Input(id=f"{p}-spot-tc", type="number", value=1.0, min=0, step=0.25, size="sm")], md=2),
+                dbc.Col([_lbl(p, "is-ratio", "IS Ratio"), dbc.Input(id=f"{p}-is-ratio", type="number", value=0.70, min=0.3, max=0.9, step=0.05, size="sm")], md=2),
+                dbc.Col([_lbl(p, "wf-mode", "WF Mode / Folds"),
+                         dbc.InputGroup([dbc.Select(id=f"{p}-wf-mode", options=[{"label": m.title(), "value": m} for m in ("expanding", "rolling", "fixed")], value="expanding", size="sm"),
+                                         dbc.Input(id=f"{p}-wf-folds", type="number", value=4, min=2, max=10, size="sm", style={"maxWidth": "64px"})], size="sm")], md=3),
+                dbc.Col([_lbl(p, "use-bfix", "Asia BFIX", block=True),
+                         html.Div([dbc.Switch(id=f"{p}-use-bfix", value=False, label="", className="d-inline-block me-1"),
+                                   dbc.Input(id=f"{p}-bfix-cut", placeholder="T090", size="sm", style={"width": "72px", "display": "inline-block"})])], md=3),
+            ], className="g-2 mb-2"),
+            dbc.Row([
+                dbc.Col([_lbl(p, "ev-window", "Ev Pre / Post (d)"),
+                         dbc.InputGroup([dbc.Input(id=f"{p}-ev-pre", type="number", value=2, min=0, max=10, size="sm"),
+                                         dbc.Input(id=f"{p}-ev-post", type="number", value=1, min=0, max=10, size="sm")], size="sm")], md=3),
+                dbc.Col([_lbl(p, "events", "Events (for Study / Screener)"),
+                         dcc.Dropdown(id=f"{p}-events", options=[{"label": t, "value": t} for t in ev_opts], value=ev_default, multi=True)], md=9),
+            ], className="g-2"),
+        ], className="py-2"), className="mb-2 border-secondary bg-dark"),
+        id=f"{p}-cost-collapse", is_open=False,
+    )
+
+
+def _build_port_drawer(p: str, pair_list: list[str], init_pair: str) -> dbc.Collapse:
+    return dbc.Collapse(
+        dbc.Card(dbc.CardBody([
+            dbc.Row([
+                dbc.Col([_lbl(p, "short-pair", "Short RV Pair"),
+                         dcc.Dropdown(id=f"{p}-short-pair", options=[{"label": x, "value": x} for x in pair_list], value="EURUSD" if init_pair != "EURUSD" else "USDJPY", clearable=False)], md=2),
+                dbc.Col([_lbl(p, "tri-cross", "Triangle Cross"),
+                         dcc.Dropdown(id=f"{p}-tri-cross", options=[{"label": x, "value": x} for x in TRIANGLE_CROSS_OPTIONS], value="AUDJPY", clearable=False)], md=2),
+                dbc.Col([_lbl(p, "tri-corr-dir", "Tri Cross Dir"),
+                         dcc.Dropdown(id=f"{p}-tri-corr-dir", options=[{"label": "Long Cross (Buy Corr)", "value": "long"}, {"label": "Short Cross (Sell Corr)", "value": "short"}], value="long", clearable=False)], md=2),
+                dbc.Col([_lbl(p, "basket-pairs", "Basket / Book Pairs"),
+                         dcc.Dropdown(id=f"{p}-basket-pairs", options=[{"label": x, "value": x} for x in pair_list], value=["EURUSD", "USDJPY", "USDCNH", "AUDUSD", "GBPUSD", "USDKRW"], multi=True)], md=3),
+                dbc.Col([_lbl(p, "basket-topk", "Top/Bot K"),
+                         dbc.Input(id=f"{p}-basket-topk", type="number", value=3, min=1, max=6, size="sm")], md=1),
+                dbc.Col([_lbl(p, "use-net-hedge", "Ccy Netting", block=True),
+                         dbc.Switch(id=f"{p}-use-net-hedge", value=True, label="Net Ccy")], md=2),
+            ], className="g-2"),
+        ], className="py-2"), className="mb-2 border-info bg-dark"),
+        id=f"{p}-port-collapse", is_open=False,
+    )
+
+
+def _build_v2_drawer(p: str) -> dbc.Collapse:
+    return dbc.Collapse(
+        dbc.Card(dbc.CardBody([
+            dbc.Row([
+                dbc.Col([_lbl(p, "val-cut", "Valuation Cut"),
+                         dcc.Dropdown(id=f"{p}-val-cut", options=[{"label": l, "value": v} for l, v in VAL_CUT_OPTIONS], value="BGN", clearable=False)], md=2),
+                dbc.Col([_lbl(p, "strict-cut", "Strict Cut", block=True),
+                         dbc.Switch(id=f"{p}-strict-cut", value=False, label="Fail-Closed")], md=1),
+                dbc.Col([_lbl(p, "pricing-mode", "Pricing Model"),
+                         dcc.Dropdown(id=f"{p}-pricing-mode", options=[{"label": l, "value": v} for l, v in PRICING_MODE_OPTIONS], value="vanna_volga", clearable=False)], md=2),
+                dbc.Col([_lbl(p, "vv-atten", "VV Attenuation"),
+                         dcc.Dropdown(id=f"{p}-vv-atten", options=[{"label": l, "value": v} for l, v in VV_ATTENUATION_OPTIONS], value="analytical", clearable=False)], md=2),
+                dbc.Col([_lbl(p, "smile-dyn", "Smile Dynamics"),
+                         dcc.Dropdown(id=f"{p}-smile-dyn", options=[{"label": l, "value": v} for l, v in SMILE_DYNAMICS_OPTIONS], value="sticky_delta", clearable=False)], md=2),
+                dbc.Col([_lbl(p, "use-var-cal", "Var Calendar", block=True),
+                         dbc.Switch(id=f"{p}-use-var-cal", value=False, label="Causal Wts")], md=1),
+                dbc.Col([_lbl(p, "weekend-wt", "Wknd Wt"),
+                         dbc.Input(id=f"{p}-weekend-wt", type="number", value=0.25, min=0.0, max=1.0, step=0.05, size="sm")], md=2),
+            ], className="g-2 mb-2"),
+            dbc.Row([
+                dbc.Col([_lbl(p, "sizing-mode", "Sizing Mode"),
+                         dcc.Dropdown(id=f"{p}-sizing-mode", options=[{"label": l, "value": v} for l, v in SIZING_MODE_OPTIONS], value="fixed_notional", clearable=False)], md=2),
+                dbc.Col([_lbl(p, "target-vega", "Target Vega ($)"),
+                         dbc.Input(id=f"{p}-target-vega", type="number", value=25_000, min=1_000, step=5_000, size="sm")], md=2),
+                dbc.Col([_lbl(p, "ww-ra", "WW Risk Av."),
+                         dbc.Input(id=f"{p}-ww-ra", type="number", value=1.0, min=0.1, step=0.25, size="sm")], md=1),
+                dbc.Col([_lbl(p, "use-bfix-tn", "BFIX T/N", block=True),
+                         dbc.Switch(id=f"{p}-use-bfix-tn", value=False, label="Realized")], md=1),
+                dbc.Col([_lbl(p, "dyn-tc", "Regime TC", block=True),
+                         dbc.Switch(id=f"{p}-dyn-tc", value=False, label="Wing/Reg")], md=1),
+                dbc.Col([_lbl(p, "max-vega-cap", "Max Net Vega ($)"),
+                         dbc.Input(id=f"{p}-max-vega-cap", type="number", placeholder="Off", min=1000, step=5000, size="sm")], md=2),
+                dbc.Col([_lbl(p, "target-vol", "Target Vol (%)"),
+                         dbc.Input(id=f"{p}-target-vol", type="number", placeholder="Off", min=0.5, step=0.5, size="sm")], md=1),
+                dbc.Col([_lbl(p, "max-dd-stop", "Max DD Stop (%)"),
+                         dbc.Input(id=f"{p}-max-dd-stop", type="number", placeholder="Off", min=0.5, step=0.5, size="sm")], md=1),
+                dbc.Col([_lbl(p, "nested-wf", "Nested WF", block=True),
+                         dbc.Switch(id=f"{p}-nested-wf", value=False, label="IS Reopt")], md=1),
+            ], className="g-2"),
+        ], className="py-2"), className="mb-2 border-secondary bg-dark"),
+        id=f"{p}-v2-collapse", is_open=False,
+    )
+
+
+def _build_sweep_controls(p: str, axis_opts: list[dict[str, str]]) -> dbc.Card:
+    return dbc.Card(dbc.CardBody([
+        dbc.Row([
+            dbc.Col([_lbl(p, "sw-x-param", "X-Axis Param"), dcc.Dropdown(id=f"{p}-sw-x-param", options=axis_opts, value="tenor", clearable=False)], md=2),
+            dbc.Col([_lbl(p, "sw-x-vals", "X Values (comma-sep)"), dbc.Input(id=f"{p}-sw-x-vals", value=SWEEP_AXIS_DEFAULTS["tenor"], size="sm")], md=3),
+            dbc.Col([_lbl(p, "sw-y-param", "Y-Axis Param"), dcc.Dropdown(id=f"{p}-sw-y-param", options=axis_opts, value="structure", clearable=False)], md=2),
+            dbc.Col([_lbl(p, "sw-y-vals", "Y Values (comma-sep)"), dbc.Input(id=f"{p}-sw-y-vals", value="ATM Straddle,25D Strangle,25D Risk Reversal,25D Butterfly", size="sm")], md=3),
+            dbc.Col([_lbl(p, "sw-metric", "Metric"),
+                     dbc.Select(id=f"{p}-sw-metric", options=[{"label": l, "value": v} for l, v in (("Sharpe", "sharpe"), ("Ann Ret %", "ann_return_pct"), ("BE Beat %", "be_beat_rate_pct"), ("Sortino", "sortino"))], value="sharpe", size="sm")], md=1),
+            dbc.Col([html.Label(" ", className="small mb-0 d-block"),
+                     dbc.Button("Run Sweep", id=f"{p}-run-sw-btn", color="warning", size="sm", className="w-100")], md=1),
+        ], className="g-2"),
+        html.Div(id=f"{p}-sweep-status", className="mt-2 small"),
+    ], className="py-2"), className="mb-3 border-secondary")
+
+
+def _build_action_row(p: str) -> dbc.Row:
+    return dbc.Row([
+        dbc.Col([
+            dbc.Button("Run Backtest", id=f"{p}-run-bt-btn", color="primary", size="sm", className="me-1"),
+            dbc.Button("Run Screener", id=f"{p}-run-scr-btn", color="info", outline=True, size="sm", className="me-2"),
+            dbc.Button("Stage TradeTicket", id=f"{p}-stage-bt-btn", color="success", outline=True, size="sm", className="me-1"),
+            dbc.Button("📌 Promote to Trade Tracker", id=f"{p}-promote-tracker-btn", color="success", size="sm", className="me-2"),
+            dbc.Button("Pin Current Run", id=f"{p}-pin-run-btn", color="warning", outline=True, size="sm", className="me-1"),
+            dbc.Button("Clear Pinned", id=f"{p}-clear-pins-btn", color="secondary", outline=True, size="sm", className="me-2"),
+            html.Span(dbc.Badge(f"Pinned: 0/{_MAX_PINNED_RUNS}", color="dark"), id=f"{p}-pin-badge", className="me-2"),
+            html.Span(id=f"{p}-stage-feedback", className="small"),
+        ], className="d-flex align-items-center flex-wrap gap-1"),
+    ])
+
+
+def _build_screener_bars(p: str) -> tuple[dbc.Row, dbc.Card]:
+    scr_bar = dbc.Row([
+        dbc.Col([dcc.Dropdown(id=f"{p}-scr-select", options=[], placeholder="Select screened pair for 1-click handoff...")], md=4),
+        dbc.Col([
+            dbc.Button("Load into Backtest", id=f"{p}-scr-load-btn", color="primary", outline=True, size="sm", className="me-2"),
+            dbc.Button("Stage TradeTicket", id=f"{p}-scr-stage-btn", color="success", outline=True, size="sm"),
+        ], width="auto", className="d-flex align-items-center"),
+    ], className="g-2 mb-2")
+    rv_bar = dbc.Card(dbc.CardBody([
+        dbc.Row([
+            dbc.Col([
+                dbc.Button("Run Pair RV", id=f"{p}-run-pair-rv-btn", color="info", outline=True, size="sm", className="me-1"),
+                dbc.Button("Run Triangle Corr", id=f"{p}-run-tri-rv-btn", color="info", outline=True, size="sm"),
+            ], md=3, className="d-flex align-items-center"),
+            dbc.Col([dcc.Dropdown(id=f"{p}-pair-rv-select", options=[], placeholder="Select Pair RV...")], md=3),
+            dbc.Col([dbc.Button("Load Pair RV into Book", id=f"{p}-load-pair-rv-btn", color="primary", outline=True, size="sm")], md=2),
+            dbc.Col([dcc.Dropdown(id=f"{p}-tri-rv-select", options=[], placeholder="Select Triangle...")], md=2),
+            dbc.Col([dbc.Button("Load Triangle into Book", id=f"{p}-load-tri-rv-btn", color="primary", outline=True, size="sm")], md=2),
+        ], className="g-2"),
+    ], className="py-2"), className="mt-3 mb-2 border-secondary")
+    return scr_bar, rv_bar
+
+
+def _build_subtabs(p: str, init_subtab: str, ev_default: list[str], axis_opts: list[dict[str, str]]) -> dbc.Tabs:
+    scr_bar, rv_bar = _build_screener_bars(p)
+    return dbc.Tabs([
+        dbc.Tab(html.Div([
+            scr_bar, html.Div(id=f"{p}-view-screener", children=_build_screener_view(None, p)),
+            rv_bar, html.Div(id=f"{p}-view-rv-screeners", children=_build_rv_screeners_view(None, p)),
+        ], className="pt-2"), label="1. Mispricing & RV Screeners", tab_id=f"{p}-sub-screener"),
+        dbc.Tab(html.Div(id=f"{p}-view-backtest", children=_build_backtest_view(None, p, ev_default), className="pt-2"),
+                label="2. Backtest & Breakevens", tab_id=f"{p}-sub-backtest"),
+        dbc.Tab(html.Div(id=f"{p}-view-greeks", children=_build_greeks_view(None), className="pt-2"),
+                label="3. Greeks PnL Attribution", tab_id=f"{p}-sub-greeks"),
+        dbc.Tab(html.Div(id=f"{p}-view-events", children=_build_event_regime_view(None, p), className="pt-2"),
+                label="4. Event Study & Regimes", tab_id=f"{p}-sub-events"),
+        dbc.Tab(html.Div([
+            html.Div(id=f"{p}-view-wf", children=_build_wf_section(None, p), className="mb-3"),
+            html.H6("Async 2D Parameter Sweep (IS vs OOS + BH-FDR q < 0.10 marked * — Click Any Heatmap Cell to Drill Down)", className="mt-2"),
+            _build_sweep_controls(p, axis_opts),
+            html.Div(id=f"{p}-sweep-summary", className="mb-2"),
+            dbc.Row([
+                dbc.Col(dcc.Graph(id=f"{p}-sweep-is-graph", figure=_empty_figure("In-Sample (IS) Heatmap", "Click 'Run Sweep' to start async grid.", 330)), md=6),
+                dbc.Col(dcc.Graph(id=f"{p}-sweep-oos-graph", figure=_empty_figure("Out-of-Sample (OOS) Heatmap (* BH-FDR q < 0.10)", "Click 'Run Sweep' to start async grid.", 330)), md=6),
+            ], className="g-2 mb-2"),
+            html.Div(id=f"{p}-sweep-cell-detail", className="small"),
+        ], className="pt-2"), label="5. IS/OOS Walk-Forward & 2D Sweep", tab_id=f"{p}-sub-wfsweep"),
+        dbc.Tab(html.Div(id=f"{p}-view-compare", children=build_comparison_overlay(None, p), className="pt-2"),
+                label="6. Compare Pinned Runs", tab_id=f"{p}-sub-compare"),
+    ], id=f"{p}-subtabs", active_tab=init_subtab)
+
+
+# ---------------------------------------------------------------------------
 # Layout Builder
 # ---------------------------------------------------------------------------
+
+def _build_panel_stores(p: str, prefill_custom_legs: list[dict[str, Any]] | None) -> list[Any]:
+    return [
+        dcc.Store(id=f"{p}-screener-store", storage_type="session"),
+        dcc.Store(id=f"{p}-rv-screener-store", storage_type="session"),
+        dcc.Store(id=f"{p}-bt-store", storage_type="session"),
+        dcc.Store(id=f"{p}-sweep-store", storage_type="session"),
+        dcc.Store(id=f"{p}-sweep-job-store", storage_type="session"),
+        dcc.Store(id=f"{p}-sweep-cell-store", storage_type="session"),
+        dcc.Store(id=f"{p}-pinned-runs-store", storage_type="session", data=[]),
+        dcc.Store(id=f"{p}-custom-legs-local", storage_type="session", data=prefill_custom_legs),
+        dcc.Store(id=f"{p}-custom-book-store", storage_type="session", data=None),
+        dcc.Interval(id=f"{p}-sweep-poll", interval=800, disabled=True),
+    ]
+
 
 def build_fx_vol_backtest_panel(
     prefix: str,
@@ -1712,91 +2077,6 @@ def build_fx_vol_backtest_panel(
     ev_default = list(default_events) if default_events else [e for e in _DEFAULT_EVENTS if e in ev_opts]
     axis_opts = [{"label": k.replace("_", " ").title(), "value": k} for k in SWEEP_AXIS_DEFAULTS]
 
-    preset_bar = dbc.Row([
-        dbc.Col([html.Label("Portfolio Mode", className="small fw-bold mb-0"),
-                 dcc.Dropdown(id=f"{p}-port-mode", options=[{"label": l, "value": v} for l, v in PORTFOLIO_MODE_OPTIONS], value="single_pair", clearable=False)], md=3),
-        dbc.Col([
-            html.Label("One-Click Desk Presets", className="small fw-bold mb-0 d-block"),
-            dbc.ButtonGroup([
-                dbc.Button("Pair RV", id=f"{p}-preset-pair-rv-btn", size="sm", color="outline-info"),
-                dbc.Button("VRP Basket", id=f"{p}-preset-vrp-basket-btn", size="sm", color="outline-info"),
-                dbc.Button("Triangle Disp.", id=f"{p}-preset-triangle-btn", size="sm", color="outline-info"),
-                dbc.Button("Seagull", id=f"{p}-preset-seagull-btn", size="sm", color="outline-secondary"),
-                dbc.Button("1x2 Ratio", id=f"{p}-preset-ratio-btn", size="sm", color="outline-secondary"),
-                dbc.Button("DNT Barrier", id=f"{p}-preset-dnt-btn", size="sm", color="outline-secondary"),
-                dbc.Button("RKO", id=f"{p}-preset-rko-btn", size="sm", color="outline-secondary"),
-                dbc.Button("Var Swap", id=f"{p}-preset-varswap-btn", size="sm", color="outline-secondary"),
-            ], size="sm", className="flex-wrap"),
-        ], md=6),
-        dbc.Col([
-            html.Label("Advanced Drawers", className="small fw-bold mb-0 d-block"),
-            dbc.Button("Portfolio Book", id=f"{p}-port-toggle-btn", size="sm", color="secondary", outline=True, className="me-1"),
-            dbc.Button("V2 Model & Risk", id=f"{p}-v2-toggle-btn", size="sm", color="secondary", outline=True),
-        ], md=3),
-    ], className="g-2 mb-2")
-
-    port_drawer = dbc.Collapse(
-        dbc.Card(dbc.CardBody([
-            dbc.Row([
-                dbc.Col([html.Label("Short RV Pair", className="small mb-0"),
-                         dcc.Dropdown(id=f"{p}-short-pair", options=[{"label": x, "value": x} for x in pair_list], value="EURUSD" if init_pair != "EURUSD" else "USDJPY", clearable=False)], md=2),
-                dbc.Col([html.Label("Triangle Cross", className="small mb-0"),
-                         dcc.Dropdown(id=f"{p}-tri-cross", options=[{"label": x, "value": x} for x in TRIANGLE_CROSS_OPTIONS], value="AUDJPY", clearable=False)], md=2),
-                dbc.Col([html.Label("Tri Cross Dir", className="small mb-0"),
-                         dcc.Dropdown(id=f"{p}-tri-corr-dir", options=[{"label": "Long Cross (Buy Corr)", "value": "long"}, {"label": "Short Cross (Sell Corr)", "value": "short"}], value="long", clearable=False)], md=2),
-                dbc.Col([html.Label("Basket / Book Pairs", className="small mb-0"),
-                         dcc.Dropdown(id=f"{p}-basket-pairs", options=[{"label": x, "value": x} for x in pair_list], value=["EURUSD", "USDJPY", "USDCNH", "AUDUSD", "GBPUSD", "USDKRW"], multi=True)], md=3),
-                dbc.Col([html.Label("Top/Bot K", className="small mb-0"),
-                         dbc.Input(id=f"{p}-basket-topk", type="number", value=3, min=1, max=6, size="sm")], md=1),
-                dbc.Col([html.Label("Ccy Netting", className="small mb-0 d-block"),
-                         dbc.Switch(id=f"{p}-use-net-hedge", value=True, label="Net Ccy")], md=2),
-            ], className="g-2"),
-        ], className="py-2"), className="mb-2 border-info bg-dark"),
-        id=f"{p}-port-collapse", is_open=False,
-    )
-
-    v2_drawer = dbc.Collapse(
-        dbc.Card(dbc.CardBody([
-            dbc.Row([
-                dbc.Col([html.Label("Valuation Cut", className="small mb-0"),
-                         dcc.Dropdown(id=f"{p}-val-cut", options=[{"label": l, "value": v} for l, v in VAL_CUT_OPTIONS], value="BGN", clearable=False)], md=2),
-                dbc.Col([html.Label("Strict Cut", className="small mb-0 d-block"),
-                         dbc.Switch(id=f"{p}-strict-cut", value=False, label="Fail-Closed")], md=1),
-                dbc.Col([html.Label("Pricing Model", className="small mb-0"),
-                         dcc.Dropdown(id=f"{p}-pricing-mode", options=[{"label": l, "value": v} for l, v in PRICING_MODE_OPTIONS], value="vanna_volga", clearable=False)], md=2),
-                dbc.Col([html.Label("VV Attenuation", className="small mb-0"),
-                         dcc.Dropdown(id=f"{p}-vv-atten", options=[{"label": l, "value": v} for l, v in VV_ATTENUATION_OPTIONS], value="analytical", clearable=False)], md=2),
-                dbc.Col([html.Label("Smile Dynamics", className="small mb-0"),
-                         dcc.Dropdown(id=f"{p}-smile-dyn", options=[{"label": l, "value": v} for l, v in SMILE_DYNAMICS_OPTIONS], value="sticky_delta", clearable=False)], md=2),
-                dbc.Col([html.Label("Var Calendar", className="small mb-0 d-block"),
-                         dbc.Switch(id=f"{p}-use-var-cal", value=False, label="Causal Wts")], md=1),
-                dbc.Col([html.Label("Wknd Wt", className="small mb-0"),
-                         dbc.Input(id=f"{p}-weekend-wt", type="number", value=0.25, min=0.0, max=1.0, step=0.05, size="sm")], md=2),
-            ], className="g-2 mb-2"),
-            dbc.Row([
-                dbc.Col([html.Label("Sizing Mode", className="small mb-0"),
-                         dcc.Dropdown(id=f"{p}-sizing-mode", options=[{"label": l, "value": v} for l, v in SIZING_MODE_OPTIONS], value="fixed_notional", clearable=False)], md=2),
-                dbc.Col([html.Label("Target Vega ($)", className="small mb-0"),
-                         dbc.Input(id=f"{p}-target-vega", type="number", value=25_000, min=1_000, step=5_000, size="sm")], md=2),
-                dbc.Col([html.Label("WW Risk Av.", className="small mb-0"),
-                         dbc.Input(id=f"{p}-ww-ra", type="number", value=1.0, min=0.1, step=0.25, size="sm")], md=1),
-                dbc.Col([html.Label("BFIX T/N", className="small mb-0 d-block"),
-                         dbc.Switch(id=f"{p}-use-bfix-tn", value=False, label="Realized")], md=1),
-                dbc.Col([html.Label("Regime TC", className="small mb-0 d-block"),
-                         dbc.Switch(id=f"{p}-dyn-tc", value=False, label="Wing/Reg")], md=1),
-                dbc.Col([html.Label("Max Net Vega ($)", className="small mb-0"),
-                         dbc.Input(id=f"{p}-max-vega-cap", type="number", placeholder="Off", min=1000, step=5000, size="sm")], md=2),
-                dbc.Col([html.Label("Target Vol (%)", className="small mb-0"),
-                         dbc.Input(id=f"{p}-target-vol", type="number", placeholder="Off", min=0.5, step=0.5, size="sm")], md=1),
-                dbc.Col([html.Label("Max DD Stop (%)", className="small mb-0"),
-                         dbc.Input(id=f"{p}-max-dd-stop", type="number", placeholder="Off", min=0.5, step=0.5, size="sm")], md=1),
-                dbc.Col([html.Label("Nested WF", className="small mb-0 d-block"),
-                         dbc.Switch(id=f"{p}-nested-wf", value=False, label="IS Reopt")], md=1),
-            ], className="g-2"),
-        ], className="py-2"), className="mb-2 border-secondary bg-dark"),
-        id=f"{p}-v2-collapse", is_open=False,
-    )
-
     controls = dbc.Card([
         dbc.CardHeader([
             html.Span("FX Options & Volatility Research Engine V2", className="fw-bold me-2"),
@@ -1806,145 +2086,18 @@ def build_fx_vol_backtest_panel(
             html.Span(id=f"{p}-book-badge", className="ms-2"),
         ]),
         dbc.CardBody([
-            preset_bar,
-            port_drawer,
-            v2_drawer,
-            dbc.Row([
-                dbc.Col([html.Label("Pair", className="small fw-bold mb-0"),
-                         dcc.Dropdown(id=f"{p}-pair", options=[{"label": x, "value": x} for x in pair_list], value=init_pair, clearable=False)], md=2),
-                dbc.Col([html.Label("Structure", className="small fw-bold mb-0"),
-                         dcc.Dropdown(id=f"{p}-structure", options=[{"label": s, "value": s} for s in STRUCTURE_OPTIONS], value=init_struct, clearable=False)], md=2),
-                dbc.Col([html.Label("Direction", className="small fw-bold mb-0"),
-                         dcc.Dropdown(id=f"{p}-direction", options=[{"label": d.title(), "value": d} for d in ("long", "short", "signal")], value=init_dir, clearable=False)], md=1),
-                dbc.Col([html.Label("Tenor", className="small fw-bold mb-0"),
-                         dcc.Dropdown(id=f"{p}-tenor", options=[{"label": t, "value": t} for t in TENOR_OPTIONS], value=init_tenor, clearable=False)], md=1),
-                dbc.Col([html.Label("Hold Mode", className="small fw-bold mb-0"),
-                         dcc.Dropdown(id=f"{p}-hold-mode", options=[{"label": l, "value": v} for l, v in HOLD_MODE_OPTIONS], value="expiry", clearable=False)], md=2),
-                dbc.Col([html.Label("Delta Hedge", className="small fw-bold mb-0"),
-                         dcc.Dropdown(id=f"{p}-delta-hedge", options=[{"label": l, "value": v} for l, v in DELTA_HEDGE_OPTIONS], value="daily", clearable=False)], md=2),
-                dbc.Col([html.Label("Signal Gate", className="small fw-bold mb-0"),
-                         dcc.Dropdown(id=f"{p}-signal-gate", options=[{"label": l, "value": v} for l, v in SIGNAL_GATE_OPTIONS], value="none", clearable=False)], md=2),
-            ], className="g-2 mb-2"),
-            dbc.Row([
-                dbc.Col([html.Label("Lookback (d)", className="small mb-0"), dbc.Input(id=f"{p}-lookback", type="number", value=int(initial_lookback or 365), min=90, max=3650, size="sm")], md=1),
-                dbc.Col([html.Label("Hold Days", className="small mb-0"), dbc.Input(id=f"{p}-hold-days", type="number", value=21, min=1, max=365, size="sm")], md=1),
-                dbc.Col([html.Label("Hedge Band", className="small mb-0"), dbc.Input(id=f"{p}-hedge-band", type="number", value=0.05, min=0.01, max=0.5, step=0.01, size="sm")], md=1),
-                dbc.Col([html.Label("Gate Thr", className="small mb-0"), dbc.Input(id=f"{p}-signal-thr", type="number", value=0.0, step=0.1, size="sm")], md=1),
-                dbc.Col([html.Label("HV Win", className="small mb-0"), dbc.Input(id=f"{p}-hv-win", type="number", value=21, min=5, max=252, size="sm")], md=1),
-                dbc.Col([html.Label("HV Est", className="small mb-0"),
-                         dcc.Dropdown(id=f"{p}-hv-est", options=[{"label": l, "value": v} for l, v in (("C2C", "close_to_close"), ("GK", "garman_klass"), ("Park", "parkinson"))], value="close_to_close", clearable=False)], md=1),
-                dbc.Col([html.Label("Vol TC (pts)", className="small mb-0"), dbc.Input(id=f"{p}-vol-tc", type="number", value=0.15, min=0, step=0.05, size="sm")], md=1),
-                dbc.Col([html.Label("Spot TC (bp)", className="small mb-0"), dbc.Input(id=f"{p}-spot-tc", type="number", value=1.0, min=0, step=0.25, size="sm")], md=1),
-                dbc.Col([html.Label("IS Ratio", className="small mb-0"), dbc.Input(id=f"{p}-is-ratio", type="number", value=0.70, min=0.3, max=0.9, step=0.05, size="sm")], md=1),
-                dbc.Col([html.Label("SL / TP (%Prem)", className="small mb-0"),
-                         dbc.InputGroup([dbc.Input(id=f"{p}-sl", type="number", placeholder="SL %", min=1, step=5, size="sm"),
-                                         dbc.Input(id=f"{p}-tp", type="number", placeholder="TP %", min=1, step=5, size="sm")], size="sm")], md=2),
-                dbc.Col([html.Label("Asia BFIX", className="small mb-0"),
-                         html.Div([dbc.Switch(id=f"{p}-use-bfix", value=False, label="", className="d-inline-block me-1"),
-                                   dbc.Input(id=f"{p}-bfix-cut", placeholder="T090", size="sm", style={"width": "64px", "display": "inline-block"})])], md=1),
-            ], className="g-2 mb-2"),
-            dbc.Row([
-                dbc.Col([html.Label("Notional (USD)", className="small mb-0"), dbc.Input(id=f"{p}-notional", type="number", value=10_000_000, step=1_000_000, size="sm")], md=2),
-                dbc.Col([html.Label("Ev Pre / Post (d)", className="small mb-0"),
-                         dbc.InputGroup([dbc.Input(id=f"{p}-ev-pre", type="number", value=2, min=0, max=10, size="sm"),
-                                         dbc.Input(id=f"{p}-ev-post", type="number", value=1, min=0, max=10, size="sm")], size="sm")], md=2),
-                dbc.Col([html.Label("WF Mode / Folds", className="small mb-0"),
-                         dbc.InputGroup([dbc.Select(id=f"{p}-wf-mode", options=[{"label": m.title(), "value": m} for m in ("expanding", "rolling", "fixed")], value="expanding", size="sm"),
-                                         dbc.Input(id=f"{p}-wf-folds", type="number", value=4, min=2, max=10, size="sm", style={"maxWidth": "62px"})], size="sm")], md=2),
-                dbc.Col([html.Label("Events (for Study / Screener)", className="small mb-0"),
-                         dcc.Dropdown(id=f"{p}-events", options=[{"label": t, "value": t} for t in ev_opts], value=ev_default, multi=True)], md=6),
-            ], className="g-2 mb-3"),
-            dbc.Row([
-                dbc.Col([
-                    dbc.Button("Run Screener", id=f"{p}-run-scr-btn", color="info", size="sm", className="me-2"),
-                    dbc.Button("Run Backtest", id=f"{p}-run-bt-btn", color="primary", size="sm", className="me-2"),
-                    dbc.Button("Stage TradeTicket", id=f"{p}-stage-bt-btn", color="success", outline=True, size="sm", className="me-2"),
-                    dbc.Button("📌 Promote to Trade Tracker", id=f"{p}-promote-tracker-btn", color="success", size="sm", className="me-2"),
-                    dbc.Button("Pin Current Run", id=f"{p}-pin-run-btn", color="warning", outline=True, size="sm", className="me-1"),
-                    dbc.Button("Clear Pinned", id=f"{p}-clear-pins-btn", color="secondary", outline=True, size="sm", className="me-2"),
-                    html.Span(dbc.Badge(f"Pinned: 0/{_MAX_PINNED_RUNS}", color="dark"), id=f"{p}-pin-badge", className="me-2"),
-                    html.Span(id=f"{p}-stage-feedback", className="small"),
-                ], className="d-flex align-items-center flex-wrap gap-1"),
-            ]),
+            _build_primary_trade_row(p, pair_list, init_pair, init_struct, init_dir, init_tenor, initial_lookback),
+            _build_drawer_toggle_bar(p),
+            _build_presets_drawer(p), _build_hedge_drawer(p),
+            _build_cost_drawer(p, ev_opts, ev_default), _build_port_drawer(p, pair_list, init_pair),
+            _build_v2_drawer(p), _build_action_row(p),
         ], className="py-2"),
     ], className="mb-3 border-secondary")
 
-    scr_action_bar = dbc.Row([
-        dbc.Col([dcc.Dropdown(id=f"{p}-scr-select", options=[], placeholder="Select screened pair for 1-click handoff...")], md=4),
-        dbc.Col([
-            dbc.Button("Load into Backtest", id=f"{p}-scr-load-btn", color="primary", outline=True, size="sm", className="me-2"),
-            dbc.Button("Stage TradeTicket", id=f"{p}-scr-stage-btn", color="success", outline=True, size="sm"),
-        ], width="auto", className="d-flex align-items-center"),
-    ], className="g-2 mb-2")
-
-    rv_action_bar = dbc.Card(dbc.CardBody([
-        dbc.Row([
-            dbc.Col([
-                dbc.Button("Run Pair RV", id=f"{p}-run-pair-rv-btn", color="info", outline=True, size="sm", className="me-1"),
-                dbc.Button("Run Triangle Corr", id=f"{p}-run-tri-rv-btn", color="info", outline=True, size="sm"),
-            ], md=3, className="d-flex align-items-center"),
-            dbc.Col([dcc.Dropdown(id=f"{p}-pair-rv-select", options=[], placeholder="Select Pair RV...")], md=3),
-            dbc.Col([dbc.Button("Load Pair RV into Book", id=f"{p}-load-pair-rv-btn", color="primary", outline=True, size="sm")], md=2),
-            dbc.Col([dcc.Dropdown(id=f"{p}-tri-rv-select", options=[], placeholder="Select Triangle...")], md=2),
-            dbc.Col([dbc.Button("Load Triangle into Book", id=f"{p}-load-tri-rv-btn", color="primary", outline=True, size="sm")], md=2),
-        ], className="g-2"),
-    ], className="py-2"), className="mt-3 mb-2 border-secondary")
-
-    sweep_controls = dbc.Card(dbc.CardBody([
-        dbc.Row([
-            dbc.Col([html.Label("X-Axis Param", className="small mb-0"), dcc.Dropdown(id=f"{p}-sw-x-param", options=axis_opts, value="tenor", clearable=False)], md=2),
-            dbc.Col([html.Label("X Values (comma-sep)", className="small mb-0"), dbc.Input(id=f"{p}-sw-x-vals", value=SWEEP_AXIS_DEFAULTS["tenor"], size="sm")], md=3),
-            dbc.Col([html.Label("Y-Axis Param", className="small mb-0"), dcc.Dropdown(id=f"{p}-sw-y-param", options=axis_opts, value="structure", clearable=False)], md=2),
-            dbc.Col([html.Label("Y Values (comma-sep)", className="small mb-0"), dbc.Input(id=f"{p}-sw-y-vals", value="ATM Straddle,25D Strangle,25D Risk Reversal,25D Butterfly", size="sm")], md=3),
-            dbc.Col([html.Label("Metric", className="small mb-0"),
-                     dbc.Select(id=f"{p}-sw-metric", options=[{"label": l, "value": v} for l, v in (("Sharpe", "sharpe"), ("Ann Ret %", "ann_return_pct"), ("BE Beat %", "be_beat_rate_pct"), ("Sortino", "sortino"))], value="sharpe", size="sm")], md=1),
-            dbc.Col([html.Label(" ", className="small mb-0 d-block"),
-                     dbc.Button("Run Sweep", id=f"{p}-run-sw-btn", color="warning", size="sm", className="w-100")], md=1),
-        ], className="g-2"),
-        html.Div(id=f"{p}-sweep-status", className="mt-2 small"),
-    ], className="py-2"), className="mb-3 border-secondary")
-
-    subtabs = dbc.Tabs([
-        dbc.Tab(html.Div([
-            scr_action_bar,
-            html.Div(id=f"{p}-view-screener", children=_build_screener_view(None, p)),
-            rv_action_bar,
-            html.Div(id=f"{p}-view-rv-screeners", children=_build_rv_screeners_view(None, p)),
-        ], className="pt-2"), label="1. Mispricing & RV Screeners", tab_id=f"{p}-sub-screener"),
-        dbc.Tab(html.Div(id=f"{p}-view-backtest", children=_build_backtest_view(None, p, ev_default), className="pt-2"),
-                label="2. Backtest & Breakevens", tab_id=f"{p}-sub-backtest"),
-        dbc.Tab(html.Div(id=f"{p}-view-greeks", children=_build_greeks_view(None), className="pt-2"),
-                label="3. Greeks PnL Attribution", tab_id=f"{p}-sub-greeks"),
-        dbc.Tab(html.Div(id=f"{p}-view-events", children=_build_event_regime_view(None, p), className="pt-2"),
-                label="4. Event Study & Regimes", tab_id=f"{p}-sub-events"),
-        dbc.Tab(html.Div([
-            html.Div(id=f"{p}-view-wf", children=_build_wf_section(None, p), className="mb-3"),
-            html.H6("Async 2D Parameter Sweep (IS vs OOS + BH-FDR q < 0.10 marked * — Click Any Heatmap Cell to Drill Down)", className="mt-2"),
-            sweep_controls,
-            html.Div(id=f"{p}-sweep-summary", className="mb-2"),
-            dbc.Row([
-                dbc.Col(dcc.Graph(id=f"{p}-sweep-is-graph", figure=_empty_figure("In-Sample (IS) Heatmap", "Click 'Run Sweep' to start async grid.", 330)), md=6),
-                dbc.Col(dcc.Graph(id=f"{p}-sweep-oos-graph", figure=_empty_figure("Out-of-Sample (OOS) Heatmap (* BH-FDR q < 0.10)", "Click 'Run Sweep' to start async grid.", 330)), md=6),
-            ], className="g-2 mb-2"),
-            html.Div(id=f"{p}-sweep-cell-detail", className="small"),
-        ], className="pt-2"), label="5. IS/OOS Walk-Forward & 2D Sweep", tab_id=f"{p}-sub-wfsweep"),
-        dbc.Tab(html.Div(id=f"{p}-view-compare", children=build_comparison_overlay(None, p), className="pt-2"),
-                label="6. Compare Pinned Runs", tab_id=f"{p}-sub-compare"),
-    ], id=f"{p}-subtabs", active_tab=init_subtab)
-
     return html.Div([
-        dcc.Store(id=f"{p}-screener-store", storage_type="session"),
-        dcc.Store(id=f"{p}-rv-screener-store", storage_type="session"),
-        dcc.Store(id=f"{p}-bt-store", storage_type="session"),
-        dcc.Store(id=f"{p}-sweep-store", storage_type="session"),
-        dcc.Store(id=f"{p}-sweep-job-store", storage_type="session"),
-        dcc.Store(id=f"{p}-sweep-cell-store", storage_type="session"),
-        dcc.Store(id=f"{p}-pinned-runs-store", storage_type="session", data=[]),
-        dcc.Store(id=f"{p}-custom-legs-local", storage_type="session", data=prefill_custom_legs),
-        dcc.Store(id=f"{p}-custom-book-store", storage_type="session", data=None),
-        dcc.Interval(id=f"{p}-sweep-poll", interval=800, disabled=True),
+        *_build_panel_stores(p, prefill_custom_legs),
         controls,
-        subtabs,
+        _build_subtabs(p, init_subtab, ev_default, axis_opts),
     ], id=f"{p}-panel-root")
 
 
@@ -1970,6 +2123,7 @@ def register_fx_vol_backtest_callbacks(
     _REGISTERED_PREFIXES.add(p)
 
     _register_drawer_and_preset_callbacks(app, p)
+    _register_extra_drawer_callbacks(app, p)
     _register_screener_callbacks(app, p, pairs_source_id, events_source_id, source_tab_name)
     _register_backtest_callbacks(app, p, custom_legs_store_id, events_source_id, source_tab_name)
     _register_compare_and_replay_callbacks(app, p)
@@ -2044,6 +2198,32 @@ def _register_drawer_and_preset_callbacks(app: dash.Dash, p: str) -> None:
             bool(spec.get("open_portfolio", False)),
             dbc.Badge(f"Preset: {key.upper()}", color="info"),
         )
+
+
+def _register_extra_drawer_callbacks(app: dash.Dash, p: str) -> None:
+    """Register collapse toggles for Presets, Hedging, Costs drawers + live summary pill."""
+    for name in ("presets", "hedge", "cost"):
+        @app.callback(
+            Output(f"{p}-{name}-collapse", "is_open"),
+            Input(f"{p}-{name}-toggle-btn", "n_clicks"),
+            State(f"{p}-{name}-collapse", "is_open"),
+            prevent_initial_call=True,
+        )
+        def _toggle_named_drawer(n, is_open):
+            return (not bool(is_open)) if n else dash.no_update
+
+    @app.callback(
+        Output(f"{p}-config-summary", "children"),
+        [
+            Input(f"{p}-hold-mode", "value"), Input(f"{p}-delta-hedge", "value"),
+            Input(f"{p}-signal-gate", "value"), Input(f"{p}-vol-tc", "value"),
+            Input(f"{p}-spot-tc", "value"), Input(f"{p}-pricing-mode", "value"),
+            Input(f"{p}-val-cut", "value"), Input(f"{p}-sizing-mode", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def _update_config_summary(hm, dh, sg, vtc, stc, pm, vc, sz):
+        return _format_config_summary(hm, dh, sg, vtc, stc, pm, vc, sz)
 
 
 def _register_screener_callbacks(
