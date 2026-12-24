@@ -214,11 +214,11 @@ def test_backtest_and_fxvol_hydration_callbacks():
     opts, sym, strat, start_d, end_d, banner = backtest_tab.hydrate_single_backtester_from_global_ticket(
         gs_lin,
         [{"label": "SPX Index", "value": "SPX Index"}],
-        [{"label": "FX Carry Momentum", "value": "fx_carry_momentum"}],
+        backtest_tab.strategy_options,
     )
     assert sym == "EURUSD Curncy"
     assert any(o["value"] == "EURUSD Curncy" for o in opts)
-    assert strat == "fx_carry_momentum"
+    assert strat == "vol_risk"
     assert start_d < end_d
     assert "trade_scanner_tab" in str(banner)
 
