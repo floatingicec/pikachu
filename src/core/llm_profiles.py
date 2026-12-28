@@ -26,6 +26,34 @@ from src.core.llm_providers import (
 )
 
 CONFIG_PATH = Path("config/llm_profiles.json")
+SILICONFLOW_BASE_URL = "https://api.siliconflow.cn/v1"
+SILICONFLOW_DEFAULT_MODELS: List[str] = [
+    "deepseek-ai/DeepSeek-V3.2",
+    "deepseek-ai/DeepSeek-R1",
+    "Qwen/Qwen3.8-27B",
+    "Qwen/Qwen3.6-35B-A3B",
+    "moonshotai/Kimi-K2.7-Code",
+]
+
+
+def _resolve_env_value(key: str, default: str = "") -> str:
+    """Resolve an env var from os.environ first, falling back to repo-root .env."""
+    val = os.getenv(key, "").strip()
+    if val:
+        return val
+    env_path = Path(__file__).resolve().parents[2] / ".env"
+    if env_path.is_file():
+        try:
+            for line in env_path.read_text(encoding="utf-8").splitlines():
+                s = line.strip()
+                if not s or s.startswith("#") or "=" not in s:
+                    continue
+                k, v = s.split("=", 1)
+                if k.strip() == key:
+                    return v.strip().strip('"').strip("'")
+        except Exception:
+            pass
+    return default
 
 
 @dataclass
@@ -84,146 +112,50 @@ class LLMProfile:
 
 DEFAULT_PRESET_PROFILES: List[Dict[str, Any]] = [
     {
-        "name": "Antigravity Gateway (Rosematcha)",
-        "provider": "custom",
-        "model": "gemini-3.7-flash-high",
-        "base_url": "https://model2.rosematcha.cc/v1",
-        "api_key": "password1",
-        "temperature": 1.5,
+        "name": "SiliconFlow China (DeepSeek-V3.2)",
+        "provider": "siliconflow",
+        "model": "deepseek-ai/DeepSeek-V3.2",
+        "base_url": SILICONFLOW_BASE_URL,
+        "api_key": "",
+        "temperature": 0.3,
         "max_tokens": 4096,
         "agent_mode": True,
         "streaming": True,
-        "fallbacks": ["gemini-3.5-flash-low"],
-        "description": "Antigravity high-speed multi-model gateway hosted at model2.rosematcha.cc",
-        "tags": ["Antigravity", "Gemini", "Fast", "Tool-Calling"],
+        "fallbacks": ["Qwen/Qwen3.8-27B", "deepseek-ai/DeepSeek-R1"],
+        "description": "China SiliconFlow primary engine running DeepSeek-V3.2 with native tool calling.",
+        "tags": ["SiliconFlow", "China", "DeepSeek", "Tool-Calling"],
         "is_default": True,
         "is_backup": False,
     },
     {
-        "name": "gcli",
-        "provider": "custom",
-        "model": "gemini-3.5-flash-low",
-        "base_url": "https://model2.rosematcha.cc/v1",
-        "api_key": "password1",
-        "temperature": 1.4,
-        "max_tokens": 2048,
+        "name": "SiliconFlow China (DeepSeek-R1)",
+        "provider": "siliconflow",
+        "model": "deepseek-ai/DeepSeek-R1",
+        "base_url": SILICONFLOW_BASE_URL,
+        "api_key": "",
+        "temperature": 0.3,
+        "max_tokens": 4096,
         "agent_mode": True,
         "streaming": True,
-        "fallbacks": [],
-        "description": "Configurable endpoint for self-hosted enterprise model clusters, vLLM servers, or LM Studio instances.",
-        "tags": ["Custom", "Self-Hosted", "vLLM", "LM-Studio"],
+        "fallbacks": ["deepseek-ai/DeepSeek-V3.2"],
+        "description": "China SiliconFlow deep-reasoning failover profile running DeepSeek-R1.",
+        "tags": ["SiliconFlow", "China", "Reasoning", "Backup"],
         "is_default": False,
         "is_backup": True,
     },
     {
-        "name": "OpenAI GPT-4o (Production)",
-        "provider": "openai",
-        "model": "gpt-4o",
-        "base_url": "https://api.openai.com/v1",
-        "api_key": "",
-        "temperature": 0.2,
-        "max_tokens": 4096,
-        "agent_mode": True,
-        "streaming": True,
-        "fallbacks": ["gpt-4o-mini", "claude-3-5-sonnet-20241022"],
-        "description": "High-accuracy multi-modal engine for complex macro synthesis, math modeling, and PM briefs.",
-        "tags": ["Production", "Tool-Calling", "High-Reasoning"],
-        "is_default": False,
-        "is_backup": False,
-    },
-    {
-        "name": "OpenAI GPT-4o-mini (Fast / Lightweight)",
-        "provider": "openai",
-        "model": "gpt-4o-mini",
-        "base_url": "https://api.openai.com/v1",
-        "api_key": "",
-        "temperature": 0.3,
-        "max_tokens": 2048,
-        "agent_mode": True,
-        "streaming": True,
-        "fallbacks": ["gpt-3.5-turbo"],
-        "description": "Low-latency, cost-efficient model for quick news summaries, ticker extraction, and sentiment parsing.",
-        "tags": ["Fast", "Cost-Efficient", "Extraction"],
-        "is_default": False,
-        "is_backup": False,
-    },
-    {
-        "name": "Anthropic Claude 3.5 Sonnet",
-        "provider": "anthropic",
-        "model": "claude-3-5-sonnet-20241022",
-        "base_url": "",
-        "api_key": "",
-        "temperature": 0.2,
-        "max_tokens": 4096,
-        "agent_mode": True,
-        "streaming": True,
-        "fallbacks": ["claude-3-5-haiku-20241022"],
-        "description": "State-of-the-art reasoning and quantitative code generation for algorithmic expressions and quantamental analysis.",
-        "tags": ["Reasoning", "Code-Gen", "Quant"],
-        "is_default": False,
-        "is_backup": False,
-    },
-    {
-        "name": "DeepSeek Chat (V3 / R1)",
-        "provider": "deepseek",
-        "model": "deepseek-chat",
-        "base_url": "https://api.deepseek.com/v1",
+        "name": "SiliconFlow China (Qwen3.8-27B)",
+        "provider": "siliconflow",
+        "model": "Qwen/Qwen3.8-27B",
+        "base_url": SILICONFLOW_BASE_URL,
         "api_key": "",
         "temperature": 0.3,
         "max_tokens": 4096,
         "agent_mode": True,
         "streaming": True,
-        "fallbacks": ["deepseek-reasoner"],
-        "description": "Powerful open-weights reasoning architecture with high token throughput and native tool invocation.",
-        "tags": ["Open-Weights", "High-Throughput", "Reasoning"],
-        "is_default": False,
-        "is_backup": False,
-    },
-    {
-        "name": "Google Gemini 2.0 Flash",
-        "provider": "gemini",
-        "model": "gemini-2.0-flash",
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "api_key": "",
-        "temperature": 0.3,
-        "max_tokens": 4096,
-        "agent_mode": True,
-        "streaming": True,
-        "fallbacks": ["gemini-1.5-pro"],
-        "description": "Ultra high-speed multimodal processing and massive 1M+ context window for macro PDF deep scans.",
-        "tags": ["Long-Context", "Fast", "Multimodal"],
-        "is_default": False,
-        "is_backup": False,
-    },
-    {
-        "name": "Groq Llama 3.3 70B",
-        "provider": "groq",
-        "model": "llama-3.3-70b-versatile",
-        "base_url": "https://api.groq.com/openai/v1",
-        "api_key": "",
-        "temperature": 0.2,
-        "max_tokens": 2048,
-        "agent_mode": True,
-        "streaming": True,
-        "fallbacks": ["llama-3.1-8b-instant"],
-        "description": "Sub-second LPU inference speeds for high-frequency sentiment filtering and real-time execution.",
-        "tags": ["LPU", "Ultra-Fast", "Low-Latency"],
-        "is_default": False,
-        "is_backup": False,
-    },
-    {
-        "name": "Ollama Local Llama 3.2 (Offline)",
-        "provider": "ollama",
-        "model": "llama3.2",
-        "base_url": "http://localhost:11434/v1",
-        "api_key": "ollama",
-        "temperature": 0.3,
-        "max_tokens": 2048,
-        "agent_mode": True,
-        "streaming": True,
-        "fallbacks": ["qwen2.5"],
-        "description": "Zero-data-leakage local execution engine running on on-premise hardware with no cloud egress.",
-        "tags": ["Offline", "Privacy", "Local", "Air-Gapped"],
+        "fallbacks": ["deepseek-ai/DeepSeek-V3.2"],
+        "description": "China SiliconFlow fast multilingual & quantitative assistant running Qwen3.8-27B.",
+        "tags": ["SiliconFlow", "China", "Qwen", "Fast"],
         "is_default": False,
         "is_backup": False,
     },
@@ -231,24 +163,19 @@ DEFAULT_PRESET_PROFILES: List[Dict[str, Any]] = [
 
 
 def load_profiles() -> List[Dict[str, Any]]:
-    """Load profiles from disk or initialize with presets."""
-    saved = []
+    """Load saved China SiliconFlow profiles from disk or initialize defaults."""
+    saved: List[Dict[str, Any]] = []
     if CONFIG_PATH.is_file():
         try:
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 if isinstance(data, list) and len(data) > 0:
-                    saved = data
+                    saved = [p for p in data if isinstance(p, dict) and str(p.get("provider", "")).lower().strip() == "siliconflow"]
         except Exception:
             pass
 
     if saved:
-        saved_names = {p["name"] for p in saved if isinstance(p, dict) and "name" in p}
-        merged = list(saved)
-        for preset in DEFAULT_PRESET_PROFILES:
-            if preset["name"] not in saved_names:
-                merged.append(preset)
-        return merged
+        return saved
 
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     save_profiles(DEFAULT_PRESET_PROFILES)
@@ -352,20 +279,24 @@ def get_active_and_backup_profiles() -> Tuple[Dict[str, Any], Optional[Dict[str,
 
 
 def profile_to_provider_config(profile: Dict[str, Any]) -> ProviderConfig:
-    """Convert profile dictionary to runtime ProviderConfig."""
-    provider = profile.get("provider", "openai")
-    model = profile.get("model", "")
+    """Convert profile dictionary to runtime ProviderConfig (defaulting to China SiliconFlow)."""
+    provider = str(profile.get("provider") or "siliconflow").lower().strip()
+    model = str(profile.get("model") or "").strip()
     temp = float(profile.get("temperature", 0.3))
     max_tokens = int(profile.get("max_tokens", 2048))
-    base_url = profile.get("base_url", "")
-    api_key = profile.get("api_key", "")
+    base_url = str(profile.get("base_url") or "").strip()
+    api_key = str(profile.get("api_key") or "").strip()
     agent_mode = bool(profile.get("agent_mode", True))
     streaming = bool(profile.get("streaming", True))
     fallbacks = profile.get("fallbacks", [])
     if isinstance(fallbacks, str):
         fallbacks = [f.strip() for f in fallbacks.split(",") if f.strip()]
 
-    # Load base config
+    if provider == "siliconflow":
+        api_key = api_key or _resolve_env_value("SILICONFLOW_API_KEY")
+        base_url = base_url or _resolve_env_value("SILICONFLOW_BASE_URL", SILICONFLOW_BASE_URL)
+        model = model or SILICONFLOW_DEFAULT_MODELS[0]
+
     config = load_provider_config(
         provider=provider,
         model=model,
@@ -377,8 +308,6 @@ def profile_to_provider_config(profile: Dict[str, Any]) -> ProviderConfig:
         streaming=streaming,
         fallbacks=fallbacks,
     )
-
-    # Apply overrides from profile if explicitly provided
     if api_key:
         config.api_key = api_key
     if base_url:
@@ -457,8 +386,8 @@ def discover_models_for_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
         }
     except Exception as exc:
         latency_ms = int((time.time() - t0) * 1000)
-        provider = profile.get("provider", "")
-        fallback_models = PROVIDER_MODELS.get(provider, [])
+        provider = str(profile.get("provider") or "siliconflow").lower().strip()
+        fallback_models = SILICONFLOW_DEFAULT_MODELS if provider == "siliconflow" else PROVIDER_MODELS.get(provider, [])
         return {
             "success": False,
             "latency_ms": latency_ms,
@@ -470,62 +399,28 @@ def discover_models_for_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def get_env_keys_status() -> List[Dict[str, Any]]:
-    """Return status of all standard provider API keys in the environment."""
-    key_definitions = [
-        ("OpenAI", "OPENAI_API_KEY", "openai", "https://platform.openai.com/api-keys"),
-        ("Anthropic", "ANTHROPIC_API_KEY", "anthropic", "https://console.anthropic.com/settings/keys"),
-        ("DeepSeek", "DEEPSEEK_API_KEY", "deepseek", "https://platform.deepseek.com/api_keys"),
-        ("Google Gemini", "GEMINI_API_KEY", "gemini", "https://aistudio.google.com/app/apikey"),
-        ("Groq", "GROQ_API_KEY", "groq", "https://console.groq.com/keys"),
-        ("MiniMax", "MINIMAX_API_KEY", "minimax", "https://api.minimax.chat/"),
-        ("LiteLLM Proxy", "LITELLM_API_KEY", "litellm", "Self-hosted or proxy gateway key"),
-        ("Ollama (Local)", "OLLAMA_BASE_URL", "ollama", "http://localhost:11434/v1 (No key needed)"),
+    """Return status of the configured China SiliconFlow API key in the environment."""
+    val = _resolve_env_value("SILICONFLOW_API_KEY")
+    configured = bool(val)
+    masked = f"{val[:4]}...{val[-4:]}" if len(val) > 8 else ("Configured (Active)" if val else "Not set")
+    return [
+        {
+            "provider_name": "SiliconFlow (China)",
+            "env_variable": "SILICONFLOW_API_KEY",
+            "status": "Configured" if configured else "Missing",
+            "preview": masked,
+            "doc_link": "https://cloud.siliconflow.cn/account/ak",
+        }
     ]
-
-    status_rows = []
-    for name, env_var, provider_code, doc_link in key_definitions:
-        val = os.getenv(env_var, "")
-        configured = bool(val.strip()) if env_var != "OLLAMA_BASE_URL" else True
-        masked = (
-            f"{val[:4]}...{val[-4:]}"
-            if len(val) > 8
-            else ("Configured (Active)" if val else "Not set")
-        )
-        if provider_code == "ollama":
-            masked = val or "http://localhost:11434/v1 (Default)"
-            configured = True
-
-        status_rows.append(
-            {
-                "provider_name": name,
-                "env_variable": env_var,
-                "status": "Configured" if configured else "Missing",
-                "preview": masked,
-                "doc_link": doc_link,
-            }
-        )
-    return status_rows
 
 
 def is_profile_operational(profile: Dict[str, Any]) -> bool:
-    """Check whether a profile has valid operational credentials or local endpoint configured."""
-    provider = str(profile.get("provider", "openai")).lower().strip()
-    if provider in ("ollama", "custom"):
-        return True
+    """Check whether a China SiliconFlow profile has valid credentials configured."""
+    provider = str(profile.get("provider", "siliconflow")).lower().strip()
     if str(profile.get("api_key", "")).strip():
         return True
-    env_map = {
-        "openai": "OPENAI_API_KEY",
-        "anthropic": "ANTHROPIC_API_KEY",
-        "deepseek": "DEEPSEEK_API_KEY",
-        "gemini": "GEMINI_API_KEY",
-        "groq": "GROQ_API_KEY",
-        "minimax": "MINIMAX_API_KEY",
-        "litellm": "LITELLM_API_KEY",
-    }
-    env_var = env_map.get(provider)
-    if env_var and os.getenv(env_var, "").strip():
-        return True
+    if provider == "siliconflow":
+        return bool(_resolve_env_value("SILICONFLOW_API_KEY"))
     return False
 
 

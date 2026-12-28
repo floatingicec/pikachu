@@ -30,6 +30,8 @@ from src.core.llm_profiles import (
     profile_to_provider_config,
     is_profile_operational,
     sort_profiles_by_catalog_order,
+    SILICONFLOW_BASE_URL,
+    SILICONFLOW_DEFAULT_MODELS,
 )
 
 
@@ -41,7 +43,7 @@ class LLMState:
 
 
 llm_state = LLMState()
-providers = ['openai', 'anthropic', 'deepseek', 'gemini', 'groq', 'ollama', 'litellm', 'minimax', 'custom']
+providers = ['siliconflow']
 _STARTER_PROMPTS = [
     "Search our Research RAG for dealer views on USD/JPY and compare with live spot.",
     "Summarize US Treasury 2s10s curve positioning ahead of payrolls.",
@@ -61,7 +63,7 @@ def _render_profiles_blotter(profiles):
     rows = [
         {
             "Profile": p.get("name", "Default"),
-            "Provider": str(p.get("provider", "openai")).upper(),
+            "Provider": str(p.get("provider", "siliconflow")).upper(),
             "Model": p.get("model", ""),
             "Role": "Default / Primary" if p.get("is_default") else ("Backup / Standby" if p.get("is_backup") else "Standard"),
             "Status": "ONLINE_ACTIVE" if is_profile_operational(p) else "CONFIGURED",
@@ -108,7 +110,7 @@ def layout():
         for p in profiles
     ]
 
-    active_provider = active_profile.get("provider", "openai")
+    active_provider = active_profile.get("provider", "siliconflow")
     active_model = active_profile.get("model", "")
     active_temp = float(active_profile.get("temperature", 0.3))
     active_max_tokens = int(active_profile.get("max_tokens", 2048))
@@ -162,8 +164,9 @@ def layout():
                             html.Label('Provider', className='small fw-semibold', style={"color": "#cbd5e1"}),
                             dcc.Dropdown(
                                 id='llm-provider',
-                                options=[{'label': p.upper(), 'value': p} for p in providers],
-                                value=active_provider,
+                                options=[{'label': 'SILICONFLOW (China)', 'value': 'siliconflow'}],
+                                value='siliconflow',
+                                clearable=False,
                                 className='text-dark',
                             ),
                         ], md=4),
@@ -260,12 +263,12 @@ def switch_profile_in_chat(profile_name):
         return (no_update,) * 6
     p = get_profile(profile_name) or get_active_profile()
     return (
-        p.get("provider", "openai"),
+        p.get("provider", "siliconflow"),
         p.get("model", ""),
         float(p.get("temperature", 0.3)),
-        int(p.get("max_tokens", 2048)),
+        int(p.get("max_tokens", 4096)),
         p.get("api_key", ""),
-        p.get("base_url", ""),
+        p.get("base_url", SILICONFLOW_BASE_URL),
     )
 
 
@@ -392,27 +395,23 @@ def handle_llm_chat(send_clicks, clear_clicks, n_submit, provider, model, temp, 
         try:
             # Build config based on form, falling back to active profile
             active_p = (get_profile(profile_name) if profile_name else None) or get_active_profile()
-            prov = provider or active_p.get("provider", "openai")
-            mod = model or active_p.get("model", "") or PROVIDER_MODELS.get(prov, [""])[0]
+            prov = "siliconflow"
+            mod = model or active_p.get("model", "") or SILICONFLOW_DEFAULT_MODELS[0]
             temperature = float(temp if temp is not None else active_p.get("temperature", 0.3))
-            max_toks = int(max_tokens if max_tokens is not None else active_p.get("max_tokens", 2048))
-            custom_url = base_url_override or active_p.get("base_url", "")
+            max_toks = int(max_tokens if max_tokens is not None else active_p.get("max_tokens", 4096))
+            custom_url = base_url_override or active_p.get("base_url", SILICONFLOW_BASE_URL)
             custom_key = api_key_override or active_p.get("api_key", "")
 
-            config = load_provider_config(
-                provider=prov,
-                model=mod,
-                temperature=temperature,
-                max_tokens=max_toks,
-                custom_base_url=custom_url,
-                custom_api_key=custom_key,
-                agent_mode=True,
-                streaming=False,
-            )
-            if custom_key:
-                config.api_key = custom_key
-            if custom_url:
-                config.base_url = custom_url
+            config = profile_to_provider_config({
+                "provider": prov,
+                "model": mod,
+                "temperature": temperature,
+                "max_tokens": max_toks,
+                "base_url": custom_url,
+                "api_key": custom_key,
+                "agent_mode": True,
+                "streaming": False,
+            })
 
             if not config.api_key and prov not in ('ollama', 'custom'):
                 chat_history.append({

@@ -31,6 +31,8 @@ from src.core.llm_profiles import (
     is_profile_operational,
     sort_profiles_by_catalog_order,
     DEFAULT_PRESET_PROFILES,
+    SILICONFLOW_BASE_URL,
+    SILICONFLOW_DEFAULT_MODELS,
 )
 from src.core.llm_providers import PROVIDER_MODELS
 
@@ -109,7 +111,7 @@ def _create_kpi_card(title: str, value: str, subtitle: str, color: str = "primar
 
 def _render_profile_card(p: Dict[str, Any]) -> dbc.Card:
     name = p.get("name", "Unnamed Profile")
-    provider = p.get("provider", "openai")
+    provider = p.get("provider", "siliconflow")
     model = p.get("model", "N/A")
     desc = p.get("description", "")
     temp = p.get("temperature", 0.3)
@@ -123,17 +125,9 @@ def _render_profile_card(p: Dict[str, Any]) -> dbc.Card:
     tags = p.get("tags", [])
 
     provider_colors = {
-        "openai": "#10a37f",
-        "anthropic": "#d97706",
-        "deepseek": "#3b82f6",
-        "gemini": "#8b5cf6",
-        "groq": "#f97316",
-        "ollama": "#06b6d4",
-        "litellm": "#ec4899",
-        "minimax": "#14b8a6",
-        "custom": "#6b7280",
+        "siliconflow": "#6366f1",
     }
-    badge_color = provider_colors.get(provider.lower(), "#6b7280")
+    badge_color = provider_colors.get(provider.lower(), "#6366f1")
 
     tag_badges = [
         dbc.Badge(tag, color="dark", className="me-1 text-info border border-secondary", style={"fontSize": "0.75rem"})
@@ -271,7 +265,8 @@ def layout():
         ], className="mb-4"),
     )
 
-    providers_list = ["openai", "anthropic", "deepseek", "gemini", "groq", "ollama", "litellm", "minimax", "custom"]
+    providers_list = ["siliconflow"]
+    provider_options = [{"label": "SILICONFLOW (China)", "value": "siliconflow"}]
     preset_template_options = [{"label": p["name"], "value": p["name"]} for p in DEFAULT_PRESET_PROFILES]
 
     # Tab 1: Catalog
@@ -289,7 +284,7 @@ def layout():
             dbc.Col([
                 dbc.Select(
                     id="llm-profile-filter-provider",
-                    options=[{"label": "All Providers", "value": "all"}] + [{"label": p.upper(), "value": p} for p in providers_list],
+                    options=[{"label": "All Providers", "value": "all"}] + provider_options,
                     value="all",
                     className="mb-3",
                     style={"minWidth": "160px"},
@@ -322,26 +317,26 @@ def layout():
                 dbc.Row([
                     dbc.Col([
                         html.Label("Profile Name *", className="small text-muted font-weight-bold"),
-                        dbc.Input(id="form-profile-name", placeholder="e.g. OpenAI GPT-4o (Production)", type="text", className="mb-3"),
+                        dbc.Input(id="form-profile-name", placeholder="e.g. SiliconFlow China (DeepSeek-V3.2)", type="text", className="mb-3"),
                     ], md=6),
                     dbc.Col([
                         html.Label("Provider *", className="small text-muted font-weight-bold"),
                         dbc.Select(
                             id="form-profile-provider",
-                            options=[{"label": p.upper(), "value": p} for p in providers_list],
-                            value="openai",
+                            options=provider_options,
+                            value="siliconflow",
                             className="mb-3",
                         ),
                     ], md=3),
                     dbc.Col([
                         html.Label("Model Identifier", className="small text-muted font-weight-bold"),
-                        dbc.Input(id="form-profile-model", placeholder="e.g. gpt-4o or claude-3-5-sonnet-20241022", type="text", className="mb-3"),
+                        dbc.Input(id="form-profile-model", placeholder="e.g. deepseek-ai/DeepSeek-V3.2", type="text", className="mb-3"),
                     ], md=3),
                 ]),
                 dbc.Row([
                     dbc.Col([
-                        html.Label("Base URL (Optional Gateway / Local Node)", className="small text-muted"),
-                        dbc.Input(id="form-profile-base-url", placeholder="e.g. https://api.openai.com/v1 or http://localhost:11434/v1", type="text", className="mb-3"),
+                        html.Label("Base URL (China SiliconFlow Endpoint)", className="small text-muted"),
+                        dbc.Input(id="form-profile-base-url", placeholder=SILICONFLOW_BASE_URL, type="text", className="mb-3"),
                     ], md=6),
                     dbc.Col([
                         html.Label("API Key Override (Optional - overrides .env)", className="small text-muted"),
@@ -618,7 +613,7 @@ def populate_form(preset_name, clear_clicks, goto_create_clicks, edit_clicks):
         if p:
             return (
                 p.get("name", ""),
-                str(p.get("provider", "openai")).lower().strip(),
+                str(p.get("provider", "siliconflow")).lower().strip(),
                 p.get("model", ""),
                 p.get("base_url", ""),
                 _REDACTED_API_KEY if p.get("api_key") else "",
@@ -634,7 +629,7 @@ def populate_form(preset_name, clear_clicks, goto_create_clicks, edit_clicks):
 
     # 2. Clear Form / Create New
     if "btn-clear-form" in prop_id or "btn-goto-create-profile" in prop_id:
-        return "", "openai", "", "", "", 0.3, 2048, "", "", "", False, None, "tab-editor"
+        return "", "siliconflow", SILICONFLOW_DEFAULT_MODELS[0], SILICONFLOW_BASE_URL, "", 0.3, 4096, "", "", "", False, None, "tab-editor"
 
     # 3. Preset dropdown selected
     if "llm-preset-select" in prop_id and preset_name:
@@ -642,7 +637,7 @@ def populate_form(preset_name, clear_clicks, goto_create_clicks, edit_clicks):
             if p["name"] == preset_name:
                 return (
                     p.get("name", ""),
-                    str(p.get("provider", "openai")).lower().strip(),
+                    str(p.get("provider", "siliconflow")).lower().strip(),
                     p.get("model", ""),
                     p.get("base_url", ""),
                     _REDACTED_API_KEY if p.get("api_key") else "",
@@ -737,12 +732,12 @@ def handle_profile_actions(
 
         new_profile = {
             "name": name.strip(),
-            "provider": provider or "openai",
-            "model": (model or "").strip() or PROVIDER_MODELS.get(provider, [""])[0],
-            "base_url": (base_url or "").strip(),
+            "provider": "siliconflow",
+            "model": (model or "").strip() or SILICONFLOW_DEFAULT_MODELS[0],
+            "base_url": (base_url or "").strip() or SILICONFLOW_BASE_URL,
             "api_key": _restore_redacted_api_key(name.strip(), api_key, profiles),
             "temperature": float(temp or 0.3),
-            "max_tokens": int(max_tokens or 2048),
+            "max_tokens": int(max_tokens or 4096),
             "agent_mode": True,
             "streaming": True,
             "fallbacks": fallbacks_list,
@@ -774,12 +769,12 @@ def handle_profile_actions(
         existing_profiles = load_profiles()
         probe_profile = {
             "name": name or "Probe",
-            "provider": provider or "openai",
-            "model": (model or "").strip() or PROVIDER_MODELS.get(provider, [""])[0],
-            "base_url": (base_url or "").strip(),
+            "provider": "siliconflow",
+            "model": (model or "").strip() or SILICONFLOW_DEFAULT_MODELS[0],
+            "base_url": (base_url or "").strip() or SILICONFLOW_BASE_URL,
             "api_key": _restore_redacted_api_key((name or "").strip(), api_key, existing_profiles),
             "temperature": float(temp or 0.3),
-            "max_tokens": int(max_tokens or 2048),
+            "max_tokens": int(max_tokens or 4096),
         }
         res = ping_profile_connectivity(probe_profile)
         if res.get("success"):
@@ -801,9 +796,9 @@ def handle_profile_actions(
         existing_profiles = load_profiles()
         probe_profile = {
             "name": name or "Probe",
-            "provider": provider or "openai",
+            "provider": "siliconflow",
             "model": model or "",
-            "base_url": (base_url or "").strip(),
+            "base_url": (base_url or "").strip() or SILICONFLOW_BASE_URL,
             "api_key": _restore_redacted_api_key((name or "").strip(), api_key, existing_profiles),
         }
         res = discover_models_for_profile(probe_profile)
