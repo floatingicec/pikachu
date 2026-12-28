@@ -317,7 +317,7 @@ def layout():
                 dbc.Row([
                     dbc.Col([
                         html.Label("Profile Name *", className="small text-muted font-weight-bold"),
-                        dbc.Input(id="form-profile-name", placeholder="e.g. SiliconFlow China (DeepSeek-V3.2)", type="text", className="mb-3"),
+                        dbc.Input(id="form-profile-name", placeholder="e.g. SiliconFlow China (DeepSeek-V4.1-Flash)", type="text", className="mb-3"),
                     ], md=6),
                     dbc.Col([
                         html.Label("Provider *", className="small text-muted font-weight-bold"),
@@ -330,7 +330,12 @@ def layout():
                     ], md=3),
                     dbc.Col([
                         html.Label("Model Identifier", className="small text-muted font-weight-bold"),
-                        dbc.Input(id="form-profile-model", placeholder="e.g. deepseek-ai/DeepSeek-V3.2", type="text", className="mb-3"),
+                        dbc.Select(
+                            id="form-profile-model",
+                            options=[{"label": m, "value": m} for m in SILICONFLOW_DEFAULT_MODELS],
+                            value=SILICONFLOW_DEFAULT_MODELS[0],
+                            className="mb-3",
+                        ),
                     ], md=3),
                 ]),
                 dbc.Row([
@@ -353,8 +358,15 @@ def layout():
                         dbc.Input(id="form-profile-max-tokens", type="number", min=128, max=32768, step=128, value=2048, className="mb-3"),
                     ], md=4),
                     dbc.Col([
-                        html.Label("Fallback Models (Comma separated)", className="small text-muted"),
-                        dbc.Input(id="form-profile-fallbacks", placeholder="e.g. gpt-4o-mini, claude-3-5-haiku-20241022", type="text", className="mb-3"),
+                        html.Label("Fallback Models (Locked)", className="small text-muted"),
+                        dbc.Input(
+                            id="form-profile-fallbacks",
+                            placeholder="Locked: DeepSeek-V4.1-Flash only (no fallback models)",
+                            value="",
+                            disabled=True,
+                            type="text",
+                            className="mb-3",
+                        ),
                     ], md=4),
                 ], className="mb-3"),
                 dbc.Row([
@@ -466,7 +478,7 @@ def layout():
     return html.Div([
         html.Div([
             html.H3("⚙️ LLM Profile Manager & Model Gateways", className="fw-bold mb-1", style={"color": "#f8fafc"}),
-            html.P("Configure, test, and manage multi-provider LLM models, API gateways, local Ollama nodes, and fallback chains.", style={"color": "#cbd5e1"}),
+            html.P("Configure, test, and manage the China SiliconFlow DeepSeek-V4.1-Flash engine profile.", style={"color": "#cbd5e1"}),
         ], className="mb-4"),
         kpi_cards,
         dbc.Tabs([
@@ -727,20 +739,19 @@ def handle_profile_actions(
             return dbc.Alert("⚠️ Profile Name is required.", color="warning"), dash.no_update, trigger_counter
 
         profiles = load_profiles()
-        fallbacks_list = [f.strip() for f in (fallbacks or "").split(",") if f.strip()]
         tags_list = [t.strip() for t in (tags or "").split(",") if t.strip()]
 
         new_profile = {
             "name": name.strip(),
             "provider": "siliconflow",
-            "model": (model or "").strip() or SILICONFLOW_DEFAULT_MODELS[0],
+            "model": SILICONFLOW_DEFAULT_MODELS[0],
             "base_url": (base_url or "").strip() or SILICONFLOW_BASE_URL,
             "api_key": _restore_redacted_api_key(name.strip(), api_key, profiles),
             "temperature": float(temp or 0.3),
             "max_tokens": int(max_tokens or 4096),
             "agent_mode": True,
             "streaming": True,
-            "fallbacks": fallbacks_list,
+            "fallbacks": [],
             "description": (desc or "").strip(),
             "tags": tags_list,
             "is_default": bool(is_default),
@@ -770,7 +781,7 @@ def handle_profile_actions(
         probe_profile = {
             "name": name or "Probe",
             "provider": "siliconflow",
-            "model": (model or "").strip() or SILICONFLOW_DEFAULT_MODELS[0],
+            "model": SILICONFLOW_DEFAULT_MODELS[0],
             "base_url": (base_url or "").strip() or SILICONFLOW_BASE_URL,
             "api_key": _restore_redacted_api_key((name or "").strip(), api_key, existing_profiles),
             "temperature": float(temp or 0.3),

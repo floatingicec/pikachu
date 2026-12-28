@@ -172,7 +172,13 @@ def layout():
                         ], md=4),
                         dbc.Col([
                             html.Label('Model', className='small fw-semibold', style={"color": "#cbd5e1"}),
-                            dbc.Input(id='llm-model', value=active_model, type='text'),
+                            dcc.Dropdown(
+                                id='llm-model',
+                                options=[{'label': m, 'value': m} for m in SILICONFLOW_DEFAULT_MODELS],
+                                value=SILICONFLOW_DEFAULT_MODELS[0],
+                                clearable=False,
+                                className='text-dark',
+                            ),
                         ], md=4),
                         dbc.Col([
                             html.Label('Temperature', className='small fw-semibold', style={"color": "#cbd5e1"}),
@@ -396,7 +402,7 @@ def handle_llm_chat(send_clicks, clear_clicks, n_submit, provider, model, temp, 
             # Build config based on form, falling back to active profile
             active_p = (get_profile(profile_name) if profile_name else None) or get_active_profile()
             prov = "siliconflow"
-            mod = model or active_p.get("model", "") or SILICONFLOW_DEFAULT_MODELS[0]
+            mod = SILICONFLOW_DEFAULT_MODELS[0]
             temperature = float(temp if temp is not None else active_p.get("temperature", 0.3))
             max_toks = int(max_tokens if max_tokens is not None else active_p.get("max_tokens", 4096))
             custom_url = base_url_override or active_p.get("base_url", SILICONFLOW_BASE_URL)

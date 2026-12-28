@@ -27,13 +27,8 @@ from src.core.llm_providers import (
 
 CONFIG_PATH = Path("config/llm_profiles.json")
 SILICONFLOW_BASE_URL = "https://api.siliconflow.cn/v1"
-SILICONFLOW_DEFAULT_MODELS: List[str] = [
-    "deepseek-ai/DeepSeek-V3.2",
-    "deepseek-ai/DeepSeek-R1",
-    "Qwen/Qwen3.8-27B",
-    "Qwen/Qwen3.6-35B-A3B",
-    "moonshotai/Kimi-K2.7-Code",
-]
+SILICONFLOW_DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
+SILICONFLOW_DEFAULT_MODELS: List[str] = [SILICONFLOW_DEFAULT_MODEL]
 
 
 def _resolve_env_value(key: str, default: str = "") -> str:
@@ -112,65 +107,38 @@ class LLMProfile:
 
 DEFAULT_PRESET_PROFILES: List[Dict[str, Any]] = [
     {
-        "name": "SiliconFlow China (DeepSeek-V3.2)",
+        "name": "SiliconFlow China (DeepSeek-V4.1-Flash)",
         "provider": "siliconflow",
-        "model": "deepseek-ai/DeepSeek-V3.2",
+        "model": SILICONFLOW_DEFAULT_MODEL,
         "base_url": SILICONFLOW_BASE_URL,
         "api_key": "",
         "temperature": 0.3,
         "max_tokens": 4096,
         "agent_mode": True,
         "streaming": True,
-        "fallbacks": ["Qwen/Qwen3.8-27B", "deepseek-ai/DeepSeek-R1"],
-        "description": "China SiliconFlow primary engine running DeepSeek-V3.2 with native tool calling.",
-        "tags": ["SiliconFlow", "China", "DeepSeek", "Tool-Calling"],
+        "fallbacks": [],
+        "description": "China SiliconFlow sole engine running DeepSeek-V4.1-Flash with native tool calling.",
+        "tags": ["SiliconFlow", "China", "DeepSeek-V4.1-Flash", "Tool-Calling"],
         "is_default": True,
-        "is_backup": False,
-    },
-    {
-        "name": "SiliconFlow China (DeepSeek-R1)",
-        "provider": "siliconflow",
-        "model": "deepseek-ai/DeepSeek-R1",
-        "base_url": SILICONFLOW_BASE_URL,
-        "api_key": "",
-        "temperature": 0.3,
-        "max_tokens": 4096,
-        "agent_mode": True,
-        "streaming": True,
-        "fallbacks": ["deepseek-ai/DeepSeek-V3.2"],
-        "description": "China SiliconFlow deep-reasoning failover profile running DeepSeek-R1.",
-        "tags": ["SiliconFlow", "China", "Reasoning", "Backup"],
-        "is_default": False,
-        "is_backup": True,
-    },
-    {
-        "name": "SiliconFlow China (Qwen3.8-27B)",
-        "provider": "siliconflow",
-        "model": "Qwen/Qwen3.8-27B",
-        "base_url": SILICONFLOW_BASE_URL,
-        "api_key": "",
-        "temperature": 0.3,
-        "max_tokens": 4096,
-        "agent_mode": True,
-        "streaming": True,
-        "fallbacks": ["deepseek-ai/DeepSeek-V3.2"],
-        "description": "China SiliconFlow fast multilingual & quantitative assistant running Qwen3.8-27B.",
-        "tags": ["SiliconFlow", "China", "Qwen", "Fast"],
-        "is_default": False,
         "is_backup": False,
     },
 ]
 
 
 def load_profiles() -> List[Dict[str, Any]]:
-    """Load saved China SiliconFlow profiles from disk or initialize defaults."""
+    """Load saved China SiliconFlow DeepSeek-V4.1-Flash profile(s) from disk or initialize defaults."""
     saved: List[Dict[str, Any]] = []
     if CONFIG_PATH.is_file():
         try:
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 if isinstance(data, list) and len(data) > 0:
-                    saved = [p for p in data if isinstance(p, dict) and str(p.get("provider", "")).lower().strip() == "siliconflow"]
+                    saved = [
+                        p for p in data
+                        if isinstance(p, dict)
+                        and str(p.get("provider", "")).lower().strip() == "siliconflow"
+                        and str(p.get("model", "")).strip() == SILICONFLOW_DEFAULT_MODEL
+                    ]
         except Exception:
             pass
 
@@ -182,12 +150,31 @@ def load_profiles() -> List[Dict[str, Any]]:
     return list(DEFAULT_PRESET_PROFILES)
 
 
+def _normalize_siliconflow_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
+    """Enforce China SiliconFlow + DeepSeek-V4.1-Flash invariants on any persisted profile."""
+    normalized = dict(profile)
+    raw_url = str(normalized.get("base_url") or "").strip()
+    normalized["provider"] = "siliconflow"
+    normalized["model"] = SILICONFLOW_DEFAULT_MODEL
+    normalized["base_url"] = (
+        raw_url if "siliconflow.cn" in raw_url.lower()
+        else _resolve_env_value("SILICONFLOW_BASE_URL", SILICONFLOW_BASE_URL)
+    )
+    normalized["fallbacks"] = []
+    return normalized
+
+
 def save_profiles(profiles: List[Dict[str, Any]]) -> bool:
-    """Save profiles list to config/llm_profiles.json."""
+    """Save China SiliconFlow DeepSeek-V4.1-Flash profiles to config/llm_profiles.json."""
     try:
+        sanitized = [
+            _normalize_siliconflow_profile(p)
+            for p in profiles
+            if isinstance(p, dict)
+        ] or [dict(DEFAULT_PRESET_PROFILES[0])]
         CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump(profiles, f, indent=2, ensure_ascii=False)
+            json.dump(sanitized, f, indent=2, ensure_ascii=False)
         return True
     except Exception as exc:
         print(f"Error saving LLM profiles: {exc}")
@@ -279,23 +266,19 @@ def get_active_and_backup_profiles() -> Tuple[Dict[str, Any], Optional[Dict[str,
 
 
 def profile_to_provider_config(profile: Dict[str, Any]) -> ProviderConfig:
-    """Convert profile dictionary to runtime ProviderConfig (defaulting to China SiliconFlow)."""
-    provider = str(profile.get("provider") or "siliconflow").lower().strip()
-    model = str(profile.get("model") or "").strip()
+    """Convert profile dictionary to runtime ProviderConfig (locked to China SiliconFlow DeepSeek-V4.1-Flash)."""
+    provider = "siliconflow"
+    model = SILICONFLOW_DEFAULT_MODEL
     temp = float(profile.get("temperature", 0.3))
-    max_tokens = int(profile.get("max_tokens", 2048))
-    base_url = str(profile.get("base_url") or "").strip()
-    api_key = str(profile.get("api_key") or "").strip()
+    max_tokens = int(profile.get("max_tokens", 4096))
+    raw_url = str(profile.get("base_url") or "").strip()
+    base_url = (
+        raw_url if "siliconflow.cn" in raw_url.lower()
+        else _resolve_env_value("SILICONFLOW_BASE_URL", SILICONFLOW_BASE_URL)
+    )
+    api_key = str(profile.get("api_key") or "").strip() or _resolve_env_value("SILICONFLOW_API_KEY")
     agent_mode = bool(profile.get("agent_mode", True))
     streaming = bool(profile.get("streaming", True))
-    fallbacks = profile.get("fallbacks", [])
-    if isinstance(fallbacks, str):
-        fallbacks = [f.strip() for f in fallbacks.split(",") if f.strip()]
-
-    if provider == "siliconflow":
-        api_key = api_key or _resolve_env_value("SILICONFLOW_API_KEY")
-        base_url = base_url or _resolve_env_value("SILICONFLOW_BASE_URL", SILICONFLOW_BASE_URL)
-        model = model or SILICONFLOW_DEFAULT_MODELS[0]
 
     config = load_provider_config(
         provider=provider,
@@ -306,14 +289,11 @@ def profile_to_provider_config(profile: Dict[str, Any]) -> ProviderConfig:
         custom_api_key=api_key,
         agent_mode=agent_mode,
         streaming=streaming,
-        fallbacks=fallbacks,
+        fallbacks=[],
     )
-    if api_key:
-        config.api_key = api_key
-    if base_url:
-        config.base_url = base_url
-    if model:
-        config.model = model
+    config.api_key = api_key
+    config.base_url = base_url
+    config.model = model
     return config
 
 
@@ -371,23 +351,23 @@ def ping_profile_connectivity(profile: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def discover_models_for_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
-    """Query the provider /models endpoint to discover live available model identifiers."""
+    """Verify China SiliconFlow endpoint reachability for the locked DeepSeek-V4.1-Flash model."""
     t0 = time.time()
     try:
         config = profile_to_provider_config(profile)
-        models = list_provider_models(config, timeout=6.0)
+        live_models = list_provider_models(config, timeout=6.0)
         latency_ms = int((time.time() - t0) * 1000)
+        matched = [m for m in live_models if m == SILICONFLOW_DEFAULT_MODEL] or list(SILICONFLOW_DEFAULT_MODELS)
         return {
             "success": True,
             "latency_ms": latency_ms,
-            "count": len(models),
-            "models": models,
+            "count": len(matched),
+            "models": matched,
             "base_url": config.base_url,
         }
     except Exception as exc:
         latency_ms = int((time.time() - t0) * 1000)
-        provider = str(profile.get("provider") or "siliconflow").lower().strip()
-        fallback_models = SILICONFLOW_DEFAULT_MODELS if provider == "siliconflow" else PROVIDER_MODELS.get(provider, [])
+        fallback_models = list(SILICONFLOW_DEFAULT_MODELS)
         return {
             "success": False,
             "latency_ms": latency_ms,
