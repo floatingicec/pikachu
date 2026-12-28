@@ -980,10 +980,17 @@ def _render_risk_ledger_section(portfolio_id):
     chart_node = html.Div()
     if not hist.empty:
         fig = go.Figure()
-        fig.add_trace(go.Scatter(x=hist["metric_date"].astype(str), y=pd.to_numeric(hist["var_95"], errors="coerce"), mode="lines+markers", name="VaR 95%"))
-        fig.add_trace(go.Scatter(x=hist["metric_date"].astype(str), y=pd.to_numeric(hist["cvar_99"], errors="coerce"), mode="lines+markers", name="CVaR 99%"))
-        fig.update_layout(title="Persisted Daily Risk Ledger (risk_metrics)", template="plotly_dark", height=260, yaxis_title="USD", margin=dict(t=40, b=35, l=50, r=20), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
-        chart_node = dcc.Graph(id="portfolio-risk-ledger-graph", figure=fig)
+        x_dates = hist["metric_date"].astype(str).str.slice(0, 10)
+        fig.add_trace(go.Scatter(x=x_dates, y=pd.to_numeric(hist["var_95"], errors="coerce"), mode="lines+markers", marker=dict(size=8), name="VaR 95%"))
+        fig.add_trace(go.Scatter(x=x_dates, y=pd.to_numeric(hist["cvar_99"], errors="coerce"), mode="lines+markers", marker=dict(size=8), name="CVaR 99%"))
+        fig.update_layout(
+            title="Persisted Daily Risk Ledger (risk_metrics)", template="plotly_dark",
+            height=260, autosize=True, yaxis_title="USD", xaxis=dict(type="category"),
+            margin=dict(t=44, b=40, l=55, r=25),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0),
+            plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+        )
+        chart_node = dcc.Graph(id="portfolio-risk-ledger-graph", figure=fig, style={"width": "100%"}, config={"responsive": True})
     return html.Div([
         dbc.Row([
             dbc.Col(html.H5("Daily Risk Ledger (risk_metrics)", className="mb-0"), md=8),
