@@ -342,10 +342,11 @@ def render_portfolio_content(active_tab, portfolio_id, n_clicks, pathname=None):
         except Exception as exc:
             logger.warning("mark_to_market failed for %s: %s", portfolio_id, exc)
             mtm_df = pd.DataFrame()
-        return _render_blotter_table(mtm_df)
+        return html.Div([_render_blotter_table(mtm_df), _render_idea_promotion_card()])
         
     elif active_tab == "tab-pnl":
         attribution = engine.get_pnl_attribution(portfolio_id)
+        parts = []
         if attribution:
             attr_df = pd.DataFrame(list(attribution.items()), columns=["Asset Class", "Unrealized PnL"])
             fig = px.bar(
@@ -354,9 +355,11 @@ def render_portfolio_content(active_tab, portfolio_id, n_clicks, pathname=None):
                 color_continuous_scale=px.colors.diverging.RdYlGn
             )
             fig.update_layout(template="plotly_dark", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-            return html.Div([html.H4("PnL Attribution"), dcc.Graph(figure=fig)])
+            parts.extend([html.H4("PnL Attribution"), dcc.Graph(figure=fig)])
         else:
-            return dbc.Alert("Not enough data for PnL attribution.", color="info")
+            parts.append(dbc.Alert("Not enough data for asset-class PnL attribution.", color="info"))
+        parts.append(_render_factor_pnl_explain_section(portfolio_id))
+        return html.Div(parts)
             
     elif active_tab == "tab-risk":
         try:
@@ -484,6 +487,7 @@ def render_portfolio_content(active_tab, portfolio_id, n_clicks, pathname=None):
         return html.Div([
             html.H4("Risk & Limits"), limits_div, html.Hr(),
             kpi_cards,
+            _render_risk_ledger_section(portfolio_id), html.Hr(),
             html.H5("Marginal VaR & Expected Shortfall (Euler Risk Decomposition)"), var_table, html.Br(),
             html.H5("Position Sensitivities"), greeks_table, html.Hr(),
             stress_div
@@ -885,4 +889,161 @@ def hydrate_portfolio_ticket_banner(global_state):
         color="info",
         className="py-2 small mb-2",
     )
+
+
+def _render_idea_promotion_card():
+    """Fail-open card allowing one-click promotion of active Trade Tracker / Idea rows into Blotter."""
+    try:
+        from src.data import dao as _p_dao
+        from src.risk.portfolio_risk_ledger import list_promotable_ideas
+        ideas = list_promotable_ideas(_p_dao)
+    except Exception:
+        ideas = []
+    opts = [{"label": x["label"], "value": f"{x['source_table']}|{x['idea_id']}"} for x in ideas]
+    return dbc.Card([
+        dbc.CardHeader(html.Span("🔗 Promote Tracked / Active Trade Ideas → Portfolio Blotter", className="fw-semibold small")),
+        dbc.CardBody([
+            dbc.Row([
+                dbc.Col(dcc.Dropdown(
+                    id="portfolio-idea-select", options=opts, value=opts[0]["value"] if opts else None,
+                    placeholder="No active tracked ideas available..." if not opts else "Select idea to book...",
+                    className="text-dark",
+                ), md=6),
+                dbc.Col(dbc.Input(
+                    id="portfolio-idea-qty", type="number", min=0, step=1,
+                    placeholder="Override qty (optional)",
+                ), md=3),
+                dbc.Col(dbc.Button(
+                    "Book Idea to Blotter", id="portfolio-promote-idea-btn", color="info",
+                    size="sm", className="w-100 mt-1", disabled=not bool(opts),
+                ), md=3),
+            ], className="g-2 align-items-center"),
+            html.Div(id="portfolio-promote-idea-status", className="mt-2"),
+        ]),
+    ], className="mt-3 border-secondary")
+
+
+def _render_factor_pnl_explain_section(portfolio_id):
+    """Render 1D Greek Factor P&L Explain (Delta, Gamma, Vega, Theta/Carry, Residual)."""
+    try:
+        from src.risk.portfolio_risk_ledger import compute_factor_pnl_explain
+        exp = compute_factor_pnl_explain(engine, int(portfolio_id))
+    except Exception as exc:
+        return dbc.Alert(f"Factor P&L Explain unavailable: {exc}", color="warning", className="mt-3")
+    if not exp.get("available"):
+        return dbc.Alert("No positions available for 1D Greek Factor P&L Explain.", color="info", className="mt-3")
+    tot = exp["totals"]
+    wf = go.Figure(go.Waterfall(
+        x=["Delta", "Gamma", "Vega", "Theta / Carry", "Residual", "Actual 1D P&L"],
+        measure=["relative", "relative", "relative", "relative", "relative", "total"],
+        y=[tot["delta_pnl"], tot["gamma_pnl"], tot["vega_pnl"], tot["theta_carry_pnl"], tot["unexplained_pnl"], tot["actual_1d_pnl"]],
+        text=[_fmt_money(tot[k]) for k in ("delta_pnl", "gamma_pnl", "vega_pnl", "theta_carry_pnl", "unexplained_pnl", "actual_1d_pnl")],
+        textposition="outside",
+        increasing={"marker": {"color": "#00c853"}},
+        decreasing={"marker": {"color": "#ff1744"}},
+        totals={"marker": {"color": "#00d4ff"}},
+    ))
+    wf.update_layout(
+        title=f"1D Factor P&L Explain (As-Of {exp['as_of_date']} · Residual {exp['unexplained_pct']:.1f}%)",
+        template="plotly_dark", height=340, yaxis_title="USD",
+        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+    )
+    pos_df = pd.DataFrame(exp.get("positions") or [])
+    from src.dash_app.components.ag_grid import create_ag_grid
+    tbl = create_ag_grid(
+        pos_df, id="portfolio-pnl-explain-ag", title="Position-Level 1D P&L Explain",
+        auto_height=len(pos_df) <= 10, height=300, floating_filter=False,
+        csv_filename="portfolio_factor_pnl_explain.csv",
+    ) if not pos_df.empty else html.Div()
+    return html.Div([html.Hr(), html.H5("1D Factor P&L Explain (Greeks + Residual)"), dcc.Graph(figure=wf), tbl], className="mt-3")
+
+
+def _render_risk_ledger_section(portfolio_id):
+    """Render persisted daily risk_metrics KPIs, trend chart, and Snapshot Risk Now control."""
+    try:
+        from src.data import dao as _r_dao
+        from src.risk.portfolio_risk_ledger import compute_portfolio_risk_snapshot, load_risk_metrics_history
+        hist = load_risk_metrics_history(_r_dao, int(portfolio_id), limit=90)
+        latest = hist.iloc[-1].to_dict() if not hist.empty else compute_portfolio_risk_snapshot(engine, int(portfolio_id))
+    except Exception:
+        hist, latest = pd.DataFrame(), {}
+    sh = latest.get("sharpe_ratio")
+    so = latest.get("sortino_ratio")
+    mdd = latest.get("max_drawdown")
+    tr = latest.get("tail_ratio")
+    kpi_row = dbc.Row([
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("Sharpe (Ann.)", className="text-muted"), html.H5(f"{float(sh):.2f}" if sh is not None and pd.notna(sh) else "N/A", className="mb-0 text-info")])), md=3, sm=6),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("Sortino (Ann.)", className="text-muted"), html.H5(f"{float(so):.2f}" if so is not None and pd.notna(so) else "N/A", className="mb-0 text-primary")])), md=3, sm=6),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("Max Drawdown", className="text-muted"), html.H5(f"{float(mdd)*100:.2f}%" if mdd is not None and pd.notna(mdd) else "N/A", className="mb-0 text-danger")])), md=3, sm=6),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("Tail Ratio (P95/P5)", className="text-muted"), html.H5(f"{float(tr):.2f}" if tr is not None and pd.notna(tr) else "N/A", className="mb-0 text-warning")])), md=3, sm=6),
+    ], className="g-2 mb-2")
+    chart_node = html.Div()
+    if not hist.empty:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=hist["metric_date"].astype(str), y=pd.to_numeric(hist["var_95"], errors="coerce"), mode="lines+markers", name="VaR 95%"))
+        fig.add_trace(go.Scatter(x=hist["metric_date"].astype(str), y=pd.to_numeric(hist["cvar_99"], errors="coerce"), mode="lines+markers", name="CVaR 99%"))
+        fig.update_layout(title="Persisted Daily Risk Ledger (risk_metrics)", template="plotly_dark", height=260, yaxis_title="USD", margin=dict(t=40, b=35, l=50, r=20), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
+        chart_node = dcc.Graph(id="portfolio-risk-ledger-graph", figure=fig)
+    return html.Div([
+        dbc.Row([
+            dbc.Col(html.H5("Daily Risk Ledger (risk_metrics)", className="mb-0"), md=8),
+            dbc.Col(dbc.Button("📸 Snapshot Risk Now", id="portfolio-snapshot-risk-btn", color="info", size="sm", className="float-end"), md=4),
+        ], className="align-items-center mb-2"),
+        html.Div(id="portfolio-snapshot-risk-status", className="mb-2"),
+        kpi_row,
+        chart_node,
+    ])
+
+
+@app.callback(
+    Output("portfolio-promote-idea-status", "children"),
+    Input("portfolio-promote-idea-btn", "n_clicks", allow_optional=True),
+    [
+        State("portfolio-select", "value"),
+        State("portfolio-idea-select", "value", allow_optional=True),
+        State("portfolio-idea-qty", "value", allow_optional=True),
+    ],
+    prevent_initial_call=True,
+)
+def promote_idea_to_book_callback(n_clicks, portfolio_id, selected_idea, override_qty):
+    if not n_clicks or not portfolio_id or not selected_idea or "|" not in str(selected_idea):
+        return dash.no_update
+    source_table, idea_id = str(selected_idea).split("|", 1)
+    try:
+        from src.data import dao as _p_dao
+        from src.risk.portfolio_risk_ledger import promote_idea_to_portfolio
+        res = promote_idea_to_portfolio(
+            engine, _p_dao, int(portfolio_id), source_table, idea_id,
+            override_quantity=float(override_qty) if override_qty else None,
+        )
+        color = "success" if res.get("status") == "SUCCESS" else "warning"
+        return dbc.Alert(res.get("message", str(res)), color=color, dismissable=True, className="py-2 small mb-0")
+    except Exception as exc:
+        return dbc.Alert(f"Idea promotion failed: {exc}", color="danger", dismissable=True, className="py-2 small mb-0")
+
+
+@app.callback(
+    Output("portfolio-snapshot-risk-status", "children"),
+    Input("portfolio-snapshot-risk-btn", "n_clicks", allow_optional=True),
+    [State("portfolio-select", "value")],
+    prevent_initial_call=True,
+)
+def snapshot_risk_metrics_callback(n_clicks, portfolio_id):
+    if not n_clicks or not portfolio_id:
+        return dash.no_update
+    try:
+        from src.data import dao as _r_dao
+        from src.risk.portfolio_risk_ledger import compute_portfolio_risk_snapshot, persist_risk_metrics
+        snap = compute_portfolio_risk_snapshot(engine, int(portfolio_id))
+        res = persist_risk_metrics(_r_dao, snap)
+        if res.get("status") == "SUCCESS":
+            return dbc.Alert(
+                f"✅ Saved risk_metrics snapshot ({snap['metric_date']}): VaR95={_fmt_money(snap['var_95'])}, "
+                f"CVaR99={_fmt_money(snap['cvar_99'])}, Sharpe={snap['sharpe_ratio']:.2f}.",
+                color="success", dismissable=True, className="py-2 small mb-0",
+            )
+        return dbc.Alert(f"Risk snapshot skipped: {res.get('reason', 'insufficient data')}", color="warning", dismissable=True, className="py-2 small mb-0")
+    except Exception as exc:
+        return dbc.Alert(f"Risk snapshot failed: {exc}", color="danger", dismissable=True, className="py-2 small mb-0")
+
 

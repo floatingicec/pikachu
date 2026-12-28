@@ -201,6 +201,14 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
                 from src.risk.cb_policy_monitor import CBPolicyMonitor
                 return CBPolicyMonitor().refresh_snapshot(force=False)
 
+            def _refresh_mat_views() -> dict:
+                from .materialized_views import refresh_materialized_views
+                return refresh_materialized_views(engine=engine)
+
+            def _refresh_risk_ledger() -> dict:
+                from src.risk.portfolio_risk_ledger import refresh_all_portfolio_risk_metrics
+                return refresh_all_portfolio_risk_metrics()
+
             watchdog.attach_smart_sync(
                 SmartDAOSyncEngine(
                     demand_store=demand_store,
@@ -209,6 +217,8 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
                     watchdog=watchdog,
                     quota_governor=quota_governor,
                     cb_snapshot_refresher=_refresh_cb_snaps,
+                    materialized_refresher=_refresh_mat_views,
+                    risk_ledger_refresher=_refresh_risk_ledger,
                 )
             )
         admin = AdminService(

@@ -45,6 +45,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--once", action="store_true", help="Run one smart tick (SWR drain + due close windows).")
     p.add_argument("--drain-swr", action="store_true", help="Drain pending Stale-While-Revalidate queue once.")
     p.add_argument("--close", type=str, default=None, help="Force a specific close window (ASIA, EUROPE, US, WEEKLY_COT).")
+    p.add_argument("--refresh-views", action="store_true", help="Recompute and persist Pillar B materialized analytics views.")
+    p.add_argument("--refresh-risk", action="store_true", help="Compute and persist Pillar C daily portfolio risk_metrics.")
     p.add_argument("--daemon", action="store_true", help="Run low-CPU background loop waking every --interval seconds.")
     p.add_argument("--interval", type=float, default=60.0, help="Sleep seconds between lightweight ticks in --daemon mode.")
     return p.parse_args(argv)
@@ -52,6 +54,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if args.refresh_views or args.refresh_risk:
+        out: dict = {}
+        if args.refresh_views:
+            from src.data.access.materialized_views import refresh_materialized_views
+            out["materialized_views"] = refresh_materialized_views()
+        if args.refresh_risk:
+            from src.risk.portfolio_risk_ledger import refresh_all_portfolio_risk_metrics
+            out["risk_ledger"] = refresh_all_portfolio_risk_metrics()
+        print(json.dumps(out, indent=2, default=str))
+        return 0
     engine = _resolve_sync_engine()
 
     if args.close:

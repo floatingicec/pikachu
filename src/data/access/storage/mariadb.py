@@ -441,6 +441,23 @@ class MariaDBMarketStore:
             except Exception as exc:
                 logger.warning("_populate_cot_data failed post-publish: %s", exc)
 
+    @staticmethod
+    def _apply_ingest_firewall(frame: pd.DataFrame, batch: CanonicalBatch) -> pd.DataFrame:
+        """Fail-open future-date sanity guard on daily market publishes."""
+        try:
+            from ..smart_sync import is_ingest_firewall_enabled, sanitize_daily_price_frame
+
+            if not is_ingest_firewall_enabled() or frame.empty:
+                return frame
+            ref_day = max(date.today(), batch.ingested_at.date())
+            cleaned, dropped = sanitize_daily_price_frame(frame, as_of_today=ref_day, max_future_days=1)
+            if dropped > 0 and not cleaned.empty:
+                logger.warning("Ingest sanity firewall dropped %d future-dated row(s) from %s", dropped, batch.dataset_id)
+                return cleaned
+        except Exception as exc:
+            logger.debug("Ingest firewall skipped: %s", exc)
+        return frame
+
     def publish_version(self, batch: CanonicalBatch) -> CanonicalVersion:
         """Atomically make one fully staged canonical batch visible to readers."""
         if batch.dataset_id != self.dataset_id and batch.dataset_id not in self.DATASET_TABLE_MAP:
@@ -448,6 +465,7 @@ class MariaDBMarketStore:
         table_name = self._resolve_table_name(batch.dataset_id)
         base_columns = self._publication_columns(batch.dataset_id)
         frame = _prepare_frame(batch.frame, _PRICE_COLUMNS)
+        frame = self._apply_ingest_firewall(frame, batch)
         staging = _quoted_identifier(f"_uda_prices_{batch.version_id[:24]}", "staging table")
         audit_rows: list[dict[str, object]] = []
         try:

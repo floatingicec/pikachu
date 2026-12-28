@@ -36,24 +36,38 @@ def _make_engine(tmp_path: Path, name: str = "smart_dao.sqlite"):
 
 def test_ingest_sanity_firewall_strips_futures_prices_and_future_dates():
     clean, dropped = validate_curve_tenor_rates(
-        {"3M": 2.412, "6M": 97.395, "1Y": -0.25, "2Y": float("nan"), "5Y": 3.15, "10Y": None}
+        {"3M": 2.412, "6M": 97.395, "1Y": -0.25, "2Y": float("nan"), "5Y": 3.15, "10Y": None},
+        curve_type="3m",
     )
     assert clean == {"3M": 2.412, "1Y": -0.25, "5Y": 3.15}
     assert any("6M:out_of_range" in d for d in dropped)
     assert any("2Y:out_of_range" in d for d in dropped)
     assert any("10Y:null" in d for d in dropped)
 
+    # Basis / CCS curves are quoted in bps (-2500..+2500) and must NOT be stripped!
+    basis_clean, basis_dropped = validate_curve_tenor_rates(
+        {"1M": -27.09, "6M": -166.1, "12M": -329.0, "5Y": -13.5},
+        curve_type="Basis",
+    )
+    assert basis_dropped == [] and basis_clean["12M"] == pytest.approx(-329.0)
+
+    # Daily market tickers reject future dates (> today+1d), while month-end macro stamps are preserved
     df = pd.DataFrame(
         {
-            "symbol": ["KOEXDTOT Index", "KOEXDTOT Index", "EURUSD Curncy"],
-            "trade_date": ["2026-12-24", "2026-12-31", "2026-12-25"],
-            "close_price": [100.0, 105.0, 1.05],
+            "symbol": ["EURUSD Curncy", "EURUSD Curncy", "KOEXDTOT Index"],
+            "trade_date": ["2026-12-25", "2026-12-31", "2026-12-31"],
+            "close_price": [1.05, 1.09, 37667937.0],
         }
     )
     cleaned_df, n_drop = sanitize_daily_price_frame(df, as_of_today=date(2026, 12, 25))
     assert n_drop == 1
     assert len(cleaned_df) == 2
-    assert "2026-12-31" not in cleaned_df["trade_date"].tolist()
+    assert cleaned_df["symbol"].tolist() == ["EURUSD Curncy", "KOEXDTOT Index"]
+
+    from src.data.access.watchdog import is_non_daily_symbol
+    assert is_non_daily_symbol("ACPMTRNY Index") is True
+    assert is_non_daily_symbol("KOEXDTOT Index") is True
+    assert is_non_daily_symbol("EURUSD Curncy") is False
 
 
 def test_demand_store_hot_set_swr_queue_and_exponential_quarantine(tmp_path: Path):

@@ -19,7 +19,31 @@ from src.data.access.types import DataUnavailableError
 
 @cache.memoize(timeout=300)
 def cached_fetch_fx_carry_data():
-    return FXCarryEngine.fetch_fx_carry_data()
+    try:
+        from src.data.access.materialized_views import (
+            VIEW_FX_CARRY,
+            df_to_payload,
+            get_default_materialized_store,
+            payload_to_df,
+        )
+        store = get_default_materialized_store()
+        if store is not None:
+            rec = store.load_latest_view(VIEW_FX_CARRY)
+            if rec is not None and isinstance(rec.payload, dict):
+                df_cached = payload_to_df(rec.payload.get("frame"))
+                if not df_cached.empty:
+                    if "analysis_date" in df_cached.columns:
+                        df_cached["analysis_date"] = pd.to_datetime(df_cached["analysis_date"], errors="coerce")
+                    return df_cached
+    except Exception:
+        store = None
+    df = FXCarryEngine.fetch_fx_carry_data()
+    try:
+        if store is not None and isinstance(df, pd.DataFrame) and not df.empty:
+            store.save_view(VIEW_FX_CARRY, {"frame": df_to_payload(df)}, ttl_seconds=43_200)
+    except Exception:
+        pass
+    return df
 
 def _build_initial_figures():
     try:
@@ -174,6 +198,15 @@ register_factor_basket_lab_callbacks(app, "fx-fbl")
      Input("fx-carry-load-trigger", "data")]
 )
 def update_fx_carry(n_clicks, load_trigger):
+    if n_clicks:
+        try:
+            cache.delete_memoized(cached_fetch_fx_carry_data)
+            from src.data.access.materialized_views import VIEW_FX_CARRY, get_default_materialized_store
+            store = get_default_materialized_store()
+            if store is not None:
+                store.invalidate_view(VIEW_FX_CARRY)
+        except Exception:
+            pass
     try:
         df = cached_fetch_fx_carry_data()
     except Exception as exc:

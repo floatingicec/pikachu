@@ -140,10 +140,15 @@ class CurveSnapshotRefreshService:
                 continue
             try:
                 raw_rates = self._resolve_curve_rates(entry, prefetched_tenors, prefetched_ycsw)
-                from .smart_sync import validate_curve_tenor_rates
-                tenor_rates, _dropped = validate_curve_tenor_rates(raw_rates)
-                if not tenor_rates:
-                    raise ValueError(f"all tenor rates rejected by sanity firewall ({_dropped[:3]})")
+                from .smart_sync import is_ingest_firewall_enabled, validate_curve_tenor_rates
+                if is_ingest_firewall_enabled():
+                    tenor_rates, _dropped = validate_curve_tenor_rates(
+                        raw_rates, curve_type=str(entry.get("type", ""))
+                    )
+                    if not tenor_rates:
+                        raise ValueError(f"all tenor rates rejected by sanity firewall ({_dropped[:3]})")
+                else:
+                    tenor_rates = dict(raw_rates)
                 publish_result = self._publisher(
                     CurveSnapshotPublishRequest(
                         curve_key=curve_key, currency=str(entry.get("currency", "")),

@@ -29,8 +29,11 @@ def _utc_now() -> datetime:
 
 
 _NON_DAILY_MACRO_PREFIXES: tuple[str, ...] = (
-    "CPI ", "CPUPX", "PCE ", "KOCPI", "ECCPEMUM", "GRCP2H", "SICPIM",
-    "UKRPCJ", "TDMIM", "USGDP", "USURTOT", "GDGCAF", "GDGCAK", "CMCPCORE",
+    "CPI ", "CPUPX", "PCE ", "KOCPI", "ECCPEMUM", "CPEXEMU", "GRCP2H", "SICPIM",
+    "UKRPCJ", "TDMIM", "USGDP", "GDP ", "USURTOT", "GDGCAF", "GDGCAK", "CMCPCORE",
+    "ACPMTRNY", "AUCPI", "AUNAGDP", "AULFUN", "NZCPI", "NZNTE", "EHUPNZ",
+    "CNCPI", "CNGDP", "CACPI", "CANLXE", "CGE9YOY", "JNCPI", "JNUE",
+    "EUGNEM", "UMRT", "UKGRAB", "UKUEIL", "EHGD", "KOEXD", "KOIMD", "KOTB", "KOECTO",
 )
 _IGNORED_UNIVERSE_EXACT: frozenset[str] = frozenset({
     "NVDA US", "SPY CURNCY", "SPY INDEX", "USGG5YR CURNCY",

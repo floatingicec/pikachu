@@ -40,8 +40,27 @@ _DEFAULT_COMPARE_OFFSETS: list[str] = ["1W", "1M"]
 
 @cache.memoize(timeout=300)
 def cached_fetch_all():
+    try:
+        from src.data.access.materialized_views import (
+            VIEW_CB_POLICY,
+            get_default_materialized_store,
+            hydrate_cb_policy_monitor,
+            pack_cb_policy_monitor,
+        )
+        store = get_default_materialized_store()
+        if store is not None:
+            rec = store.load_latest_view(VIEW_CB_POLICY)
+            if rec is not None and isinstance(rec.payload, dict):
+                return hydrate_cb_policy_monitor(rec.payload)
+    except Exception:
+        store = None
     monitor = CBPolicyMonitor()
     monitor.refresh()
+    try:
+        if store is not None:
+            store.save_view(VIEW_CB_POLICY, pack_cb_policy_monitor(monitor), ttl_seconds=43_200)
+    except Exception:
+        pass
     return monitor
 
 
@@ -933,6 +952,13 @@ def fetch_cb_policy(n_clicks):
         cache.delete_memoized(cached_fetch_all)
     except Exception:
         pass
+    try:
+        from src.data.access.materialized_views import VIEW_CB_POLICY, get_default_materialized_store
+        store = get_default_materialized_store()
+        if store is not None:
+            store.invalidate_view(VIEW_CB_POLICY)
+    except Exception:
+        pass
     monitor = None
     try:
         monitor = cached_fetch_all()
@@ -947,7 +973,7 @@ def _render_market_rates_view():
     monitor = None
     try:
         monitor = cached_fetch_all()
-        if hasattr(monitor, "refresh_snapshot"):
+        if hasattr(monitor, "refresh_snapshot") and not getattr(monitor, "_hydrated_from_snapshot", False):
             monitor.refresh_snapshot(force=True)
     except Exception:
         monitor = None

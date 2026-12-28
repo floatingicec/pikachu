@@ -58,6 +58,27 @@ def is_smart_sync_enabled() -> bool:
     }
 
 
+def is_ingest_firewall_enabled() -> bool:
+    """Kill switch for ingest-time curve-scale and future-date sanity filtering."""
+    return os.environ.get("PIKACHU_INGEST_FIREWALL_ENABLED", "1").strip().lower() not in {
+        "0", "false", "no", "off",
+    }
+
+
+def is_materialized_views_enabled() -> bool:
+    """Kill switch for pre-computed materialized analytics snapshots."""
+    return os.environ.get("PIKACHU_MATERIALIZED_VIEWS_ENABLED", "1").strip().lower() not in {
+        "0", "false", "no", "off",
+    }
+
+
+def is_risk_ledger_enabled() -> bool:
+    """Kill switch for automated EOD portfolio risk_metrics ledger persistence."""
+    return os.environ.get("PIKACHU_RISK_LEDGER_ENABLED", "1").strip().lower() not in {
+        "0", "false", "no", "off",
+    }
+
+
 def is_swr_enabled() -> bool:
     """Kill switch for background Stale-While-Revalidate queueing."""
     return is_smart_sync_enabled() and (
@@ -170,13 +191,39 @@ MARKET_CLOSE_WINDOWS: tuple[MarketCloseWindow, ...] = (
 # Ingest Sanity Firewall
 # ---------------------------------------------------------------------------
 
+_BASIS_CURVE_TYPES: frozenset[str] = frozenset({"BASIS", "CCS", "NDCCS"})
+
+_MONTH_END_MACRO_PREFIXES: tuple[str, ...] = (
+    "KOEXD", "KOIMD", "KOTB", "KOECTO",
+    "CPI ", "CPUPX", "PCE ", "KOCPI", "ECCPEMU", "CPEXEMU", "GRCP2", "SICPIM",
+    "UKRPCJ", "TDMIM", "USGDP", "GDP ", "USURTOT", "GDGCA", "CMCPCORE",
+    "ACPMTRNY", "AUCPI", "AUNAGDP", "AULFUN", "NZCPI", "NZNTE", "EHUPNZ",
+    "CNCPI", "CNGDP", "CACPI", "CANLXE", "CGE9YOY", "JNCPI", "JNUE",
+    "EUGNEM", "UMRT", "UKGRAB", "UKUEIL", "EHGD",
+)
+
+
+def _is_month_end_macro_symbol(symbol: object) -> bool:
+    up = str(symbol or "").upper().strip()
+    return bool(up) and up.startswith(_MONTH_END_MACRO_PREFIXES)
+
+
 def validate_curve_tenor_rates(
     rates: Mapping[str, Any],
     *,
-    min_rate: float = -5.0,
-    max_rate: float = 50.0,
+    curve_type: str = "",
+    min_rate: float | None = None,
+    max_rate: float | None = None,
 ) -> tuple[dict[str, float], list[str]]:
-    """Strip non-finite or out-of-scale rates (e.g. 97.395 futures prices) before publishing curves."""
+    """Strip non-finite or out-of-scale rates (e.g. 97.395 futures prices) before publishing curves.
+
+    Curve-type aware: Basis/CCS/NDCCS curves are quoted in bps ([-2500, +2500]);
+    all yield/OIS/IRS curves enforce percentage bounds ([-5, +50]).
+    """
+    ct_up = str(curve_type or "").strip().upper()
+    is_basis = ct_up in _BASIS_CURVE_TYPES or "BASIS" in ct_up
+    lo = float(min_rate) if min_rate is not None else (-2500.0 if is_basis else -5.0)
+    hi = float(max_rate) if max_rate is not None else (2500.0 if is_basis else 50.0)
     clean: dict[str, float] = {}
     dropped: list[str] = []
     for raw_k, raw_v in rates.items():
@@ -189,7 +236,7 @@ def validate_curve_tenor_rates(
         except (TypeError, ValueError):
             dropped.append(f"{key}:non_numeric")
             continue
-        if not math.isfinite(fv) or fv < min_rate or fv > max_rate:
+        if not math.isfinite(fv) or fv < lo or fv > hi:
             dropped.append(f"{key}:out_of_range({fv})")
             continue
         clean[key] = fv
@@ -202,13 +249,18 @@ def sanitize_daily_price_frame(
     as_of_today: date | None = None,
     max_future_days: int = 1,
 ) -> tuple[pd.DataFrame, int]:
-    """Filter out future-dated rows (e.g. 2026-12-31 leaks) from a daily_prices DataFrame."""
+    """Filter out future-dated daily market rows while preserving month-end macro stamps."""
     if df is None or df.empty or "trade_date" not in df.columns:
         return df, 0
     ref_day = as_of_today or date.today()
     cutoff = pd.Timestamp(ref_day + timedelta(days=max(0, int(max_future_days))))
     dates = pd.to_datetime(df["trade_date"], errors="coerce")
-    bad_mask = dates.notna() & (dates > cutoff)
+    future_mask = dates.notna() & (dates > cutoff)
+    if "symbol" in df.columns:
+        macro_mask = df["symbol"].map(_is_month_end_macro_symbol)
+        bad_mask = future_mask & (~macro_mask)
+    else:
+        bad_mask = future_mask
     dropped = int(bad_mask.sum())
     if dropped == 0:
         return df, 0
@@ -681,6 +733,8 @@ class SmartDAOSyncEngine:
         watchdog: Any = None,
         quota_governor: Any = None,
         cb_snapshot_refresher: Callable[[], dict[str, Any]] | None = None,
+        materialized_refresher: Callable[[], dict[str, Any]] | None = None,
+        risk_ledger_refresher: Callable[[], dict[str, Any]] | None = None,
         bbg_probe: Callable[[], bool] | None = None,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
@@ -690,6 +744,8 @@ class SmartDAOSyncEngine:
         self._watchdog = watchdog
         self._quota = quota_governor
         self._cb_refresher = cb_snapshot_refresher
+        self._materialized_refresher = materialized_refresher
+        self._risk_ledger_refresher = risk_ledger_refresher
         self._bbg_probe = bbg_probe or (lambda: _probe_tcp("127.0.0.1", 8194, 0.2))
         self._clock = clock
         self._run_lock = threading.Lock()
@@ -782,10 +838,29 @@ class SmartDAOSyncEngine:
                 notes.append(f"cb_snap={cb_res.get('status', 'OK')}")
             except Exception as exc:
                 notes.append(f"cb_err={exc}")
+        updated += self._run_post_close_analytics(window.name, notes)
 
         done = self._clock()
         self._scheduler.record_job(window.job_dataset_id, "COMPLETED", started, done, updated, "; ".join(notes))
         return {"window": window.name, "status": "COMPLETED", "records_updated": updated, "notes": notes}
+
+    def _run_post_close_analytics(self, window_name: str, notes: list[str]) -> int:
+        extra = 0
+        if self._materialized_refresher is not None and is_materialized_views_enabled():
+            try:
+                mv_res = self._materialized_refresher()
+                extra += int(mv_res.get("records_updated", 0) or 0)
+                notes.append(f"views={mv_res.get('status', 'OK')}({mv_res.get('records_updated', 0)})")
+            except Exception as exc:
+                notes.append(f"views_err={exc}")
+        if window_name == "US_CLOSE" and self._risk_ledger_refresher is not None and is_risk_ledger_enabled():
+            try:
+                rk_res = self._risk_ledger_refresher()
+                extra += int(rk_res.get("records_updated", 0) or 0)
+                notes.append(f"risk={rk_res.get('status', 'OK')}({rk_res.get('records_updated', 0)})")
+            except Exception as exc:
+                notes.append(f"risk_err={exc}")
+        return extra
 
     def run_due_close_windows(self, *, force_window: str | None = None) -> list[dict[str, Any]]:
         """Run all currently due close windows (or one named window if forced)."""
@@ -832,6 +907,9 @@ __all__ = [
     "SMART_POLICY_AND_OIS_SEEDS",
     "SmartDAOSyncEngine",
     "SmartDemandStore",
+    "is_ingest_firewall_enabled",
+    "is_materialized_views_enabled",
+    "is_risk_ledger_enabled",
     "is_smart_sync_enabled",
     "is_swr_enabled",
     "sanitize_daily_price_frame",
