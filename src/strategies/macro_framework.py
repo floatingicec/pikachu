@@ -307,6 +307,7 @@ INDICATOR_CODES: Dict[str, Dict] = {
     "NGDP_R_K": {"name": "Real GDP Growth %", "direction": True, "angle": "GROWTH"},
     "PMI_M": {"name": "PMI Manufacturing", "direction": True, "angle": "GROWTH"},
     "IND_R_K": {"name": "Industrial Production Growth %", "direction": True, "angle": "GROWTH"},
+    "OUTPUT_GAP": {"name": "Output Gap %", "direction": True, "angle": "GROWTH"},
 
     # Financial Condition Index
     "CS_BPS": {"name": "Credit Spread bps", "direction": False, "angle": "FCI"},
@@ -440,7 +441,12 @@ def _score_indicator_series(grp: pd.DataFrame, ind_code: object) -> Optional[flo
     g_vals = pd.to_numeric(ordered["value"], errors="coerce").dropna()
     if g_vals.empty:
         return None
-    meta = INDICATOR_CODES.get(str(ind_code))
+    code_str = str(ind_code)
+    if code_str in ("CPI_Y", "CPIC_Y", "PPI_Y"):
+        from src.strategies.macro_scoring import score_inflation_target_deviation
+        cc = str(ordered["country_code"].iloc[-1]) if "country_code" in ordered.columns and not ordered.empty else None
+        return score_inflation_target_deviation(float(g_vals.iloc[-1]), cc)
+    meta = INDICATOR_CODES.get(code_str)
     direction = meta["direction"] if meta is not None else True
     if direction is None:
         return 50.0

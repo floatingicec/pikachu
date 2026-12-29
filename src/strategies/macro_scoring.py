@@ -42,6 +42,33 @@ logger = logging.getLogger(__name__)
 # False = lower value is better (bearish)
 # None = context dependent (score as neutral = 50)
 
+INFLATION_INDICATOR_CODES = frozenset({"CPI_Y", "CPIC_Y", "PPI_Y"})
+
+INFLATION_TARGET_BANDS: Dict[str, Tuple[float, float]] = {
+    "US": (2.0, 1.5), "GB": (2.0, 1.5), "DE": (2.0, 1.5), "FR": (2.0, 1.5),
+    "IT": (2.0, 1.5), "CA": (2.0, 1.5), "JP": (2.0, 1.5), "KR": (2.0, 1.5),
+    "SG": (2.0, 1.5), "TW": (2.0, 1.5), "NZ": (2.0, 1.5), "TH": (2.0, 1.5),
+    "AU": (2.5, 1.5), "CN": (2.5, 1.5), "ID": (2.5, 1.5), "MY": (2.5, 1.5),
+    "PH": (3.0, 1.5),
+    "IN": (4.0, 2.0), "VN": (4.0, 2.0),
+}
+
+
+def score_inflation_target_deviation(value: float, country_code: Optional[str] = None) -> float:
+    """Score inflation YoY % against central bank target band (0-100, deflation penalized)."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return 50.0
+    if not np.isfinite(v):
+        return 50.0
+    target, tol = INFLATION_TARGET_BANDS.get(str(country_code or "").upper(), (2.0, 1.5))
+    dev = abs(v - target)
+    deflation_penalty = 10.0 if v < 0.0 else 0.0
+    raw = 90.0 - 40.0 * (dev / max(tol, 0.5)) - deflation_penalty
+    return max(0.0, min(100.0, round(raw, 2)))
+
+
 METRIC_DIRECTIONALITY: Dict[str, bool] = {
     # Balance of Payments / Current Account
     "CA_GDP": True,      # CA surplus is good
@@ -58,6 +85,7 @@ METRIC_DIRECTIONALITY: Dict[str, bool] = {
     "NGDP_R_K": True,   # Real GDP growth
     "PMI_M": True,      # Above 50 = expansion
     "IND_R_K": True,    # Industrial production growth
+    "OUTPUT_GAP": True, # Positive output gap indicates above-potential growth
 
     # Financial Condition Index
     "CS_BPS": False,    # Lower credit spread is better
@@ -210,6 +238,13 @@ def compute_angle_score(
     for indicator_code, group in df.groupby(group_col):
         val_col = "value" if "value" in group.columns else "metric_value"
         values = group.set_index("country_code")[val_col]
+        if str(indicator_code) in INFLATION_INDICATOR_CODES:
+            per_cc = [
+                score_inflation_target_deviation(float(v), str(cc))
+                for cc, v in pd.to_numeric(values, errors="coerce").dropna().items()
+            ]
+            metric_scores.append(float(np.mean(per_cc)) if per_cc else 50.0)
+            continue
         direction = METRIC_DIRECTIONALITY.get(indicator_code, True)
         score, _ = compute_metric_score(values, direction)
         metric_scores.append(score)
@@ -248,7 +283,13 @@ def _collect_valid_frames(
 
 def _score_peer_group(grp: pd.DataFrame, ind_code: str) -> List[Tuple[str, float]]:
     """Compute cross-sectional directional 0-100 scores for one (angle, indicator)."""
-    direction = METRIC_DIRECTIONALITY.get(str(ind_code), True)
+    code = str(ind_code)
+    if code in INFLATION_INDICATOR_CODES:
+        return [
+            (str(row["country_code"]), score_inflation_target_deviation(float(row["_num_val"]), str(row["country_code"])))
+            for _, row in grp.iterrows()
+        ]
+    direction = METRIC_DIRECTIONALITY.get(code, True)
     if len(grp) < 2 or direction is None:
         return [(str(cc_val), 50.0) for cc_val in grp["country_code"]]
     z_vals = z_score_normalize(grp.set_index("country_code")["_num_val"])

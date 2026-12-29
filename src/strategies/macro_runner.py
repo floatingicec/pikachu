@@ -383,6 +383,90 @@ except ImportError:
     DEFAULT_COUNTRIES = ["CN", "KR", "US", "SG", "TH"]
 
 
+def _taylor_row_enrichment_records(row: Any, existing: pd.DataFrame) -> List[Dict[str, Any]]:
+    """Build fresh CPI_Y / missing OUTPUT_GAP rows from a single Taylor DAO record."""
+    cc = str(getattr(row, "country_code", "") or "").strip().upper()
+    if not cc:
+        return []
+    rep_dt = pd.to_datetime(getattr(row, "report_date", None), errors="coerce")
+    rep_date = rep_dt.date() if pd.notna(rep_dt) else date.today()
+    out: List[Dict[str, Any]] = []
+    infl = pd.to_numeric(getattr(row, "inflation", None), errors="coerce")
+    if pd.notna(infl):
+        cpi_rows = existing[existing["angle"] == "CPI"] if not existing.empty and "angle" in existing.columns else pd.DataFrame()
+        max_cpi_dt = pd.to_datetime(cpi_rows["report_date"], errors="coerce").max() if not cpi_rows.empty else pd.NaT
+        if cpi_rows.empty or pd.isna(max_cpi_dt) or rep_date > max_cpi_dt.date():
+            out.append({
+                "country_code": cc, "report_date": rep_date, "angle": "CPI",
+                "indicator_code": "CPI_Y", "metric_name": "CPI Annual % (Taylor DAO)",
+                "value": float(infl), "source": "DAO_BBG_TAYLOR",
+            })
+    gap = pd.to_numeric(getattr(row, "output_gap", None), errors="coerce")
+    if pd.notna(gap):
+        gr_rows = existing[existing["angle"] == "GROWTH"] if not existing.empty and "angle" in existing.columns else pd.DataFrame()
+        if gr_rows.empty:
+            out.append({
+                "country_code": cc, "report_date": rep_date, "angle": "GROWTH",
+                "indicator_code": "OUTPUT_GAP", "metric_name": "Output Gap % (Taylor DAO)",
+                "value": float(gap), "source": "DAO_BBG_TAYLOR",
+            })
+    return out
+
+
+def enrich_raw_data_from_taylor_inputs(
+    raw_data: Dict[str, pd.DataFrame],
+    taylor_df: Optional[pd.DataFrame] = None,
+) -> Dict[str, pd.DataFrame]:
+    """Enrich macro raw_data with fresher DAO Taylor CPI and missing countries (e.g. TW)."""
+    enriched = {cc: (df.copy() if isinstance(df, pd.DataFrame) else pd.DataFrame()) for cc, df in (raw_data or {}).items()}
+    if taylor_df is None:
+        try:
+            from src.data import dao as _dao
+            res = _dao.datasets.load("macro.taylor.inputs.latest_all")
+            taylor_df = res.require_usable() if hasattr(res, "require_usable") else getattr(res, "data", None)
+        except Exception as exc:
+            logger.warning("Taylor DAO enrichment skipped (DB unavailable): %s", exc)
+            return enriched
+    if taylor_df is None or taylor_df.empty or "country_code" not in taylor_df.columns:
+        return enriched
+    for row in taylor_df.itertuples(index=False):
+        cc = str(getattr(row, "country_code", "") or "").strip().upper()
+        cur = enriched.get(cc, pd.DataFrame())
+        if not cur.empty and "value" not in cur.columns and "metric_value" in cur.columns:
+            cur = cur.rename(columns={"metric_value": "value"})
+        add_rows = _taylor_row_enrichment_records(row, cur)
+        if add_rows:
+            enriched[cc] = pd.concat([cur, pd.DataFrame(add_rows)], ignore_index=True) if not cur.empty else pd.DataFrame(add_rows)
+        elif cc in enriched:
+            enriched[cc] = cur
+    return enriched
+
+
+def recompute_scores_from_db(
+    countries: Optional[List[str]] = None,
+    save: bool = True,
+    engine: Optional[Engine] = None,
+) -> Dict[str, "CountryScore"]:
+    """Recompute and optionally persist macro_scores strictly from DB + Taylor DAO."""
+    eng = _resolve_engine(engine)
+    target_countries = list(countries or DEFAULT_COUNTRIES)
+    df = load_macro_data_sql(countries=target_countries, engine=eng)
+    raw_by_cc: Dict[str, pd.DataFrame] = {}
+    if not df.empty:
+        work = df.copy()
+        if "value" not in work.columns and "metric_value" in work.columns:
+            work = work.rename(columns={"metric_value": "value"})
+        for cc, grp in work.groupby("country_code"):
+            raw_by_cc[str(cc).upper()] = grp.reset_index(drop=True)
+    raw_by_cc = enrich_raw_data_from_taylor_inputs(raw_by_cc)
+    scoring_countries = list(dict.fromkeys([c for c in target_countries if c in raw_by_cc] + sorted(raw_by_cc)))
+    scorer = MacroScoringEngine()
+    scores = scorer.compute_scores(raw_by_cc, weights=DEFAULT_WEIGHTS.copy(), countries=scoring_countries)
+    if save and scores:
+        save_macro_scores([cs.to_dict() for cs in scores.values()], engine=eng)
+    return scores
+
+
 # =============================================================================
 # Macro Runner
 # =============================================================================
@@ -431,6 +515,7 @@ class MacroRunner:
             return {}
 
         logger.info("Computing macro scores...")
+        self._raw_data = enrich_raw_data_from_taylor_inputs(self._raw_data)
         engine = MacroScoringEngine()
         self._scores = engine.compute_scores(
             self._raw_data,

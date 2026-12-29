@@ -9,10 +9,18 @@ import plotly.graph_objects as go
 import plotly.express as px
 
 from src.dash_app.app import app
+from src.dash_app.components.ag_grid import create_ag_grid
+from src.dash_app.components.rates_desk_chrome import render_rates_provenance_bar
 from src.data import dao, unified_dao
 from src.data.access import DataAccessError
+from src.data.access.types import DataStatus
 from src.strategies.macro_framework import COUNTRY_INFO, DEFAULT_WEIGHTS, ANGLE_INFO, ANGLE_DISPLAY_NAMES, MacroFramework
+from src.strategies.macro_scoring import INFLATION_TARGET_BANDS
 from src.dash_app.utils import apply_plotly_theme
+
+APAC_DM = frozenset({"AU", "JP", "KR", "NZ", "SG", "TW"})
+APAC_EM = frozenset({"CN", "ID", "IN", "MY", "PH", "TH", "VN"})
+APAC_ALL = APAC_DM | APAC_EM
 
 def standardize_df_scores(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
@@ -373,6 +381,264 @@ def _render_details_tab(df_scores: pd.DataFrame):
     ])
 
 
+def _classify_growth_inflation_quadrant(growth_x: float, cpi: float, x_mid: float, y_mid: float) -> str:
+    """Classify an economy into one of 4 growth/inflation quadrants."""
+    if growth_x >= x_mid and cpi >= y_mid:
+        return "Reflation / Overheating"
+    if growth_x >= x_mid and cpi < y_mid:
+        return "Goldilocks / Expansion"
+    if growth_x < x_mid and cpi >= y_mid:
+        return "Stagflation / Sticky CPI"
+    return "Disinflation / Slowdown"
+
+
+def _load_apac_scores_lookup(scores_data=None) -> pd.DataFrame:
+    """Return standardized macro scores frame from store data or DB-only DAO fallback."""
+    if scores_data:
+        return standardize_df_scores(pd.DataFrame(scores_data))
+    try:
+        res = dao.datasets.load("macro.scores.latest_all", filters={})
+        return standardize_df_scores(res.require_usable())
+    except Exception:
+        return pd.DataFrame()
+
+
+def _load_apac_growth_inflation_frame(
+    scores_data=None,
+) -> tuple[pd.DataFrame, DataStatus, str, list[str]]:
+    """Build merged APAC + Global growth/inflation matrix from Taylor DAO and macro scores."""
+    try:
+        t_res = dao.datasets.load("macro.taylor.inputs.latest_all", filters={})
+        t_df = t_res.require_usable()
+    except Exception as exc:
+        return pd.DataFrame(), DataStatus.UNAVAILABLE, "", [f"macro.taylor.inputs.latest_all ({exc})"]
+    if t_df is None or t_df.empty or "country_code" not in t_df.columns:
+        return pd.DataFrame(), DataStatus.UNAVAILABLE, "", ["macro.taylor.inputs.latest_all"]
+    s_df = _load_apac_scores_lookup(scores_data)
+    s_map = s_df.set_index("Country") if (not s_df.empty and "Country" in s_df.columns) else pd.DataFrame()
+    missing: list[str] = [] if not s_map.empty else ["macro.scores.latest_all"]
+    rows = []
+    for r in t_df.itertuples(index=False):
+        cc = str(getattr(r, "country_code", "") or "").upper()
+        cpi = float(pd.to_numeric(getattr(r, "inflation", None), errors="coerce"))
+        gap = float(pd.to_numeric(getattr(r, "output_gap", None), errors="coerce"))
+        pol = float(pd.to_numeric(getattr(r, "policy_rate", None), errors="coerce"))
+        tgt = float(INFLATION_TARGET_BANDS.get(cc, (2.0, 1.5))[0])
+        subreg = "DM APAC" if cc in APAC_DM else ("EM Asia" if cc in APAC_EM else "G7 / Other")
+        s_row = s_map.loc[cc] if (not s_map.empty and cc in s_map.index) else None
+        if isinstance(s_row, pd.DataFrame):
+            s_row = s_row.iloc[0]
+        rows.append({
+            "Country": cc,
+            "Name": COUNTRY_INFO.get(cc, {}).get("name", cc),
+            "Subregion": subreg,
+            "CPI YoY (%)": round(cpi, 2) if math.isfinite(cpi) else None,
+            "CB Target (%)": round(tgt, 2),
+            "CPI vs Target (pp)": round(cpi - tgt, 2) if math.isfinite(cpi) else None,
+            "Output Gap (%)": round(gap, 2) if math.isfinite(gap) else None,
+            "Policy Rate (%)": round(pol, 2) if math.isfinite(pol) else None,
+            "Real Rate (%)": round(pol - cpi, 2) if (math.isfinite(pol) and math.isfinite(cpi)) else None,
+            "Growth Score": round(float(s_row["GROWTH"]), 1) if (s_row is not None and pd.notna(s_row.get("GROWTH"))) else None,
+            "Inflation Score": round(float(s_row["CPI"]), 1) if (s_row is not None and pd.notna(s_row.get("CPI"))) else None,
+            "Composite Score": round(float(s_row["Composite Score"]), 1) if (s_row is not None and pd.notna(s_row.get("Composite Score"))) else None,
+            "As-Of": str(getattr(r, "report_date", ""))[:10],
+        })
+    out = pd.DataFrame(rows).sort_values("Country").reset_index(drop=True)
+    as_of = str(out["As-Of"].dropna().max()) if not out.empty else ""
+    status = DataStatus.DEGRADED if missing else DataStatus.VALID
+    return out, status, as_of, missing
+
+
+def _filter_apac_scope(df: pd.DataFrame, scope: str) -> pd.DataFrame:
+    """Filter growth/inflation DataFrame by selected regional scope."""
+    if df.empty or scope == "GLOBAL":
+        return df.copy()
+    if scope == "EM_ASIA":
+        return df[df["Country"].isin(APAC_EM)].copy()
+    if scope == "DM_APAC":
+        return df[df["Country"].isin(APAC_DM)].copy()
+    return df[df["Country"].isin(APAC_ALL)].copy()
+
+
+def _build_apac_quadrant_fig(df: pd.DataFrame, x_mode: str = "output_gap") -> go.Figure:
+    """Render dark 4-quadrant Growth vs Inflation scatter colored by Real Policy Rate."""
+    is_score = x_mode == "growth_score"
+    x_col = "Growth Score" if is_score else "Output Gap (%)"
+    x_mid = 50.0 if is_score else 0.0
+    y_mid = 2.5
+    plot_df = df.dropna(subset=[x_col, "CPI YoY (%)"]).copy()
+    fig = go.Figure()
+    if not plot_df.empty:
+        quads = [
+            _classify_growth_inflation_quadrant(float(x), float(y), x_mid, y_mid)
+            for x, y in zip(plot_df[x_col], plot_df["CPI YoY (%)"])
+        ]
+        hover = [
+            f"<b>{r['Country']} — {r['Name']}</b> ({r['Subregion']})<br>"
+            f"{x_col}: {r[x_col]:+.2f}<br>CPI YoY: {r['CPI YoY (%)']:.2f}% (Target {r['CB Target (%)']:.1f}%)<br>"
+            f"Policy: {r['Policy Rate (%)']:.2f}% | Real Rate: {r['Real Rate (%)']:+.2f}%<br>Regime: {q}<extra></extra>"
+            for (_, r), q in zip(plot_df.iterrows(), quads)
+        ]
+        fig.add_trace(go.Scatter(
+            x=plot_df[x_col], y=plot_df["CPI YoY (%)"], mode="markers+text",
+            text=plot_df["Country"], textposition="top center", textfont=dict(color="#f8fafc", size=11),
+            marker=dict(
+                size=14, color=plot_df["Real Rate (%)"].fillna(0.0), colorscale="RdYlGn",
+                showscale=True, colorbar=dict(title="Real Rate %"), line=dict(width=1, color="#0f172a"),
+            ),
+            hovertext=hover, hoverinfo="text", name="Economies",
+        ))
+    fig.add_vline(x=x_mid, line_dash="dash", line_color="rgba(148,163,184,0.6)")
+    fig.add_hline(y=y_mid, line_dash="dash", line_color="rgba(148,163,184,0.6)")
+    for ax, ay, label, col in (
+        (0.98, 0.96, "REFLATION / OVERHEATING", "#f97316"),
+        (0.98, 0.04, "GOLDILOCKS / EXPANSION", "#22c55e"),
+        (0.02, 0.96, "STAGFLATION / STICKY CPI", "#ef4444"),
+        (0.02, 0.04, "DISINFLATION / SLOWDOWN", "#38bdf8"),
+    ):
+        fig.add_annotation(
+            x=ax, y=ay, xref="paper", yref="paper", text=label, showarrow=False,
+            xanchor="right" if ax > 0.5 else "left", font=dict(size=10, color=col),
+        )
+    fig.update_layout(
+        title=f"Growth vs. Inflation Quadrant ({x_col} vs. CPI YoY %)",
+        xaxis_title=x_col, yaxis_title="CPI Inflation YoY (%)", height=440,
+        template="plotly_dark", margin=dict(l=45, r=20, t=50, b=45),
+    )
+    apply_plotly_theme(fig)
+    return fig
+
+
+def _build_apac_cpi_real_rate_fig(df: pd.DataFrame) -> go.Figure:
+    """Render grouped CPI vs Real Policy Rate bars with CB Target diamond markers."""
+    plot_df = df.dropna(subset=["CPI YoY (%)"]).sort_values("CPI YoY (%)", ascending=False).copy()
+    fig = go.Figure()
+    if not plot_df.empty:
+        fig.add_trace(go.Bar(
+            x=plot_df["Country"], y=plot_df["CPI YoY (%)"], name="CPI YoY (%)", marker_color="#f97316",
+        ))
+        fig.add_trace(go.Bar(
+            x=plot_df["Country"], y=plot_df["Real Rate (%)"], name="Real Policy Rate (%)", marker_color="#38bdf8",
+        ))
+        fig.add_trace(go.Scatter(
+            x=plot_df["Country"], y=plot_df["CB Target (%)"], mode="markers",
+            name="CB Target (%)", marker=dict(symbol="diamond", size=10, color="#facc15"),
+        ))
+    fig.update_layout(
+        title="CPI YoY vs. CB Target & Real Policy Rate (%)", barmode="group",
+        xaxis_title="Economy", yaxis_title="% p.a.", height=440,
+        template="plotly_dark", legend=dict(orientation="h", y=1.12, x=0),
+        margin=dict(l=45, r=20, t=60, b=45),
+    )
+    apply_plotly_theme(fig)
+    return fig
+
+
+def _build_apac_kpi_row(df: pd.DataFrame) -> dbc.Row:
+    """Build 4 concise KPI cards summarizing extreme CPI, growth, and real rate readings."""
+    def _card(title: str, frame: pd.DataFrame, col: str, ascending: bool, color: str):
+        sub = frame.dropna(subset=[col])
+        if sub.empty:
+            val_txt, sub_txt = "N/A", "--"
+        else:
+            row = sub.sort_values(col, ascending=ascending).iloc[0]
+            val_txt = f"{row['Country']} {float(row[col]):+.2f}%" if col != "CPI YoY (%)" else f"{row['Country']} {float(row[col]):.2f}%"
+            sub_txt = str(row["Name"])
+        return dbc.Col(dbc.Card(dbc.CardBody([
+            html.Small(title, className="text-muted d-block"),
+            html.H5(val_txt, className=f"fw-bold mb-0 text-{color}"),
+            html.Small(sub_txt, className="text-muted"),
+        ]), className="bg-dark border-secondary h-100"), md=3)
+    return dbc.Row([
+        _card("Highest CPI Inflation", df, "CPI YoY (%)", False, "danger"),
+        _card("Lowest CPI / Disinflation", df, "CPI YoY (%)", True, "info"),
+        _card("Strongest Growth (Output Gap)", df, "Output Gap (%)", False, "success"),
+        _card("Highest Real Policy Rate", df, "Real Rate (%)", False, "warning"),
+    ], className="g-2 mb-3")
+
+
+def _render_apac_growth_inflation_output(scope: str, x_mode: str, scores_data=None):
+    """Render full APAC Growth & Inflation quadrant dashboard view."""
+    full_df, status, as_of, missing = _load_apac_growth_inflation_frame(scores_data)
+    prov_bar = render_rates_provenance_bar(
+        status=status, as_of_date=as_of or None,
+        source="Unified DAO (macro.taylor.inputs.latest_all + macro.scores.latest_all)",
+        snapshot_id=f"APAC-GI-{scope}", missing_feeds=missing or None,
+    )
+    if status == DataStatus.UNAVAILABLE or full_df.empty:
+        return html.Div([
+            prov_bar,
+            dbc.Alert("DataStatus.UNAVAILABLE: Taylor macro inputs unavailable in Unified DAO.", color="warning"),
+        ])
+    disp_df = _filter_apac_scope(full_df, scope or "APAC")
+    if disp_df.empty:
+        return html.Div([prov_bar, dbc.Alert("No economies match the selected region filter.", color="info")])
+    grid = create_ag_grid(
+        disp_df, id="apac-gi-grid", title=f"Growth & Inflation Matrix ({len(disp_df)} economies)",
+        height=410, page_size=20, floating_filter=True, quick_filter=True,
+        csv_filename="apac_growth_inflation.csv",
+    )
+    return html.Div([
+        prov_bar,
+        _build_apac_kpi_row(disp_df),
+        dbc.Row([
+            dbc.Col(dcc.Graph(id="apac-gi-quadrant-fig", figure=_build_apac_quadrant_fig(disp_df, x_mode or "output_gap")), lg=6),
+            dbc.Col(dcc.Graph(id="apac-gi-cpi-fig", figure=_build_apac_cpi_real_rate_fig(disp_df)), lg=6),
+        ], className="g-3 mb-3"),
+        grid,
+    ])
+
+
+def _render_apac_growth_inflation_tab(scores_data=None):
+    """Build controls shell and initial live content for the APAC Growth & Inflation tab."""
+    controls = dbc.Row([
+        dbc.Col([
+            html.Label("Region Scope", className="small text-muted"),
+            dcc.Dropdown(
+                id="apac-gi-scope",
+                options=[
+                    {"label": "APAC All (13)", "value": "APAC"},
+                    {"label": "EM Asia (7)", "value": "EM_ASIA"},
+                    {"label": "DM APAC (6)", "value": "DM_APAC"},
+                    {"label": "Global (19+)", "value": "GLOBAL"},
+                ],
+                value="APAC", clearable=False, className="text-dark",
+            ),
+        ], md=4),
+        dbc.Col([
+            html.Label("Growth Axis (X)", className="small text-muted"),
+            dbc.RadioItems(
+                id="apac-gi-xmode",
+                options=[
+                    {"label": "Output Gap (%)", "value": "output_gap"},
+                    {"label": "Macro Growth Score (0–100)", "value": "growth_score"},
+                ],
+                value="output_gap", inline=True, className="mt-1",
+            ),
+        ], md=5),
+    ], className="g-2 mb-3")
+    return html.Div([
+        html.H4("APAC Growth vs. Inflation Quadrant"),
+        html.P("Live CPI inflation vs. central bank target bands, output gap / growth scores, and real policy rates.", className="text-muted small mb-3"),
+        controls,
+        dcc.Loading(html.Div(
+            id="apac-gi-output",
+            children=_render_apac_growth_inflation_output("APAC", "output_gap", scores_data),
+        )),
+    ])
+
+
+@app.callback(
+    Output("apac-gi-output", "children"),
+    [Input("apac-gi-scope", "value"), Input("apac-gi-xmode", "value")],
+    [State("macro-scoring-store", "data")],
+    prevent_initial_call=True,
+)
+def update_apac_growth_inflation(scope, x_mode, data):
+    """Refresh APAC Growth & Inflation quadrant when scope or X-axis toggles change."""
+    return _render_apac_growth_inflation_output(scope or "APAC", x_mode or "output_gap", data)
+
+
 @app.callback(
     Output("macro-scoring-tab-content", "children"),
     [Input("macro-scoring-tabs", "active_tab"), Input("macro-scoring-store", "data")]
@@ -382,6 +648,8 @@ def render_tab_content(active_tab, data):
         return _render_regional_regimes_tab()
     if active_tab == "tab-weights":
         return _render_weights_tab()
+    if active_tab == "tab-apac-growth-inflation":
+        return _render_apac_growth_inflation_tab(data)
     if not data:
         return dbc.Alert(
             "DataStatus.UNAVAILABLE: Macro scoring data is unavailable. "
@@ -565,6 +833,7 @@ def layout():
 
         dbc.Tabs([
             dbc.Tab(label="🌐 Hedge Fund PM Macro", tab_id="tab-regional-regimes"),
+            dbc.Tab(label="🌏 APAC Growth & Inflation", tab_id="tab-apac-growth-inflation"),
             dbc.Tab(label="🏆 Global Leaderboard", tab_id="tab-leaderboard"),
             dbc.Tab(label="🕸️ Country Radar", tab_id="tab-radar"),
             dbc.Tab(label="⚖️ Framework Weights", tab_id="tab-weights"),
