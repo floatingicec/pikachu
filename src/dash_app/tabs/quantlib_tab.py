@@ -1314,7 +1314,7 @@ def run_or_update_turn_analyzer(
         turn_adj = float(brk.get("turn_adjustment_points", brk.get("turn_adjustment", 0.0)) or 0.0)
         turns_spanned = int(brk.get("turns_spanned", len(brk.get("turns_applied", []))) or 0)
 
-        broken_metrics = dbc.Row(
+        broken_kpi_row = dbc.Row(
             [
                 dbc.Col(_metric_card("Broken Date", str(brk.get("broken_date", broken_date or "")), pillar_delta), md=3),
                 dbc.Col(_metric_card("Turn-Adjusted Points", f"{fwd_pts:.4f} pips", f"Outright: {outright:.5f}"), md=3),
@@ -1323,6 +1323,72 @@ def run_or_update_turn_analyzer(
             ],
             className="g-3",
         )
+
+        ideas = list(res.get("turn_trade_ideas") or [])
+        high_ideas = [it for it in ideas if it.get("trade_conviction") == "HIGH"]
+        shown_ideas = high_ideas[:4] if high_ideas else ideas[:4]
+        if shown_ideas:
+            idea_cols = []
+            for idea in shown_ideas:
+                sig_txt = str(idea.get("trade_signal", "NEUTRAL"))
+                conv_txt = str(idea.get("trade_conviction", "NONE"))
+                is_buy = "BUY" in sig_txt
+                badge_color = ("success" if is_buy else "danger") if conv_txt == "HIGH" else "warning"
+                rc_val = float(idea.get("rich_cheap_bps") or 0.0)
+                imp_val = float(idea.get("market_implied_bps") or 0.0)
+                pri_val = float(idea.get("prior_rate_bps") or 0.0)
+                edge_p = idea.get("expected_edge_pips")
+                edge_str = f" | Est. Edge: {float(edge_p):.2f} pips" if edge_p is not None else ""
+                idea_cols.append(
+                    dbc.Col(
+                        dbc.Card(
+                            dbc.CardBody(
+                                [
+                                    html.Div(
+                                        [
+                                            dbc.Badge(sig_txt, color=badge_color, className="me-2"),
+                                            dbc.Badge(conv_txt, color="dark" if conv_txt == "HIGH" else "secondary"),
+                                        ],
+                                        className="mb-1",
+                                    ),
+                                    html.H6(
+                                        f"{idea.get('signature', '')} ({idea.get('turn_start', '')} -> {idea.get('turn_end', '')})",
+                                        className="mb-1",
+                                    ),
+                                    html.Div(
+                                        f"R/C: {rc_val:+.1f} bps (Mkt {imp_val:+.1f} vs Prior {pri_val:+.1f} bps){edge_str}",
+                                        className="small text-muted",
+                                    ),
+                                ]
+                            ),
+                            className=f"h-100 border-{badge_color}",
+                        ),
+                        md=6 if len(shown_ideas) <= 2 else 3,
+                    )
+                )
+            heading_txt = (
+                f"High-Conviction Turn Trade Ideas (|Rich/Cheap| >= 50 bps) — {len(high_ideas)} Active"
+                if high_ideas
+                else f"Turn Watchlist (25–50 bps Rich/Cheap) — {len(shown_ideas)} Monitored"
+            )
+            trade_ideas_panel = html.Div(
+                [
+                    html.H6(heading_txt, className="mt-3 mb-2 text-info"),
+                    dbc.Row(idea_cols, className="g-2"),
+                ],
+                id="ql-turn-trade-ideas",
+            )
+        else:
+            trade_ideas_panel = html.Div(
+                dbc.Alert(
+                    "No actionable Rich/Cheap turn mispricings (|R/C| >= 25 bps) detected on live pillars.",
+                    color="secondary",
+                    className="mt-3 mb-0 py-2",
+                ),
+                id="ql-turn-trade-ideas",
+            )
+
+        broken_metrics = html.Div([broken_kpi_row, trade_ideas_panel])
 
         fig_ladder = res.get("fig_ladder") or _empty_figure("Day-by-Day FX Points Ladder")
         fig_turns = res.get("fig_turns") or _empty_figure("Upcoming Turn Jump Rates")

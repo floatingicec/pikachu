@@ -327,6 +327,63 @@ class ForwardScanner:
             return canonical_res
         raise ValueError(f"No DAO market data available for {self.pair} ({self.base_ccy}/{self.quote_ccy})")
 
+    @staticmethod
+    def score_tenor_signal(
+        z_score: float,
+        basis_z: float | None = None,
+        roll_down_bps: float = 0.0,
+        mom_1m: float = 0.0,
+    ) -> tuple[float, str]:
+        """Compute symmetric, carry-level-neutral FX swap composite score in [-10, +10].
+
+        On a spot-neutral FX forward swap, the absolute level of Carry Spread (r_quote - r_base)
+        is NOT free alpha (it cancels against cash funding on a flat curve). Scoring therefore
+        weights mean-reverting 1Y forward-premium Z-score, cross-currency Basis Z-score, pure
+        curve-slope roll-down (bps), and momentum confirmation without penalizing negative-carry pairs.
+        """
+        score = 0.0
+        z = float(z_score or 0.0)
+        if z < -1.5:
+            score += min(3.5, abs(z) * 1.25)
+        elif z > 1.5:
+            score -= min(3.5, z * 1.25)
+        else:
+            score -= z * 0.5
+
+        if basis_z is not None and not pd.isna(basis_z):
+            bz = float(basis_z)
+            if bz < -1.5:
+                score += min(2.5, abs(bz) * 1.0)
+            elif bz > 1.5:
+                score -= min(2.5, bz * 1.0)
+            else:
+                score -= bz * 0.3
+
+        rd = float(roll_down_bps or 0.0)
+        score += max(-1.0, min(1.0, rd * 0.05))
+
+        m1 = float(mom_1m or 0.0)
+        if m1 < -0.05 and z < -1.0:
+            score += 1.0
+        elif m1 > 0.05 and z > 1.0:
+            score -= 1.0
+
+        score = max(-10.0, min(10.0, round(score, 1)))
+        label = 'BUY' if score >= 3.0 else 'SELL' if score <= -3.0 else 'WATCH' if abs(score) >= 1.0 else 'NEUTRAL'
+        return score, label
+
+    @staticmethod
+    def classify_curve_signal(slope_zscore: float | None, threshold: float = 2.0) -> str:
+        """Mean-reverting 12M-1M implied yield slope signal (flat extreme -> STEEPENER, steep extreme -> FLATTENER)."""
+        if slope_zscore is None or pd.isna(slope_zscore):
+            return 'NEUTRAL'
+        sz = float(slope_zscore)
+        if sz < -threshold:
+            return 'STEEPENER'
+        if sz > threshold:
+            return 'FLATTENER'
+        return 'NEUTRAL'
+
     def run_analysis(self):
         # 1-hour cache key to prevent repetitive Bloomberg fetches during session interaction
         import datetime as dt_mod
@@ -501,17 +558,25 @@ class ForwardScanner:
         df = self.df_res
 
         # ── Derived metrics ─────────────────────────────────────────
-        if std_prem > 0:
-            for t in self.terms:
-                if t not in df.index:
-                    continue
-                ticker = f"{self.fwd_prefix}{t} Curncy"
-                if ticker not in hist_pts.columns:
-                    continue
-                t_days = df.loc[t, 'Days']
-                hs = (hist_pts[ticker] / self._scale() / hist_spot[self.spot_ticker]) * (360.0 / t_days) * 100.0
-                h_vol = hs.std() * 252 ** 0.5
-                df.loc[t, 'Carry-to-Risk'] = (df.loc[t, 'Carry Spread'] / h_vol * 100) if h_vol > 0 else 0
+        df['Carry-to-Risk'] = 0.0
+        for t in self.terms:
+            if t not in df.index:
+                continue
+            ticker = f"{self.fwd_prefix}{t} Curncy"
+            if ticker not in hist_pts.columns or self.spot_ticker not in hist_spot.columns:
+                continue
+            t_days = df.loc[t, 'Days']
+            aligned_cr = pd.concat(
+                {"pts": pd.to_numeric(hist_pts[ticker], errors="coerce"), "sp": pd.to_numeric(hist_spot[self.spot_ticker], errors="coerce")},
+                axis=1,
+            ).dropna()
+            if len(aligned_cr) < 5:
+                continue
+            hs = (aligned_cr["pts"] / self._scale() / aligned_cr["sp"]) * (360.0 / t_days) * 100.0
+            d_hs = hs.diff().dropna()
+            ann_vol = float(d_hs.std() * (252 ** 0.5)) if len(d_hs) >= 5 else float(hs.std() * (252 ** 0.5))
+            if ann_vol > 1e-9 and not pd.isna(ann_vol):
+                df.loc[t, 'Carry-to-Risk'] = round(float(df.loc[t, 'Carry Spread']) / ann_vol, 3)
 
         df['Roll-Down P&L'] = 0.0
         sorted_tenors = [tt for tt in self.terms if tt in df.index]
@@ -522,55 +587,27 @@ class ForwardScanner:
                 prev_days = float(df.loc[prev_t, 'Days'])
                 delta_days = max(1.0, days_t - prev_days)
                 dt_years = delta_days / 365.0
-                carry_step = float(df.loc[t, 'Carry Spread']) * dt_years
+                # Pure curve roll-down step (bps): avoids double-counting absolute carry level
                 roll_step = (float(df.loc[t, 'Carry Spread']) - float(df.loc[prev_t, 'Carry Spread'])) * dt_years
             else:
-                dt_years = max(1.0, days_t) / 365.0
-                carry_step = float(df.loc[t, 'Carry Spread']) * dt_years
                 roll_step = 0.0
-            df.loc[t, 'Roll-Down P&L'] = (carry_step + roll_step) * 100.0
+            df.loc[t, 'Roll-Down P&L'] = round(roll_step * 100.0, 2)
 
         # ── Composite Signal ────────────────────────────────────────
         scores = []
+        labels = []
         for t in df.index:
-            score = 0.0
-            z = df.loc[t, 'Z-Score (1Y)']
-            if z < -1.5:
-                score += min(3.0, abs(z) * 1.5)
-            elif z > 1.5:
-                score -= min(3.0, z * 1.5)
-            else:
-                score -= z * 0.3
-
-            bz = df.loc[t, 'Basis Z-Score']
-            if pd.isna(bz) or bz is None:
-                pass
-            elif bz < -1.5:
-                score += min(2.0, abs(bz))
-            elif bz > 1.5:
-                score -= min(2.0, bz)
-            else:
-                score -= bz * 0.2
-
-            cr = df.loc[t, 'Carry-to-Risk'] if 'Carry-to-Risk' in df.columns else 0
-            score += max(-3.0, min(3.0, cr * 0.5))
-
-            rd = df.loc[t, 'Roll-Down P&L'] if 'Roll-Down P&L' in df.columns else 0
-            score += max(-1.0, min(1.0, abs(rd) * 0.05)) if rd > 0 else max(-1.0, min(1.0, abs(rd) * 0.05)) * -1
-
-            mom1 = df.loc[t, 'Forward Momentum 1M']
-            if mom1 < -0.05 and z < -1.0:
-                score += 1.0
-            elif mom1 > 0.05 and z > 1.0:
-                score -= 1.0
-
-            score = max(-10, min(10, round(score, 1)))
-            scores.append(score)
+            sc, lbl = self.score_tenor_signal(
+                z_score=df.loc[t, 'Z-Score (1Y)'],
+                basis_z=df.loc[t, 'Basis Z-Score'],
+                roll_down_bps=df.loc[t, 'Roll-Down P&L'],
+                mom_1m=df.loc[t, 'Forward Momentum 1M'],
+            )
+            scores.append(sc)
+            labels.append(lbl)
 
         df['Composite Signal'] = scores
-        df['Signal Label'] = df['Composite Signal'].apply(
-            lambda x: 'BUY' if x >= 3 else 'SELL' if x <= -3 else 'WATCH' if abs(x) >= 1 else 'NEUTRAL'
-        )
+        df['Signal Label'] = labels
 
         # ── Curve Trade Signals ─────────────────────────────────────
         self.curve_slope = None
@@ -591,13 +628,10 @@ class ForwardScanner:
                 except Exception:
                     pass
             if slope_series is not None and len(slope_series.dropna()) > 20:
-                self.slope_zscore = (self.curve_slope - slope_series.mean()) / slope_series.std()
-                if self.slope_zscore < -1.5:
-                    self.curve_signal = 'FLATTENER'
-                elif self.slope_zscore > 1.5:
-                    self.curve_signal = 'STEEPENER'
-                else:
-                    self.curve_signal = 'NEUTRAL'
+                slope_std = float(slope_series.std())
+                if slope_std > 1e-9 and not pd.isna(slope_std):
+                    self.slope_zscore = (self.curve_slope - float(slope_series.mean())) / slope_std
+                    self.curve_signal = self.classify_curve_signal(self.slope_zscore)
             self.curve_slope = round(self.curve_slope, 3)
             if self.slope_zscore is not None:
                 self.slope_zscore = round(self.slope_zscore, 2)

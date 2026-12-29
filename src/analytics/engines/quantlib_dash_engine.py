@@ -204,6 +204,8 @@ def run_turn_analyzer_backend(
         'df_turns': normalise_df(res.get('df_turns')),
         'df_analogs': normalise_df(res.get('df_analogs')),
         'df_ladder': normalise_df(res.get('df_ladder')),
+        'turn_trade_ideas': res.get('turn_trade_ideas') or [],
+        'high_conviction_turn_count': int(res.get('high_conviction_turn_count') or 0),
         'fig_ladder': res.get('fig_ladder'),
         'fig_turns': res.get('fig_turns'),
         'broken_res': res.get('broken_res') or {},

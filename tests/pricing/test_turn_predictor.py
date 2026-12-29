@@ -332,4 +332,89 @@ def test_usdjpy_friday_quote_anchor_prevents_holiday_shift_sign_flip(monkeypatch
     assert ye["Source"] == "market_implied_live"
     assert float(ye["Jump (bps)"]) < -100.0
     assert float(jan_me["Jump (bps)"]) > -100.0
+    assert "Trade Signal" in df_t.columns
+    assert "Conviction" in df_t.columns
+    assert "Edge (pips)" in df_t.columns
+    assert isinstance(res.get("turn_trade_ideas"), list)
+    assert isinstance(res.get("high_conviction_turn_count"), int)
+    assert any(it["trade_conviction"] == "HIGH" for it in res["turn_trade_ideas"])
+
+
+def test_turn_trade_idea_classification_and_ui_card():
+    """TurnPredictor classifies |Rich/Cheap| >= 50 bps as HIGH BUY/SELL TURN and 25-50 bps as WATCH."""
+    high_sell = TurnPredictor.classify_turn_trade_idea(
+        {"pair": "USDJPY", "turn_days": 5, "market_implied_bps": -125.5, "rich_cheap_bps": 76.7},
+        spot=155.0,
+    )
+    assert high_sell["trade_signal"] == "SELL TURN"
+    assert high_sell["trade_conviction"] == "HIGH"
+    assert high_sell["expected_edge_bps"] == 76.7
+    assert high_sell["expected_edge_pips"] > 0
+
+    high_buy = TurnPredictor.classify_turn_trade_idea(
+        {"pair": "USDCNH", "turn_days": 1, "market_implied_bps": -110.2, "rich_cheap_bps": -115.8},
+        spot=6.70,
+    )
+    assert high_buy["trade_signal"] == "BUY TURN"
+    assert high_buy["trade_conviction"] == "HIGH"
+
+    watch_buy = TurnPredictor.classify_turn_trade_idea(
+        {"pair": "USDHKD", "turn_days": 3, "market_implied_bps": 2.2, "rich_cheap_bps": -29.9},
+        spot=7.84,
+    )
+    assert watch_buy["trade_signal"] == "WATCH BUY"
+    assert watch_buy["trade_conviction"] == "WATCH"
+
+    neutral = TurnPredictor.classify_turn_trade_idea(
+        {"pair": "USDJPY", "turn_days": 3, "market_implied_bps": -15.0, "rich_cheap_bps": -10.0},
+        spot=155.0,
+    )
+    assert neutral["trade_signal"] == "NEUTRAL"
+    assert neutral["trade_conviction"] == "NONE"
+
+    no_strip = TurnPredictor.classify_turn_trade_idea(
+        {"pair": "USDJPY", "turn_days": 3, "market_implied_bps": None, "rich_cheap_bps": None},
+        spot=155.0,
+    )
+    assert no_strip["trade_signal"] == "NEUTRAL"
+    assert no_strip["expected_edge_pips"] is None
+
+
+def test_forward_scanner_scoring_is_symmetric_without_negative_carry_short_bias():
+    """Cheap tenors (Z < -1.5) emit BUY even on negative-carry pairs, and curve signal is mean-reverting."""
+    from src.strategies.fwdscanner import ForwardScanner
+
+    # Marginal 1.6σ alone without basis/momentum confirmation stays WATCH (avoids low-conviction churn)
+    score_watch, lbl_watch = ForwardScanner.score_tenor_signal(
+        z_score=-1.6, basis_z=0.0, roll_down_bps=0.0, mom_1m=0.0
+    )
+    assert 1.0 <= score_watch < 3.0
+    assert lbl_watch == "WATCH"
+
+    # Strong cheap extreme (or Z + Basis confirmation) fires BUY even on negative-carry pairs
+    score_cheap, lbl_cheap = ForwardScanner.score_tenor_signal(
+        z_score=-2.4, basis_z=-0.5, roll_down_bps=0.0, mom_1m=-0.02
+    )
+    assert score_cheap >= 3.0
+    assert lbl_cheap == "BUY"
+
+    score_rich, lbl_rich = ForwardScanner.score_tenor_signal(
+        z_score=2.4, basis_z=0.5, roll_down_bps=0.0, mom_1m=0.02
+    )
+    assert score_rich <= -3.0
+    assert lbl_rich == "SELL"
+    assert math.isclose(score_cheap, -score_rich, abs_tol=1e-9)
+
+    score_flat, lbl_flat = ForwardScanner.score_tenor_signal(
+        z_score=0.0, basis_z=0.0, roll_down_bps=0.0, mom_1m=0.0
+    )
+    assert score_flat == 0.0
+    assert lbl_flat == "NEUTRAL"
+
+    # Mean-reverting curve signal at 2.0 sigma threshold
+    assert ForwardScanner.classify_curve_signal(-2.5) == "STEEPENER"
+    assert ForwardScanner.classify_curve_signal(2.5) == "FLATTENER"
+    assert ForwardScanner.classify_curve_signal(-1.6) == "NEUTRAL"
+    assert ForwardScanner.classify_curve_signal(1.6) == "NEUTRAL"
+
 

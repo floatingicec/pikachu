@@ -882,6 +882,9 @@ class FXPointsEngine:
                     "Jump (bps)": t.get("jump_rate_bps", 0.0),
                     "Active Rate (bps)": t.get("jump_rate_bps", 0.0),
                     "Rich/Cheap (bps)": t.get("rich_cheap_bps"),
+                    "Trade Signal": t.get("trade_signal", "NEUTRAL"),
+                    "Conviction": t.get("trade_conviction", "NONE"),
+                    "Edge (pips)": t.get("expected_edge_pips"),
                     "Jump (pips)": t.get("jump_points", 0.0),
                     "Source": t.get("source", ""),
                     "Obs": t.get("n_obs", 0),
@@ -890,6 +893,35 @@ class FXPointsEngine:
                 for t in resolved_turns
             ]
         )
+
+        turn_trade_ideas = sorted(
+            [
+                {
+                    "pair": clean_pair,
+                    "turn_start": str(t.get("turn_start", "")),
+                    "turn_end": str(t.get("turn_end", "")),
+                    "signature": str(t.get("signature", t.get("turn_type", ""))),
+                    "turn_days": int(t.get("turn_days", 1)),
+                    "trade_signal": str(t.get("trade_signal", "NEUTRAL")),
+                    "trade_conviction": str(t.get("trade_conviction", "NONE")),
+                    "trade_action": str(t.get("trade_action", "")),
+                    "prior_rate_bps": t.get("prior_rate_bps"),
+                    "market_implied_bps": t.get("market_implied_bps"),
+                    "rich_cheap_bps": t.get("rich_cheap_bps"),
+                    "expected_edge_bps": t.get("expected_edge_bps"),
+                    "expected_edge_pips": t.get("expected_edge_pips"),
+                    "source": str(t.get("source", "")),
+                    "note": str(t.get("note", "")),
+                }
+                for t in resolved_turns
+                if t.get("trade_conviction") in ("HIGH", "WATCH")
+            ],
+            key=lambda item: (
+                0 if item["trade_conviction"] == "HIGH" else 1,
+                -abs(float(item.get("rich_cheap_bps") or 0.0)),
+            ),
+        )
+        high_conviction_turn_count = sum(1 for item in turn_trade_ideas if item["trade_conviction"] == "HIGH")
 
         df_analogs = pd.DataFrame(analogs)
 
@@ -1011,6 +1043,8 @@ class FXPointsEngine:
             "schedule_mode": schedule_mode,
             "turn_count": len(df_turns),
             "analog_count": len(df_analogs),
+            "high_conviction_turn_count": high_conviction_turn_count,
+            "turn_trade_ideas": turn_trade_ideas,
             "df_turns": df_turns,
             "df_analogs": df_analogs,
             "df_ladder": df_ladder,

@@ -1179,6 +1179,86 @@ class TurnPredictor:
         return call_by_date, call_by_sig
 
     @classmethod
+    def classify_turn_trade_idea(
+        cls,
+        turn_rec: dict[str, Any],
+        *,
+        spot: float | None = None,
+        pair: str | None = None,
+        day_count_basis: float | None = None,
+        high_conviction_bps: float = 50.0,
+        watch_bps: float = 25.0,
+    ) -> dict[str, Any]:
+        """Classify a resolved turn's Rich/Cheap spread into a desk-ready trade signal.
+
+        Convention:
+          rich_cheap_bps = market_implied_bps - prior_rate_bps.
+          - rich_cheap_bps >= +50 bps: market prices the turn too high vs historical prior -> SELL TURN
+          - rich_cheap_bps <= -50 bps: market prices the turn too negative/low vs prior -> BUY TURN
+          - 25 <= |rich_cheap_bps| < 50 bps: WATCH SELL / WATCH BUY
+          - < 25 bps or no live strip: NEUTRAL
+        """
+        rc_raw = turn_rec.get("rich_cheap_bps")
+        implied_raw = turn_rec.get("market_implied_bps")
+        if rc_raw is None or implied_raw is None:
+            return {
+                "trade_signal": "NEUTRAL",
+                "trade_conviction": "NONE",
+                "trade_action": "Model Prior Only (no live strip)",
+                "expected_edge_bps": None,
+                "expected_edge_pips": None,
+            }
+
+        rc = float(rc_raw)
+        abs_rc = abs(rc)
+        clean = _clean_pair_code(pair or turn_rec.get("pair") or "USDJPY")
+        eff_spot = float(spot) if (spot is not None and float(spot) > 0) else float(turn_rec.get("spot") or 0.0)
+        t_days = int(turn_rec.get("turn_days") or turn_rec.get("accrual_days") or 1)
+        edge_pips: float | None = None
+        if eff_spot > 0:
+            edge_pips = round(
+                abs(
+                    FXForwardPricer.turn_jump_to_points(
+                        spot=eff_spot,
+                        jump_rate_bps=abs_rc,
+                        pair=clean,
+                        turn_days=t_days,
+                        day_count_basis=day_count_basis,
+                    )
+                ),
+                4,
+            )
+
+        if abs_rc >= high_conviction_bps:
+            if rc > 0:
+                sig = "SELL TURN"
+                action = f"Fade Rich Turn (+{abs_rc:.1f} bps vs prior)"
+            else:
+                sig = "BUY TURN"
+                action = f"Fade Cheap Turn (-{abs_rc:.1f} bps vs prior)"
+            conviction = "HIGH"
+        elif abs_rc >= watch_bps:
+            if rc > 0:
+                sig = "WATCH SELL"
+                action = f"Monitor Rich Turn (+{abs_rc:.1f} bps vs prior)"
+            else:
+                sig = "WATCH BUY"
+                action = f"Monitor Cheap Turn (-{abs_rc:.1f} bps vs prior)"
+            conviction = "WATCH"
+        else:
+            sig = "NEUTRAL"
+            action = "Fairly Priced vs Prior"
+            conviction = "NONE"
+
+        return {
+            "trade_signal": sig,
+            "trade_conviction": conviction,
+            "trade_action": action,
+            "expected_edge_bps": round(abs_rc, 2),
+            "expected_edge_pips": edge_pips,
+        }
+
+    @classmethod
     def _apply_turn_tiers(
         cls,
         pred: dict[str, Any],
@@ -1213,6 +1293,14 @@ class TurnPredictor:
         out["prior_source"] = str(pred.get("source", ""))
         out["market_implied_bps"] = implied_bps
         out["rich_cheap_bps"] = round(implied_bps - prior_bps, 2) if implied_bps is not None else None
+        out.update(
+            cls.classify_turn_trade_idea(
+                out,
+                spot=spot,
+                pair=clean,
+                day_count_basis=day_count_basis,
+            )
+        )
         return out
 
     @classmethod
