@@ -193,9 +193,14 @@
       "exclusive_globs": [
         "src/pricing/rates/**",
         "src/analytics/engines/rates_forward_rv_engine.py",
+        "tests/pricing/rates/fixing_predictor/**",
         "tests/pricing/test_forward_rv_grid.py",
         "tests/pricing/test_rolldown_matrix_realised_vol.py",
         "tests/pricing/test_curve_history_allow_ingest.py",
+        "tests/pricing/test_cross_market_beta_spread.py",
+        "tests/pricing/test_multi_window_regression.py",
+        "tests/pricing/test_curve_dynamics.py",
+        "tests/pricing/test_rates_quant_*.py",
         "tests/pricing/test_*rates*",
         "docs/superpowers/plans/2026-12-29-forward-rv-grid.md",
         ".superpowers/sdd/**"
@@ -231,7 +236,7 @@
         "src/dash_app/tabs/curve_monitor_tab.py",
         "src/dash_app/components/curve_hub_renderers.py",
         "src/dash_app/tabs/cb_policy_tab.py",
-        "src/analytics/engines/rate_decision.py",
+        "src/strategies/rate_decision.py",
         "src/dash_app/tabs/singapore_rates_tab.py",
         "src/dash_app/tabs/interbank_liquidity_tab.py",
         "src/dash_app/tabs/india_rates_tab.py",
@@ -241,12 +246,14 @@
         "src/dash_app/tabs/vol_lab_tab.py",
         "src/dash_app/tabs/rates_tab.py",
         "src/dash_app/tabs/quantlib_tab.py",
-        "src/dash_app/router.py"
+        "src/dash_app/router.py",
+        "tests/dash_app/test_rates_pages_*.py",
+        "tests/unit/test_rates_desk_chrome.py",
+        "tests/unit/test_rate_decision*.py"
       ],
       "current_dirty_files": [],
       "committed_pending_merge": [],
       "do_not_touch": [
-        "U:\\PythonN/**",
         "src/pricing/rates/**",
         "src/pricing/turn_predictor.py",
         "src/core/copilot_graph.py",

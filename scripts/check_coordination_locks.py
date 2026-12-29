@@ -85,6 +85,9 @@ def find_owning_streams(path_str: str, locks: dict) -> List[str]:
 
 def check_file_for_stream(path_str: str, stream: str, locks: dict) -> Tuple[str, str]:
     """Return (verdict, reason) where verdict is OK, WARN, or BLOCKED."""
+    raw_lower = path_str.strip().strip('"').replace("\\", "/").lower()
+    if raw_lower.startswith("u:/pythonn"):
+        return "BLOCKED", "U:\\PythonN is archived read-only; edit C:\\PythonN instead"
     norm = normalize_path(path_str)
     streams = locks["streams"]
     if stream not in streams:
