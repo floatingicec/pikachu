@@ -180,3 +180,225 @@ def build_synced_valid_routes(base_labels: Mapping[str, str]) -> Dict[str, str]:
             slug = route.strip("/").replace("-", " ").replace("_", " ").strip()
             routes[route] = slug.title() if slug else str(mod_name).replace("_tab", "").title()
     return routes
+
+
+DESK_COMMAND_SPECS: Dict[str, Dict[str, Any]] = {
+    "/backtest": {
+        "label": "Strategy Backtester",
+        "subtabs": ("bt-tab-matrix", "bt-tab-single", "bt-tab-robustness"),
+        "default_subtab": "bt-tab-matrix",
+        "subtab_aliases": {
+            "matrix": "bt-tab-matrix",
+            "single": "bt-tab-single",
+            "robustness": "bt-tab-robustness",
+        },
+        "param_keys": (
+            "start_date", "end_date", "asset_classes", "fx_pairs", "rates_curves",
+            "windows", "strategy_focus", "entry_mode", "signal_name", "sampling_mode",
+            "strike_mode", "floating_roll_days", "moneyness_mode", "hedge_mode",
+            "fly_weight_mode", "spot_tc_bps", "em_spot_tc_bps", "target_vol",
+            "symbol", "strategy", "mode", "initial_capital", "commission_bps",
+            "roll_mode", "roll_value_bps", "strategy_params",
+        ),
+    },
+    "/rates": {
+        "label": "Rates Analytics",
+        "subtabs": (
+            "tab-irs", "tab-swaptions", "tab-inflation", "tab-bond", "tab-cb",
+            "tab-cycle", "tab-taylor", "tab-rolldown", "tab-pca-rv",
+            "tab-em-factor", "tab-butterflies", "tab-fixing-predictor",
+        ),
+        "default_subtab": "tab-rolldown",
+        "subtab_aliases": {
+            "irs": "tab-irs", "swaptions": "tab-swaptions", "inflation": "tab-inflation",
+            "bond": "tab-bond", "cb": "tab-cb", "cycle": "tab-cycle",
+            "taylor": "tab-taylor", "rolldown": "tab-rolldown", "pca_rv": "tab-pca-rv",
+            "em_factor": "tab-em-factor", "butterflies": "tab-butterflies",
+            "fixing": "tab-fixing-predictor",
+        },
+        "param_keys": ("currency",),
+    },
+    "/rates-rv": {
+        "label": "RiskV Pre-Trade Analytics",
+        "subtabs": (),
+        "default_subtab": None,
+        "subtab_aliases": {},
+        "param_keys": ("currency", "model", "xccy_pair"),
+    },
+    "/curve-hub": {
+        "label": "Curve Hub",
+        "subtabs": (
+            "curve-hub-tab-explorer",
+            "curve-hub-tab-spreads",
+            "curve-hub-tab-ops",
+        ),
+        "default_subtab": "curve-hub-tab-explorer",
+        "subtab_aliases": {
+            "ch-tab-explorer": "curve-hub-tab-explorer",
+            "ch-tab-spreads": "curve-hub-tab-spreads",
+            "ch-tab-ops": "curve-hub-tab-ops",
+            "explorer": "curve-hub-tab-explorer",
+            "spreads": "curve-hub-tab-spreads",
+            "ops": "curve-hub-tab-ops",
+        },
+        "param_keys": ("curve_key", "view_mode"),
+    },
+    "/cb-policy": {
+        "label": "CB Policy Tracker",
+        "subtabs": ("cb-tab-market", "cb-tab-hawk-dove", "cb-tab-taylor"),
+        "default_subtab": "cb-tab-market",
+        "subtab_aliases": {
+            "market": "cb-tab-market",
+            "hawk_dove": "cb-tab-hawk-dove",
+            "hawk-dove": "cb-tab-hawk-dove",
+            "taylor": "cb-tab-taylor",
+        },
+        "param_keys": ("country",),
+    },
+    "/fxvol": {
+        "label": "FX Volatility",
+        "subtabs": (
+            "tab-vol-mon", "tab-rv-mon", "tab-vol-carry", "tab-vol-cone",
+            "tab-correlation", "tab-options-scanners", "tab-visual-structuring",
+            "tab-vol-backtest", "tab-macro-carry", "tab-microstructure",
+            "tab-crowded-trades", "tab-bimodal-event",
+        ),
+        "default_subtab": None,
+        "subtab_aliases": {
+            "vol_mon": "tab-vol-mon", "rv_mon": "tab-rv-mon",
+            "vol_carry": "tab-vol-carry", "vol_cone": "tab-vol-cone",
+            "correlation": "tab-correlation", "options_scanners": "tab-options-scanners",
+            "visual_structuring": "tab-visual-structuring",
+            "vol_backtest": "tab-vol-backtest", "macro_carry": "tab-macro-carry",
+            "microstructure": "tab-microstructure", "crowded_trades": "tab-crowded-trades",
+            "bimodal_event": "tab-bimodal-event",
+        },
+        "param_keys": ("pair", "tenor"),
+    },
+    "/fx-carry": {
+        "label": "FX Carry Model",
+        "subtabs": ("fx-carry-overview-tab", "fx-carry-lab-tab"),
+        "default_subtab": None,
+        "subtab_aliases": {
+            "overview": "fx-carry-overview-tab",
+            "lab": "fx-carry-lab-tab",
+        },
+        "param_keys": ("pair", "lookback_days"),
+    },
+    "/portfolio": {
+        "label": "Portfolio Manager",
+        "subtabs": (
+            "tab-blotter", "tab-pnl", "tab-risk",
+            "tab-journal", "tab-opt", "tab-ai",
+        ),
+        "default_subtab": None,
+        "subtab_aliases": {
+            "blotter": "tab-blotter", "pnl": "tab-pnl", "risk": "tab-risk",
+            "journal": "tab-journal", "opt": "tab-opt", "optimizer": "tab-opt",
+            "ai": "tab-ai",
+        },
+        "param_keys": ("portfolio_name", "optimizer"),
+    },
+}
+
+
+def _normalize_subtab(spec: Mapping[str, Any], subtab: Optional[str]) -> Optional[str]:
+    """Resolve subtab aliases case-insensitively and validate against desk spec."""
+    valid_subtabs = tuple(spec.get("subtabs") or ())
+    if subtab is None or not str(subtab).strip():
+        return spec.get("default_subtab")
+    raw = str(subtab).strip()
+    lower = raw.lower()
+    aliases = {str(k).lower(): v for k, v in (spec.get("subtab_aliases") or {}).items()}
+    if lower in aliases:
+        return aliases[lower]
+    valid_map = {s.lower(): s for s in valid_subtabs}
+    if lower in valid_map:
+        return valid_map[lower]
+    if not valid_subtabs:
+        return None
+    raise ValueError(f"Unsupported subtab '{raw}' for {spec.get('label')}; allowed: {valid_subtabs}")
+
+
+def _normalize_desk_params(
+    raw_params: Optional[Mapping[str, Any]],
+    allowed_keys: Sequence[str],
+) -> Dict[str, Any]:
+    """Filter to allowed desk param keys and normalize FX, currency, curve, and mode values."""
+    if not raw_params:
+        return {}
+    allowed = set(allowed_keys)
+    norm: Dict[str, Any] = {}
+    for key, val in raw_params.items():
+        if key not in allowed or val is None:
+            continue
+        if key in ("pair", "xccy_pair"):
+            norm[key] = normalize_fx_pair_code(str(val))
+        elif key == "fx_pairs":
+            norm[key] = [normalize_fx_pair_code(str(p)) for p in val]
+        elif key in ("currency", "country", "tenor"):
+            norm[key] = str(val).strip().upper()
+        elif key == "curve_key":
+            norm[key] = re.sub(r"[\s\-]+", "_", str(val).strip().upper())
+        elif key in ("view_mode", "optimizer", "model"):
+            norm[key] = str(val).strip().lower()
+        elif key == "lookback_days":
+            norm[key] = max(1, int(val))
+        elif key == "portfolio_name":
+            norm[key] = str(val).strip()
+        elif key == "symbol":
+            norm[key] = normalize_bloomberg_symbol(str(val))
+        elif key == "windows":
+            norm[key] = [normalize_backtest_horizon(str(w)) for w in val]
+        else:
+            norm[key] = val
+    return norm
+
+
+def build_desk_page_command(
+    target_route: str,
+    params: Optional[Mapping[str, Any]] = None,
+    subtab: Optional[str] = None,
+    action: str = "configure",
+    auto_run: bool = True,
+) -> CopilotPageCommand:
+    """Build a validated, normalized CopilotPageCommand for a registered desk route."""
+    clean_route = str(target_route or "").strip().lower()
+    if clean_route and not clean_route.startswith("/"):
+        clean_route = "/" + clean_route
+    spec = DESK_COMMAND_SPECS.get(clean_route)
+    if spec is None:
+        supported = ", ".join(sorted(DESK_COMMAND_SPECS))
+        raise ValueError(f"Unsupported desk route '{target_route}'. Supported: {supported}")
+    norm_subtab = _normalize_subtab(spec, subtab)
+    norm_params = _normalize_desk_params(params, spec["param_keys"])
+    return CopilotPageCommand(
+        target_route=clean_route,
+        subtab=norm_subtab,
+        action=str(action or "configure").strip(),
+        params=norm_params,
+        auto_run=bool(auto_run),
+    )
+
+
+def consume_copilot_page_command(
+    cmd_data: Any,
+    expected_route: str,
+) -> Optional[Dict[str, Any]]:
+    """Return structured command dict when target_route matches expected_route, else None."""
+    if not isinstance(cmd_data, Mapping):
+        return None
+    target = str(cmd_data.get("target_route") or "").strip().lower()
+    expected = str(expected_route or "").strip().lower()
+    if expected and not expected.startswith("/"):
+        expected = "/" + expected
+    if not target or target != expected:
+        return None
+    raw_params = cmd_data.get("params")
+    return {
+        "command_id": cmd_data.get("command_id"),
+        "subtab": cmd_data.get("subtab"),
+        "action": cmd_data.get("action", "configure"),
+        "params": dict(raw_params) if isinstance(raw_params, Mapping) else {},
+        "auto_run": bool(cmd_data.get("auto_run", True)),
+    }

@@ -20,6 +20,8 @@ from pydantic import BaseModel, Field
 
 from src.core.copilot_commands import (
     CopilotPageCommand,
+    DESK_COMMAND_SPECS,
+    build_desk_page_command,
     build_matrix_cache_key,
     build_synced_valid_routes,
     match_matrix_row_index,
@@ -736,10 +738,192 @@ def plot_backtest_equity_curve(
     return _format_action_result(action, f"Generated cumulative spot equity & drawdown curve for **{strat_key.upper()}** on **{clean_sym}**.")
 
 
+# ---------------------------------------------------------------------------
+# Multi-Desk Page Command Relay Schemas & Tools
+# ---------------------------------------------------------------------------
+
+class ConfigureRatesPageInput(BaseModel):
+    currency: str = Field(default="USD", description="Rates curve currency code, e.g. 'USD', 'EUR', 'JPY', 'KRW'.")
+    subtab: str = Field(default="tab-rolldown", description="Target /rates subtab id (e.g. 'tab-rolldown', 'tab-pca-rv', 'tab-butterflies', 'tab-irs').")
+
+
+class ConfigureRatesRvPageInput(BaseModel):
+    currency: str = Field(default="USD", description="Primary rates RV currency code, e.g. 'USD', 'EUR', 'JPY'.")
+    model: str = Field(default="pca_3f", description="Relative-value model identifier, e.g. 'pca_3f', 'nelson_siegel'.")
+    xccy_pair: str = Field(default="USDKRW", description="Cross-currency basis pair, e.g. 'USDKRW', 'EURUSD', 'USDJPY'.")
+
+
+class ConfigureCurveHubPageInput(BaseModel):
+    curve_key: str = Field(default="USD_SOFR", description="Canonical curve key, e.g. 'USD_SOFR', 'EUR_ESTR', 'KRW_CRS'.")
+    subtab: str = Field(
+        default="curve-hub-tab-explorer",
+        description="Target /curve-hub subtab id ('curve-hub-tab-explorer', 'curve-hub-tab-spreads', 'curve-hub-tab-ops'; aliases 'ch-tab-*' accepted).",
+    )
+    view_mode: str = Field(default="par", description="Curve quote view mode: 'par', 'zero', or 'forward'.")
+
+
+class ConfigureCbPolicyPageInput(BaseModel):
+    country: str = Field(default="US", description="Central bank country/jurisdiction code, e.g. 'US', 'EU', 'JP', 'UK', 'KR'.")
+    subtab: str = Field(default="cb-tab-market", description="Target /cb-policy subtab id: 'cb-tab-market', 'cb-tab-hawk-dove', or 'cb-tab-taylor'.")
+
+
+class ConfigureFxVolPageInput(BaseModel):
+    pair: str = Field(default="USDJPY", description="FX currency pair, e.g. 'USDJPY', 'EURUSD', 'USDKRW'.")
+    tenor: str = Field(default="3M", description="Option volatility tenor, e.g. '1M', '3M', '6M', '1Y'.")
+    subtab: Optional[str] = Field(default=None, description="Optional /fxvol subtab id (e.g. 'tab-vol-mon', 'tab-vol-carry', 'tab-rv-mon').")
+
+
+class ConfigureFxCarryPageInput(BaseModel):
+    pair: str = Field(default="USDJPY", description="FX carry pair, e.g. 'USDJPY', 'AUDJPY', 'USDMXN'.")
+    lookback_days: int = Field(default=252, description="Historical lookback window in trading days (default: 252).")
+    subtab: Optional[str] = Field(default=None, description="Optional /fx-carry subtab id: 'fx-carry-overview-tab' or 'fx-carry-lab-tab'.")
+
+
+class ConfigurePortfolioPageInput(BaseModel):
+    portfolio_name: Optional[str] = Field(default=None, description="Optional portfolio/book name to focus.")
+    optimizer: str = Field(default="erc", description="Portfolio optimizer method, e.g. 'erc', 'hrp', 'mvo', 'min_var'.")
+    subtab: Optional[str] = Field(default=None, description="Optional /portfolio subtab id (e.g. 'tab-blotter', 'tab-pnl', 'tab-risk', 'tab-opt').")
+
+
+def _emit_desk_relay(
+    route: str,
+    params: Dict[str, Any],
+    subtab: Optional[str],
+    summary: str,
+    action: str = "configure",
+    auto_run: bool = True,
+) -> str:
+    """Emit paired navigate + page_command UIActions for any registered DESK_COMMAND_SPECS route."""
+    cmd = build_desk_page_command(
+        target_route=route,
+        params=params,
+        subtab=subtab,
+        action=action,
+        auto_run=auto_run,
+    )
+    label = DESK_COMMAND_SPECS[route]["label"]
+    nav_action = UIAction(
+        action_type="navigate",
+        payload={"route": route, "title": label},
+        description=f"Navigated to {label} ({route})",
+    )
+    cmd_action = UIAction(
+        action_type="page_command",
+        payload=cmd.model_dump(),
+        description=f"Dispatched {cmd.action} to {route} (subtab={cmd.subtab})",
+    )
+    return _format_actions_result([nav_action, cmd_action], summary)
+
+
+@tool("configure_rates_page", args_schema=ConfigureRatesPageInput)
+def configure_rates_page(currency: str = "USD", subtab: str = "tab-rolldown") -> str:
+    """Navigate to /rates, select the requested subtab, and prefill the currency."""
+    params = {"currency": currency}
+    return _emit_desk_relay(
+        "/rates",
+        params,
+        subtab,
+        f"Opening **[Rates Analytics](/rates)** (`{subtab}`) for currency `{currency.upper()}`.",
+    )
+
+
+@tool("configure_rates_rv_page", args_schema=ConfigureRatesRvPageInput)
+def configure_rates_rv_page(currency: str = "USD", model: str = "pca_3f", xccy_pair: str = "USDKRW") -> str:
+    """Navigate to /rates-rv and configure currency, RV model, and cross-currency basis pair."""
+    params = {"currency": currency, "model": model, "xccy_pair": xccy_pair}
+    pair_norm = normalize_fx_pair_code(xccy_pair)
+    return _emit_desk_relay(
+        "/rates-rv",
+        params,
+        None,
+        f"Opening **[RiskV Pre-Trade Analytics](/rates-rv)** (`{currency.upper()}`, model `{model.lower()}`, xccy `{pair_norm}`).",
+    )
+
+
+@tool("configure_curve_hub_page", args_schema=ConfigureCurveHubPageInput)
+def configure_curve_hub_page(
+    curve_key: str = "USD_SOFR",
+    subtab: str = "curve-hub-tab-explorer",
+    view_mode: str = "par",
+) -> str:
+    """Navigate to /curve-hub, switch subtab, and select curve key and quote view mode."""
+    params = {"curve_key": curve_key, "view_mode": view_mode}
+    return _emit_desk_relay(
+        "/curve-hub",
+        params,
+        subtab,
+        f"Opening **[Curve Hub](/curve-hub)** (`{curve_key.upper()}`, mode `{view_mode.lower()}`).",
+    )
+
+
+@tool("configure_cb_policy_page", args_schema=ConfigureCbPolicyPageInput)
+def configure_cb_policy_page(country: str = "US", subtab: str = "cb-tab-market") -> str:
+    """Navigate to /cb-policy, switch subtab, and select central bank country."""
+    params = {"country": country}
+    return _emit_desk_relay(
+        "/cb-policy",
+        params,
+        subtab,
+        f"Opening **[CB Policy Tracker](/cb-policy)** (`{subtab}`) for `{country.upper()}`.",
+    )
+
+
+@tool("configure_fxvol_page", args_schema=ConfigureFxVolPageInput)
+def configure_fxvol_page(pair: str = "USDJPY", tenor: str = "3M", subtab: Optional[str] = None) -> str:
+    """Navigate to /fxvol and configure FX pair, tenor, and optional subtab."""
+    params = {"pair": pair, "tenor": tenor}
+    pair_norm = normalize_fx_pair_code(pair)
+    return _emit_desk_relay(
+        "/fxvol",
+        params,
+        subtab,
+        f"Opening **[FX Volatility](/fxvol)** for `{pair_norm}` `{tenor.upper()}`.",
+    )
+
+
+@tool("configure_fx_carry_page", args_schema=ConfigureFxCarryPageInput)
+def configure_fx_carry_page(pair: str = "USDJPY", lookback_days: int = 252, subtab: Optional[str] = None) -> str:
+    """Navigate to /fx-carry and configure FX pair, lookback window, and optional subtab."""
+    params = {"pair": pair, "lookback_days": lookback_days}
+    pair_norm = normalize_fx_pair_code(pair)
+    return _emit_desk_relay(
+        "/fx-carry",
+        params,
+        subtab,
+        f"Opening **[FX Carry Model](/fx-carry)** for `{pair_norm}` (`{int(lookback_days)}d`).",
+    )
+
+
+@tool("configure_portfolio_page", args_schema=ConfigurePortfolioPageInput)
+def configure_portfolio_page(
+    portfolio_name: Optional[str] = None,
+    optimizer: str = "erc",
+    subtab: Optional[str] = None,
+) -> str:
+    """Navigate to /portfolio and configure target portfolio, optimizer method, and optional subtab."""
+    params: Dict[str, Any] = {"optimizer": optimizer}
+    if portfolio_name is not None:
+        params["portfolio_name"] = portfolio_name
+    label = f" (`{portfolio_name}`)" if portfolio_name else ""
+    return _emit_desk_relay(
+        "/portfolio",
+        params,
+        subtab,
+        f"Opening **[Portfolio Manager](/portfolio)**{label} with optimizer `{optimizer.lower()}`.",
+    )
+
+
 # List of all UI tools
 COPILOT_UI_TOOLS = [
     navigate_to_tab,
     configure_backtest_page,
+    configure_rates_page,
+    configure_rates_rv_page,
+    configure_curve_hub_page,
+    configure_cb_policy_page,
+    configure_fxvol_page,
+    configure_fx_carry_page,
+    configure_portfolio_page,
     apply_dashboard_filter,
     plot_quick_chart,
     trigger_alert_modal,

@@ -20,7 +20,7 @@ from dash import ALL, Input, Output, State, callback, callback_context, dcc, htm
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 
-from src.core.copilot_commands import extract_page_command
+from src.core.copilot_commands import DESK_COMMAND_SPECS, extract_page_command
 from src.core.copilot_context import CopilotContextResolver
 from src.core.copilot_graph import run_copilot
 from src.core.copilot_session_manager import CopilotSessionManager
@@ -934,6 +934,30 @@ def handle_copilot_chat(
 # Action Bus Dispatcher Callback
 # ---------------------------------------------------------------------------
 
+def _render_page_command_badge(cmd: Dict[str, Any]) -> Any:
+    """Render a compact status badge notification showing target desk label and applied params."""
+    route = str(cmd.get("target_route") or "").strip().lower()
+    spec = DESK_COMMAND_SPECS.get(route)
+    label = spec["label"] if spec else route
+    params = cmd.get("params") if isinstance(cmd.get("params"), dict) else {}
+    param_text = ", ".join(f"{k}={v}" for k, v in params.items()) or "defaults"
+    subtab = cmd.get("subtab")
+    detail = f"{subtab} · {param_text}" if subtab else param_text
+    return dmc.Alert(
+        dmc.Group(
+            gap="xs",
+            children=[
+                dmc.Badge(label, color="teal", variant="filled", size="sm"),
+                dmc.Text(detail, size="xs"),
+            ],
+        ),
+        title="Copilot Desk Relay",
+        color="teal",
+        withCloseButton=True,
+        mb="sm",
+    )
+
+
 def process_action_bus_payload(
     action_bus_data: Optional[Union[Dict[str, Any], List[Dict[str, Any]]]],
     current_pathname: Optional[str] = None,
@@ -964,6 +988,14 @@ def process_action_bus_payload(
             target_route = payload.get("route")
             if target_route and target_route != current_pathname:
                 new_pathname = target_route
+
+        elif atype == "page_command":
+            target_route = str(payload.get("target_route") or "").strip().lower()
+            if target_route in DESK_COMMAND_SPECS:
+                if target_route != current_pathname and new_pathname is dash.no_update:
+                    new_pathname = target_route
+                if new_notification is dash.no_update:
+                    new_notification = _render_page_command_badge(payload)
 
         elif atype == "filter":
             target_id = payload.get("component_id")
@@ -998,9 +1030,13 @@ def process_action_bus_payload(
 def extract_page_command_from_action_bus(
     action_bus_data: Optional[Union[Dict[str, Any], List[Dict[str, Any]]]],
 ) -> Any:
-    """Return latest typed page_command payload from the Action Bus, or dash.no_update."""
+    """Return latest typed page_command payload for a registered desk route, or dash.no_update."""
     cmd = extract_page_command(action_bus_data)
-    return cmd if cmd is not None else dash.no_update
+    if cmd is not None:
+        route = str(cmd.get("target_route") or "").strip().lower()
+        if route in DESK_COMMAND_SPECS:
+            return cmd
+    return dash.no_update
 
 
 @callback(
