@@ -7,12 +7,15 @@ import pandas as pd
 
 from src.dash_app.app import app
 from src.dash_app.components.ag_grid import create_ag_grid
+from src.dash_app.components.rates_bg_jobs import get_rates_job_status, submit_rates_job
 from src.analytics.curves.curve_cache_manager import (
     get_monitor_data,
     purge_curve_cache,
     refresh_preloaded_curves,
     toggle_preload,
 )
+
+_MONITOR_JOB_KEY = "curve-monitor-refresh"
 
 
 layout = html.Div(
@@ -120,8 +123,8 @@ layout = html.Div(
             className="text-muted small mb-2",
             children="Selection changes are staged until you apply them.",
         ),
-        dcc.Store(id="monitor-fetch-trigger"),
-        dcc.Store(id="monitor-load-trigger", data=True),
+        dcc.Store(id="monitor-fetch-trigger", storage_type="session"),
+        dcc.Store(id="monitor-load-trigger", storage_type="session", data=True),
         dcc.Loading(
             id="monitor-loading",
             type="dot",
@@ -377,23 +380,15 @@ def trigger_fetch(n_clicks):
 def execute_fetch(trigger_data):
     if not trigger_data:
         return dash.no_update
-    try:
-        result = refresh_preloaded_curves()
-    except Exception as exc:
+    job = submit_rates_job(_MONITOR_JOB_KEY, refresh_preloaded_curves)
+    if job["status"] == "RUNNING":
         return dbc.Alert(
-            f"Curve refresh failed at the unified DAO boundary: {exc}",
-            color="danger",
+            "Curve refresh is already running in the background (single-flight guard active).",
+            color="info",
         )
-    if result.status == "COMPLETED":
-        return dbc.Alert(
-            f"Governed curve refresh completed; {result.records_updated} "
-            "records were updated.",
-            color="success",
-        )
-    detail = result.message or "No additional detail was supplied."
     return dbc.Alert(
-        f"Governed curve refresh {result.status.lower()}: {detail}",
-        color="warning" if result.status in {"UNSUPPORTED", "PARTIAL"} else "danger",
+        "Governed curve refresh submitted in background via single-flight worker.",
+        color="info",
     )
 
 
@@ -485,46 +480,31 @@ def _selected_curve_ids(selected_rows, data) -> set[str]:
     return out
 @app.callback(
     Output("monitor-fetch-status", "children", allow_duplicate=True),
-    [
-        Input("monitor-fetch-btn", "n_clicks"),
-        Input("monitor-refresh-selected-btn", "n_clicks")
-    ],
+    Input("monitor-refresh-selected-btn", "n_clicks"),
     [
         State("monitor-datatable", "selectedRows"),
-        State("monitor-datatable", "rowData")
+        State("monitor-datatable", "rowData"),
     ],
     prevent_initial_call=True,
 )
-def handle_refresh(fetch_clicks, selected_clicks, selected_rows, data):
-    ctx = dash.callback_context
-    if not ctx.triggered:
+def handle_refresh(selected_clicks, selected_rows, data):
+    if not selected_clicks:
         return dash.no_update
-    
-    triggered_id = ctx.triggered[0]['prop_id'].split('.')[0]
-    
     try:
-        from src.analytics.curves.curve_cache_manager import refresh_preloaded_curves, refresh_selected_curves
-        
-        if triggered_id == "monitor-fetch-btn":
-            result = refresh_preloaded_curves()
-        elif triggered_id == "monitor-refresh-selected-btn":
-            curve_ids = sorted(_selected_curve_ids(selected_rows, data))
-            if not curve_ids:
-                return dbc.Alert("No curves selected.", color="warning")
-            result = refresh_selected_curves(tuple(curve_ids))
-        else:
-            return dash.no_update
-            
-        if result.status == "COMPLETED":
+        from src.analytics.curves.curve_cache_manager import refresh_selected_curves
+
+        curve_ids = sorted(_selected_curve_ids(selected_rows, data))
+        if not curve_ids:
+            return dbc.Alert("No curves selected.", color="warning")
+        job = submit_rates_job(_MONITOR_JOB_KEY, refresh_selected_curves, tuple(curve_ids))
+        if job["status"] == "RUNNING":
             return dbc.Alert(
-                f"Governed curve refresh completed; {result.records_updated} "
-                "records were updated.",
-                color="success",
+                "A curve refresh job is already running (single-flight guard active).",
+                color="info",
             )
-        detail = result.message or "No additional detail was supplied."
         return dbc.Alert(
-            f"Governed curve refresh {result.status.lower()}: {detail}",
-            color="warning" if result.status in {"UNSUPPORTED", "PARTIAL"} else "danger",
+            f"Submitted governed refresh for {len(curve_ids)} selected curve(s) in background.",
+            color="info",
         )
     except Exception as exc:
         return dbc.Alert(

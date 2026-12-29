@@ -154,23 +154,43 @@ class RateDecisionEngine:
         rate_source: str = "FF",
         current_target_rate: Optional[float] = None,
         allow_negative_rates: bool = False,
+        cb_code: str = "US",
     ) -> pd.DataFrame:
         """
-        Merges futures prices (Fed Funds or SOFR) with FOMC meeting dates to 
+        Merges USD futures prices (Fed Funds or SOFR) with FOMC meeting dates to 
         calculate implied probability of hikes/cuts at specific meetings.
-        Handles empty and sanitized feeds gracefully without division errors.
+        Fails closed with DataStatus.UNAVAILABLE for non-USD central banks/sources
+        rather than substituting USD futures.
         """
-        # Fetch futures
-        prefix = "FF" if rate_source == "FF" else "SFR" 
+        src_norm = str(rate_source or "").strip().upper()
+        cb_norm = str(cb_code or "US").strip().upper()
+        if cb_norm != "US" or src_norm not in {"FF", "SOFR", "SFR"}:
+            msg = (
+                f"Non-USD meeting probability calculation unavailable for cb_code='{cb_norm}', "
+                f"rate_source='{src_norm}'. Refusing to substitute USD FF/SOFR futures."
+            )
+            logger.warning("DataStatus.UNAVAILABLE: %s", msg)
+            empty_df = pd.DataFrame()
+            empty_df.attrs["data_status"] = "UNAVAILABLE"
+            empty_df.attrs["warning"] = msg
+            return empty_df
+
+        # Fetch USD futures
+        prefix = "FF" if src_norm == "FF" else "SFR"
         tickers = [f"{prefix}{i} Comdty" for i in range(1, 13)]
         try:
             latest_futures = self._latest_prices(tickers)
         except Exception as e:
             logger.warning("Error fetching futures for %s: %s", rate_source, e)
-            return pd.DataFrame()
+            empty_df = pd.DataFrame()
+            empty_df.attrs["data_status"] = "UNAVAILABLE"
+            empty_df.attrs["warning"] = str(e)
+            return empty_df
             
         if latest_futures is None or latest_futures.empty:
-            return pd.DataFrame()
+            empty_df = pd.DataFrame()
+            empty_df.attrs["data_status"] = "UNAVAILABLE"
+            return empty_df
             
         # Fetch meetings
         meetings_df = self.get_cb_meeting_dates()
@@ -219,9 +239,17 @@ class RateDecisionEngine:
             fut_df["Cuts/Hikes (bps)"] = ((fut_df["Implied Rate (%)"] - front_rate) * 100).round(1)
             return fut_df
             
-        # Filter for FOMC meetings
-        fomc_meetings = meetings_df[meetings_df["cb_code"] == "US"].copy() if "cb_code" in meetings_df.columns else meetings_df.copy()
-        if fomc_meetings.empty:
+        # Filter strictly for FOMC (US) meetings; never mix non-US meetings into USD futures
+        if "cb_code" in meetings_df.columns:
+            fomc_meetings = meetings_df[meetings_df["cb_code"].astype(str).str.upper() == "US"].copy()
+            if fomc_meetings.empty:
+                msg = "No US FOMC meeting dates available; refusing to mix non-US meetings into USD futures."
+                logger.warning("DataStatus.UNAVAILABLE: %s", msg)
+                empty_df = pd.DataFrame()
+                empty_df.attrs["data_status"] = "UNAVAILABLE"
+                empty_df.attrs["warning"] = msg
+                return empty_df
+        else:
             fomc_meetings = meetings_df.copy()
             
         fomc_meetings["event_date"] = pd.to_datetime(fomc_meetings["event_date"])

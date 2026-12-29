@@ -22,13 +22,16 @@ import plotly.graph_objects as go
 from src.core.economic_calendar import get_next_cb_meeting
 from src.dash_app.app import cache
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
+from src.dash_app.components.rates_desk_chrome import render_rates_provenance_bar
 from src.dash_app.utils import apply_plotly_theme
+from src.data.access.types import DataStatus
 from src.rag.scorers.hawk_dove_cascade import HawkDoveCascadeScorer
 from src.risk.cb_policy_monitor import (
     CBPolicyMonitor,
     OIS_TENOR_YEARS,
     build_fomc_path_comparison,
 )
+from src.risk.taylor_rule_engine import TaylorRuleEngine
 
 _COMPARE_STYLE: dict[str, tuple[str, str, str]] = {
     "1W": ("1W Ago", "#ffd43b", "dash"),
@@ -68,7 +71,8 @@ def layout():
     return dbc.Container([
         dbc.Tabs([
             dbc.Tab(label="🏦 Market Policy Rates & Yield Paths", tab_id="cb-tab-market", label_class_name="fw-semibold"),
-            dbc.Tab(label="🎙️ Hawk/Dove Speech Classifier & 2-Tier Cascade", tab_id="cb-tab-hawk-dove", label_class_name="fw-semibold"),
+            dbc.Tab(label="🎙️ Hawk/Dove Speech Classifier", tab_id="cb-tab-hawk-dove", label_class_name="fw-semibold"),
+            dbc.Tab(label="📐 Taylor Rule & Policy Neutrality", tab_id="cb-tab-taylor", label_class_name="fw-semibold"),
         ], id="cb-main-tabs", active_tab="cb-tab-market", className="mb-4"),
 
         dcc.Loading(html.Div(id="cb-tab-content")),
@@ -82,6 +86,8 @@ def layout():
 def render_cb_tab(active_tab):
     if active_tab == "cb-tab-hawk-dove":
         return _render_hawk_dove_classifier_view()
+    if active_tab == "cb-tab-taylor":
+        return _render_taylor_neutrality_view()
     return _render_market_rates_view()
 
 
@@ -896,7 +902,34 @@ def _build_policy_view(monitor=None):
 
     global_cb_div = _build_global_cb_snapshots_section(monitor)
 
+    missing_feeds: list[str] = []
+    if not snap or str(snap.get("data_status", "")).upper() == "UNAVAILABLE":
+        missing_feeds.append("Fed Policy Snapshot")
+    if be_df.empty:
+        missing_feeds.append("USD Breakevens")
+    if ry_df.empty:
+        missing_feeds.append("USD Real Yields")
+    if yc.empty:
+        missing_feeds.append("Cross-Currency 2Y Yields")
+
+    raw_status = str((snap or {}).get("data_status", "UNAVAILABLE")).upper()
+    if raw_status == "VALID" and not missing_feeds:
+        prov_status = DataStatus.VALID
+    elif raw_status in {"VALID", "DEGRADED"}:
+        prov_status = DataStatus.DEGRADED
+    else:
+        prov_status = DataStatus.UNAVAILABLE
+
+    prov_bar = render_rates_provenance_bar(
+        status=prov_status,
+        as_of_date=(snap or {}).get("last_updated"),
+        source=(snap or {}).get("source", "CBPolicyMonitor / Live DAO"),
+        snapshot_id="CB-POLICY-LIVE",
+        missing_feeds=missing_feeds or None,
+    )
+
     return html.Div([
+        prov_bar,
         dbc.Row([dbc.Col(fed_div, width=12)], className="mb-4"),
         dbc.Row([dbc.Col(global_cb_div, width=12)], className="mb-4"),
         dbc.Row([dbc.Col(fomc_path_div, width=12)], className="mb-4"),
@@ -997,6 +1030,11 @@ def _render_hawk_dove_classifier_view():
         {"label": "Isabel Schnabel (ECB Board)", "value": "Isabel Schnabel|ECB"},
         {"label": "Andrew Bailey (BoE Governor)", "value": "Andrew Bailey|BoE"},
         {"label": "Kazuo Ueda (BoJ Governor)", "value": "Kazuo Ueda|BoJ"},
+        {"label": "Chia Der Jiun (MAS Managing Director)", "value": "Chia Der Jiun|MAS"},
+        {"label": "Sanjay Malhotra (RBI Governor)", "value": "Sanjay Malhotra|RBI"},
+        {"label": "Pan Gongsheng (PBOC Governor)", "value": "Pan Gongsheng|PBOC"},
+        {"label": "Rhee Chang-yong (BoK Governor)", "value": "Rhee Chang-yong|BoK"},
+        {"label": "Michele Bullock (RBA Governor)", "value": "Michele Bullock|RBA"},
     ]
 
     return html.Div([
@@ -1043,7 +1081,7 @@ def _render_hawk_dove_classifier_view():
                         ], className="d-flex flex-wrap align-items-center mb-3"),
 
                         dbc.Button(
-                            [DashIconify(icon="akar-icons:computing", className="me-2"), "Run 2-Tier Hawk/Dove Cascade"],
+                            [DashIconify(icon="akar-icons:computing", className="me-2"), "Run Hawk/Dove Speech Classifier"],
                             id="hd-evaluate-btn",
                             color="primary",
                             className="w-100 fw-semibold",
@@ -1107,12 +1145,25 @@ def evaluate_speech_stance(n_clicks, speaker_val, speech_date, speech_text):
 
     speaker_name, institution = speaker_val.split("|") if "|" in speaker_val else ("Official", "Central Bank")
 
-    extract = HawkDoveCascadeScorer.score_text_heuristic(
-        text=speech_text,
-        speaker_name=speaker_name,
-        institution=institution,
-        date=speech_date or date.today().isoformat(),
-    )
+    cascade_fn = getattr(HawkDoveCascadeScorer, "score_text_cascade", None)
+    if callable(cascade_fn):
+        extract = cascade_fn(
+            text=speech_text,
+            speaker_name=speaker_name,
+            institution=institution,
+            date=speech_date or date.today().isoformat(),
+        )
+    else:
+        extract = HawkDoveCascadeScorer.score_text_heuristic(
+            text=speech_text,
+            speaker_name=speaker_name,
+            institution=institution,
+            date=speech_date or date.today().isoformat(),
+        )
+
+    ensemble_mode = str(getattr(getattr(extract, "ensemble", None), "mode", "heuristic_offline") or "heuristic_offline")
+    is_heuristic = "heuristic" in ensemble_mode.lower()
+    escalated = bool(getattr(getattr(extract, "ensemble", None), "escalated", False))
 
     if not extract.expresses_conjuncture_view:
         return dbc.Card([
@@ -1198,8 +1249,151 @@ def evaluate_speech_stance(n_clicks, speaker_val, speech_date, speech_text):
             ], className="mb-3"),
 
             html.Div([
-                dbc.Badge("2-Tier Escalation: Pass 1 Resolved (79% Cheap)", color="success", className="me-2"),
+                dbc.Badge(
+                    "Heuristic Keyword Fallback" if is_heuristic else ("2-Tier Escalation: Flagship Pass 2" if escalated else "2-Tier Cascade: Pass 1 Resolved"),
+                    color="warning" if is_heuristic else ("info" if escalated else "success"),
+                    className="me-2",
+                ),
                 dbc.Badge("Abstention Gate: Passed", color="primary"),
             ]),
         ]),
     ], className="shadow-sm border-0")
+
+
+# =============================================================================
+# SUB-VIEW 3: TAYLOR RULE & POLICY NEUTRALITY (G10 + APAC)
+# =============================================================================
+
+
+def _build_taylor_neutrality_output(variant: str = "classic", region: str = "ALL"):
+    """Compute and render G10 + APAC Taylor Rule & Policy Neutrality analysis."""
+    df = pd.DataFrame()
+    error_detail = ""
+    try:
+        eng = TaylorRuleEngine()
+        df = eng.compute_all_countries(variant=variant or "classic", region=region or "ALL")
+    except Exception as exc:
+        error_detail = str(exc)
+        df = pd.DataFrame()
+
+    if df is None or df.empty:
+        return html.Div([
+            render_rates_provenance_bar(
+                status=DataStatus.UNAVAILABLE,
+                as_of_date=None,
+                source="TaylorRuleEngine / Unified DAO",
+                missing_feeds=["macro.taylor.inputs.latest_all"],
+            ),
+            _unavailable_alert("Taylor Rule & Policy Neutrality inputs", error_detail),
+        ])
+
+    statuses = df["data_status"].astype(str).str.upper().tolist() if "data_status" in df.columns else []
+    degraded_rows = df.loc[df["data_status"].astype(str).str.upper() != "VALID", "country"].tolist() if "data_status" in df.columns else []
+    overall_status = DataStatus.VALID if (statuses and not degraded_rows) else DataStatus.DEGRADED
+    as_of_dates = sorted(str(x)[:10] for x in df["as_of_date"].dropna().tolist()) if "as_of_date" in df.columns else []
+    latest_as_of = as_of_dates[-1] if as_of_dates else None
+    missing_note = [f"Stale (>30d): {', '.join(degraded_rows)}"] if degraded_rows else None
+
+    prov_bar = render_rates_provenance_bar(
+        status=overall_status,
+        as_of_date=latest_as_of,
+        source="TaylorRuleEngine / Unified DAO",
+        snapshot_id=f"TAYLOR-{str(variant).upper()}-{str(region).upper()}",
+        missing_feeds=missing_note,
+    )
+
+    work = df.sort_values("gap_bps", ascending=False).copy()
+    labels = (work["country"].astype(str) + " (" + work["currency"].astype(str) + ")").tolist()
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=labels, y=work["actual_rate"].astype(float).tolist(),
+        name="Actual Policy Rate (%)", marker_color="#38bdf8",
+    ))
+    fig.add_trace(go.Bar(
+        x=labels, y=work["taylor_rate"].astype(float).tolist(),
+        name=f"Taylor Implied ({str(variant).title()}) (%)", marker_color="#f59e0b",
+    ))
+    fig.update_layout(
+        title="Actual Policy Rate vs Taylor Rule Implied Neutrality (G10 & APAC)",
+        barmode="group",
+        height=390,
+        yaxis_title="Rate (%)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0),
+    )
+    fig = apply_plotly_theme(fig)
+
+    disp = pd.DataFrame({
+        "Country": work["country"].astype(str),
+        "Central Bank": work["cb_name"].astype(str),
+        "CCY": work["currency"].astype(str),
+        "Policy Rate": work["actual_rate"].apply(lambda v: f"{float(v):.2f}%"),
+        "Taylor Rate": work["taylor_rate"].apply(lambda v: f"{float(v):.2f}%"),
+        "Gap (bps)": work["gap_bps"].apply(lambda v: f"{float(v):+.1f}"),
+        "Inflation": work["inflation"].apply(lambda v: f"{float(v):.2f}%"),
+        "Target": work["inflation_target"].apply(lambda v: f"{float(v):.2f}%"),
+        "Output Gap": work["output_gap"].apply(lambda v: f"{float(v):+.2f}%"),
+        "r*": work["neutral_rate"].apply(lambda v: f"{float(v):.2f}%"),
+        "Stance": work["stance"].astype(str),
+        "As-Of": work["as_of_date"].astype(str).str[:10],
+        "Status": work["data_status"].astype(str).str.upper(),
+    })
+    table = PerspectiveDataTable(
+        data=disp.to_dict("records"),
+        columns=[{"name": c, "id": c} for c in disp.columns],
+        style_table={"overflowX": "auto"},
+        style_header={"backgroundColor": "#222222", "color": "white"},
+        style_data={"backgroundColor": "#111111", "color": "white"},
+    )
+    return html.Div([
+        prov_bar,
+        dcc.Graph(id="cb-taylor-chart", figure=fig, className="mb-3"),
+        table,
+    ])
+
+
+def _render_taylor_neutrality_view():
+    return html.Div([
+        dbc.Row([
+            dbc.Col([
+                dbc.Label("Taylor Rule Variant", className="small text-muted"),
+                dcc.Dropdown(
+                    id="cb-taylor-variant",
+                    options=[
+                        {"label": "Classic (1993) [0.5π, 0.5y]", "value": "classic"},
+                        {"label": "Modified (1999) [0.5π, 1.0y]", "value": "modified"},
+                        {"label": "Balanced Approach [1.0π, 1.0y]", "value": "balanced"},
+                        {"label": "Inertial / Smoothed [0.7 lag]", "value": "inertial"},
+                        {"label": "Inflation-Focused [1.0π, 0.5y]", "value": "hawkish"},
+                    ],
+                    value="classic",
+                    clearable=False,
+                    className="text-dark",
+                ),
+            ], md=4),
+            dbc.Col([
+                dbc.Label("Region Scope", className="small text-muted"),
+                dcc.Dropdown(
+                    id="cb-taylor-region",
+                    options=[
+                        {"label": "All (G10 + APAC)", "value": "ALL"},
+                        {"label": "G7 / G10", "value": "G7"},
+                        {"label": "Asia / APAC", "value": "Asia"},
+                        {"label": "EM Asia", "value": "EM"},
+                    ],
+                    value="ALL",
+                    clearable=False,
+                    className="text-dark",
+                ),
+            ], md=3),
+        ], className="mb-3"),
+        dcc.Loading(html.Div(id="cb-taylor-output", children=_build_taylor_neutrality_output("classic", "ALL"))),
+    ])
+
+
+@callback(
+    Output("cb-taylor-output", "children"),
+    [Input("cb-taylor-variant", "value"), Input("cb-taylor-region", "value")],
+    prevent_initial_call=True,
+)
+def update_cb_taylor_view(variant, region):
+    return _build_taylor_neutrality_output(variant or "classic", region or "ALL")
