@@ -53,6 +53,7 @@ from src.dash_app.components.rates_desk_chrome import (
     render_rates_provenance_bar,
     stage_rates_trade_idea,
 )
+from src.core.copilot_commands import DESK_COMMAND_SPECS, consume_copilot_page_command
 from src.pricing.rates.inr_liquidity_engine import INRLiquidityEngine
 from src.pricing.rates.curve_pca_engine import CurvePCAEngine, PCA_SUPPORTED_CURRENCIES
 from src.pricing.rates.krd_pnl_engine import KeyRateDV01AndPnLEngine
@@ -486,12 +487,41 @@ def layout():
     ])
 
 
+def _resolve_rates_irs_currency(copilot_cmd) -> str:
+    """Resolve optional Copilot-provided IRS currency against valid dropdown options."""
+    valid = {"USD", "EUR", "GBP", "SGD", "KRW", "INR", "JPY", "CNH", "HKD", "THB"}
+    parsed = consume_copilot_page_command(copilot_cmd, "/rates")
+    ccy = str((parsed or {}).get("params", {}).get("currency") or "").strip().upper()
+    return ccy if ccy in valid else "USD"
+
+
+@app.callback(
+    Output("rates-tabs", "active_tab"),
+    Input("copilot-page-command", "data"),
+    Input("url", "pathname"),
+    prevent_initial_call=True,
+)
+def apply_rates_copilot_command(cmd, pathname):
+    """Apply Copilot subtab navigation commands strictly when on /rates."""
+    norm_path = str(pathname or "").strip().lower().rstrip("/")
+    if norm_path != "/rates":
+        return dash.no_update
+    parsed = consume_copilot_page_command(cmd, "/rates")
+    if not parsed:
+        return dash.no_update
+    subtab = parsed.get("subtab")
+    if subtab in DESK_COMMAND_SPECS["/rates"]["subtabs"]:
+        return subtab
+    return dash.no_update
+
+
 @app.callback(
     Output("rates-tab-content", "children"),
     Input("rates-tabs", "active_tab"),
+    State("copilot-page-command", "data"),
     prevent_initial_call=False
 )
-def render_rates_content(active_tab):
+def render_rates_content(active_tab, copilot_cmd=None):
     if active_tab is None:
         return html.Div()
 
@@ -499,6 +529,7 @@ def render_rates_content(active_tab):
         return render_fixing_predictor_tab()
     
     if active_tab == "tab-irs":
+        irs_default_ccy = _resolve_rates_irs_currency(copilot_cmd)
         # Dynamic Portfolio DV01 Ladder table from live market curves
         try:
             dv01_data = swap_pricer.generate_dv01_ladder()
@@ -617,7 +648,7 @@ def render_rates_content(active_tab):
                         dcc.Dropdown(
                             id="irs-currency",
                             options=[{"label": x, "value": x} for x in ["USD", "EUR", "GBP", "SGD", "KRW", "INR", "JPY", "CNH", "HKD", "THB"]],
-                            value="USD",
+                            value=irs_default_ccy,
                             clearable=False,
                         ),
                     ], xs=6, md=2),
@@ -638,7 +669,7 @@ def render_rates_content(active_tab):
                     ], xs=4, md=2, className="d-flex align-items-end"),
                 ], className="g-2 align-items-end"),
             ], className="py-2 px-3"), className="mb-3"),
-            html.Div(id="irs-results", className="mb-3", children=[price_vanilla_swap(1, 10, 5, 3.0, "USD", "payer")]),
+            html.Div(id="irs-results", className="mb-3", children=[price_vanilla_swap(1, 10, 5, 3.0, irs_default_ccy, "payer")]),
             dbc.Row([
                 dbc.Col(dcc.Graph(id="irs-par-curves-fig", figure=irs_curve_fig), lg=7),
                 dbc.Col(html.Div(dv01_chart), lg=5),

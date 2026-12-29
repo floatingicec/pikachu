@@ -31,6 +31,7 @@ from src.dash_app.components.rates_desk_chrome import (
     render_rates_provenance_bar,
     stage_rates_trade_idea,
 )
+from src.core.copilot_commands import DESK_COMMAND_SPECS, consume_copilot_page_command
 from src.data.access.facade import DataAccessConfigurationError
 from src.data.access.types import DataStatus, DataUnavailableError
 
@@ -406,6 +407,64 @@ def _build_ops_panel():
             className="mt-2",
         ),
     ])
+
+
+def _resolve_curve_key_option(curve_key: str, curve_opts: Any) -> Optional[str]:
+    """Match normalized curve_key (e.g. USD_OIS) against hyphenated options (e.g. USD-OIS)."""
+    raw = str(curve_key or "").strip().upper()
+    if not raw:
+        return None
+    target_norm = raw.replace("_", "-").replace(" ", "-")
+    opts = [
+        str(o.get("value"))
+        for o in (curve_opts or [])
+        if isinstance(o, dict) and o.get("value")
+    ]
+    if opts:
+        for opt in opts:
+            if opt.strip().upper().replace("_", "-").replace(" ", "-") == target_norm:
+                return opt
+        return None
+    return raw.replace("_", "-")
+
+
+def _normalize_curve_view_mode(raw_mode: Any) -> Optional[str]:
+    """Map Copilot view_mode tokens into curve-view-mode radio values."""
+    token = str(raw_mode or "").strip().lower().replace("-", "_")
+    if token in {"par", "zero", "fwd1y"}:
+        return token
+    if token in {"forward", "1y_fwd", "fwd_1y", "1y_forward"}:
+        return "fwd1y"
+    return None
+
+
+@app.callback(
+    Output("curve-hub-tabs", "active_tab"),
+    Output("curve-select", "value", allow_duplicate=True),
+    Output("curve-view-mode", "value"),
+    Input("copilot-page-command", "data"),
+    Input("url", "pathname"),
+    State("curve-select", "options"),
+    prevent_initial_call=True,
+)
+def apply_curve_hub_copilot_command(cmd, pathname, curve_opts):
+    """Apply Copilot subtab, curve_key, and view_mode commands strictly on /curve-hub."""
+    norm_path = str(pathname or "").strip().lower().rstrip("/")
+    if norm_path != "/curve-hub":
+        return dash.no_update, dash.no_update, dash.no_update
+    parsed = consume_copilot_page_command(cmd, "/curve-hub")
+    if not parsed:
+        return dash.no_update, dash.no_update, dash.no_update
+    subtab = parsed.get("subtab")
+    sub_out = subtab if subtab in DESK_COMMAND_SPECS["/curve-hub"]["subtabs"] else dash.no_update
+    params = parsed.get("params") or {}
+    ck_resolved = _resolve_curve_key_option(params.get("curve_key"), curve_opts) if params.get("curve_key") else None
+    vm_resolved = _normalize_curve_view_mode(params.get("view_mode")) if params.get("view_mode") else None
+    return (
+        sub_out,
+        ck_resolved if ck_resolved is not None else dash.no_update,
+        vm_resolved if vm_resolved is not None else dash.no_update,
+    )
 
 
 @app.callback(

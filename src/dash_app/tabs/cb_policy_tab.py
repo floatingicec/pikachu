@@ -23,6 +23,7 @@ from src.core.economic_calendar import get_next_cb_meeting
 from src.dash_app.app import cache
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from src.dash_app.components.rates_desk_chrome import render_rates_provenance_bar
+from src.core.copilot_commands import DESK_COMMAND_SPECS, consume_copilot_page_command
 from src.dash_app.utils import apply_plotly_theme
 from src.data.access.types import DataStatus
 from src.rag.scorers.hawk_dove_cascade import HawkDoveCascadeScorer
@@ -79,15 +80,48 @@ def layout():
     ], fluid=True, className="mt-3")
 
 
+def _map_country_to_taylor_region(country: str | None) -> str:
+    """Map ISO country or currency code to a cb-taylor-region dropdown option."""
+    code = str(country or "").strip().upper()
+    if code in {"US", "USA", "EU", "EUR", "UK", "GB", "GBP", "JP", "JPY", "CA", "CAD", "AU", "AUD", "NZ", "NZD"}:
+        return "G7"
+    if code in {"SG", "SGD", "KR", "KRW", "CN", "CNH", "CNY", "HK", "HKD", "IN", "INR", "TH", "THB", "TW", "TWD"}:
+        return "Asia"
+    return "ALL"
+
+
+@callback(
+    Output("cb-main-tabs", "active_tab"),
+    Input("copilot-page-command", "data"),
+    Input("url", "pathname"),
+    prevent_initial_call=True,
+)
+def apply_cb_policy_copilot_command(cmd, pathname):
+    """Apply Copilot subtab navigation commands strictly when on /cb-policy."""
+    norm_path = str(pathname or "").strip().lower().rstrip("/")
+    if norm_path != "/cb-policy":
+        return dash.no_update
+    parsed = consume_copilot_page_command(cmd, "/cb-policy")
+    if not parsed:
+        return dash.no_update
+    subtab = parsed.get("subtab")
+    if subtab in DESK_COMMAND_SPECS["/cb-policy"]["subtabs"]:
+        return subtab
+    return dash.no_update
+
+
 @callback(
     Output("cb-tab-content", "children"),
     Input("cb-main-tabs", "active_tab"),
+    State("copilot-page-command", "data"),
 )
-def render_cb_tab(active_tab):
+def render_cb_tab(active_tab, copilot_cmd=None):
     if active_tab == "cb-tab-hawk-dove":
         return _render_hawk_dove_classifier_view()
     if active_tab == "cb-tab-taylor":
-        return _render_taylor_neutrality_view()
+        parsed = consume_copilot_page_command(copilot_cmd, "/cb-policy")
+        country = (parsed or {}).get("params", {}).get("country")
+        return _render_taylor_neutrality_view(default_region=_map_country_to_taylor_region(country))
     return _render_market_rates_view()
 
 
@@ -1351,7 +1385,8 @@ def _build_taylor_neutrality_output(variant: str = "classic", region: str = "ALL
     ])
 
 
-def _render_taylor_neutrality_view():
+def _render_taylor_neutrality_view(default_region: str = "ALL"):
+    region = default_region if default_region in {"ALL", "G7", "Asia", "EM"} else "ALL"
     return html.Div([
         dbc.Row([
             dbc.Col([
@@ -1380,13 +1415,13 @@ def _render_taylor_neutrality_view():
                         {"label": "Asia / APAC", "value": "Asia"},
                         {"label": "EM Asia", "value": "EM"},
                     ],
-                    value="ALL",
+                    value=region,
                     clearable=False,
                     className="text-dark",
                 ),
             ], md=3),
         ], className="mb-3"),
-        dcc.Loading(html.Div(id="cb-taylor-output", children=_build_taylor_neutrality_output("classic", "ALL"))),
+        dcc.Loading(html.Div(id="cb-taylor-output", children=_build_taylor_neutrality_output("classic", region))),
     ])
 
 

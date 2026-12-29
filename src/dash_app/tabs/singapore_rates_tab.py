@@ -18,6 +18,11 @@ import plotly.graph_objects as go
 
 from src.dash_app.app import app
 from src.dash_app.components.ag_grid import create_ag_grid
+from src.dash_app.components.rates_desk_chrome import (
+    DataStatus,
+    render_rates_provenance_bar,
+    stage_rates_trade_idea,
+)
 from src.pricing.rates.singapore_rates_engine import SingaporeRatesEngine
 from src.analytics.engines.currency_basket_engine import SGD_NEER_WEIGHTS
 
@@ -73,6 +78,45 @@ PRESET_WORKBENCH_CONFIG: Dict[str, Dict[str, str]] = {
         "leg2_tenor": "3Y",
     },
 }
+
+
+def _build_sg_provenance_bar(liq: Optional[Dict[str, Any]] = None) -> html.Div:
+    """Build standardized provenance bar reflecting MAS feed availability."""
+    liq_map = liq if isinstance(liq, dict) else {}
+    unavail = [str(f) for f in (liq_map.get("unavailable_feeds") or []) if f]
+    if not liq_map:
+        status = DataStatus.UNAVAILABLE
+    elif unavail or str(liq_map.get("data_status", "")).upper() == "DEGRADED":
+        status = DataStatus.DEGRADED
+    else:
+        status = DataStatus.VALID
+    return render_rates_provenance_bar(
+        status=status,
+        as_of_date=liq_map.get("as_of_date") or datetime.date.today().isoformat(),
+        source="SingaporeRatesEngine / Unified DAO (MAS SORA & Curves)",
+        snapshot_id="SGD-SORA-DESK",
+        missing_feeds=unavail or None,
+    )
+
+
+def _add_unavailable_annotation(fig: go.Figure, message: str, yaxis_title: str) -> go.Figure:
+    """Render an explicit empty-state UNAVAILABLE annotation without fabricating bars."""
+    fig.add_annotation(
+        text=message,
+        xref="paper",
+        yref="paper",
+        x=0.5,
+        y=0.5,
+        showarrow=False,
+        font=dict(size=12, color="#b45309"),
+    )
+    fig.update_layout(
+        margin=dict(l=40, r=20, t=20, b=30),
+        xaxis=dict(visible=False),
+        yaxis=dict(visible=False, title=yaxis_title),
+        template="plotly_white",
+    )
+    return fig
 
 
 def _build_kpi_cards(
@@ -191,6 +235,7 @@ def layout() -> html.Div:
     init_compounded_data: List[Dict[str, Any]] = []
     init_liq_banner: Any = html.Div()
     init_fig1 = init_fig2 = init_fig_comp = init_fig3 = init_fig4 = empty_fig
+    init_liq: Optional[Dict[str, Any]] = None
     try:
         (
             init_kpis,
@@ -203,6 +248,10 @@ def layout() -> html.Div:
             init_fig3,
             init_fig4,
         ) = update_singapore_rates_tab(None, "swaps", today_str, SGD_NEER_WEIGHTS)
+        try:
+            init_liq = SingaporeRatesEngine.compute_sgd_liquidity_gauge(as_of_date=datetime.date.today())
+        except Exception:
+            init_liq = None
     except Exception as exc:
         logger.debug("Initial Singapore rates pre-render degraded: %s", exc)
         try:
@@ -288,6 +337,7 @@ def layout() -> html.Div:
             ),
 
             # 2. Control Bar (Date, Yield Mode, Preset, Recalculate)
+            _build_sg_provenance_bar(init_liq),
             dbc.Card(
                 className="mb-3 shadow-sm",
                 children=dbc.CardBody(
@@ -767,6 +817,8 @@ def layout() -> html.Div:
                                                                     dbc.Col(dbc.Input(id="wb-holding-months", type="number", value=3, step=1, size="sm"), width=6),
                                                                 ]),
                                                                 dbc.Button("⚡ Evaluate R:R", id="wb-evaluate-rr-btn", color="success", size="sm", className="w-100 fw-bold mt-1"),
+                                                                dbc.Button("Stage to Trade Funnel", id="sg-stage-trade-btn", color="primary", size="sm", className="w-100 fw-bold mt-2"),
+                                                                html.Div(id="sg-stage-feedback"),
                                                             ],
                                                         ),
                                                     ),
@@ -965,6 +1017,19 @@ def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
             )
         )
 
+    unavail_feeds = [str(f) for f in (liq.get("unavailable_feeds") or []) if f]
+    has_missing_liq = bool(
+        unavail_feeds
+        or not liq.get("fx_swap_roll_wall")
+        or not liq.get("mas_bill_pipeline")
+    )
+    prov_status = DataStatus.DEGRADED if has_missing_liq else DataStatus.VALID
+    prov_badge = dbc.Badge(
+        f"DataStatus.{prov_status.value}" + (f" ({len(unavail_feeds)} missing)" if unavail_feeds else ""),
+        color="warning" if has_missing_liq else "success",
+        className="ms-auto px-2 py-1 small",
+    )
+
     liquidity_banner = dbc.Card(
         className="shadow-sm border-0 mb-3",
         style={"backgroundColor": "#f8fafd"},
@@ -972,11 +1037,12 @@ def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
             className="py-2 px-3",
             children=[
                 html.Div(
-                    className="d-flex align-items-center mb-2",
+                    className="d-flex flex-wrap align-items-center mb-2",
                     children=[
                         html.Span("🌊 SGD Liquidity Stress Model:", className="fw-bold text-dark"),
                         gauge_badge,
                         delta_badge,
+                        prov_badge,
                     ],
                 ),
                 dbc.Row(className="g-0", children=factor_cols),
@@ -1088,27 +1154,41 @@ def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
 
     # 8. Graph 3: FX Swap Rollover Concentration Schedule
     fig3 = go.Figure()
-    swap_wall = liq["fx_swap_roll_wall"]
-    fig3.add_trace(go.Bar(
-        x=[w["window"] for w in swap_wall],
-        y=[w["maturing_mio_usd"] for w in swap_wall],
-        marker_color=["#0dcaf0", "#ffc107", "#fd7e14", "#dc3545"],
-        text=[f"${w['maturing_mio_usd']}M" for w in swap_wall],
-        textposition="auto",
-    ))
-    fig3.update_layout(margin=dict(l=40, r=20, t=20, b=30), yaxis_title="Maturity Volume (USD M)", template="plotly_white")
+    swap_wall = liq.get("fx_swap_roll_wall") or []
+    if swap_wall:
+        fig3.add_trace(go.Bar(
+            x=[w["window"] for w in swap_wall],
+            y=[w["maturing_mio_usd"] for w in swap_wall],
+            marker_color=["#0dcaf0", "#ffc107", "#fd7e14", "#dc3545"],
+            text=[f"${w['maturing_mio_usd']}M" for w in swap_wall],
+            textposition="auto",
+        ))
+        fig3.update_layout(margin=dict(l=40, r=20, t=20, b=30), yaxis_title="Maturity Volume (USD M)", template="plotly_white")
+    else:
+        _add_unavailable_annotation(
+            fig3,
+            "UNAVAILABLE — MAS FX Swap Roll Wall feed not populated in Unified DAO",
+            "Maturity Volume (USD M)",
+        )
 
     # 9. Graph 4: MAS Bill Issuance vs Maturity Pipeline
     fig4 = go.Figure()
-    bill_pipe = liq["mas_bill_pipeline"]
-    fig4.add_trace(go.Bar(
-        x=[f"{b['tenor']} ({b['auction_date'][-5:]})" for b in bill_pipe],
-        y=[b["net_drainage_mio"] for b in bill_pipe],
-        marker_color=["#198754" if b["net_drainage_mio"] < 0 else "#dc3545" for b in bill_pipe],
-        text=[f"{b['net_drainage_mio']:+}M" for b in bill_pipe],
-        textposition="auto",
-    ))
-    fig4.update_layout(margin=dict(l=40, r=20, t=20, b=30), yaxis_title="Net Drainage (SGD M)", template="plotly_white")
+    bill_pipe = liq.get("mas_bill_pipeline") or []
+    if bill_pipe:
+        fig4.add_trace(go.Bar(
+            x=[f"{b['tenor']} ({b['auction_date'][-5:]})" for b in bill_pipe],
+            y=[b["net_drainage_mio"] for b in bill_pipe],
+            marker_color=["#198754" if b["net_drainage_mio"] < 0 else "#dc3545" for b in bill_pipe],
+            text=[f"{b['net_drainage_mio']:+}M" for b in bill_pipe],
+            textposition="auto",
+        ))
+        fig4.update_layout(margin=dict(l=40, r=20, t=20, b=30), yaxis_title="Net Drainage (SGD M)", template="plotly_white")
+    else:
+        _add_unavailable_annotation(
+            fig4,
+            "UNAVAILABLE — MAS Bill Issuance vs Maturity Pipeline feed not populated in Unified DAO",
+            "Net Drainage (SGD M)",
+        )
 
     return kpi_cards, liquidity_banner, _sg_json_safe_records(df), fig1, fig2, fig_comp, _sg_json_safe_records(df_comp), fig3, fig4
 
@@ -1371,4 +1451,81 @@ def evaluate_workbench_trade(
                 ],
             ),
         ],
+    )
+
+
+def _build_sg_workbench_legs(l1_act, l1_curve, l1_tenor, l1_rate, l1_dv01, l2_act, l2_curve, l2_tenor, l2_rate, l2_dv01):
+    """Build primary and optional hedge leg dicts for Trade Idea Funnel staging."""
+    leg1 = {
+        "action": l1_act or "RECEIVE",
+        "curve": l1_curve or "SGD-OIS",
+        "tenor": l1_tenor or "5Y",
+        "rate_pct": float(l1_rate or 0.0),
+        "dv01": float(l1_dv01 or 25000),
+    }
+    leg2 = None
+    if l2_act and l2_act != "NONE":
+        leg2 = {
+            "action": l2_act,
+            "curve": l2_curve or "USD-OIS",
+            "tenor": l2_tenor or "5Y",
+            "rate_pct": float(l2_rate or 0.0),
+            "dv01": float(l2_dv01 or 25000),
+        }
+    return leg1, leg2
+
+
+@app.callback(
+    Output("sg-stage-feedback", "children"),
+    Input("sg-stage-trade-btn", "n_clicks"),
+    State("wb-leg1-action", "value"),
+    State("wb-leg1-curve", "value"),
+    State("wb-leg1-tenor", "value"),
+    State("wb-leg1-rate", "value"),
+    State("wb-leg1-dv01", "value"),
+    State("wb-leg2-action", "value"),
+    State("wb-leg2-curve", "value"),
+    State("wb-leg2-tenor", "value"),
+    State("wb-leg2-rate", "value"),
+    State("wb-leg2-dv01", "value"),
+    State("wb-target-bps", "value"),
+    State("wb-stop-bps", "value"),
+    State("wb-holding-months", "value"),
+    prevent_initial_call=True,
+)
+def stage_singapore_trade_idea(
+    n_clicks,
+    l1_action, l1_curve, l1_tenor, l1_rate, l1_dv01,
+    l2_action, l2_curve, l2_tenor, l2_rate, l2_dv01,
+    target_bps, stop_bps, holding_months,
+):
+    """Stage evaluated Singapore workbench trade expression to Trade Idea Funnel."""
+    if not n_clicks:
+        return dbc.Alert("Click 'Stage to Trade Funnel' to stage a trade.", color="info", className="mt-2 mb-0 small")
+    leg1, leg2 = _build_sg_workbench_legs(
+        l1_action, l1_curve, l1_tenor, l1_rate, l1_dv01,
+        l2_action, l2_curve, l2_tenor, l2_rate, l2_dv01,
+    )
+    legs_desc = [f"{leg1['action']} {leg1['curve']} {leg1['tenor']} @ {leg1['rate_pct']:.3f}%"]
+    if leg2 is not None:
+        legs_desc.append(f"{leg2['action']} {leg2['curve']} {leg2['tenor']} @ {leg2['rate_pct']:.3f}%")
+    try:
+        res = SingaporeRatesEngine.evaluate_trade_risk_reward(
+            leg1=leg1, leg2=leg2, target_bps=float(target_bps or 25.0),
+            stop_bps=float(stop_bps or 10.0), holding_months=int(holding_months or 3),
+        )
+        net_dv01, carry_bps = res.get("net_dv01"), res.get("total_carry_bps")
+        rationale = f"R:R={res.get('r_r_label', 'N/A')} | Target={target_bps}bps Stop={stop_bps}bps ({holding_months}M)"
+    except Exception:
+        net_dv01, carry_bps = leg1["dv01"], None
+        rationale = f"Target={target_bps}bps Stop={stop_bps}bps ({holding_months}M)"
+    return stage_rates_trade_idea(
+        structure=f"{leg1['curve']} {leg1['tenor']} Workbench Trade",
+        legs=legs_desc,
+        dv01=net_dv01,
+        carry_roll_bps=carry_bps,
+        z_score=None,
+        source_page="/singapore-rates",
+        currency=str(leg1["curve"]).split("-")[0][:3],
+        rationale=rationale,
     )
