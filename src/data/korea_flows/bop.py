@@ -121,8 +121,8 @@ SEED_KOSPI_FOREIGN_HOLDINGS = [
     {"report_date": "2026-07-31", "period": "7/31/2026", "market_cap_tn_krw": 5445.2, "foreign_net_buy_tn_krw": -9.9, "foreign_holdings_tn_krw": 2196.0, "holding_ratio_pct": 40.33},
     {"report_date": "2026-08-31", "period": "8/31/2026", "market_cap_tn_krw": 5620.1, "foreign_net_buy_tn_krw": -10.2, "foreign_holdings_tn_krw": 2216.0, "holding_ratio_pct": 39.43},
     {"report_date": "2026-09-30", "period": "9/30/2026", "market_cap_tn_krw": 5638.3, "foreign_net_buy_tn_krw": -21.5, "foreign_holdings_tn_krw": 2201.7, "holding_ratio_pct": 39.05},
-    {"report_date": "2026-10-30", "period": "10/30/2026", "market_cap_tn_krw": 4730.2, "foreign_net_buy_tn_krw": -18.7, "foreign_holdings_tn_krw": 1828.4, "holding_ratio_pct": 38.65},
-    {"report_date": "2026-11-30", "period": "11/30/2026", "market_cap_tn_krw": 4284.9, "foreign_net_buy_tn_krw": -11.7, "foreign_holdings_tn_krw": 1644.6, "holding_ratio_pct": 38.38},
+    {"report_date": "2026-10-30", "period": "10/30/2026", "market_cap_tn_krw": 4730.2, "foreign_net_buy_tn_krw": -18.7, "foreign_holdings_tn_krw": 1822.2, "holding_ratio_pct": 38.52},
+    {"report_date": "2026-11-30", "period": "11/30/2026", "market_cap_tn_krw": 4284.9, "foreign_net_buy_tn_krw": -11.7, "foreign_holdings_tn_krw": 1632.6, "holding_ratio_pct": 38.10},
 ]
 
 
@@ -140,6 +140,9 @@ SEED_CUSTOMS_FLASH = [
     {"report_date": "2026-11-10", "period": "11/10/2026", "period_type": "10D", "total_export_usd_mn": 33460.0, "semiconductor_usd_mn": 16630.0, "total_import_usd_mn": 24710.0, "trade_balance_usd_mn": 8750.0},
     {"report_date": "2026-11-20", "period": "11/20/2026", "period_type": "20D", "total_export_usd_mn": 77400.0, "semiconductor_usd_mn": 38470.0, "total_import_usd_mn": 50290.0, "trade_balance_usd_mn": 27110.0},
     {"report_date": "2026-11-30", "period": "11/30/2026", "period_type": "M", "total_export_usd_mn": 121640.0, "semiconductor_usd_mn": 62980.0, "total_import_usd_mn": 73030.0, "trade_balance_usd_mn": 48610.0},
+    {"report_date": "2026-12-10", "period": "12/10/2026", "period_type": "10D", "total_export_usd_mn": 37667.9, "semiconductor_usd_mn": 18122.7, "total_import_usd_mn": 26539.1, "trade_balance_usd_mn": 11128.8},
+    # Official Korea Customs Service Dec 21, 2026 press release (Bloomberg 20D semi ticker is YoY% only)
+    {"report_date": "2026-12-20", "period": "12/20/2026", "period_type": "20D", "total_export_usd_mn": 78858.0, "semiconductor_usd_mn": 39279.0, "total_import_usd_mn": 50098.0, "trade_balance_usd_mn": 28760.0},
 ]
 
 
@@ -360,6 +363,18 @@ def init_bop_tables() -> None:
             df_customs = pd.DataFrame(SEED_CUSTOMS_FLASH)
             con.register("df_customs", df_customs)
             con.execute("INSERT OR IGNORE INTO kcs_customs_trade_flash SELECT * FROM df_customs")
+            # Backfill missing 20D semiconductor USD levels from verified KCS anchors & YoY-derived 2025 baselines
+            for (yr_a, mo_a), semi_mn in KCS_20D_SEMI_ANCHORS.items():
+                con.execute(
+                    """
+                    UPDATE kcs_customs_trade_flash
+                    SET semiconductor_usd_mn = ?
+                    WHERE report_date = CAST(? AS DATE)
+                      AND period_type = '20D'
+                      AND semiconductor_usd_mn IS NULL
+                    """,
+                    [float(semi_mn), f"{yr_a:04d}-{mo_a:02d}-20"],
+                )
 
             # Purge any future-dated rows beyond today
             for tbl in (
@@ -437,6 +452,85 @@ KOREA_CUSTOMS_DAO_TICKERS: tuple[str, ...] = (
     "KOEXDSEM Index",
 )
 
+# Verified Bloomberg YoY% growth tickers for First 20 Days & First 10 Days Korea Customs releases.
+# Used to derive actual USD levels automatically via Level(y, m) = Level(y-1, m) * (1 + YoY% / 100)
+# whenever Bloomberg publishes growth rates without (or ahead of) a direct USD level ticker
+# (notably 20D semiconductors via KOTBSEMY Index).
+KOREA_CUSTOMS_YOY_DAO_TICKERS: tuple[str, ...] = (
+    "KOTBSEMY Index",  # First 20 Days Semiconductors YoY% (Preliminary)
+    "KOTBEXPY Index",  # First 20 Days Total Exports YoY% (Preliminary)
+    "KOTBIMPY Index",  # First 20 Days Total Imports YoY% (Preliminary)
+    "KOEXDTOY Index",  # First 10 Days Total Exports YoY%
+    "KOIMDTOY Index",  # First 10 Days Total Imports YoY%
+    "KOEXDSEY Index",  # First 10 Days Semiconductors YoY%
+)
+
+# Verified 12-month Korea Customs Service (KCS) 20D Semiconductor USD anchors (Mio USD):
+# - 2026-01..2026-12: official KCS 1-20 day press releases
+# - 2025-01..2025-12: exact YoY-inverted baselines from official 2026 KCS level / (1 + YoY%/100)
+#   (Jan +70.2%, Feb +134.1%, Mar +163.9%, Apr +182.5%, May +202.0%, Jun +188.4%,
+#    Jul +180.6%, Aug +198.8%, Sep +259.4%, Oct +222.5%, Nov +294.4%, Dec +237.3%)
+# Enables automatic forward computation of all future 2027+ 20D semiconductor USD actuals from KOTBSEMY Index.
+_KCS_20D_SEMI_2026_ACTUALS: Dict[int, tuple[float, float]] = {
+    1: (10730.0, 70.2),
+    2: (15120.0, 134.1),
+    3: (18660.0, 163.9),
+    4: (18300.0, 182.5),
+    5: (21950.0, 202.0),
+    6: (25510.0, 188.4),
+    7: (22100.0, 180.6),
+    8: (26000.0, 198.8),
+    9: (34130.0, 259.4),
+    10: (27520.0, 222.5),
+    11: (38470.0, 294.4),
+    12: (39279.0, 237.3),
+}
+KCS_20D_SEMI_ANCHORS: Dict[tuple[int, int], float] = {
+    **{(2025, mo): round(val / (1.0 + yoy / 100.0), 1) for mo, (val, yoy) in _KCS_20D_SEMI_2026_ACTUALS.items()},
+    **{(2026, mo): float(val) for mo, (val, _yoy) in _KCS_20D_SEMI_2026_ACTUALS.items()},
+}
+
+
+def derive_customs_levels_from_yoy(
+    known_levels: Dict[tuple[int, int], float],
+    yoy_pct: Dict[tuple[int, int], float],
+    *,
+    allow_backward: bool = True,
+) -> Dict[tuple[int, int], float]:
+    """Derive missing customs USD levels from prior/next-year anchors and YoY% growth rates.
+
+    Forward:  ``Level(y, m) = Level(y - 1, m) * (1 + YoY%(y, m) / 100)``
+    Backward: ``Level(y - 1, m) = Level(y, m) / (1 + YoY%(y, m) / 100)``
+    Iterates until fixed point so multi-year chains resolve cleanly without mutating inputs.
+    """
+    out: Dict[tuple[int, int], float] = {
+        k: float(v) for k, v in known_levels.items()
+        if v is not None and np.isfinite(float(v)) and float(v) > 0.0
+    }
+    clean_yoy: Dict[tuple[int, int], float] = {
+        k: float(g) for k, g in yoy_pct.items()
+        if g is not None and np.isfinite(float(g)) and (1.0 + float(g) / 100.0) > 0.0
+    }
+    if not out or not clean_yoy:
+        return out
+
+    for _ in range(10):
+        changed = False
+        # Forward pass (chronological order): derive (y, m) from (y - 1, m) * (1 + g / 100)
+        for yr, mo in sorted(clean_yoy.keys()):
+            if (yr, mo) not in out and (yr - 1, mo) in out:
+                out[(yr, mo)] = round(out[(yr - 1, mo)] * (1.0 + clean_yoy[(yr, mo)] / 100.0), 1)
+                changed = True
+        # Backward pass (reverse chronological order): reconstruct (y - 1, m) from (y, m) / (1 + g / 100)
+        if allow_backward:
+            for yr, mo in sorted(clean_yoy.keys(), reverse=True):
+                if (yr - 1, mo) not in out and (yr, mo) in out:
+                    out[(yr - 1, mo)] = round(out[(yr, mo)] / (1.0 + clean_yoy[(yr, mo)] / 100.0), 1)
+                    changed = True
+        if not changed:
+            break
+    return out
+
 
 def _extract_dao_symbol_series(frame: pd.DataFrame, symbol: str) -> pd.Series:
     """Extract a numeric time series for ``symbol`` from a Unified DAO market history DataFrame."""
@@ -472,12 +566,19 @@ def fetch_customs_trade_via_dao(
     allow_ingest: bool = False,
     force_refresh: bool = False,
     data_access: Any = None,
+    existing_20d_semi_anchors: Optional[Dict[tuple[int, int], float]] = None,
+    use_builtin_20d_semi_anchors: bool = True,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Fetch Korea Customs 10D, 20D, and Monthly trade series strictly via Unified DAO.
 
     Bloomberg stamps intra-month 10D and 20D releases on month-end (e.g. ``2026-12-31``
     for Dec 1–10 and Dec 1–20), so we query through ``month_end(end_dt)`` and remap
     10D -> day 10 and 20D -> day 20, strictly filtering ``report_date <= end_dt``.
+
+    For 10D and 20D series where Bloomberg provides YoY% growth tickers (``KOTBSEMY``,
+    ``KOTBEXPY``, ``KOTBIMPY``, ``KOEXDTOY``, ``KOIMDTOY``, ``KOEXDSEY``), missing USD
+    levels are automatically derived from prior-year actuals via ``derive_customs_levels_from_yoy``
+    strictly respecting the ``end_dt`` PIT cutoff.
     """
     if data_access is None:
         from src.data import unified_dao as data_access
@@ -486,9 +587,10 @@ def fetch_customs_trade_via_dao(
     start_dt = pd.Timestamp(start_date).date()
     # Include current month-end so Bloomberg's month-end-stamped 10D/20D releases are returned
     month_end_dt = pd.Period(f"{end_dt.year}-{end_dt.month:02d}", "M").end_time.date()
+    all_symbols = KOREA_CUSTOMS_DAO_TICKERS + KOREA_CUSTOMS_YOY_DAO_TICKERS
 
     res = data_access.market.ensure_history(
-        symbols=KOREA_CUSTOMS_DAO_TICKERS,
+        symbols=all_symbols,
         start=start_dt,
         end=month_end_dt,
         fields=("close_price",),
@@ -499,7 +601,7 @@ def fetch_customs_trade_via_dao(
     if not isinstance(df_all, pd.DataFrame) or df_all.empty:
         return pd.DataFrame(), pd.DataFrame()
 
-    ser = {sym: _extract_dao_symbol_series(df_all, sym) for sym in KOREA_CUSTOMS_DAO_TICKERS}
+    ser = {sym: _extract_dao_symbol_series(df_all, sym) for sym in all_symbols}
     all_months = sorted({
         (int(ts.year), int(ts.month))
         for s in ser.values()
@@ -517,47 +619,89 @@ def fetch_customs_trade_via_dao(
         val = float(sub.iloc[-1])
         return val if np.isfinite(val) else None
 
+    def _collect_pit_map(sym: str, release_day: int, scale: float = 1.0) -> Dict[tuple[int, int], float]:
+        out_m: Dict[tuple[int, int], float] = {}
+        for yr, mo in all_months:
+            if date(yr, mo, release_day) > end_dt:
+                continue
+            v = _month_val(sym, yr, mo)
+            if v is not None:
+                out_m[(yr, mo)] = round(v * scale, 1)
+        return out_m
+
+    # Direct USD levels (strictly <= end_dt) + YoY% growth series -> auto-derived USD levels
+    exp10_map = derive_customs_levels_from_yoy(
+        _collect_pit_map("KOEXDTOT Index", 10, scale=1.0 / 1000.0),
+        _collect_pit_map("KOEXDTOY Index", 10),
+    )
+    imp10_map = derive_customs_levels_from_yoy(
+        _collect_pit_map("KOIMDTOT Index", 10, scale=1.0 / 1000.0),
+        _collect_pit_map("KOIMDTOY Index", 10),
+    )
+    sem10_map = derive_customs_levels_from_yoy(
+        _collect_pit_map("KOEXDSEM Index", 10, scale=1.0 / 1000.0),
+        _collect_pit_map("KOEXDSEY Index", 10),
+    )
+
+    exp20_map = derive_customs_levels_from_yoy(
+        _collect_pit_map("KOTBEXP Index", 20),
+        _collect_pit_map("KOTBEXPY Index", 20),
+    )
+    imp20_map = derive_customs_levels_from_yoy(
+        _collect_pit_map("KOTBIMP Index", 20),
+        _collect_pit_map("KOTBIMPY Index", 20),
+    )
+    sem20_seed: Dict[tuple[int, int], float] = {}
+    if use_builtin_20d_semi_anchors:
+        for (yr_a, mo_a), val_a in KCS_20D_SEMI_ANCHORS.items():
+            if date(yr_a, mo_a, 20) <= end_dt:
+                sem20_seed[(yr_a, mo_a)] = float(val_a)
+    if existing_20d_semi_anchors:
+        for (yr_a, mo_a), val_a in existing_20d_semi_anchors.items():
+            if date(yr_a, mo_a, 20) <= end_dt and val_a is not None and np.isfinite(float(val_a)) and float(val_a) > 0:
+                sem20_seed[(yr_a, mo_a)] = float(val_a)
+    sem20_map = derive_customs_levels_from_yoy(
+        sem20_seed,
+        _collect_pit_map("KOTBSEMY Index", 20),
+    )
+
     flash_rows: List[Dict[str, Any]] = []
     monthly_rows: List[Dict[str, Any]] = []
 
     for yr, mo in all_months:
         last_day = pd.Period(f"{yr}-{mo:02d}", "M").days_in_month
 
-        # 1. First 10 Days (10D): Thou. USD -> Mio USD
-        exp10_k = _month_val("KOEXDTOT Index", yr, mo)
-        imp10_k = _month_val("KOIMDTOT Index", yr, mo)
-        sem10_k = _month_val("KOEXDSEM Index", yr, mo)
+        # 1. First 10 Days (10D): Mio USD (direct KOEXDTOT/KOIMDTOT/KOEXDSEM or YoY-derived)
+        e10 = exp10_map.get((yr, mo))
+        i10 = imp10_map.get((yr, mo))
+        s10 = sem10_map.get((yr, mo))
         d10 = date(yr, mo, 10)
-        if exp10_k is not None and imp10_k is not None and d10 <= end_dt:
-            e10 = round(exp10_k / 1000.0, 1)
-            i10 = round(imp10_k / 1000.0, 1)
-            s10 = round(sem10_k / 1000.0, 1) if sem10_k is not None else None
+        if e10 is not None and i10 is not None and d10 <= end_dt:
             flash_rows.append({
                 "report_date": d10.strftime("%Y-%m-%d"),
                 "period": f"{mo}/10/{yr}",
                 "period_type": "10D",
-                "total_export_usd_mn": e10,
-                "semiconductor_usd_mn": s10,
-                "total_import_usd_mn": i10,
+                "total_export_usd_mn": round(e10, 1),
+                "semiconductor_usd_mn": round(s10, 1) if s10 is not None else None,
+                "total_import_usd_mn": round(i10, 1),
                 "trade_balance_usd_mn": round(e10 - i10, 1),
             })
 
-        # 2. First 20 Days (20D): Mio USD
-        exp20 = _month_val("KOTBEXP Index", yr, mo)
-        imp20 = _month_val("KOTBIMP Index", yr, mo)
+        # 2. First 20 Days (20D): Mio USD (direct KOTBEXP/KOTBIMP/KOTBBAL or YoY-derived; semis via anchors + KOTBSEMY)
+        e20 = exp20_map.get((yr, mo))
+        i20 = imp20_map.get((yr, mo))
         bal20 = _month_val("KOTBBAL Index", yr, mo)
+        s20 = sem20_map.get((yr, mo))
         d20 = date(yr, mo, 20)
-        if exp20 is not None and imp20 is not None and d20 <= end_dt:
-            e20 = round(exp20, 1)
-            i20 = round(imp20, 1)
+        if e20 is not None and i20 is not None and d20 <= end_dt:
             b20 = round(bal20, 1) if bal20 is not None else round(e20 - i20, 1)
             flash_rows.append({
                 "report_date": d20.strftime("%Y-%m-%d"),
                 "period": f"{mo}/20/{yr}",
                 "period_type": "20D",
-                "total_export_usd_mn": e20,
-                "semiconductor_usd_mn": None,  # Bloomberg 20D semi ticker is YoY% only; preserve verified value if present
-                "total_import_usd_mn": i20,
+                "total_export_usd_mn": round(e20, 1),
+                "semiconductor_usd_mn": round(s20, 1) if s20 is not None else None,
+                "total_import_usd_mn": round(i20, 1),
                 "trade_balance_usd_mn": b20,
             })
 
@@ -630,10 +774,19 @@ def sync_customs_trade_flash(force: bool = False) -> int:
 
         # 2. Unified DAO (canonical MariaDB + quota-governed BloombergProvider) for 10D, 20D & full 2025–2026 Monthly
         try:
+            db_20d_anchors: Dict[tuple[int, int], float] = {}
+            for r_dt, r_sem in con.execute(
+                "SELECT report_date, semiconductor_usd_mn FROM kcs_customs_trade_flash "
+                "WHERE period_type = '20D' AND semiconductor_usd_mn IS NOT NULL AND semiconductor_usd_mn > 0"
+            ).fetchall():
+                ts_a = pd.Timestamp(r_dt)
+                db_20d_anchors[(int(ts_a.year), int(ts_a.month))] = float(r_sem)
+
             dao_flash, dao_monthly = fetch_customs_trade_via_dao(
                 start_date="2025-01-01",
                 allow_ingest=bool(force),
                 force_refresh=False,
+                existing_20d_semi_anchors=db_20d_anchors,
             )
             if not dao_flash.empty:
                 for _, dr in dao_flash.iterrows():
@@ -768,15 +921,16 @@ def sync_live_market_flows(days_back: int = 100) -> Dict[str, int]:
     except Exception as exc:
         logger.warning("BOK ECOS 901Y056 KOFIA margin sync failed: %s", exc)
 
-    # 3. Roll forward KOSPI monthly / MTD holdings snapshot from Aug 31 official anchor
+    # 3. Roll forward KOSPI monthly / MTD holdings snapshot from FSS-reconciled Nov 30 official anchor
+    #    (FSS Dec 18 release: 1,692.6 tn KRW all-listed [33.0%], -18.04 tn KOSPI net sell -> ~1,632.6 tn KOSPI [38.10%])
     try:
-        mcap_df = fetch_kospi_market_cap_daily("2026-09-01", end_str)
-        fnb_df = fetch_kospi_foreign_net_buy_daily("2026-09-01", end_str)
+        mcap_df = fetch_kospi_market_cap_daily("2026-12-01", end_str)
+        fnb_df = fetch_kospi_foreign_net_buy_daily("2026-12-01", end_str)
         if not mcap_df.empty and not fnb_df.empty:
             merged = pd.merge(mcap_df, fnb_df[["date", "foreign_cash_krw"]], on="date", how="inner").sort_values("date")
             merged["ym"] = merged["date"].dt.strftime("%Y-%m")
-            prev_mcap = 5620.1
-            prev_hold = 2216.0
+            prev_mcap = 4284.9
+            prev_hold = 1632.6
             cur_ym = end_dt.strftime("%Y-%m")
             con = get_duckdb_connection()
             try:

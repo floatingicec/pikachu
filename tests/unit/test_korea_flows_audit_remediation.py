@@ -268,3 +268,187 @@ def test_refresh_nonce_serialization_without_dead_sync(monkeypatch: pytest.Monke
     out_nonce = kft.run_korea_flows_refresh(1, 0)
     assert out_nonce == 1
     assert calls == ["bop:True", "etf:True"]
+
+
+def test_ewy_official_ishares_long_term_cap_gain_classification():
+    """Bloomberg DVD_HIST_ALL ST cap-gain tag on EWY 2026-12-15 ($10.099875) normalizes to iShares Long Term Cap Gain."""
+    from src.data.korea_flows.etf_dividend_outflow import _normalize_issuer_dist_type, classify_distribution_category
+
+    norm = _normalize_issuer_dist_type("EWY US Equity", pd.Timestamp("2026-12-15"), 10.099875, "Short Term Cap Gain")
+    assert norm == "Long Term Cap Gain"
+    assert classify_distribution_category(norm) == "Capital Gain"
+    # Unrelated rows remain untouched
+    assert _normalize_issuer_dist_type("EWY US Equity", pd.Timestamp("2026-12-15"), 5.981802, "Income") == "Income"
+
+
+def test_kcs_dec20_semiconductor_preserved_in_init_and_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Official KCS Dec 1-20 semiconductor print (39279.0M) populates when NULL and survives 20D DAO sync."""
+    db_file = tmp_path / "korea_flows_dec20.duckdb"
+    monkeypatch.setattr(bop_mod, "KOREA_FLOWS_DB", db_file)
+    monkeypatch.setattr(bop_mod, "get_duckdb_connection", lambda read_only=False: duckdb.connect(str(db_file), read_only=read_only))
+    monkeypatch.setattr(bop_mod, "_bop_tables_initialized", False)
+    monkeypatch.setattr(cache_mod, "KOREA_FLOWS_DB", db_file)
+
+    bop_mod.init_bop_tables()
+    con = duckdb.connect(str(db_file), read_only=True)
+    try:
+        row = con.execute(
+            "SELECT total_export_usd_mn, semiconductor_usd_mn, trade_balance_usd_mn FROM kcs_customs_trade_flash WHERE report_date = DATE '2026-12-20'"
+        ).fetchone()
+        assert row is not None
+        assert row[0] == pytest.approx(78858.0)
+        assert row[1] == pytest.approx(39279.0)
+        assert row[2] == pytest.approx(28760.0)
+    finally:
+        con.close()
+
+
+def test_tab2_dynamic_fiscal_year_rollover_2027_and_pit_2025():
+    """Tab 2 dynamically switches to FY2026 vs FY2027 on 2027-01 flash and FY2024 vs FY2025 at 2025 PIT."""
+    fy25 = [(f"2025-{m:02d}-28", f"{m}/28/2025", 2025, 10000.0) for m in range(1, 13)]
+    fy26 = [(f"2026-{m:02d}-28", f"{m}/28/2026", 2026, 30000.0) for m in range(1, 13)]
+    ca_full = pd.DataFrame(
+        [{"report_date": d, "period": p, "fiscal_year": fy, "ca_balance_usd_mn": v, "semiconductor_usd_mn": 40000.0} for d, p, fy, v in fy25 + fy26]
+    )
+    flash_2027 = pd.DataFrame([
+        {"report_date": "2027-01-20", "period": "1/20/2027", "period_type": "20D", "total_export_usd_mn": 65000.0, "semiconductor_usd_mn": 32000.0, "total_import_usd_mn": 42000.0, "trade_balance_usd_mn": 23000.0}
+    ])
+    tab2_2027 = kfv.build_current_account_tab(
+        bpm6_piv=pd.DataFrame(),
+        ca_df=ca_full,
+        customs_flash_df=flash_2027,
+        customs_hist_df=pd.DataFrame(),
+        tot_df=pd.DataFrame(),
+        horizon="2Y",
+        agg_mode="M",
+        as_of="2027-01-25",
+    )
+    txt_2027 = str(tab2_2027)
+    assert "FY2026 vs. FY2027" in txt_2027
+    assert "23,000.0*" in txt_2027
+
+    # Historical PIT at 2025-12-31 compares FY2024 vs FY2025 (no empty FY2026 column!)
+    ca_2025_only = ca_full[ca_full["fiscal_year"] == 2025].copy()
+    tab2_pit25 = kfv.build_current_account_tab(
+        bpm6_piv=pd.DataFrame(),
+        ca_df=ca_2025_only,
+        customs_flash_df=pd.DataFrame(),
+        customs_hist_df=pd.DataFrame(),
+        tot_df=pd.DataFrame(),
+        horizon="2Y",
+        agg_mode="M",
+        as_of="2025-12-31",
+    )
+    txt_pit25 = str(tab2_pit25)
+    assert "FY2024 vs. FY2025" in txt_pit25
+    assert "FY2026 (Mio USD)" not in txt_pit25
+
+
+def test_etf_dividend_card4_no_zero_out_on_2027_01_01():
+    """On 2027-01-01, ETF Dividend Card 4 must display T12M and Dec 2026 YoY instead of -$0.00B YTD."""
+    sample = pd.DataFrame([
+        {
+            "ticker": "EWY US Equity", "short_ticker": "EWY", "fund_name": "iShares MSCI South Korea",
+            "bucket": "Direct Korea", "korea_weight": 1.0,
+            "declared_date": pd.Timestamp("2026-12-14"), "ex_date": pd.Timestamp("2026-12-15"),
+            "record_date": pd.Timestamp("2026-12-15"), "pay_date": pd.Timestamp("2026-12-18"),
+            "dist_type": "Long Term Cap Gain", "dist_category": "Capital Gain", "frequency": "Annual",
+            "dvd_currency": "USD", "dividend_per_share_usd": 10.1, "shares_out_mn": 150.0,
+            "aum_usd_mn": 18000.0, "gross_fund_outflow_usd_mn": 1515.0,
+            "korea_outflow_usd_mn": 1515.0, "fx_flow_usd_mn": -1515.0, "source": "test",
+        },
+        {
+            "ticker": "EWY US Equity", "short_ticker": "EWY", "fund_name": "iShares MSCI South Korea",
+            "bucket": "Direct Korea", "korea_weight": 1.0,
+            "declared_date": pd.Timestamp("2025-12-15"), "ex_date": pd.Timestamp("2025-12-16"),
+            "record_date": pd.Timestamp("2025-12-16"), "pay_date": pd.Timestamp("2025-12-19"),
+            "dist_type": "Income", "dist_category": "Income", "frequency": "Annual",
+            "dvd_currency": "USD", "dividend_per_share_usd": 2.0, "shares_out_mn": 100.0,
+            "aum_usd_mn": 6000.0, "gross_fund_outflow_usd_mn": 200.0,
+            "korea_outflow_usd_mn": 200.0, "fx_flow_usd_mn": -200.0, "source": "test",
+        },
+    ])
+    s = summarize_korea_etf_dividends(sample, ref_date="2027-01-01")
+    assert s["ytd_outflow_usd_mn"] == 0.0
+    assert s["trailing_12m_outflow_usd_mn"] == pytest.approx(1515.0)
+    assert s["latest_dec_year"] == 2026
+    assert s["latest_dec_usd_mn"] == pytest.approx(1515.0)
+    assert s["prior_dec_usd_mn"] == pytest.approx(200.0)
+
+    panel = kfv.build_etf_dividend_outflow_panel(sample, ref_date="2027-01-01")
+    rendered = str(panel)
+    assert "-$1.51B T12M" in rendered or "-$1.52B T12M" in rendered
+    assert "Dec 2026:" in rendered
+    assert "-$0.00B YTD" not in rendered
+
+
+def test_institutional_ag_grid_row_hierarchy_pinning_and_sparkline_kpis():
+    """_styled_table preserves bold row tiers & pinnedBottomRowData; KPI ribbon renders sparklines & regime strip."""
+    rows = [
+        {"Account": "I. Current Account", "Val": "+50.4"},
+        {"Account": "Goods", "Val": "+45.0"},
+        {"Account": "TOTAL BALANCE", "Val": "+50.4"},
+    ]
+    tbl = kfv._styled_table(
+        rows,
+        [{"name": "Account", "id": "Account"}, {"name": "Val", "id": "Val"}],
+        left_cols=["Account"],
+        compact=True,
+        pin_bottom_rows_count=1,
+        cond_styles=[
+            {"if": {"row_index": 0}, "fontWeight": "800", "backgroundColor": "#1a2130"},
+            {"if": {"filter_query": '{Account} = "TOTAL BALANCE"'}, "fontWeight": "800", "backgroundColor": "#1d2536", "color": "#22d3ee"},
+        ],
+    )
+    txt = str(tbl)
+    assert "kr-row-section" in txt
+    assert "kr-row-total" in txt
+    assert "pinnedBottomRowData" in txt
+    assert "TOTAL BALANCE" in txt
+
+    # Verify sparkline KPIs & Executive Macro Regime Strip render cleanly
+    idx = pd.date_range("2025-01-31", periods=22, freq="ME")
+    bpm6 = pd.DataFrame(
+        {
+            "ca": [35000.0 + i * 500 for i in range(22)],
+            "goods": [32000.0 + i * 500 for i in range(22)],
+            "services": [-2000.0] * 22,
+            "primary_inc": [5000.0] * 22,
+            "secondary_inc": [0.0] * 22,
+            "ka": [100.0] * 22,
+            "fdi_net": [2000.0] * 22,
+            "pi_asset": [16000.0] * 22,
+            "pi_liab": [-12000.0] * 22,
+            "pi_net": [28000.0] * 22,
+            "deriv_net": [0.0] * 22,
+            "oi_net": [5000.0] * 22,
+            "reserves_bop": [100.0] * 22,
+            "fa": [35100.0] * 22,
+            "eo": [0.0] * 22,
+        },
+        index=idx,
+    )
+    banner = kfv.build_market_tape_and_kpis(
+        market_quotes=[{"symbol": "USDKRW Curncy", "label": "USD/KRW", "value": 1332.15, "delta": -7.35, "suffix": "", "note": "", "as_of_date": "12/28", "is_stale": False}],
+        bpm6_piv=bpm6,
+        reserves_df=pd.DataFrame([{"report_date": "2026-11-30", "total_usd_mn": 449300.0}]),
+        legacy_pressure=None,
+        agg_mode="M",
+        exporter_conv=50.0,
+        nps_swap=35.0,
+        res_hedge=70.0,
+        fgn_hedge=85.0,
+    )
+    b_txt = str(banner)
+    assert "kr-regime-strip" in b_txt
+    assert "NET RESIDENT PI" in b_txt.upper()
+    assert "data:image/svg+xml;utf8," in b_txt
+    brief = kfv.build_desk_brief_markdown(
+        market_quotes=[{"symbol": "USDKRW Curncy", "label": "USD/KRW", "value": 1332.15, "as_of_date": "12/28"}],
+        bpm6_piv=bpm6,
+        reserves_df=pd.DataFrame([{"report_date": "2026-11-30", "total_usd_mn": 449300.0}]),
+    )
+    assert "Korea FX Macro Flows Brief" in brief
+    assert "USD/KRW 1,332.15" in brief
+
+

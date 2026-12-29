@@ -248,6 +248,23 @@ def _lookup_shares_at_date(
     return float(fallback_shares_mn) if (math.isfinite(fallback_shares_mn) and fallback_shares_mn > 0.0) else float("nan")
 
 
+# Verified issuer distribution-type corrections where Bloomberg DVD_HIST_ALL differs from official
+# issuer tax schedules (keyed by (UPPER_TICKER, YYYY-MM-DD ex_date, rounded 4-dec DPS USD)).
+# Source: iShares.com official Dec 2026 EWY distribution notice (Income $5.981802, LT Cap Gain $10.099875, ST $0.00).
+_ISSUER_DIST_TYPE_OVERRIDES: dict[tuple[str, str, float], str] = {
+    ("EWY US EQUITY", "2026-12-15", 10.0999): "Long Term Cap Gain",
+}
+
+
+def _normalize_issuer_dist_type(ticker: str, ex_ts: pd.Timestamp, dps_usd: float, raw_dist_type: str) -> str:
+    """Apply verified issuer-schedule tax classification overrides without altering payout amounts."""
+    base = str(raw_dist_type or "").strip() or "Income"
+    if pd.isna(ex_ts) or not math.isfinite(dps_usd):
+        return base
+    key = (str(ticker).strip().upper(), pd.Timestamp(ex_ts).strftime("%Y-%m-%d"), round(float(dps_usd), 4))
+    return _ISSUER_DIST_TYPE_OVERRIDES.get(key, base)
+
+
 def _parse_dvd_hist_records(
     spec: Mapping[str, Any],
     dvd_df: pd.DataFrame,
@@ -289,6 +306,7 @@ def _parse_dvd_hist_records(
         dps_usd = float(amt)
         gross_mn = dps_usd * sh_mn
         kr_mn = gross_mn * korea_wt
+        norm_dist_type = _normalize_issuer_dist_type(ticker, ex_ts, dps_usd, str(dist_type))
         rows.append({
             "ticker": ticker,
             "short_ticker": str(spec["short"]),
@@ -299,8 +317,8 @@ def _parse_dvd_hist_records(
             "ex_date": ex_ts,
             "record_date": pd.Timestamp(rec_dt).normalize() if pd.notna(rec_dt) else ex_ts,
             "pay_date": pd.Timestamp(pay_dt).normalize() if pd.notna(pay_dt) else (ex_ts + pd.Timedelta(days=4)),
-            "dist_type": str(dist_type).strip() or "Income",
-            "dist_category": classify_distribution_category(dist_type),
+            "dist_type": norm_dist_type,
+            "dist_category": classify_distribution_category(norm_dist_type),
             "frequency": str(r.get("Dividend Frequency") or spec.get("typical_cycle") or ""),
             "dvd_currency": ccy,
             "dividend_per_share_usd": round(dps_usd, 6),
@@ -484,6 +502,12 @@ def load_korea_etf_dividends_with_meta() -> tuple[pd.DataFrame, dict[str, Any]]:
         for col in ("declared_date", "ex_date", "record_date", "pay_date"):
             if col in df.columns:
                 df[col] = pd.to_datetime(df[col], errors="coerce")
+        if not df.empty and {"ticker", "ex_date", "dividend_per_share_usd", "dist_type"}.issubset(df.columns):
+            df["dist_type"] = [
+                _normalize_issuer_dist_type(t, ex, float(dps) if pd.notna(dps) else float("nan"), str(dt_val))
+                for t, ex, dps, dt_val in zip(df["ticker"], df["ex_date"], df["dividend_per_share_usd"], df["dist_type"])
+            ]
+            df["dist_category"] = [classify_distribution_category(dt_val) for dt_val in df["dist_type"]]
         return df, meta
     except Exception as exc:
         logger.warning("Failed reading Korea ETF dividend LKG cache: %s", exc)
@@ -519,8 +543,12 @@ def summarize_korea_etf_dividends(
         "focus_income_usd_mn": 0.0,
         "focus_capgain_usd_mn": 0.0,
         "ytd_outflow_usd_mn": 0.0,
+        "trailing_12m_outflow_usd_mn": 0.0,
         "dec_current_yr_usd_mn": 0.0,
         "dec_prev_yr_usd_mn": 0.0,
+        "latest_dec_year": None,
+        "latest_dec_usd_mn": 0.0,
+        "prior_dec_usd_mn": 0.0,
         "active_window_label": "None",
         "top_active_fund": "N/A",
         "top_active_fund_usd_mn": 0.0,
@@ -554,6 +582,14 @@ def summarize_korea_etf_dividends(
     ytd = df[df["ex_date"].dt.year == curr_yr]
     dec_curr = df[(df["ex_date"].dt.year == curr_yr) & (df["ex_date"].dt.month == 12)]
     dec_prev = df[(df["ex_date"].dt.year == curr_yr - 1) & (df["ex_date"].dt.month == 12)]
+    t12_cut = ref_ts - pd.Timedelta(days=365)
+    t12 = df[(df["ex_date"] > t12_cut) & (df["ex_date"] <= ref_ts)]
+    dec_years = sorted(
+        df.loc[df["ex_date"].dt.month == 12, "ex_date"].dt.year.dropna().astype(int).unique().tolist()
+    )
+    latest_dec_yr = int(dec_years[-1]) if dec_years else curr_yr
+    latest_dec = df[(df["ex_date"].dt.year == latest_dec_yr) & (df["ex_date"].dt.month == 12)]
+    prior_dec = df[(df["ex_date"].dt.year == latest_dec_yr - 1) & (df["ex_date"].dt.month == 12)]
 
     # Top active fund (or upcoming/recent if none active)
     if not active.empty:
@@ -646,8 +682,12 @@ def summarize_korea_etf_dividends(
         "focus_income_usd_mn": round(float(focus.loc[focus["dist_category"] == "Income", "korea_outflow_usd_mn"].sum()), 2),
         "focus_capgain_usd_mn": round(float(focus.loc[focus["dist_category"] == "Capital Gain", "korea_outflow_usd_mn"].sum()), 2),
         "ytd_outflow_usd_mn": round(float(ytd["korea_outflow_usd_mn"].sum()), 2),
+        "trailing_12m_outflow_usd_mn": round(float(t12["korea_outflow_usd_mn"].sum()), 2),
         "dec_current_yr_usd_mn": round(float(dec_curr["korea_outflow_usd_mn"].sum()), 2),
         "dec_prev_yr_usd_mn": round(float(dec_prev["korea_outflow_usd_mn"].sum()), 2),
+        "latest_dec_year": latest_dec_yr,
+        "latest_dec_usd_mn": round(float(latest_dec["korea_outflow_usd_mn"].sum()), 2),
+        "prior_dec_usd_mn": round(float(prior_dec["korea_outflow_usd_mn"].sum()), 2),
         "active_window_label": active_window_lbl,
         "top_active_fund": top_fund,
         "top_active_fund_usd_mn": round(top_fund_mn, 2),

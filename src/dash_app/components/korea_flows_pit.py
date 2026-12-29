@@ -665,9 +665,9 @@ def _customs_and_semi_rows(
             tot_exp = pd.to_numeric(flash_m.loc[semi.index[-1], "total_export_usd_mn"], errors="coerce")
             if _is_finite(tot_exp) and float(tot_exp) > 0:
                 share = (float(semi.iloc[-1]) * 1000.0 / float(tot_exp)) * 100.0
-                override = f"{_fmt_val(float(semi.iloc[-1]), 'usd_b')} ({share:.1f}%)"
+                override = f"{_fmt_val(float(semi.iloc[-1]), 'usd_b')} ({share:.0f}%)"
         semi_row = _monthly_row("Semiconductor Exports", semi, "Flash", ref_dt, latest_override=override)
-        # Annotate if a strictly newer intra-month release (e.g. 10D) has published semiconductor USD value
+        # Annotate if a strictly newer intra-month release (e.g. 20D/10D) has published semiconductor USD value
         if not semi.empty and flash_df is not None and not flash_df.empty and "period_type" in flash_df.columns:
             semi_m_per = pd.Timestamp(semi.index[-1]).to_period("M")
             f_sub = flash_df[flash_df["period_type"].astype(str).str.upper().isin(("10D", "20D"))].copy()
@@ -683,7 +683,7 @@ def _customs_and_semi_rows(
                     sbn = float(sr["_semi"]) / 1000.0
                     semi_row["data_thru"] = f"{pd.Timestamp(semi.index[-1]).strftime('%Y-%m')} (+{sdt.strftime('%m/%d')} {spt})"
                     semi_row["lag_days"] = int((ref_dt - sdt).days) if ref_dt is not None else semi_row["lag_days"]
-                    semi_row["latest_display"] = f"{semi_row['latest_display']} ({spt}: {_fmt_val(sbn, 'usd_b')})"
+                    semi_row["latest_display"] = f"{semi_row['latest_display']} · {spt}: {_fmt_val(sbn, 'usd_b')}"
     return [trade_row, semi_row]
 
 
@@ -727,21 +727,29 @@ def build_pit_availability_matrix(
 # ---------------------------------------------------------------------------
 
 
-def _apply_dark_theme(fig: go.Figure, title: str, y_title: str, y2_title: str = "", invert_y2: bool = False) -> go.Figure:
+def _apply_dark_theme(
+    fig: go.Figure,
+    title: str,
+    y_title: str,
+    y2_title: str = "",
+    invert_y2: bool = False,
+    height: int = 370,
+) -> go.Figure:
     """Apply institutional dark Plotly styling consistent with Korea Flows tab."""
+    has_title = bool(title and str(title).strip())
     fig.update_layout(
-        title=dict(text=title, x=0.01, y=0.97, xanchor="left", font=dict(size=13, color=_TEXT_MAIN)),
+        title=dict(text=title, x=0.01, y=0.97, xanchor="left", font=dict(size=12.5, color=_TEXT_MAIN)) if has_title else None,
         template="plotly_dark",
         paper_bgcolor=_BG_DARK,
         plot_bgcolor=_BG_DARK,
-        height=450,
-        margin=dict(l=54, r=56 if y2_title else 24, t=48, b=104),
+        height=height,
+        margin=dict(l=52, r=54 if y2_title else 18, t=38 if has_title else 16, b=88),
         hovermode="x unified",
-        font=dict(family="Inter, Segoe UI, system-ui, sans-serif", size=11, color="#cfd6e3"),
+        font=dict(family="Inter, Segoe UI, system-ui, sans-serif", size=10.8, color="#cfd6e3"),
         legend=dict(
             orientation="h",
             yanchor="top",
-            y=-0.16,
+            y=-0.18,
             xanchor="left",
             x=0.0,
             font=dict(size=10),
@@ -1066,27 +1074,59 @@ def _build_matrix_datatable(
     )
 
 
-def _render_matrix_table(matrix_df: pd.DataFrame, table_builder: Callable[..., Any] | None) -> Any:
+def _render_matrix_table(
+    matrix_df: pd.DataFrame,
+    table_builder: Callable[..., Any] | None,
+    *,
+    grid_id: str | None = None,
+) -> Any:
     """Render matrix with AG Grid (_styled_table) when available (legacyDt: 0)."""
     records, columns, cond = _format_panel_table(matrix_df)
     builder = _resolve_table_builder(table_builder)
     if builder is not None:
+        kwargs: dict[str, Any] = {
+            "left_cols": _PANEL_LEFT_COLS,
+            "cond_styles": cond,
+            "col_widths": {
+                "Flow Pillar": "156px",
+                "Freq": "66px",
+                "Vintage": "104px",
+                "Data Thru": "144px",
+                "Lag": "46px",
+                "Latest": "204px",
+                "Delta / 5D": "86px",
+                "3M / 5D Trend": "90px",
+                "12M / 20D (Z)": "110px",
+                "Trend Signal": "162px",
+            },
+        }
+        try:
+            import inspect
+            sig = inspect.signature(builder)
+            if "grid_id" in sig.parameters and grid_id:
+                kwargs["grid_id"] = grid_id
+            if "compact" in sig.parameters:
+                kwargs["compact"] = True
+        except Exception:
+            pass
         return builder(
             records,
             columns,
-            left_cols=_PANEL_LEFT_COLS,
-            cond_styles=cond,
-            col_widths={
-                "Flow Pillar": "152px",
-                "Freq": "62px",
-                "Vintage": "94px",
-                "Data Thru": "134px",
-                "Lag": "52px",
-                "Latest": "158px",
-                "Delta / 5D": "82px",
-                "3M / 5D Trend": "86px",
-                "12M / 20D (Z)": "104px",
-                "Trend Signal": "148px",
+            **{
+                **kwargs,
+                **({"fit_cols": False} if "fit_cols" in inspect.signature(builder).parameters else {}),
+                "col_widths": {
+                    "Flow Pillar": "166px",
+                    "Freq": "62px",
+                    "Vintage": "106px",
+                    "Data Thru": "152px",
+                    "Lag": "46px",
+                    "Latest": "224px",
+                    "Delta / 5D": "96px",
+                    "3M / 5D Trend": "110px",
+                    "12M / 20D (Z)": "124px",
+                    "Trend Signal": "158px",
+                },
             },
         )
     return _build_matrix_datatable(records, columns, cond)
@@ -1099,6 +1139,8 @@ def build_pit_trend_panel(
     usdkrw_spot: float | None = None,
     horizon: str = "2Y",
     table_builder: Callable[..., Any] | None = None,
+    show_badges: bool = True,
+    grid_id: str | None = None,
 ) -> html.Div:
     """Render the complete PIT Data-Availability matrix (AG Grid) and side-by-side trend figures."""
     cutoff = _normalize_as_of(as_of)
@@ -1116,21 +1158,24 @@ def build_pit_trend_panel(
     )
     caption = (
         f"As-Of Cutoff: {cutoff_lbl} · Strict Point-in-Time slicing — "
-        "zero future releases, zero hardcoded fallbacks, and zero forward-fills are used. "
-        "FX sign convention: + = +KRW / USD supply (Onshore FX Deposits trend inverted for exporter retention)."
+        "zero future releases, zero hardcoded fallbacks, and zero forward-fills. "
+        "Click any Flow Pillar row to jump to its detail tab."
     )
+    blocks: list[Any] = []
+    if show_badges:
+        blocks.append(html.Div([_render_badge(txt, clr) for txt, clr in badges], className="d-flex flex-wrap align-items-center mb-2"))
+    blocks.extend([
+        html.Small(caption, className="d-block mb-2", style={"color": _TEXT_MUTED, "fontSize": "11px"}),
+        html.Div(_render_matrix_table(matrix_df, table_builder, grid_id=grid_id), className="mb-3"),
+        dbc.Row(
+            [
+                dbc.Col(dcc.Graph(figure=fig_bridge, config={"displayModeBar": False}), lg=6, xs=12),
+                dbc.Col(dcc.Graph(figure=fig_trade, config={"displayModeBar": False}), lg=6, xs=12),
+            ],
+            className="g-3",
+        ),
+    ])
     return html.Div(
-        [
-            html.Div([_render_badge(txt, clr) for txt, clr in badges], className="d-flex flex-wrap align-items-center mb-2"),
-            html.Small(caption, className="d-block mb-2", style={"color": _TEXT_MUTED, "fontSize": "11.5px"}),
-            html.Div(_render_matrix_table(matrix_df, table_builder), className="mb-3"),
-            dbc.Row(
-                [
-                    dbc.Col(dcc.Graph(figure=fig_bridge, config={"displayModeBar": False}), lg=6, xs=12),
-                    dbc.Col(dcc.Graph(figure=fig_trade, config={"displayModeBar": False}), lg=6, xs=12),
-                ],
-                className="g-3",
-            ),
-        ],
-        style={"backgroundColor": _BG_DARK, "border": f"1px solid {_GRID_COLOR}", "borderRadius": "8px", "padding": "12px"},
+        blocks,
+        style={"backgroundColor": _BG_DARK, "border": f"1px solid {_GRID_COLOR}", "borderRadius": "8px", "padding": "10px"},
     )

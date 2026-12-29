@@ -309,6 +309,11 @@ def create_ag_grid(
     show_toolbar: bool = True,
     extra_toolbar: Any = None,
     dash_grid_options: Mapping[str, Any] | None = None,
+    row_class_rules: Mapping[str, str] | None = None,
+    get_row_style: Mapping[str, Any] | None = None,
+    pinned_bottom_rows: Sequence[Mapping[str, Any]] | None = None,
+    suppress_filter: bool = False,
+    wrap_header: bool = False,
     class_name: str = "",
 ) -> html.Div:
     """Create a styled, 10-theme-aware AG Grid wrapped with an optional compact toolbar."""
@@ -356,6 +361,11 @@ def create_ag_grid(
             "selectionColumnDef",
             {"pinned": "left", "width": 46, "minWidth": 44, "maxWidth": 52, "resizable": False, "sortable": False},
         )
+    if pinned_bottom_rows:
+        grid_opts["pinnedBottomRowData"] = [
+            {str(k): _json_safe_value(v) for k, v in dict(r).items()}
+            for r in pinned_bottom_rows
+        ]
     if dash_grid_options:
         grid_opts.update(dict(dash_grid_options))
 
@@ -372,20 +382,29 @@ def create_ag_grid(
             {str(k): _json_safe_value(v) for k, v in dict(r).items()}
             for r in selected_rows
         ]
+    if row_class_rules:
+        dag_kwargs["rowClassRules"] = dict(row_class_rules)
+    if get_row_style:
+        dag_kwargs["getRowStyle"] = dict(get_row_style)
+
+    default_col_def: dict[str, Any] = {
+        "sortable": True,
+        "resizable": True,
+        "filter": not suppress_filter,
+        "suppressHeaderMenuButton": bool(suppress_filter),
+    }
+    if wrap_header:
+        default_col_def["wrapHeaderText"] = True
+        default_col_def["autoHeaderHeight"] = True
 
     if HAS_AG_GRID and dag is not None:
         grid_component: Any = dag.AgGrid(
             id=grid_id,
             rowData=row_data,
             columnDefs=cdefs,
-            defaultColDef={
-                "sortable": True,
-                "resizable": True,
-                "filter": True,
-                "suppressHeaderMenuButton": False,
-            },
+            defaultColDef=default_col_def,
             columnSize=col_size,
-            columnSizeOptions={"defaultMinWidth": 60} if col_size == "sizeToFit" else {"skipHeader": False},
+            columnSizeOptions={"defaultMinWidth": 52} if col_size == "sizeToFit" else {"skipHeader": False},
             dashGridOptions=grid_opts,
             csvExportParams={"fileName": csv_name},
             className=f"ag-theme-alpine stitch-ag-grid {class_name}".strip(),

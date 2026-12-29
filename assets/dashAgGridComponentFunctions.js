@@ -73,6 +73,9 @@
     var upper = cleaned.toUpperCase();
     var cls = 'stitch-ag-status-pill';
     if (
+      upper.indexOf('+KRW') !== -1 ||
+      upper === 'ACTUAL' ||
+      upper.indexOf('DAO LIVE') !== -1 ||
       upper.indexOf('LONG') !== -1 ||
       upper.indexOf('PASS') !== -1 ||
       upper.indexOf('READY') !== -1 ||
@@ -84,7 +87,7 @@
       upper.indexOf('DOVISH') !== -1 ||
       upper.indexOf('INFLOW') !== -1 ||
       upper.indexOf('ONLINE') !== -1 ||
-      upper.indexOf('ACTIVE') !== -1 ||
+      (upper.indexOf('ACTIVE') !== -1 && upper.indexOf('SETTLEMENT') === -1) ||
       upper.indexOf('CONFIGURED') !== -1 ||
       upper.indexOf('OPERATIONAL') !== -1 ||
       upper.indexOf('SUCCESS') !== -1 ||
@@ -99,6 +102,9 @@
     ) {
       cls += ' is-long';
     } else if (
+      upper.indexOf('−KRW') !== -1 ||
+      upper.indexOf('-KRW') !== -1 ||
+      upper.indexOf('ACTIVE SETTLEMENT') !== -1 ||
       upper.indexOf('SHORT') !== -1 ||
       upper.indexOf('BLOCK') !== -1 ||
       upper.indexOf('FAIL') !== -1 ||
@@ -117,6 +123,9 @@
     ) {
       cls += ' is-short';
     } else if (
+      upper.indexOf('UPCOMING') !== -1 ||
+      upper.indexOf('FLASH') !== -1 ||
+      upper.indexOf('PENDING') !== -1 ||
       upper.indexOf('DEGRADED') !== -1 ||
       upper.indexOf('WARN') !== -1 ||
       upper.indexOf('STALE') !== -1 ||
@@ -126,15 +135,18 @@
       cls += ' is-warn';
     } else if (
       upper === 'DEBUG' ||
+      upper.indexOf('RUN-RATE') !== -1 ||
+      upper.indexOf('SETTLED') !== -1 ||
       upper.indexOf('MONITORING') !== -1 ||
       upper.indexOf('STAGED') !== -1
     ) {
       cls += ' is-info';
     }
+    var hasLeadingGlyph = /^[▲▼↗↘↔→←—]/.test(cleaned);
     return React.createElement(
       'span',
       { className: cls },
-      React.createElement('span', { className: 'stitch-ag-status-dot' }),
+      hasLeadingGlyph ? null : React.createElement('span', { className: 'stitch-ag-status-dot' }),
       cleaned
     );
   };
@@ -146,7 +158,8 @@
       return React.createElement('span', { style: { color: 'var(--text-muted)' } }, '—');
     }
     var txt = (props && props.valueFormatted != null) ? String(props.valueFormatted) : String(val);
-    var num = typeof val === 'number' ? val : parseFloat(txt.replace(/[^0-9.\-+]/g, ''));
+    var normTxt = txt.replace(/\u2212/g, '-');
+    var num = typeof val === 'number' ? val : parseFloat(normTxt.replace(/[^0-9.\-+]/g, ''));
     var color = 'var(--text-primary)';
     var weight = '600';
     if (!isNaN(num)) {

@@ -37,6 +37,7 @@ from src.dash_app.tabs.korea_flows_views import (
     _styled_table,
     build_capital_financial_tab,
     build_current_account_tab,
+    build_desk_brief_markdown,
     build_hedging_iip_tab,
     build_live_nowcast_tab,
     build_market_tape_and_kpis,
@@ -244,8 +245,13 @@ def _load_seibro_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
 
 def _fetch_live_market_tape(
     usdkrw_m: Optional[pd.DataFrame] = None,
+    allow_ingest: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Optional[float], Optional[float]]:
-    """Query canonical MariaDB daily_prices for live Korea FX, NDF, KTB & equity quotes (deduping dates)."""
+    """Query canonical MariaDB daily_prices for live Korea FX, NDF, KTB & equity quotes.
+
+    Defaults to ``allow_ingest=False`` so routine UI renders serve from canonical MariaDB
+    in <50ms without blocking 20+ seconds when Bloomberg Terminal is offline.
+    """
     tape_spec = (
         ("USDKRW Curncy", "USD/KRW", ""),
         ("KWN+1M Curncy", "1M NDF", ""),
@@ -259,6 +265,7 @@ def _fetch_live_market_tape(
     start_dt = end_dt - timedelta(days=30)
     quotes: List[Dict[str, Any]] = []
     spot_vals: Dict[str, Optional[float]] = {}
+    spot_dts: Dict[str, Optional[pd.Timestamp]] = {}
     df_all = pd.DataFrame()
     try:
         from src.data.access.live_helpers import load_live_history
@@ -269,27 +276,56 @@ def _fetch_live_market_tape(
             start=start_dt,
             end=end_dt,
             fields=("close_price",),
+            allow_ingest=allow_ingest,
         )
         df_all = _safe_data(res)
     except Exception as exc:
         logger.info("Market tape query failed: %s", exc)
 
     for sym, lbl, suffix in tape_spec:
-        val, delta = _latest_market_value(df_all, sym)
+        val, delta, q_dt = _latest_market_value_with_date(df_all, sym)
         spot_vals[sym] = val
-        quotes.append({"symbol": sym, "label": lbl, "value": val, "delta": delta, "suffix": suffix, "note": ""})
+        spot_dts[sym] = q_dt
+        quotes.append({
+            "symbol": sym,
+            "label": lbl,
+            "value": val,
+            "delta": delta,
+            "suffix": suffix,
+            "note": "",
+            "as_of_date": q_dt.strftime("%m/%d") if q_dt is not None else "",
+            "as_of_iso": q_dt.strftime("%Y-%m-%d") if q_dt is not None else "",
+            "is_stale": False,
+        })
+
+    # Flag quotes lagging >= 2 calendar days behind the freshest quote on the tape (or >= 4d behind today)
+    valid_dts = [d for d in spot_dts.values() if d is not None]
+    freshest_dt = max(valid_dts) if valid_dts else None
+    today_ts = pd.Timestamp(end_dt).normalize()
+    for q in quotes:
+        q_dt = spot_dts.get(q["symbol"])
+        if q_dt is not None:
+            lag_vs_tape = (freshest_dt - q_dt).days if freshest_dt is not None else 0
+            lag_vs_today = (today_ts - q_dt).days
+            q["is_stale"] = bool(lag_vs_tape >= 2 or lag_vs_today >= 5)
 
     usdkrw = spot_vals.get("USDKRW Curncy")
     if usdkrw is None and usdkrw_m is not None and not usdkrw_m.empty and "usdkrw" in usdkrw_m.columns:
         vals = pd.to_numeric(usdkrw_m["usdkrw"], errors="coerce").dropna()
         usdkrw = float(vals.iloc[-1]) if not vals.empty else None
     kospi = spot_vals.get("KOSPI Index")
-    # Attach NDF implied forward points relative to spot
-    if spot_vals.get("USDKRW Curncy") is not None:
+    # Attach NDF implied forward points relative to spot ONLY when dates align (guards against cut-mismatch distortion)
+    spot_px = spot_vals.get("USDKRW Curncy")
+    spot_dt = spot_dts.get("USDKRW Curncy")
+    if spot_px is not None:
         for q in quotes:
             if q["symbol"] in ("KWN+1M Curncy", "KWN+3M Curncy") and q["value"] is not None:
-                pts = q["value"] - spot_vals["USDKRW Curncy"]
-                q["note"] = f"{pts:+.2f} pts"
+                ndf_dt = spot_dts.get(q["symbol"])
+                if spot_dt is not None and ndf_dt is not None and spot_dt != ndf_dt:
+                    q["note"] = f"cut {ndf_dt.strftime('%m/%d')}"
+                else:
+                    pts = q["value"] - spot_px
+                    q["note"] = f"{pts:+.2f} pts"
 
     return quotes, (float(usdkrw) if usdkrw is not None else None), (float(kospi) if kospi is not None else None)
 
@@ -435,146 +471,192 @@ def layout():
             # Serialized refresh nonce so header, KPI banner & active tab always read AFTER sync completes
             dcc.Store(id="kr-sync-nonce", data=0),
 
-            # Header + Dynamic Freshness Pills + Refresh Button
-            dbc.Row(
-                [
-                    dbc.Col(
-                        [
+            # Unified Single-Row Institutional Command Bar (fits 100% cleanly even at 1366px!)
+            html.Div(
+                dbc.Row(
+                    [
+                        dbc.Col(
+                            [
+                                html.Small("HORIZON", className="me-1 fw-bold", style={"color": "#8d96a8", "fontSize": "9px"}),
+                                dbc.RadioItems(
+                                    id="kr-horizon",
+                                    options=[
+                                        {"label": "YTD", "value": "YTD"},
+                                        {"label": "1Y", "value": "1Y"},
+                                        {"label": "2Y", "value": "2Y"},
+                                        {"label": "3Y+", "value": "3Y"},
+                                    ],
+                                    value="2Y",
+                                    inline=True,
+                                    input_class_name="btn-check",
+                                    label_class_name="btn btn-outline-secondary btn-sm py-0 px-1",
+                                    label_checked_class_name="active btn-success text-dark fw-bold",
+                                    className="d-inline-flex gap-1",
+                                    style={"fontSize": "10.5px"},
+                                ),
+                            ],
+                            xs="auto",
+                            className="d-flex align-items-center",
+                        ),
+                        dbc.Col(
+                            [
+                                html.Small("AGG", className="me-1 fw-bold", style={"color": "#8d96a8", "fontSize": "9px"}),
+                                dbc.RadioItems(
+                                    id="kr-agg",
+                                    options=[
+                                        {"label": "M", "value": "M"},
+                                        {"label": "3M", "value": "3M"},
+                                        {"label": "12M", "value": "12M"},
+                                        {"label": "Z3Y", "value": "Z3Y"},
+                                    ],
+                                    value="M",
+                                    inline=True,
+                                    input_class_name="btn-check",
+                                    label_class_name="btn btn-outline-secondary btn-sm py-0 px-1",
+                                    label_checked_class_name="active btn-info text-dark fw-bold",
+                                    className="d-inline-flex gap-1",
+                                    style={"fontSize": "10.5px"},
+                                ),
+                            ],
+                            xs="auto",
+                            className="d-flex align-items-center",
+                        ),
+                        dbc.Col(
+                            [
+                                html.Small("SIGN", className="me-1 fw-bold", style={"color": "#8d96a8", "fontSize": "9px"}),
+                                dbc.RadioItems(
+                                    id="kr-sign",
+                                    options=[
+                                        {"label": "FX +KRW", "value": "fx"},
+                                        {"label": "BPM6", "value": "bpm6"},
+                                    ],
+                                    value="fx",
+                                    inline=True,
+                                    input_class_name="btn-check",
+                                    label_class_name="btn btn-outline-secondary btn-sm py-0 px-1",
+                                    label_checked_class_name="active btn-warning text-dark fw-bold",
+                                    className="d-inline-flex gap-1",
+                                    style={"fontSize": "10.5px"},
+                                ),
+                            ],
+                            xs="auto",
+                            className="d-flex align-items-center",
+                        ),
+                        dbc.Col(
+                            [
+                                html.Small("PIT", className="me-1 fw-bold", style={"color": "#b197fc", "fontSize": "9px", "whiteSpace": "nowrap"}),
+                                dcc.Dropdown(
+                                    id="kr-as-of",
+                                    options=init_as_of_options,
+                                    value="LATEST",
+                                    clearable=False,
+                                    searchable=False,
+                                    className="dash-bootstrap",
+                                    style={"minWidth": "162px", "fontSize": "10.5px", "backgroundColor": "#111520", "color": "#e6eaf2"},
+                                ),
+                            ],
+                            xs="auto",
+                            className="d-flex align-items-center",
+                        ),
+                        dbc.Col(
                             html.Div(
                                 [
-                                    html.H3("Korea FX Flows & Balance of Payments (IMF BPM6)", className="mb-0 fw-bold", style={"color": "#4dabf7", "letterSpacing": "-0.01em"}),
+                                    dbc.Button(
+                                        "Vintage ▾",
+                                        id="kr-vintage-btn",
+                                        color="secondary",
+                                        outline=True,
+                                        size="sm",
+                                        className="py-0 px-2",
+                                        style={"fontSize": "10px"},
+                                    ),
+                                    dbc.Popover(
+                                        [
+                                            dbc.PopoverHeader("Point-in-Time Data Vintages (IMF BPM6 + T+1)", className="py-1 px-2 small fw-bold"),
+                                            dbc.PopoverBody(
+                                                [
+                                                    html.Span(
+                                                        id="kr-freshness-badges",
+                                                        children=init_badges,
+                                                        className="d-inline-flex flex-wrap gap-1 align-items-center",
+                                                    ),
+                                                    html.Small(
+                                                        "Closed IMF BPM6 accounting identity (CA + KA − FA + E&O = 0) bridged to T+1 feeds.",
+                                                        className="d-block mt-2 text-muted",
+                                                        style={"fontSize": "10px"},
+                                                    ),
+                                                ],
+                                                className="p-2",
+                                            ),
+                                        ],
+                                        target="kr-vintage-btn",
+                                        trigger="legacy",
+                                        placement="bottom",
+                                    ),
+                                    dbc.Button(
+                                        "Model ▾",
+                                        id="kr-toggle-model-btn",
+                                        color="secondary",
+                                        outline=True,
+                                        size="sm",
+                                        className="py-0 px-2",
+                                        style={"fontSize": "10px"},
+                                    ),
                                     html.Span(
-                                        id="kr-freshness-badges",
-                                        children=init_badges,
-                                        className="ms-2 d-inline-flex flex-wrap gap-1 align-items-center",
+                                        [
+                                            dcc.Clipboard(
+                                                id="kr-copy-brief-btn",
+                                                content="",
+                                                title="Copy 5-bullet Markdown Desk Brief",
+                                                className="btn btn-outline-info btn-sm py-0 px-2",
+                                                style={"fontSize": "10px", "display": "inline-flex", "alignItems": "center", "gap": "4px"},
+                                            ),
+                                        ],
+                                        title="Copy Desk Brief (Markdown)",
+                                    ),
+                                    dbc.Button(
+                                        "Sync",
+                                        id="kr-refresh-btn",
+                                        color="primary",
+                                        size="sm",
+                                        className="py-0 px-2",
+                                        style={"fontSize": "10px", "fontWeight": "700"},
                                     ),
                                 ],
-                                className="d-flex flex-wrap align-items-center gap-2",
+                                className="d-flex align-items-center gap-1 flex-nowrap",
                             ),
-                            html.Small(
-                                "Closed IMF BPM6 accounting identity (CA + KA − FA + E&O = 0) bridged to live T+1 market flows & interactive spot USD/KRW clearing assumptions.",
-                                style={"color": "#8d96a8", "fontSize": "12px"},
-                            ),
-                        ],
-                        lg=9,
-                    ),
-                    dbc.Col(
-                        html.Div(
-                            [
-                                dbc.Button("Pass-Through Model", id="kr-toggle-model-btn", color="secondary", outline=True, size="sm", className="me-2"),
-                                dbc.Button("Refresh Korea Flows", id="kr-refresh-btn", color="primary", size="sm"),
-                            ],
-                            className="d-flex justify-content-lg-end mt-2 mt-lg-0",
+                            xs="auto",
+                            className="ms-auto d-flex align-items-center",
                         ),
-                        lg=3,
-                    ),
-                ],
-                className="align-items-center mb-2",
-            ),
-
-            # Sticky Global Control Strip
-            dbc.Card(
-                dbc.CardBody(
-                    dbc.Row(
-                        [
-                            dbc.Col(
-                                [
-                                    html.Small("HORIZON", className="me-2 fw-bold", style={"color": "#8d96a8", "fontSize": "10px"}),
-                                    dbc.RadioItems(
-                                        id="kr-horizon",
-                                        options=[
-                                            {"label": "YTD", "value": "YTD"},
-                                            {"label": "1Y", "value": "1Y"},
-                                            {"label": "2Y", "value": "2Y"},
-                                            {"label": "3Y+", "value": "3Y"},
-                                        ],
-                                        value="2Y",
-                                        inline=True,
-                                        input_class_name="btn-check",
-                                        label_class_name="btn btn-outline-secondary btn-sm py-0 px-2",
-                                        label_checked_class_name="active btn-success text-dark fw-bold",
-                                        className="d-inline-flex gap-1",
-                                    ),
-                                ],
-                                xs="auto",
-                                className="d-flex align-items-center",
-                            ),
-                            dbc.Col(
-                                [
-                                    html.Small("AGGREGATION", className="me-2 fw-bold", style={"color": "#8d96a8", "fontSize": "10px"}),
-                                    dbc.RadioItems(
-                                        id="kr-agg",
-                                        options=[
-                                            {"label": "Monthly", "value": "M"},
-                                            {"label": "3M Sum", "value": "3M"},
-                                            {"label": "12M Rolling", "value": "12M"},
-                                            {"label": "3Y Z-Score", "value": "Z3Y"},
-                                        ],
-                                        value="M",
-                                        inline=True,
-                                        input_class_name="btn-check",
-                                        label_class_name="btn btn-outline-secondary btn-sm py-0 px-2",
-                                        label_checked_class_name="active btn-info text-dark fw-bold",
-                                        className="d-inline-flex gap-1",
-                                    ),
-                                ],
-                                xs="auto",
-                                className="d-flex align-items-center",
-                            ),
-                            dbc.Col(
-                                [
-                                    html.Small("SIGN CONVENTION", className="me-2 fw-bold", style={"color": "#8d96a8", "fontSize": "10px"}),
-                                    dbc.RadioItems(
-                                        id="kr-sign",
-                                        options=[
-                                            {"label": "FX Flow (+KRW)", "value": "fx"},
-                                            {"label": "BPM6 Raw", "value": "bpm6"},
-                                        ],
-                                        value="fx",
-                                        inline=True,
-                                        input_class_name="btn-check",
-                                        label_class_name="btn btn-outline-secondary btn-sm py-0 px-2",
-                                        label_checked_class_name="active btn-warning text-dark fw-bold",
-                                        className="d-inline-flex gap-1",
-                                    ),
-                                ],
-                                xs="auto",
-                                className="d-flex align-items-center",
-                            ),
-                            dbc.Col(
-                                [
-                                    html.Small("AS-OF (PIT)", className="me-2 fw-bold", style={"color": "#b197fc", "fontSize": "10px", "whiteSpace": "nowrap"}),
-                                    dcc.Dropdown(
-                                        id="kr-as-of",
-                                        options=init_as_of_options,
-                                        value="LATEST",
-                                        clearable=False,
-                                        searchable=False,
-                                        className="dash-bootstrap",
-                                        style={"minWidth": "230px", "fontSize": "11.5px", "backgroundColor": "#111520", "color": "#e6eaf2"},
-                                    ),
-                                ],
-                                xs="auto",
-                                className="d-flex align-items-center",
-                            ),
-                        ],
-                        className="g-2 align-items-center justify-content-between",
-                    ),
-                    className="py-2 px-3",
+                    ],
+                    className="g-1 align-items-center flex-nowrap overflow-auto",
                 ),
-                className="mb-2",
-                style={"backgroundColor": "#151a25", "border": "1px solid #262d3d", "borderRadius": "7px"},
+                className="kr-command-bar mb-2",
             ),
 
-            # Collapsible Interactive Pass-Through Assumptions Drawer
+            # Collapsible Interactive Pass-Through Assumptions Drawer + 1-Click Desk Presets
             dbc.Collapse(
                 dbc.Card(
                     dbc.CardBody(
                         [
                             html.Div(
-                                "Interactive Spot USD/KRW Pass-Through Parameters (updates KPI Spot Clearing card & Tab 1 Model Table)",
-                                className="mb-2 small fw-semibold",
-                                style={"color": "#b197fc"},
+                                [
+                                    html.Span(
+                                        "Interactive Spot USD/KRW Pass-Through Parameters (updates Regime Strip, Spot Clearing KPI & Tab 1 Model)",
+                                        className="small fw-semibold",
+                                        style={"color": "#b197fc"},
+                                    ),
+                                    html.Div(
+                                        [
+                                            html.Small("DESK PRESETS:", className="me-1 fw-bold", style={"color": "#8d96a8", "fontSize": "9.5px"}),
+                                            dbc.Button("Base 50/35", id="kr-preset-base", color="secondary", outline=True, size="sm", className="py-0 px-2", style={"fontSize": "10px"}),
+                                            dbc.Button("Hoarding 30/20", id="kr-preset-hoard", color="warning", outline=True, size="sm", className="py-0 px-2", style={"fontSize": "10px"}),
+                                            dbc.Button("KRW Squeeze 70/50", id="kr-preset-squeeze", color="success", outline=True, size="sm", className="py-0 px-2", style={"fontSize": "10px"}),
+                                        ],
+                                        className="d-flex align-items-center gap-1",
+                                    ),
+                                ],
+                                className="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2",
                             ),
                             dbc.Row(
                                 [
@@ -595,28 +677,28 @@ def layout():
                 is_open=False,
             ),
 
-            # Top Market Tape + 6 KPI Scorecards
-            dcc.Loading(type="circle", children=[html.Div(id="bop-kpi-banner-container", className="mb-3")]),
+            # Top Market Tape + Auto-Synthesized Regime Strip + 6 Sparkline KPI Scorecards
+            dcc.Loading(type="circle", children=[html.Div(id="bop-kpi-banner-container", className="mb-2")]),
 
             # 5 Focused Institutional Sub-Tabs
             dbc.Tabs(
                 [
-                    dbc.Tab(label="1. BoP Overview & Identity", tab_id="tab-overview", label_style={"fontWeight": "600", "fontSize": "12.5px"}),
-                    dbc.Tab(label="2. Current Account & Trade", tab_id="tab-current-account", label_style={"fontWeight": "600", "fontSize": "12.5px"}),
-                    dbc.Tab(label="3. Capital & Financial Acct", tab_id="tab-capital-financial", label_style={"fontWeight": "600", "fontSize": "12.5px"}),
-                    dbc.Tab(label="4. Live T+1 Nowcast", tab_id="tab-live-nowcast", label_style={"fontWeight": "600", "fontSize": "12.5px"}),
-                    dbc.Tab(label="5. Hedging, Reserves & IIP", tab_id="tab-hedging-iip", label_style={"fontWeight": "600", "fontSize": "12.5px"}),
+                    dbc.Tab(label="1. BoP Overview & Identity", tab_id="tab-overview", label_style={"fontWeight": "600", "fontSize": "12px"}),
+                    dbc.Tab(label="2. Current Account & Trade", tab_id="tab-current-account", label_style={"fontWeight": "600", "fontSize": "12px"}),
+                    dbc.Tab(label="3. Capital & Financial Acct", tab_id="tab-capital-financial", label_style={"fontWeight": "600", "fontSize": "12px"}),
+                    dbc.Tab(label="4. Live T+1 Nowcast", tab_id="tab-live-nowcast", label_style={"fontWeight": "600", "fontSize": "12px"}),
+                    dbc.Tab(label="5. Hedging, Reserves & IIP", tab_id="tab-hedging-iip", label_style={"fontWeight": "600", "fontSize": "12px"}),
                 ],
                 id="korea-bop-tabs",
                 active_tab="tab-overview",
-                className="mb-3 nav-fill",
+                className="mb-2 nav-fill",
             ),
 
             # Active Tab Content Container
             dcc.Loading(type="circle", children=[html.Div(id="korea-bop-tab-content", className="pb-4")]),
         ],
         fluid=True,
-        className="mt-2",
+        className="mt-1 kr-page-container",
     )
 
 
@@ -702,6 +784,125 @@ def _safe_float_param(val: Any, default: float) -> float:
 
 
 @app.callback(
+    Output("kr-conv-slider", "value"),
+    Output("kr-nps-swap-slider", "value"),
+    Output("kr-res-hedge-slider", "value"),
+    Output("kr-fgn-hedge-slider", "value"),
+    Input("kr-preset-base", "n_clicks"),
+    Input("kr-preset-hoard", "n_clicks"),
+    Input("kr-preset-squeeze", "n_clicks"),
+    prevent_initial_call=True,
+)
+def apply_pass_through_preset(n_base, n_hoard, n_squeeze):
+    _ = (n_base, n_hoard, n_squeeze)
+    tid = getattr(dash.ctx, "triggered_id", None)
+    if tid == "kr-preset-hoard":
+        return 30, 20, 60, 80
+    if tid == "kr-preset-squeeze":
+        return 70, 50, 80, 90
+    return 50, 35, 70, 85
+
+
+_PIT_PILLAR_TO_TAB: Dict[str, str] = {
+    "Current Account": "tab-current-account",
+    "Customs Trade Balance": "tab-current-account",
+    "Semiconductor Exports": "tab-current-account",
+    "Basic Balance": "tab-capital-financial",
+    "Broad Basic Balance": "tab-capital-financial",
+    "Resident PI Outflow": "tab-capital-financial",
+    "Foreign PI Inflow": "tab-capital-financial",
+    "KRX Foreign Equity": "tab-live-nowcast",
+    "KSD SEIBRO Outbound": "tab-live-nowcast",
+    "Onshore FX Deposits": "tab-live-nowcast",
+    "FX Reserves": "tab-hedging-iip",
+}
+
+
+@app.callback(
+    Output("korea-bop-tabs", "active_tab"),
+    Input("kr-pit-matrix-grid", "cellClicked"),
+    State("korea-bop-tabs", "active_tab"),
+    prevent_initial_call=True,
+)
+def jump_to_tab_from_pit_matrix(cell_clicked, current_tab):
+    if not isinstance(cell_clicked, dict):
+        return dash.no_update
+    row_data = cell_clicked.get("data") or {}
+    pillar = str(row_data.get("Flow Pillar") or cell_clicked.get("value") or "").strip()
+    target = _PIT_PILLAR_TO_TAB.get(pillar)
+    if target and target != current_tab:
+        return target
+    return dash.no_update
+
+
+@app.callback(
+    Output("kr-copy-brief-btn", "content"),
+    Input("kr-sync-nonce", "data"),
+    Input("kr-agg", "value"),
+    Input("kr-conv-slider", "value"),
+    Input("kr-nps-swap-slider", "value"),
+    Input("kr-res-hedge-slider", "value"),
+    Input("kr-fgn-hedge-slider", "value"),
+    Input("kr-as-of", "value"),
+    prevent_initial_call=False,
+)
+def update_desk_brief_clipboard(
+    n_clicks,
+    agg_mode="M",
+    conv=50,
+    nps_swap=35,
+    res_hedge=70,
+    fgn_hedge=85,
+    as_of_val="LATEST",
+):
+    _ = n_clicks
+    as_of_dt = _parse_as_of(as_of_val)
+    usdkrw_m = slice_as_of(_safe_load_df(load_usdkrw_monthly), as_of_dt)
+    bpm6_piv = slice_as_of(_safe_load_df(load_bop_bpm6_pivot, force=False), as_of_dt)
+    reserves_df = slice_as_of(_safe_load_df(load_fx_reserves), as_of_dt)
+    flash_df = slice_as_of(_safe_load_df(load_customs_trade_flash), as_of_dt)
+    etf_div_df = _safe_load_df(load_korea_etf_dividends, as_of_dt)
+    quotes = _fetch_live_market_tape(usdkrw_m=usdkrw_m)[0] if as_of_dt is None else []
+    return build_desk_brief_markdown(
+        market_quotes=quotes,
+        bpm6_piv=bpm6_piv,
+        reserves_df=reserves_df,
+        customs_flash_df=flash_df,
+        etf_div_df=etf_div_df,
+        agg_mode=agg_mode or "M",
+        exporter_conv=_safe_float_param(conv, 50.0),
+        nps_swap=_safe_float_param(nps_swap, 35.0),
+        res_hedge=_safe_float_param(res_hedge, 70.0),
+        fgn_hedge=_safe_float_param(fgn_hedge, 85.0),
+        as_of=as_of_dt,
+    )
+
+
+@app.callback(
+    Output("kr-tab3-res-graph", "figure"),
+    Output("kr-tab3-fgn-graph", "figure"),
+    Input("kr-tab3-sync-y", "value"),
+    State("kr-tab3-res-graph", "figure"),
+    State("kr-tab3-fgn-graph", "figure"),
+    State("kr-tab3-yrange-store", "data"),
+    prevent_initial_call=True,
+)
+def toggle_tab3_sync_y(sync_on, fig_res, fig_fgn, yrange_store):
+    if not isinstance(fig_res, dict) or not isinstance(fig_fgn, dict):
+        return dash.no_update, dash.no_update
+    f_res = go.Figure(fig_res)
+    f_fgn = go.Figure(fig_fgn)
+    shared = (yrange_store or {}).get("shared")
+    if sync_on and isinstance(shared, list) and len(shared) == 2:
+        f_res.update_yaxes(range=shared, autorange=False)
+        f_fgn.update_yaxes(range=shared, autorange=False)
+    else:
+        f_res.update_yaxes(autorange=True, range=None)
+        f_fgn.update_yaxes(autorange=True, range=None)
+    return f_res, f_fgn
+
+
+@app.callback(
     Output("bop-kpi-banner-container", "children"),
     Input("kr-sync-nonce", "data"),
     Input("kr-agg", "value"),
@@ -726,6 +927,8 @@ def update_bop_kpi_banner(
     usdkrw_m = slice_as_of(_safe_load_df(load_usdkrw_monthly), as_of_dt)
     bpm6_piv = slice_as_of(load_bop_bpm6_pivot(force=False), as_of_dt)
     reserves_df = slice_as_of(load_fx_reserves(), as_of_dt)
+    flash_df = slice_as_of(_safe_load_df(load_customs_trade_flash), as_of_dt)
+    etf_div_df = _safe_load_df(load_korea_etf_dividends, as_of_dt)
     conv_val = _safe_float_param(conv, 50.0)
 
     if as_of_dt is None:
@@ -733,7 +936,7 @@ def update_bop_kpi_banner(
         legacy_pressure: Optional[Dict[str, Any]] = calculate_net_bop_flow_pressure(conversion_ratio=conv_val / 100.0)
     else:
         pit_fx = _resolve_usdkrw_for_cutoff(usdkrw_m, as_of_dt)
-        quotes = [{"symbol": "USDKRW Curncy", "label": f"USD/KRW (<= {as_of_dt.strftime('%Y-%m')})", "value": pit_fx, "delta": None, "suffix": "", "note": "PIT Close"}]
+        quotes = [{"symbol": "USDKRW Curncy", "label": f"USD/KRW (<= {as_of_dt.strftime('%Y-%m')})", "value": pit_fx, "delta": None, "suffix": "", "note": "PIT Close", "as_of_date": as_of_dt.strftime("%m/%d"), "is_stale": False}]
         legacy_pressure = None
 
     return build_market_tape_and_kpis(
@@ -746,6 +949,9 @@ def update_bop_kpi_banner(
         nps_swap=_safe_float_param(nps_swap, 35.0),
         res_hedge=_safe_float_param(res_hedge, 70.0),
         fgn_hedge=_safe_float_param(fgn_hedge, 85.0),
+        customs_flash_df=flash_df,
+        etf_div_df=etf_div_df,
+        as_of=as_of_dt,
     )
 
 
@@ -938,12 +1144,14 @@ def update_microstructure(n_clicks: Any = None, as_of_dt: Optional[pd.Timestamp]
         etf_table_data,
         [{"name": k, "id": k} for k in etf_table_data[0].keys()],
         left_cols=["ETF Name", "Ticker", "Formula", "Status"],
+        compact=True,
+        show_toolbar=False,
         col_widths={
-            "ETF Name": "225px",
-            "Ticker": "105px",
-            "AUM (KRW Bn)": "118px",
-            "Multiplier": "90px",
-            "Rebalance / +1% KOSPI Move": "220px",
+            "ETF Name": "215px",
+            "Ticker": "100px",
+            "AUM (KRW Bn)": "115px",
+            "Multiplier": "96px",
+            "Rebalance / +1% KOSPI Move": "215px",
             "Formula": "185px",
             "Status": "125px",
         },
@@ -982,9 +1190,13 @@ def _prepare_retail_frame(frame: pd.DataFrame) -> pd.DataFrame:
     return result.dropna(subset=["trade_date", "retail_value"]).sort_values("trade_date")
 
 
-def _latest_market_value(frame: pd.DataFrame, symbol: str) -> Tuple[Optional[float], Optional[float]]:
+def _latest_market_value_with_date(
+    frame: pd.DataFrame,
+    symbol: str,
+) -> Tuple[Optional[float], Optional[float], Optional[pd.Timestamp]]:
+    """Return ``(latest_value, day_over_day_delta, latest_date)`` deduplicating intraday/duplicate dates."""
     if not isinstance(frame, pd.DataFrame) or frame.empty:
-        return None, None
+        return None, None, None
     values = None
     if isinstance(frame.columns, pd.MultiIndex):
         for field in ("close_price", "close", "PX_LAST", "OHLC"):
@@ -1003,18 +1215,27 @@ def _latest_market_value(frame: pd.DataFrame, symbol: str) -> Tuple[Optional[flo
                 values = frame[column]
                 break
     if values is None:
-        return None, None
+        return None, None, None
     s = pd.to_numeric(values, errors="coerce").dropna()
     if s.empty:
-        return None, None
-    # Deduplicate same-date rows so 1D delta is always a true day-over-day move
+        return None, None, None
+    latest_dt: Optional[pd.Timestamp] = None
     try:
-        s = s.groupby(pd.to_datetime(s.index).normalize()).last().sort_index()
+        idx_dt = pd.to_datetime(s.index, errors="coerce").normalize()
+        valid_mask = idx_dt.notna()
+        if valid_mask.any():
+            s = s.loc[valid_mask].groupby(idx_dt[valid_mask]).last().sort_index()
+            latest_dt = pd.Timestamp(s.index[-1]).normalize()
     except Exception:
         pass
     latest = float(s.iloc[-1])
     previous = float(s.iloc[-2]) if len(s) > 1 else None
-    return latest, (latest - previous if previous is not None else None)
+    return latest, (latest - previous if previous is not None else None), latest_dt
+
+
+def _latest_market_value(frame: pd.DataFrame, symbol: str) -> Tuple[Optional[float], Optional[float]]:
+    latest, delta, _ = _latest_market_value_with_date(frame, symbol)
+    return latest, delta
 
 
 MARKET_SNAPSHOT_SERIES = (

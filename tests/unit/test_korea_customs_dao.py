@@ -144,3 +144,75 @@ def test_post_bop_flash_cards_and_pit_badge_surface_20d_when_month_incomplete() 
     names = {tr.name for tr in fig.data}
     assert "Customs Flash Trade (USD Bn)" in names
     assert "Customs 20D Flash (USD Bn)" in names
+
+
+def test_derive_customs_levels_from_yoy_forward_backward_and_pit() -> None:
+    """Verify automatic YoY% -> USD level derivation for 20D/10D exports, imports & semiconductors."""
+    # 1. Pure forward + backward helper check
+    derived = bop.derive_customs_levels_from_yoy(
+        known_levels={(2026, 12): 39279.0},
+        yoy_pct={(2026, 12): 237.3, (2027, 12): 20.0},
+    )
+    assert derived[(2025, 12)] == pytest.approx(11645.1)  # 39279 / 3.373
+    assert derived[(2027, 12)] == pytest.approx(47134.8)  # 39279 * 1.20
+
+    # 2. End-to-end fetch_customs_trade_via_dao:
+    #    - 2027-01 20D total exports/imports missing direct KOTBEXP/KOTBIMP -> derived via KOTBEXPY/KOTBIMPY
+    #    - 2027-01 20D semiconductors derived via KOTBSEMY + 2026-01 anchor (10730.0)
+    #    - 2027-01 10D total exports/imports/semis derived via KOEXDTOY/KOIMDTOY/KOEXDSEY + 2026-01 10D actuals
+    idx = pd.to_datetime(["2026-01-31", "2027-01-31"])
+    df_stub = pd.DataFrame(
+        {
+            "KOTBEXP Index": [36329.0, float("nan")],
+            "KOTBIMP Index": [36972.0, float("nan")],
+            "KOTBEXPY Index": [float("nan"), 25.0],
+            "KOTBIMPY Index": [float("nan"), 10.0],
+            "KOTBSEMY Index": [70.2, 50.0],
+            "KOEXDTOT Index": [15572400.0, float("nan")],
+            "KOIMDTOT Index": [18357400.0, float("nan")],
+            "KOEXDSEM Index": [4636500.0, float("nan")],
+            "KOEXDTOY Index": [float("nan"), 20.0],
+            "KOIMDTOY Index": [float("nan"), 10.0],
+            "KOEXDSEY Index": [float("nan"), 40.0],
+        },
+        index=idx,
+    )
+    fake_dao = SimpleNamespace(
+        market=SimpleNamespace(
+            ensure_history=lambda **kw: SimpleNamespace(data=df_stub)
+        )
+    )
+
+    flash_df, _ = bop.fetch_customs_trade_via_dao(
+        start_date="2026-01-01",
+        end_date="2027-01-25",
+        data_access=fake_dao,
+        existing_20d_semi_anchors={(2026, 1): 10730.0},
+        use_builtin_20d_semi_anchors=False,
+    )
+    by_rd = flash_df.set_index("report_date")
+
+    # 2027-01-10 derived from 2026-01-10 * (1 + YoY/100)
+    assert by_rd.loc["2027-01-10", "total_export_usd_mn"] == pytest.approx(round(15572.4 * 1.20, 1))
+    assert by_rd.loc["2027-01-10", "total_import_usd_mn"] == pytest.approx(round(18357.4 * 1.10, 1))
+    assert by_rd.loc["2027-01-10", "semiconductor_usd_mn"] == pytest.approx(round(4636.5 * 1.40, 1))
+
+    # 2027-01-20 derived from 2026-01-20 * (1 + YoY/100)
+    assert by_rd.loc["2027-01-20", "total_export_usd_mn"] == pytest.approx(round(36329.0 * 1.25, 1))
+    assert by_rd.loc["2027-01-20", "total_import_usd_mn"] == pytest.approx(round(36972.0 * 1.10, 1))
+    assert by_rd.loc["2027-01-20", "semiconductor_usd_mn"] == pytest.approx(round(10730.0 * 1.50, 1))
+    assert by_rd.loc["2027-01-20", "trade_balance_usd_mn"] == pytest.approx(
+        round(round(36329.0 * 1.25, 1) - round(36972.0 * 1.10, 1), 1)
+    )
+
+    # Strict PIT guard: as of 2027-01-15, 2027-01-10 appears while 2027-01-20 is excluded
+    flash_pit, _ = bop.fetch_customs_trade_via_dao(
+        start_date="2026-01-01",
+        end_date="2027-01-15",
+        data_access=fake_dao,
+        existing_20d_semi_anchors={(2026, 1): 10730.0},
+        use_builtin_20d_semi_anchors=False,
+    )
+    assert "2027-01-10" in set(flash_pit["report_date"])
+    assert "2027-01-20" not in set(flash_pit["report_date"])
+
