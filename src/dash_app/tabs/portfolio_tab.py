@@ -16,6 +16,7 @@ from src.core.llm_executor import run_bounded_llm
 from src.core.llm_providers import ProviderConfig
 from src.core.agent_graph import run_agent_graph
 from src.core.trade_ticket import extract_active_ticket
+from src.core.copilot_commands import DESK_COMMAND_SPECS, consume_copilot_page_command
 from src.data.access.types import DataStatus
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,8 @@ engine = PortfolioEngine()
 alert_engine = AlertEngine()
 
 _OPTIMIZER_ROUTES = {"/skfolio", "/risk-parity", "/cvar-tail"}
+_PORTFOLIO_ROUTES = ("/portfolio", "/skfolio", "/risk-parity", "/cvar-tail", "/risk")
+_OPTIMIZER_STRATEGY_MAP = {"erc": "ERC", "markowitz": "MARKOWITZ", "hrp": "HRP", "nco": "NCO", "cvar": "CVAR", "black_litterman": "BLACK_LITTERMAN"}
 
 _STRATEGY_OPTIONS = [
     {"label": "ERC (Equal Risk Contribution / Risk Parity)", "value": "ERC"},
@@ -170,7 +173,7 @@ def _render_optimizer_views_row():
     ], className="mb-3")
 
 
-def _render_optimizer_tab(portfolio_id, pathname=None):
+def _render_optimizer_tab(portfolio_id, pathname=None, default_strategy=None):
     notice = html.Div()
     if not portfolio_id:
         notice = dbc.Alert(
@@ -186,7 +189,7 @@ def _render_optimizer_tab(portfolio_id, pathname=None):
             "and Black-Litterman with Ledoit-Wolf/OAS covariance shrinkage and Macro/RAG sidecar views."
         ),
         notice,
-        _render_optimizer_controls_row(_default_strategy_for_path(pathname)),
+        _render_optimizer_controls_row(default_strategy or _default_strategy_for_path(pathname)),
         _render_optimizer_views_row(),
         dcc.Loading(html.Div(id="opt-results", className="mt-4")),
     ])
@@ -317,15 +320,58 @@ def populate_portfolios(_):
     options = [{"label": row["name"], "value": row["portfolio_id"]} for _, row in portfolios_df.iterrows()]
     return options, options[0]["value"] if options else None
 
+def _resolve_portfolio_option_value(portfolio_name, options):
+    """Resolve portfolio name to dropdown option value (exact label -> substring -> exact value)."""
+    target = str(portfolio_name or "").strip()
+    valid = [o for o in (options or []) if isinstance(o, dict) and o.get("value") is not None]
+    if not target or not valid:
+        return None
+    low = target.lower()
+    for pred in (
+        lambda o: str(o.get("label") or "").strip().lower() == low,
+        lambda o: low in str(o.get("label") or "").strip().lower(),
+        lambda o: str(o["value"]).strip() == target,
+    ):
+        found = next((o["value"] for o in valid if pred(o)), None)
+        if found is not None:
+            return found
+    return None
+
+
+@app.callback(
+    Output("portfolio-tabs", "active_tab", allow_duplicate=True),
+    Output("portfolio-select", "value", allow_duplicate=True),
+    [Input("copilot-page-command", "data"), Input("url", "pathname")],
+    [State("portfolio-select", "options")],
+    prevent_initial_call=True,
+)
+def apply_portfolio_copilot_command(cmd, pathname, port_opts):
+    """Apply typed Copilot focus command (subtab, portfolio_name) on /portfolio routes."""
+    norm_path = str(pathname or "").strip().lower().rstrip("/") or "/"
+    parsed = consume_copilot_page_command(cmd, "/portfolio") if norm_path in _PORTFOLIO_ROUTES else None
+    if parsed is None:
+        return dash.no_update, dash.no_update
+    subtab = parsed.get("subtab")
+    tab_val = subtab if subtab in DESK_COMMAND_SPECS["/portfolio"]["subtabs"] else dash.no_update
+    resolved = _resolve_portfolio_option_value((parsed.get("params") or {}).get("portfolio_name"), port_opts)
+    return tab_val, (resolved if resolved is not None else dash.no_update)
+
+
 @app.callback(
     Output("portfolio-tab-content", "children"),
     [Input("portfolio-tabs", "active_tab"), Input("portfolio-select", "value"), Input("portfolio-refresh-btn", "n_clicks")],
-    [State("url", "pathname", allow_optional=True)],
+    [State("url", "pathname", allow_optional=True), State("copilot-page-command", "data", allow_optional=True)],
     prevent_initial_call=False
 )
-def render_portfolio_content(active_tab, portfolio_id, n_clicks, pathname=None):
+def render_portfolio_content(active_tab, portfolio_id, n_clicks, pathname=None, copilot_cmd=None):
     if active_tab == "tab-opt":
-        return _render_optimizer_tab(portfolio_id, pathname=pathname)
+        parsed_cmd = consume_copilot_page_command(copilot_cmd, "/portfolio")
+        opt_key = str((parsed_cmd or {}).get("params", {}).get("optimizer") or "").strip().lower()
+        return _render_optimizer_tab(
+            portfolio_id,
+            pathname=pathname,
+            default_strategy=_OPTIMIZER_STRATEGY_MAP.get(opt_key),
+        )
 
     if not portfolio_id:
         return html.Div(
