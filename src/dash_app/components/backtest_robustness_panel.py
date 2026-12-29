@@ -474,11 +474,14 @@ def _build_stress_tables(crisis_res: Dict[str, Any], cost_res: Dict[str, Any]) -
 def render_stress_and_crisis_view(crisis_res: Dict[str, Any], cost_res: Dict[str, Any]) -> html.Div:
     """Render Pillar 4 crisis replay, causal HMM regime table, and 1x-5x cost stress chart."""
     c_rows, h_rows, t_rows = _build_stress_tables(crisis_res or {}, cost_res or {})
+    cost_ok = (cost_res or {}).get("data_status") == "VALID" and bool((cost_res or {}).get("rows"))
     surv = bool((cost_res or {}).get("survives_2x", False))
     be = (cost_res or {}).get("breakeven_cost_multiplier")
+    surv_lbl, surv_cls = (("PASS", "text-success") if surv else ("FAIL", "text-danger")) if cost_ok else ("N/A", "text-secondary")
+    be_txt = f"{float(be):.2f}x" if (cost_ok and be is not None) else "N/A"
     kpis = dbc.Row([
-        _kpi_col("2x Cost Survival", "PASS" if surv else "FAIL", "text-success" if surv else "text-danger", md=4),
-        _kpi_col("Breakeven Cost Mult.", f"{float(be):.2f}x" if be is not None else "N/A", "text-warning", md=4),
+        _kpi_col("2x Cost Survival", surv_lbl, surv_cls, md=4),
+        _kpi_col("Breakeven Cost Mult.", be_txt, "text-warning", md=4),
         _kpi_col("Crisis Windows Tested", f"{len(c_rows)}", "text-info", md=4),
     ], className="g-2 mb-3")
     raw_cost = (cost_res or {}).get("rows") or []

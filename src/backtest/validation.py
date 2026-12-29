@@ -1347,7 +1347,13 @@ def _render_provenance_and_promotion_html(
     if not data_snapshot_ids and data_grading is None and not promotion_decision and not pit_warnings and manifest is None:
         return ""
     snaps = ", ".join(escape(str(s)) for s in (data_snapshot_ids or ())) or "N/A"
-    grade_str = f"Grading={int(data_grading)}" if data_grading is not None else "Grading=N/A"
+    di = ((promotion_decision or {}).get("gate_details") or {}).get("data_integrity") or {}
+    has_proxy_warn = any("CURVE_PROXY" in str(w) for w in (pit_warnings or ()))
+    is_proxy_blocked = bool(di.get("is_curve_proxy")) or has_proxy_warn
+    if data_grading is not None and int(data_grading) == 1 and is_proxy_blocked:
+        grade_str = "Grading=1 (PROXY / RESEARCH ONLY — PROMOTION BLOCKED)"
+    else:
+        grade_str = f"Grading={int(data_grading)}" if data_grading is not None else "Grading=N/A"
     parts = [f"<section><h2>PIT Provenance &amp; Promotion Governance</h2><p class='meta'>Snapshots: {snaps} | {grade_str}</p>"]
     manifest_html = _render_manifest_line_html(manifest)
     if manifest_html:
@@ -1935,10 +1941,13 @@ def _eval_oos_candidate(
     warmup = max(20, max((int(v) for v in cand.values() if isinstance(v, (int, np.integer))), default=20))
     chunks: List[pd.Series] = []
     for _, test_idx in splits:
-        full_idx = np.arange(max(0, int(test_idx[0]) - warmup), int(test_idx[-1]) + 1, dtype=int)
+        win_start = all_dates[max(0, int(test_idx[0]) - warmup)]
+        win_end = all_dates[int(test_idx[-1])]
         sub_bt = BacktestData()
         for s_name, s_df in data.data.items():
-            sub_bt.load_from_dataframe(s_df.iloc[full_idx[full_idx < len(s_df)]].copy(), symbol=s_name)
+            sliced = s_df.loc[(s_df.index >= win_start) & (s_df.index <= win_end)].copy()
+            if not sliced.empty:
+                sub_bt.load_from_dataframe(sliced, symbol=s_name)
         try:
             strat = _build_strategy_for_sweep(strategy_factory, strategy_type, cand, sub_bt, symbol)
             res = run_backtest(

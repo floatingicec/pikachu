@@ -198,6 +198,7 @@ class BacktestData:
         self.data_grading: int = 1
         self.data_status: str = "VALID"
         self.degraded_datasets: list[str] = []
+        self.is_curve_proxy: bool = False
         self.pit_warnings: list[str] = []
         self.knowledge_cutoff: Optional[datetime] = None
         self.decision_clock: Optional[DecisionClock] = decision_clock
@@ -387,6 +388,9 @@ class BacktestData:
         warn_codes: list[str] = []
         for w in getattr(res, "warnings", ()) or ():
             code = str(getattr(w, "code", w) or "").strip()
+            w_str = str(w)
+            if "CURVE_PROXY" in code or "CURVE_PROXY" in w_str:
+                self.is_curve_proxy = True
             if code:
                 warn_codes.append(code)
                 if code not in self.pit_warnings:

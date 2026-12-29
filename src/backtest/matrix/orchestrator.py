@@ -40,6 +40,7 @@ from src.backtest.matrix.types import (
     MatrixRunResult,
     StrategyDetail,
     StrategyWindowRow,
+    is_em_fx_pair,
     sanitize_json_float,
 )
 from src.backtest.validation import (
@@ -341,6 +342,16 @@ def _detail_return_series(detail: StrategyDetail) -> pd.Series:
     return s[s.index.notna()].dropna()
 
 
+def _resolve_matrix_tc_bps(top_row: StrategyWindowRow, config: MatrixConfig) -> float:
+    """Resolve baseline one-way transaction cost in bps by asset class and G10/EM currency."""
+    if top_row.asset_class == "Rates":
+        return float(config.rates_tc_bps)
+    spot_bps = float(config.em_spot_tc_bps if is_em_fx_pair(top_row.instrument) else config.spot_tc_bps)
+    if top_row.asset_class == "FX Options":
+        return max(spot_bps, float(config.option_tc_vol_pts) * 20.0)
+    return spot_bps
+
+
 def _run_matrix_cost_stress(
     top_row: StrategyWindowRow,
     rets: pd.Series,
@@ -348,12 +359,12 @@ def _run_matrix_cost_stress(
     multipliers: tuple[float, ...],
     n_trials: int,
 ) -> dict[str, Any]:
-    from src.backtest.validation_pillars import _compute_slice_kpis, _estimate_breakeven_multiplier
+    from src.backtest.validation_pillars import _compute_slice_kpis, _estimate_breakeven_multiplier, _pick_2x_cost_row
 
     arr = rets.to_numpy(dtype=float)
     if len(arr) < 5:
         return {"data_status": "UNAVAILABLE", "rows": [], "survives_2x": False, "breakeven_cost_multiplier": None}
-    base_bps = float(config.rates_tc_bps if top_row.asset_class == "Rates" else config.spot_tc_bps)
+    base_bps = _resolve_matrix_tc_bps(top_row, config)
     base_drag = (base_bps / 10000.0) * (max(1, int(top_row.n_trades)) * 2.0 / float(len(arr)))
     rows_out: list[dict[str, Any]] = []
     for mult in multipliers:
@@ -365,7 +376,7 @@ def _run_matrix_cost_stress(
             "sharpe": kpi["sharpe"], "total_return": kpi["total_return"],
             "max_drawdown": kpi["max_drawdown"], "dsr": float(dsr.get("dsr", 0.0)),
         })
-    row_2x = next((r for r in rows_out if abs(float(r["multiplier"]) - 2.0) < 1e-9), None)
+    row_2x = _pick_2x_cost_row(rows_out)
     return {
         "data_status": "VALID", "rows": rows_out,
         "survives_2x": bool(row_2x is not None and float(row_2x["sharpe"]) > 0.0),
@@ -403,16 +414,40 @@ def _run_matrix_randomized_windows(
     }
 
 
+def _build_guarded_matrix_panel(
+    valid_rows: list[StrategyWindowRow], details: dict[str, StrategyDetail]
+) -> tuple[pd.DataFrame, list[str]]:
+    """Build aligned matrix return panel, dropping short-history rows (<50% max_len) when >=2 remain."""
+    series_map = {r.row_id: _detail_return_series(details[r.row_id]) for r in valid_rows}
+    series_map = {k: s for k, s in series_map.items() if len(s) > 0}
+    if not series_map:
+        return pd.DataFrame(), []
+    max_len = max(len(s) for s in series_map.values())
+    min_req = max(20, int(0.5 * max_len))
+    kept = {k: s for k, s in series_map.items() if len(s) >= min_req}
+    panel_warnings: list[str] = []
+    if len(kept) >= 2:
+        dropped = [k for k in series_map if k not in kept]
+        if dropped:
+            msg = f"Dropped short-history rows from aligned panel (<{min_req} bars): {', '.join(dropped)}"
+            logger.warning(msg)
+            panel_warnings.append(msg)
+        series_map = kept
+    return pd.DataFrame(series_map).dropna(how="all").fillna(0.0), panel_warnings
+
+
 def _run_tiered_matrix_validation(
     result: MatrixRunResult, config: MatrixConfig
 ) -> dict[str, Any]:
     """Run fast or full institutional validation across the matrix output."""
+    from src.backtest.validation_pillars import _pick_2x_cost_row
+
     valid_rows = [r for r in result.rows if r.data_status == "VALID" and r.row_id in result.details]
     if not valid_rows:
         return {"tier": config.validation_tier, "data_status": "UNAVAILABLE", "warning": "No valid matrix rows."}
     top_row = max(valid_rows, key=lambda r: float(r.sharpe) if r.sharpe is not None else -1e9)
     top_rets = _detail_return_series(result.details[top_row.row_id])
-    panel = pd.DataFrame({r.row_id: _detail_return_series(result.details[r.row_id]) for r in valid_rows}).dropna(how="all").fillna(0.0)
+    panel, panel_warnings = _build_guarded_matrix_panel(valid_rows, result.details)
     is_full = config.validation_tier == "full"
     boot = bootstrap_performance_ci(top_rets, method="stationary", n_bootstrap=1000 if is_full else 200, seed=42)
     crisis = run_crisis_and_regime_stress(top_rets)
@@ -420,7 +455,8 @@ def _run_tiered_matrix_validation(
     pbo = probability_of_backtest_overfitting(panel) if panel.shape[1] >= 2 else {"pbo": float("nan"), "gate_status": "UNAVAILABLE"}
     rand_wf = _run_matrix_randomized_windows(panel, n_draws=60, seed=42) if is_full else None
     spa = hansen_spa_bootstrap(-panel.to_numpy(dtype=float), np.zeros(len(panel)), n_bootstrap=300, seed=42) if is_full and len(panel) >= 10 else None
-    row_2x = next((r for r in cost.get("rows", []) if abs(float(r["multiplier"]) - 2.0) < 1e-9), None)
+    row_2x = _pick_2x_cost_row(cost.get("rows", []))
+    is_curve_proxy = any("CURVE_PROXY" in str(w) for w in list(result.pit_warnings or ()) + list(result.warnings or ()))
     decision = evaluate_strategy_promotion(
         data_status=result.data_status, grading=result.data_grading, n_obs=len(top_rets),
         sharpe=float(top_row.sharpe or 0.0), dsr=top_row.dsr,
@@ -429,9 +465,11 @@ def _run_tiered_matrix_validation(
         spa_p_value=float(spa["p_value"]) if spa is not None else None,
         randomized_wf_pct_positive=float(rand_wf["pct_positive_sharpe"]) if (rand_wf and rand_wf.get("data_status") == "VALID") else None,
         cost_stress_2x_sharpe=float(row_2x["sharpe"]) if row_2x is not None else None,
+        is_curve_proxy=is_curve_proxy,
     )
     return _sanitize_json_obj({
         "tier": config.validation_tier, "data_status": "VALID", "top_row_id": top_row.row_id,
+        "panel_warnings": panel_warnings,
         "bootstrap": boot, "crisis_stress": crisis, "cost_stress": cost, "pbo": pbo,
         "randomized_wf": rand_wf, "spa": spa, "promotion_decision": decision.model_dump(),
     })

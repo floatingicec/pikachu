@@ -761,6 +761,9 @@ def load_matrix_market_bundle(
         rds = _build_rates_dataset(curve_id, available, close_df)
         rates_map[curve_id] = rds
         warnings_list.extend(rds.warnings)
+    for w in pit_sink["warnings"]:
+        if any(tok in str(w) for tok in ("CURVE_PROXY", "REVISED_PROXY_LAG_SHIFTED")) and w not in warnings_list:
+            warnings_list.append(w)
 
     return MatrixMarketBundle(
         config=config, fx=fx_map, rates=rates_map,

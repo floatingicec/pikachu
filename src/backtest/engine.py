@@ -113,6 +113,7 @@ def _extract_data_pit_kwargs(data: Optional[BacktestData]) -> Dict[str, Any]:
         "data_grading": int(getattr(data, "data_grading", 1) or 1),
         "data_status": str(getattr(data, "data_status", "VALID") or "VALID"),
         "degraded_datasets": list(getattr(data, "degraded_datasets", []) or []),
+        "is_curve_proxy": bool(getattr(data, "is_curve_proxy", False)),
         "pit_warnings": list(getattr(data, "pit_warnings", []) or []),
         "knowledge_cutoff": getattr(data, "knowledge_cutoff", None),
         "decision_clock": clock_str,
@@ -186,6 +187,7 @@ class BacktestResult:
     data_grading: int = 1
     data_status: str = "VALID"
     degraded_datasets: List[str] = field(default_factory=list)
+    is_curve_proxy: bool = False
     pit_warnings: List[str] = field(default_factory=list)
     knowledge_cutoff: Optional[datetime] = None
     decision_clock: Optional[str] = None
@@ -206,6 +208,7 @@ class BacktestResult:
             'data_snapshot_ids': list(self.data_snapshot_ids),
             'data_grading': int(self.data_grading),
             'data_status': str(self.data_status),
+            'is_curve_proxy': bool(self.is_curve_proxy),
             'manifest': self.manifest.to_dict() if self.manifest is not None else None,
         }
         

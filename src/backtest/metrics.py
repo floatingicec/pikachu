@@ -126,12 +126,19 @@ class PerformanceMetrics:
             idx = self.equity_curve.index
         return infer_periods_per_year(idx, asset_class=self.asset_class, default=252.0)
 
+    @staticmethod
+    def _clean_returns(series: Optional[pd.Series]) -> pd.Series:
+        if series is None or len(series) == 0:
+            return pd.Series(dtype=float)
+        return pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+
     def _calculate_return_metrics(self):
-        """Calculate return-based metrics with total-loss guard."""
-        self.total_return = float((1.0 + self.returns).prod() - 1.0)
+        """Calculate return-based metrics with total-loss and ±inf guards."""
+        clean = self._clean_returns(self.returns)
+        self.total_return = float((1.0 + clean).prod() - 1.0) if len(clean) > 0 else 0.0
         ppy = self._resolve_periods_per_year()
         self.effective_periods_per_year = ppy
-        self.num_periods = len(self.returns)
+        self.num_periods = len(clean)
         self.trading_days = self.num_periods
         if self.num_periods > 0:
             years = self.num_periods / ppy
@@ -161,12 +168,11 @@ class PerformanceMetrics:
 
     def _calculate_risk_metrics(self):
         """Calculate arithmetic Sharpe, HAC SE, target semi-dev Sortino, DD, Ulcer, Calmar."""
-        if len(self.returns) == 0:
+        clean = self._clean_returns(self.returns)
+        if len(clean) == 0:
             return
         ppy = self.effective_periods_per_year or self._resolve_periods_per_year()
-        arr = pd.to_numeric(self.returns, errors="coerce").dropna().to_numpy(dtype=float)
-        if len(arr) == 0:
-            return
+        arr = clean.to_numpy(dtype=float)
         rf_p = float(self.risk_free_rate) / ppy
         excess = arr - rf_p
         std_p = float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0
@@ -181,7 +187,7 @@ class PerformanceMetrics:
         if self.equity_curve is not None:
             self._calculate_drawdown()
         else:
-            cumulative = (1.0 + self.returns).cumprod()
+            cumulative = (1.0 + clean).cumprod()
             self._update_drawdown_stats(cumulative, initial_peak=1.0)
 
         if self.max_drawdown != 0:
@@ -246,25 +252,19 @@ class PerformanceMetrics:
         self.avg_trade_return = observations.mean()
         
     def _calculate_distribution_metrics(self):
-        """Calculate distribution statistics"""
-        if len(self.returns) == 0:
+        """Calculate distribution statistics with ±inf and small-sample guards."""
+        clean = self._clean_returns(self.returns)
+        if len(clean) == 0:
             return
-            
-        # Skewness and Kurtosis
-        self.skewness = self.returns.skew()
-        self.kurtosis = self.returns.kurtosis()
-        
-        # Tail Ratio (95th / 5th percentile)
-        if len(self.returns) > 20:
-            q05 = self.returns.quantile(0.05)
+        self.skewness = float(clean.skew()) if len(clean) >= 3 else 0.0
+        self.kurtosis = float(clean.kurtosis()) if len(clean) >= 4 else 0.0
+        if len(clean) > 20:
+            q05 = clean.quantile(0.05)
             if pd.notna(q05) and abs(float(q05)) > 1e-12:
-                self.tail_ratio = abs(self.returns.quantile(0.95) / q05)
-            
-        # Value at Risk (VaR)
-        self.var_95 = self.returns.quantile(0.05)
-        
-        # Conditional VaR (CVaR/Expected Shortfall)
-        self.cvar_95 = self.returns[self.returns <= self.var_95].mean()
+                self.tail_ratio = abs(float(clean.quantile(0.95)) / float(q05))
+        self.var_95 = float(clean.quantile(0.05))
+        tail = clean[clean <= self.var_95]
+        self.cvar_95 = float(tail.mean()) if len(tail) > 0 else self.var_95
 
     def _calculate_validation_metrics(self):
         """Calculate Probabilistic Sharpe Ratio (PSR) and Deflated Sharpe Ratio (DSR)."""

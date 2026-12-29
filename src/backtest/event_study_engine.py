@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 _EVENT_STUDY_CACHE_DIR = os.path.abspath(os.path.join(".dash_cache", "event_study"))
 _MEMORY_CACHE: dict[str, tuple[dict, float]] = {}
 _TENOR_RE = re.compile(r"(\d+(?:\.\d+)?)\s*Y|GT(\d+)|(\d+)YR", re.IGNORECASE)
+_TENOR_MONTH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*M(?:O)?(?![A-Z0-9])", re.IGNORECASE)
 _INDEXER_TOLERANCE = pd.Timedelta(days=10)
 
 
@@ -52,6 +53,11 @@ def _infer_rates_tenor_years(ticker: str) -> float:
                 val = float(grp)
                 if 0.25 <= val <= 50.0:
                     return val
+    m_match = _TENOR_MONTH_RE.search(t_up)
+    if m_match:
+        val = float(m_match.group(1)) / 12.0
+        if 0.05 <= val <= 50.0:
+            return val
     return 5.0
 
 

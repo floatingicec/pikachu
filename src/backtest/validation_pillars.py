@@ -178,6 +178,24 @@ def _run_bootstrap_path_kpis(
     return pt, {k: np.asarray(v, dtype=float) for k, v in acc.items()}
 
 
+def _frames_are_bootstrappable(
+    frames: Dict[str, pd.DataFrame], primary_sym: Optional[str]
+) -> bool:
+    if not frames or not primary_sym or primary_sym not in frames:
+        return False
+    all_finite = all(
+        np.all(np.isfinite(pd.to_numeric(df["close_price"], errors="coerce").to_numpy(dtype=float)))
+        for df in frames.values()
+    )
+    if not all_finite:
+        return False
+    prim_close = pd.to_numeric(frames[primary_sym]["close_price"], errors="coerce").to_numpy(dtype=float)
+    if len(prim_close) < 3 or np.any(prim_close <= 0):
+        return False
+    prim_lr = np.diff(np.log(prim_close))
+    return bool(np.all(np.isfinite(prim_lr)) and float(np.std(prim_lr, ddof=1)) > 1e-12)
+
+
 def bootstrap_input_series_strategy(
     data: BacktestData,
     strategy_type: str,
@@ -208,6 +226,8 @@ def bootstrap_input_series_strategy(
     n_bars = len(next(iter(frames.values()))) if frames else 0
     if n_bars < 25:
         return _unavailable_bootstrap_result(n_bars, method, f"Insufficient input bars ({n_bars} < 25) for pre-signal bootstrap.")
+    if not _frames_are_bootstrappable(frames, primary_sym):
+        return _unavailable_bootstrap_result(n_bars, method, "Zero-variance or non-finite price series cannot be bootstrapped.")
     eff_block = 1 if method == "iid" else (int(block_size) if block_size is not None else _auto_block_size(n_bars - 1))
     idx_mat = _draw_bootstrap_indices(n_bars - 1, max(10, int(n_bootstrap)), method, eff_block, np.random.default_rng(seed))
     pt, arrs = _run_bootstrap_path_kpis(
@@ -463,7 +483,7 @@ def run_cost_stress_sweep(
             "sharpe": kpi["sharpe"], "total_return": kpi["total_return"],
             "max_drawdown": kpi["max_drawdown"], "dsr": float(dsr.get("dsr", 0.0)),
         })
-    row_2x = next((r for r in rows if abs(float(r["multiplier"]) - 2.0) < 1e-9), None)
+    row_2x = _pick_2x_cost_row(rows)
     return {
         "data_status": "VALID", "warning": None, "rows": rows,
         "survives_2x": bool(row_2x is not None and float(row_2x["sharpe"]) > 0.0),
@@ -471,10 +491,40 @@ def run_cost_stress_sweep(
     }
 
 
+def _pick_2x_cost_row(rows: Sequence[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    exact = next((r for r in rows if abs(float(r["multiplier"]) - 2.0) < 1e-9), None)
+    if exact is not None:
+        return exact
+    ge_2x = [r for r in sorted(rows, key=lambda r: float(r["multiplier"])) if float(r["multiplier"]) >= 2.0]
+    return ge_2x[0] if ge_2x else None
+
+
 def _pnl_col_series(pnl_vector: pd.DataFrame, col: str) -> pd.Series:
     if col in pnl_vector.columns:
         return pd.to_numeric(pnl_vector[col], errors="coerce").fillna(0.0)
     return pd.Series(0.0, index=pnl_vector.index, dtype=float)
+
+
+def _resolve_pnl_vector_cost_components(
+    pnl_vector: pd.DataFrame, base_cost_bps: float, initial_capital: float, returns_are_net: bool
+) -> Tuple[np.ndarray, np.ndarray, Any, Optional[str]]:
+    gross_cols = ("daily_spot_pnl", "daily_roll_pnl", "daily_carry_pnl", "daily_curve_pnl")
+    base_tc = _pnl_col_series(pnl_vector, "daily_transaction_cost")
+    has_canon = float(base_tc.abs().sum()) > 1e-12 or any(c in pnl_vector.columns for c in gross_cols)
+    cap = max(float(initial_capital), 1e-9)
+    if has_canon:
+        gross_ret = (sum(_pnl_col_series(pnl_vector, c) for c in gross_cols) / cap).to_numpy(dtype=float)
+        return gross_ret, (base_tc / cap).to_numpy(dtype=float), (lambda m: float(m)), None
+    strat_ret = _pnl_col_series(pnl_vector, "strategy_return")
+    pos = _pnl_col_series(pnl_vector, "position")
+    held = pos.shift(1).fillna(0.0)
+    turnover = held.diff().abs()
+    turnover.iloc[0] = abs(float(held.iloc[0]))
+    base_tc_ret = (-turnover * (float(base_cost_bps) / 10000.0)).to_numpy(dtype=float)
+    if returns_are_net:
+        return strat_ret.to_numpy(dtype=float), base_tc_ret, (lambda m: float(m) - 1.0), None
+    warn_msg = f"No daily_transaction_cost found; applying {float(base_cost_bps):.2f} bps over assumed gross returns."
+    return strat_ret.to_numpy(dtype=float), base_tc_ret, (lambda m: float(m)), warn_msg
 
 
 def run_cost_stress_from_pnl_vector(
@@ -484,24 +534,19 @@ def run_cost_stress_from_pnl_vector(
     multipliers: Sequence[float] = (1.0, 2.0, 3.0, 5.0),
     initial_capital: float = 100000.0,
     n_trials: int = 1,
+    returns_are_net: bool = False,
 ) -> Dict[str, Any]:
     """Fast friction sweep directly from an existing canonical PnL vector."""
     from src.backtest.validation import deflated_sharpe_ratio
 
     if pnl_vector is None or pnl_vector.empty:
         return {"data_status": "UNAVAILABLE", "warning": "Empty pnl_vector.", "rows": [], "survives_2x": False, "breakeven_cost_multiplier": None}
-    gross = (
-        _pnl_col_series(pnl_vector, "daily_spot_pnl")
-        + _pnl_col_series(pnl_vector, "daily_roll_pnl")
-        + _pnl_col_series(pnl_vector, "daily_carry_pnl")
-        + _pnl_col_series(pnl_vector, "daily_curve_pnl")
+    gross_ret, base_tc_ret, mult_fn, warn_msg = _resolve_pnl_vector_cost_components(
+        pnl_vector, base_cost_bps, initial_capital, returns_are_net
     )
-    base_tc = _pnl_col_series(pnl_vector, "daily_transaction_cost")
-    cap = max(float(initial_capital), 1e-9)
     rows: List[Dict[str, Any]] = []
     for mult in [float(m) for m in multipliers]:
-        net_pnl = gross + mult * base_tc
-        rets = (net_pnl / cap).to_numpy(dtype=float)
+        rets = gross_ret + mult_fn(mult) * base_tc_ret
         kpi = _compute_slice_kpis(rets)
         dsr = deflated_sharpe_ratio(rets, n_trials=max(1, int(n_trials)), annualization=252)
         rows.append({
@@ -509,9 +554,9 @@ def run_cost_stress_from_pnl_vector(
             "sharpe": kpi["sharpe"], "total_return": kpi["total_return"],
             "max_drawdown": kpi["max_drawdown"], "dsr": float(dsr.get("dsr", 0.0)),
         })
-    row_2x = next((r for r in rows if abs(float(r["multiplier"]) - 2.0) < 1e-9), None)
+    row_2x = _pick_2x_cost_row(rows)
     return {
-        "data_status": "VALID", "warning": None, "rows": rows,
+        "data_status": "VALID", "warning": warn_msg, "rows": rows,
         "survives_2x": bool(row_2x is not None and float(row_2x["sharpe"]) > 0.0),
         "breakeven_cost_multiplier": _estimate_breakeven_multiplier(rows),
     }
