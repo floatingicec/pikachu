@@ -40,6 +40,18 @@ from src.pricing.rates.forward_rv_grid import (
     STATUS_STALE,
     STATUS_VALID,
     build_forward_rv_grid,
+    forward_rate_series,
+    spot_rate_series,
+)
+from src.pricing.rates.curve_dynamics import (
+    STATUS_VALID as CD_STATUS_VALID,
+    compute_forward_forward_slopes,
+)
+from src.pricing.rates.cross_market_beta_spread import compute_cross_market_beta_spread
+from src.dash_app.components.rates_desk_chrome import (
+    DataStatus,
+    render_rates_provenance_bar,
+    stage_rates_trade_idea,
 )
 from src.pricing.rates.inr_liquidity_engine import INRLiquidityEngine
 from src.pricing.rates.curve_pca_engine import CurvePCAEngine, PCA_SUPPORTED_CURRENCIES
@@ -299,10 +311,157 @@ def _render_forward_rv_grid(histories):
     return html.Div(children)
 
 
+def _build_cb_policy_redirect_banner(section_label: str) -> dbc.Alert:
+    """Concise cross-desk redirect banner linking to consolidated /cb-policy desk."""
+    return dbc.Alert(
+        [
+            html.Strong(f"{section_label} consolidated view: "),
+            html.Span("Live CB meeting probabilities, speech scoring & Taylor Rule diagnostics are also unified on "),
+            dcc.Link("the /cb-policy desk →", href="/cb-policy", className="alert-link fw-semibold"),
+        ],
+        color="info",
+        className="mb-3 py-2 small",
+    )
+
+
+def _extract_latest_spot_and_fwd_curves(hist_df: pd.DataFrame, horizon_months: int = 3) -> tuple[dict[str, float], dict[str, float]]:
+    """Extract latest finite spot and linear-par forward curves (%) from DB curve history."""
+    if hist_df is None or hist_df.empty:
+        return {}, {}
+    tail = hist_df.tail(5)
+    h_years = float(horizon_months) / 12.0
+    spot, fwd = {}, {}
+    for tenor in ("2Y", "3Y", "5Y", "7Y", "10Y"):
+        if tenor not in TENOR_TO_YEARS:
+            continue
+        s_ser = spot_rate_series(tail, TENOR_TO_YEARS[tenor]).dropna()
+        f_ser = forward_rate_series(tail, h_years, TENOR_TO_YEARS[tenor]).dropna()
+        if not s_ser.empty and np.isfinite(float(s_ser.iloc[-1])):
+            spot[tenor] = float(s_ser.iloc[-1])
+        if not f_ser.empty and np.isfinite(float(f_ser.iloc[-1])):
+            fwd[tenor] = float(f_ser.iloc[-1])
+    return spot, fwd
+
+
+def _build_curve_dynamics_summary_rows(histories: dict, horizon_months: int = 3) -> list[dict]:
+    """Compute Wave 2 forward-forward implied steepening rows across DB-backed currencies."""
+    rows: list[dict] = []
+    for ccy, hist_df in (histories or {}).items():
+        spot, fwd = _extract_latest_spot_and_fwd_curves(hist_df, horizon_months=horizon_months)
+        if not spot or not fwd:
+            continue
+        df_sl = compute_forward_forward_slopes(spot, fwd, horizon_months=float(horizon_months), input_unit="pct")
+        for _, r in df_sl.iterrows():
+            ok = str(r["status"]) == CD_STATUS_VALID
+            rows.append({
+                "Currency": ccy,
+                "Pair": str(r["pair"]),
+                "Spot Slope (bp)": round(float(r["spot_slope_bps"]), 1) if ok else None,
+                "Fwd Slope (bp)": round(float(r["fwd_slope_bps"]), 1) if ok else None,
+                "Implied Steepening (bps/qtr)": round(float(r["implied_steepening_per_qtr_bps"]), 2) if ok else None,
+                "Status": str(r["status"]),
+            })
+    return rows
+
+
+def _compute_beta_spread_rows(histories: dict, horizon_months: int = 3) -> tuple[list[dict], dict | None]:
+    """Compute DB-only cross-market beta-hedged spreads vs USD with honest status reporting."""
+    pairs = (("EUR", "USD", "5Y"), ("GBP", "USD", "5Y"), ("KRW", "USD", "5Y"), ("SGD", "USD", "5Y"), ("JPY", "USD", "5Y"))
+    rows: list[dict] = []
+    best_idea: dict | None = None
+    best_score = -1.0
+    h_years = float(horizon_months) / 12.0
+    cache_s: dict[tuple[str, str], tuple[pd.Series, pd.Series]] = {}
+    for ccy_a, ccy_b, tenor in pairs:
+        if ccy_a not in (histories or {}) or ccy_b not in (histories or {}):
+            continue
+        ty = TENOR_TO_YEARS[tenor]
+        for ccy in (ccy_a, ccy_b):
+            if (ccy, tenor) not in cache_s:
+                cache_s[(ccy, tenor)] = (spot_rate_series(histories[ccy], ty) * 100.0, forward_rate_series(histories[ccy], h_years, ty) * 100.0)
+        sa, fa = cache_s[(ccy_a, tenor)]
+        sb, fb = cache_s[(ccy_b, tenor)]
+        res = compute_cross_market_beta_spread(sa, sb, fa, fb, horizon_months=horizon_months)
+        ok = res.status == "VALID"
+        rows.append({
+            "Pair": f"{ccy_a}-{ccy_b}", "Tenor": tenor,
+            "Beta": round(res.beta, 2) if ok else None,
+            "Spot Spread (bp)": round(res.spot_spread, 1) if ok else None,
+            "Fwd Spread (bp)": round(res.fwd_spread, 1) if ok else None,
+            "Roll/Mo (bp)": round(res.monthly_roll_up, 2) if ok else None,
+            "Carry/RV": round(res.carry_rv_ratio, 2) if ok and np.isfinite(res.carry_rv_ratio) else None,
+            "Obs": res.n_obs, "Status": res.status,
+        })
+        if ok and np.isfinite(res.carry_rv_ratio) and abs(res.carry_rv_ratio) > best_score:
+            best_score = abs(res.carry_rv_ratio)
+            best_idea = {
+                "structure": f"{ccy_a}-{ccy_b} {tenor} Beta-Hedged Spread",
+                "legs": f"{ccy_a} {tenor} - {res.beta:.2f} * {ccy_b} {tenor}",
+                "dv01": 10000.0, "carry_roll_bps": round(res.monthly_roll_up * horizon_months, 2),
+                "z_score": round(res.carry_rv_ratio, 2), "source_page": "/rates", "currency": ccy_a,
+                "rationale": f"DB-only {horizon_months}M beta-hedged Carry/RV={res.carry_rv_ratio:+.2f}",
+            }
+    return rows, best_idea
+
+
+def _render_curve_dynamics_and_beta_panel(histories: dict, horizon_months: int = 3) -> html.Div:
+    """Render Curve Dynamics implied steepening & Cross-Market Beta-Hedged Spread summary."""
+    heading = html.H5("Curve Dynamics & Cross-Market Beta-Hedged Spreads (DB-Only)", className="mt-4")
+    if not histories:
+        return html.Div([
+            heading,
+            dcc.Store(id="rates-rolldown-top-idea-store", data=None, storage_type="session"),
+            html.Div(id="rates-rolldown-stage-feedback"),
+            dbc.Alert("DataStatus.UNAVAILABLE: No DB curve history loaded for Curve Dynamics or Beta-Hedged Spreads.", color="warning"),
+        ])
+    slope_rows = _build_curve_dynamics_summary_rows(histories, horizon_months=horizon_months)
+    beta_rows, top_idea = _compute_beta_spread_rows(histories, horizon_months=horizon_months)
+    from src.dash_app.components.ag_grid import create_ag_grid
+    children: list = [heading, dcc.Store(id="rates-rolldown-top-idea-store", data=top_idea, storage_type="session")]
+    if slope_rows:
+        children.append(create_ag_grid(slope_rows, id="rates-curve-dynamics-grid", title="Forward-Forward Implied Steepening (bps/qtr)", auto_height=True, pagination=False, floating_filter=False, status_cols=("Status",)))
+    if beta_rows:
+        children.append(html.Div(create_ag_grid(beta_rows, id="rates-beta-spread-grid", title="Cross-Market Beta-Hedged Spreads vs USD (3M)", auto_height=True, pagination=False, floating_filter=False, status_cols=("Status",)), className="mt-3"))
+    children.append(dbc.Row([
+        dbc.Col(dbc.Button("Stage to Trade Funnel", id="rates-rolldown-stage-btn", color="primary", size="sm", disabled=(top_idea is None)), width="auto"),
+        dbc.Col(dcc.Link("Open Trade Idea Funnel →", href="/trade-idea-funnel", className="btn btn-outline-info btn-sm"), width="auto"),
+    ], className="g-2 mt-2"))
+    children.append(html.Div(id="rates-rolldown-stage-feedback"))
+    return html.Div(children)
+
+
+@app.callback(
+    Output("rates-rolldown-stage-feedback", "children"),
+    Input("rates-rolldown-stage-btn", "n_clicks"),
+    State("rates-rolldown-top-idea-store", "data"),
+    prevent_initial_call=True,
+)
+def stage_rolldown_top_idea(n_clicks, idea):
+    """Stage the top valid cross-market beta-hedged spread into Trade Idea Funnel."""
+    if not n_clicks or not isinstance(idea, dict):
+        return dash.no_update
+    return stage_rates_trade_idea(
+        structure=idea.get("structure", "Beta-Hedged Spread"),
+        legs=idea.get("legs", ""),
+        dv01=idea.get("dv01"),
+        carry_roll_bps=idea.get("carry_roll_bps"),
+        z_score=idea.get("z_score"),
+        source_page=idea.get("source_page", "/rates"),
+        currency=idea.get("currency", ""),
+        rationale=idea.get("rationale", ""),
+    )
+
+
 def layout():
     """Build the Rates Analytics layout on demand."""
     return html.Div([
         html.H3("Rates Analytics"),
+        render_rates_provenance_bar(
+            status=DataStatus.VALID,
+            as_of_date=dt.date.today().isoformat(),
+            source="Governed Unified DAO (DB-only live views)",
+            snapshot_id="RATES-SUITE",
+        ),
         html.Hr(),
 
         dbc.Tabs([
@@ -760,6 +919,7 @@ def render_rates_content(active_tab):
         
     elif active_tab == "tab-cb":
         return html.Div([
+            _build_cb_policy_redirect_banner("CB Pricing"),
             dbc.Row([
                 dbc.Col(html.H5("Central Bank Policy Rate Expectations & Meeting Probabilities"), md=9),
                 dbc.Col(
@@ -1009,16 +1169,16 @@ def render_rates_content(active_tab):
         
         currencies = list(live_curves.keys())
         tenors = ["1Y", "2Y", "3Y", "5Y", "10Y"]
+        ratio_lookup = {}
+        if rank_df is not None and not rank_df.empty and {"Currency", "Tenor", "Rolldown / Vol Ratio"}.issubset(rank_df.columns):
+            for c_val, t_val, r_val in zip(rank_df["Currency"], rank_df["Tenor"], rank_df["Rolldown / Vol Ratio"]):
+                ratio_lookup[(c_val, t_val)] = r_val
         z_matrix = []
         for ccy in currencies:
             row_vals = []
-            opps = rolldown_engine.compute_rolldown_and_efficiency(
-                ccy, live_curves[ccy], forward_horizon="3M", hist_curve_df=rv_histories.get(ccy)
-            )
-            opp_map = {o.tenor: o.efficiency_ratio for o in opps}
             for t in tenors:
-                val = opp_map.get(t, float("nan"))
-                row_vals.append(round(val, 2) if pd.notna(val) else None)
+                num = pd.to_numeric(ratio_lookup.get((ccy, t)), errors="coerce")
+                row_vals.append(round(float(num), 2) if pd.notna(num) else None)
             z_matrix.append(row_vals)
             
         fig_heat = go.Figure(data=go.Heatmap(
@@ -1046,7 +1206,8 @@ def render_rates_content(active_tab):
             ], className="mb-4"),
             html.H6("Ranked Relative-Value Carry & Rolldown Opportunities (3M Horizon)"),
             table_rolldown,
-            _render_forward_rv_grid(rv_histories)
+            _render_forward_rv_grid(rv_histories),
+            _render_curve_dynamics_and_beta_panel(rv_histories),
         ])
 
     elif active_tab == "tab-pca-rv":
@@ -1757,6 +1918,7 @@ def _render_taylor_tab():
     ]
 
     return html.Div([
+        _build_cb_policy_redirect_banner("Taylor Rule"),
         dbc.Alert(
             "📐 Multi-Economy Taylor Rule Policy Rate Prescriptions. Evaluates monetary stance (Accommodative vs. Restrictive) across G7 and Asian central banks against neutral equilibrium real rates (r*) and output gaps.",
             color="info"

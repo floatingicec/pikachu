@@ -1,5 +1,7 @@
+import json
+import math
 import dash
-from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+from dash import ALL, html, dcc, dash_table, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
 from src.dash_app.components.ag_grid import create_ag_grid
 import pandas as pd
@@ -23,6 +25,26 @@ from src.dash_app.components.idea_handoff_bar import (
     build_idea_handoff_bar,
     register_idea_handoff_callbacks,
 )
+from src.dash_app.components.rates_desk_chrome import (
+    DataStatus,
+    render_rates_provenance_bar,
+    stage_rates_trade_idea,
+)
+from src.pricing.rates.curve_dynamics import (
+    STATUS_UNAVAILABLE as CD_UNAVAILABLE,
+    compute_forward_forward_slopes,
+)
+from src.pricing.rates.forward_rv_grid import forward_rate_series
+from src.pricing.rates.live_curve_loader import TENOR_TO_YEARS
+
+_CCY_TO_XCCY_PAIR = {
+    "KRW": "USDKRW",
+    "JPY": "USDJPY",
+    "EUR": "EURUSD",
+    "TWD": "USDTWD",
+    "INR": "USDINR",
+}
+_SLOPE_TENORS = ("2Y", "3Y", "5Y", "7Y", "10Y")
 
 register_idea_handoff_callbacks(app, "rrv")
 
@@ -385,6 +407,13 @@ def compute_rates_rv(
         # Zero-Mock policy: when the governed curve snapshot is unavailable we report
         # DataStatus.UNAVAILABLE instead of synthesising statistics.
         return html.Div([
+            render_rates_provenance_bar(
+                status=DataStatus.UNAVAILABLE,
+                as_of_date=None,
+                source=f"Unified DAO ({curve_key})",
+                snapshot_id=f"{currency}/{curve_key}",
+                missing_feeds=[str(curve_key)],
+            ),
             dbc.Alert(
                 f"DataStatus.UNAVAILABLE: Yield curve data for {currency} ({curve_key}) is unpopulated in Unified DAO. "
                 "Please trigger rates ingestion pipeline.",
@@ -682,85 +711,14 @@ def compute_rates_rv(
             ),
         ])
 
-    # STIRT & Cross-Currency Basis Execution Cards (STIRT-XCCY-01/02/03)
-    stirt_cards = [
-        dbc.Col([
-            dbc.Card(dbc.CardBody([
-                html.Div([
-                    dbc.Badge("STIRT-XCCY-01", color="info", className="me-2"),
-                    dbc.Badge("Validated", color="success", className="me-2"),
-                    html.Span("USDJPY 3Mx6Mx9M Fly", className="fw-bold text-light")
-                ], className="mb-2"),
-                html.P("Exploits Q4 turn dislocation in 6M belly. Spot 152.40, χ_3M=-48.5bp, χ_6M=-62.0bp, χ_9M=-51.2bp.", className="small text-muted mb-2"),
-                html.Div([
-                    html.Small("Current Fly: ", className="text-muted"),
-                    html.Span("+24.3 bp", className="fw-bold text-warning ms-1"),
-                    html.Small(" | Target: ", className="text-muted ms-2"),
-                    html.Span("+12.0 bp", className="fw-bold text-success ms-1"),
-                    html.Small(" | Turn Prem: ", className="text-muted ms-2"),
-                    html.Span("+16.5 bp", className="fw-bold text-info ms-1"),
-                ], className="small mb-2"),
-                html.Div([
-                    html.Small("Structure: ", className="text-muted"),
-                    html.Code("Buy 100M 3M / Sell 200M 6M / Buy 100M 9M", className="text-light small")
-                ], className="small mb-3"),
-                dbc.Button("Stage in Trade Funnel", color="primary", size="sm", href="/funnel", className="w-100")
-            ]), className="bg-dark border-secondary h-100")
-        ], md=4),
-        dbc.Col([
-            dbc.Card(dbc.CardBody([
-                html.Div([
-                    dbc.Badge("STIRT-XCCY-02", color="info", className="me-2"),
-                    dbc.Badge("Validated", color="success", className="me-2"),
-                    html.Span("EURUSD 3x6M Fwd Steepener", className="fw-bold text-light")
-                ], className="mb-2"),
-                html.P("Pay 0x3M USD basis / Receive 3x6M forward basis. Captures post-turn mean reversion and roll carry.", className="small text-muted mb-2"),
-                html.Div([
-                    html.Small("Current Spread: ", className="text-muted"),
-                    html.Span("-15.5 bp", className="fw-bold text-danger ms-1"),
-                    html.Small(" | Target: ", className="text-muted ms-2"),
-                    html.Span("-4.0 bp", className="fw-bold text-success ms-1"),
-                    html.Small(" | Carry/Roll: ", className="text-muted ms-2"),
-                    html.Span("+18.5 bp", className="fw-bold text-warning ms-1"),
-                ], className="small mb-2"),
-                html.Div([
-                    html.Small("Structure: ", className="text-muted"),
-                    html.Code("Pay 0x3M (-22.5bp) / Rec 3x6M (-38.0bp)", className="text-light small")
-                ], className="small mb-3"),
-                dbc.Button("Stage in Trade Funnel", color="primary", size="sm", href="/funnel", className="w-100")
-            ]), className="bg-dark border-secondary h-100")
-        ], md=4),
-        dbc.Col([
-            dbc.Card(dbc.CardBody([
-                html.Div([
-                    dbc.Badge("STIRT-XCCY-03", color="info", className="me-2"),
-                    dbc.Badge("Validated", color="success", className="me-2"),
-                    html.Span("USDKRW 3M Roll-Down Carry", className="fw-bold text-light")
-                ], className="mb-2"),
-                html.P("Short 3M NDF forward points. Monetizes onshore dollar discount supported by NPS FX swap facility.", className="small text-muted mb-2"),
-                html.Div([
-                    html.Small("Forward Points: ", className="text-muted"),
-                    html.Span("-540.0 pts", className="fw-bold text-warning ms-1"),
-                    html.Small(" | Target: ", className="text-muted ms-2"),
-                    html.Span("-320.0 pts", className="fw-bold text-success ms-1"),
-                    html.Small(" | Roll Carry: ", className="text-muted ms-2"),
-                    html.Span("+210 bp/yr", className="fw-bold text-success ms-1"),
-                ], className="small mb-2"),
-                html.Div([
-                    html.Small("Structure: ", className="text-muted"),
-                    html.Code("Short 50M USD 3M NDF pts (-540.0 KRW)", className="text-light small")
-                ], className="small mb-3"),
-                dbc.Button("Stage in Trade Funnel", color="primary", size="sm", href="/funnel", className="w-100")
-            ]), className="bg-dark border-secondary h-100")
-        ], md=4),
-    ]
-
-    stirt_section = html.Div([
-        html.Br(),
-        html.H5("⚡ STIRT & Cross-Currency Basis Actionable Trade Expressions", className="text-light"),
-        html.P("Validated short-end interest rate & cross-currency basis trade structures with exact turn jumps and execution legs.", className="small text-muted mb-3"),
-        dbc.Row(stirt_cards, className="g-2 mb-3")
-    ])
+    dynamics_panel = _build_curve_dynamics_panel(snapshot, forward_months=forward_months)
+    stirt_section = _build_dynamic_stirt_xccy_section(currency, curve_key, candidates, fly_df)
+    prov_bar = render_rates_provenance_bar(
+        status=DataStatus.VALID,
+        as_of_date=snapshot.attrs.get("as_of_date") or today.isoformat(),
+        source=f"Unified DAO · {mode_label}",
+        snapshot_id=f"{currency}/{curve_key}",
+    )
 
     # Build 1-click Idea Handoff selector & bar from top Curve Dislocations + Butterflies
     rrv_ticket_map: dict[str, dict] = {}
@@ -851,6 +809,7 @@ def compute_rates_rv(
     ])
 
     return html.Div([
+        prov_bar,
         regime_banner,
         metrics,
         rrv_handoff_section,
@@ -858,11 +817,220 @@ def compute_rates_rv(
         html.Br(),
         html.H5("Outright & Curve RV Snapshot"),
         table,
+        dynamics_panel,
         fly_section,
         stirt_section,
         carry_roll_table if carry_roll_table else html.Div(),
         candidates_section
     ])
+
+
+def _compute_rv_implied_slopes(snapshot: pd.DataFrame, forward_months: float = 3.0) -> pd.DataFrame:
+    """Compute forward-forward slope steepening from live snapshot curve pillars."""
+    if snapshot is None or snapshot.empty or not {"Tenor", "Live"}.issubset(snapshot.columns):
+        return pd.DataFrame()
+    spot_curve: dict[str, float] = {}
+    for _, row in snapshot.iterrows():
+        tenor = str(row.get("Tenor") or "").strip().upper()
+        try:
+            val = float(row.get("Live"))
+        except (TypeError, ValueError):
+            continue
+        if tenor in TENOR_TO_YEARS and math.isfinite(val):
+            spot_curve[tenor] = val
+    if len(spot_curve) < 2:
+        return pd.DataFrame()
+    one_row = pd.DataFrame([spot_curve])
+    h_months = max(1.0, float(forward_months or 3.0))
+    fwd_curve: dict[str, float] = {}
+    for tenor in _SLOPE_TENORS:
+        ser = forward_rate_series(one_row, h_months / 12.0, TENOR_TO_YEARS[tenor])
+        if not ser.empty and math.isfinite(float(ser.iloc[0])):
+            fwd_curve[tenor] = float(ser.iloc[0])
+    return compute_forward_forward_slopes(spot_curve, fwd_curve, horizon_months=h_months, input_unit="pct")
+
+
+def _build_curve_dynamics_panel(snapshot: pd.DataFrame, forward_months: float = 3.0) -> html.Div:
+    """Render Wave 2 Curve Dynamics implied quarterly steepening panel (2s5s, 2s10s, 3s7s)."""
+    slopes = _compute_rv_implied_slopes(snapshot, forward_months=forward_months)
+    heading = html.H5("Curve Dynamics — Implied Quarterly Steepening", className="text-info mt-4")
+    if slopes.empty or bool((slopes["status"] == CD_UNAVAILABLE).all()):
+        return html.Div([
+            heading,
+            dbc.Alert(
+                "DataStatus.UNAVAILABLE: Insufficient live spot/forward curve pillars to compute 2s5s/2s10s/3s7s implied steepening.",
+                color="warning",
+                className="mb-3",
+            ),
+        ])
+    rows = []
+    for _, rec in slopes.iterrows():
+        st = str(rec["status"])
+        is_ok = st == "VALID"
+        rows.append(html.Tr([
+            html.Td(str(rec["pair"]), className="fw-bold text-light"),
+            html.Td(f"{rec['spot_slope_bps']:+.1f} bp" if is_ok else "—"),
+            html.Td(f"{rec['fwd_slope_bps']:+.1f} bp" if is_ok else "—"),
+            html.Td(f"{rec['slope_change_bps']:+.1f} bp" if is_ok else "—"),
+            html.Td(f"{rec['implied_steepening_per_qtr_bps']:+.2f} bps/qtr" if is_ok else "—", className="fw-semibold text-warning"),
+            html.Td(dbc.Badge(st, color="success" if is_ok else "warning")),
+        ]))
+    table = dbc.Table(
+        [
+            html.Thead(html.Tr([
+                html.Th("Pair"), html.Th("Spot Slope"), html.Th("Fwd Slope"),
+                html.Th("Δ Slope"), html.Th("Implied Steepening (bps/qtr)"), html.Th("Status"),
+            ])),
+            html.Tbody(rows),
+        ],
+        bordered=True, hover=True, size="sm", color="dark", className="mb-3",
+    )
+    return html.Div([heading, table])
+
+
+def _extract_live_stirt_xccy_candidates(
+    currency: str,
+    curve_key: str,
+    candidates: pd.DataFrame,
+    fly_df: pd.DataFrame,
+    xccy_matrix: dict | None,
+) -> list[dict]:
+    """Build live, zero-mock STIRT/XCCY/Fly/RV trade card specs from governed outputs."""
+    items: list[dict] = []
+    if isinstance(xccy_matrix, dict) and xccy_matrix.get("data_status") == "VALID" and xccy_matrix.get("segments"):
+        segs = list(xccy_matrix["segments"])
+        top_seg = max(segs, key=lambda s: abs(float(s.get("z_score_60d") or 0.0)))
+        pair = str(xccy_matrix.get("pair") or "USDKRW")
+        basis_bp = float(top_seg.get("implied_basis_bps") or 0.0)
+        z_bp = float(top_seg.get("z_score_60d") or 0.0)
+        act = "Pay" if z_bp < 0 else "Receive"
+        items.append({
+            "badge": f"XCCY · {pair}", "title": f"{pair} {top_seg['segment']} Basis",
+            "summary": f"Spot FX {xccy_matrix.get('spot_fx')} | Fly {xccy_matrix.get('fly_curvature_bps')} bp | As-Of {xccy_matrix.get('as_of_date')}",
+            "legs": f"{act} {top_seg['segment']} {pair} XCCY Basis ({basis_bp:+.1f}bp)",
+            "structure": f"{pair} {top_seg['segment']} Basis", "currency": pair[-3:],
+            "dv01": 10000.0, "carry_roll_bps": xccy_matrix.get("fwd_basis_slope_bps"),
+            "z_score": z_bp, "source_page": "/rates-rv",
+            "rationale": f"Live DAO XCCY signal {top_seg.get('signal')} (60D z={z_bp:+.2f})",
+        })
+    if fly_df is not None and not fly_df.empty:
+        frow = fly_df.iloc[0]
+        struct = str(frow.get("Structure") or "Fly")
+        items.append({
+            "badge": f"FLY · {currency}", "title": f"{currency} {struct} Butterfly",
+            "summary": f"Hedge {frow.get('Hedge Ratio (w1/Belly/w2)', '—')} | Fly {frow.get('DV01-Neutral Fly (bp)', 0.0):+.2f} bp",
+            "legs": f"{frow.get('Recommendation', 'Trade')} {currency} {struct} ({curve_key})",
+            "structure": f"{struct} Butterfly", "currency": currency,
+            "dv01": 10000.0, "carry_roll_bps": frow.get("3M Roll Carry (bp)"),
+            "z_score": frow.get("Roll-Adj Z-Score"), "source_page": "/rates-rv",
+            "rationale": f"DV01-neutral butterfly from live {curve_key} history",
+        })
+    if candidates is not None and not candidates.empty:
+        crow = candidates.iloc[0]
+        cand_name = str(crow.get("Candidate") or f"{currency} RV")
+        items.append({
+            "badge": f"RV · {currency}", "title": cand_name,
+            "summary": str(crow.get("Evidence") or "Actionable curve dislocation"),
+            "legs": f"{cand_name} ({crow.get('Expression', 'Curve RV')})",
+            "structure": cand_name, "currency": currency,
+            "dv01": 10000.0, "carry_roll_bps": None, "z_score": None,
+            "source_page": "/rates-rv", "rationale": str(crow.get("Evidence") or ""),
+        })
+    return items
+
+
+def _build_single_stirt_card(item: dict, idx: int) -> dbc.Col:
+    """Render one dynamic trade card with a real Funnel staging button."""
+    z_val = item.get("z_score")
+    z_badge = f"z={float(z_val):+.2f}" if z_val is not None and math.isfinite(float(z_val)) else "Live DAO"
+    return dbc.Col([
+        dbc.Card(dbc.CardBody([
+            html.Div([
+                dbc.Badge(item["badge"], color="info", className="me-2"),
+                dbc.Badge(z_badge, color="secondary", className="me-2"),
+                html.Span(item["title"], className="fw-bold text-light"),
+            ], className="mb-2"),
+            html.P(item["summary"], className="small text-muted mb-2"),
+            html.Div([html.Small("Structure: ", className="text-muted"), html.Code(item["legs"], className="text-light small")], className="small mb-3"),
+            dbc.Button("Stage to Trade Funnel", id={"type": "rrv-stage-btn", "index": idx}, color="primary", size="sm", className="w-100"),
+        ]), className="bg-dark border-secondary h-100"),
+    ], md=4)
+
+
+def _build_dynamic_stirt_xccy_section(
+    currency: str,
+    curve_key: str,
+    candidates: pd.DataFrame,
+    fly_df: pd.DataFrame,
+    xccy_matrix: dict | None = None,
+) -> html.Div:
+    """Render live STIRT/XCCY/RV trade cards dynamically, failing closed when empty."""
+    matrix = xccy_matrix
+    if matrix is None:
+        pair = _CCY_TO_XCCY_PAIR.get(str(currency or "").strip().upper(), "USDKRW")
+        try:
+            matrix = compute_xccy_forward_basis_matrix(pair=pair)
+        except Exception:
+            matrix = {"pair": pair, "data_status": "UNAVAILABLE", "segments": []}
+    items = _extract_live_stirt_xccy_candidates(currency, curve_key, candidates, fly_df, matrix)
+    header = html.H5("⚡ Live STIRT, XCCY Basis & RV Trade Expressions", className="text-light mt-4")
+    store = dcc.Store(id="rrv-stage-candidates-store", data=items, storage_type="session")
+    feedback = html.Div(id="rrv-stage-feedback")
+    if not items:
+        return html.Div([
+            header, store, feedback,
+            dbc.Alert(
+                "DataStatus.UNAVAILABLE: No live XCCY basis, butterfly, or curve RV dislocations available to stage.",
+                color="warning",
+                className="mb-3",
+            ),
+        ])
+    cards = [_build_single_stirt_card(item, i) for i, item in enumerate(items)]
+    return html.Div([header, store, feedback, dbc.Row(cards, className="g-2 mb-3")])
+
+
+def _triggered_stage_index(n_clicks_list) -> int | None:
+    """Extract clicked pattern-matching card index from callback_context safely."""
+    try:
+        ctx = dash.callback_context
+        triggered = getattr(ctx, "triggered", None) or []
+    except Exception:
+        triggered = []
+    if triggered:
+        first = triggered[0]
+        if first.get("value"):
+            prop_id = str(first.get("prop_id") or "").split(".")[0]
+            try:
+                parsed = json.loads(prop_id)
+                if "index" in parsed:
+                    return int(parsed["index"])
+            except Exception:
+                pass
+    return None
+
+
+@callback(
+    Output("rrv-stage-feedback", "children"),
+    Input({"type": "rrv-stage-btn", "index": ALL}, "n_clicks"),
+    State("rrv-stage-candidates-store", "data"),
+    prevent_initial_call=True,
+)
+def stage_selected_rates_rv_card(n_clicks_list, candidates_data):
+    """Persist the clicked dynamic /rates-rv trade card to Trade Idea Funnel."""
+    idx = _triggered_stage_index(n_clicks_list)
+    if idx is None or not isinstance(candidates_data, list) or not (0 <= idx < len(candidates_data)):
+        return no_update
+    item = candidates_data[idx]
+    return stage_rates_trade_idea(
+        structure=item.get("structure", "Rates RV Idea"),
+        legs=item.get("legs", ""),
+        dv01=item.get("dv01"),
+        carry_roll_bps=item.get("carry_roll_bps"),
+        z_score=item.get("z_score"),
+        source_page=item.get("source_page", "/rates-rv"),
+        currency=item.get("currency", ""),
+        rationale=item.get("rationale", ""),
+    )
 
 
 @callback(
