@@ -1,16 +1,16 @@
 # Pikachu — Quantitative Analytics & Macro Trading Platform
 
-**Version:** V2.9.0  
-**Audit & Governance Status:** 101-Route / 60-Tab Institutional Fleet Certified (`8/8` `verify_issues_eliminated.py`, `225` callbacks), Zero-Mock Policy Compliant, 3-Layer Quantitative Pricing Architecture (`MarketEnvironment` + `ValuationResult` + `PricerProtocol`), IBKR TWS Read-Only Live Futures Dealer Gamma (GEX) & Positioning Suite (`ES1, NQ1, TY1, FV1, TU1`), UBS Neo Parity FX Exotics Structuring Suite, Four-Pillar Quant Research Suite + DAO/TLS/Alert Hygiene Verified  
+**Version:** V2.9.1 (Wave 1 Consolidated — December 29, 2026)  
+**Audit & Governance Status:** 103-Route / 57-Tab Institutional Fleet Certified (`8/8` `verify_issues_eliminated.py`, `346` callbacks), Zero-Mock Policy Compliant, 3-Layer Quantitative Pricing Architecture (`MarketEnvironment` + `ValuationResult` + `PricerProtocol`), AI Copilot Page-Command Bus + 32-Capability Dynamic Orchestration + DAO-First `pikachu-quant-mcp` (`run_mcp_server.py`), Rates Forward RV Grid & Real-Vol Rolldown, IBKR TWS Read-Only Live Futures Dealer Gamma (GEX), UBS Neo Parity FX Exotics Suite, Four-Pillar Quant Research Suite + DAO/TLS/Alert Hygiene Verified  
 
-Pikachu is an institutional-grade quantitative analytics, pricing, portfolio optimization, and risk management platform designed for macro trading, rates RV, FX & futures options pricing, systematic backtesting, multi-agent research, and read-only AI/MCP interoperability across `101` dashboard routes (`57` routed targets / `60` tab modules / `225` callbacks).
+Pikachu is an institutional-grade quantitative analytics, pricing, portfolio optimization, and risk management platform designed for macro trading, rates RV, FX & futures options pricing, systematic backtesting, multi-agent research, and DAO-first AI Copilot / MCP interoperability across `103` dashboard routes (`57` routed targets / `60` tab modules).
 
 ---
 
 ## 🏛️ Core Architecture & Subsystems
 
 ```
-Pikachu Platform Architecture (101 Routes / 60 Tab Modules / 10 Functional Groups)
+Pikachu Platform Architecture (103 Routes / 57 Routed Targets / 10 Functional Groups)
 ├── 📈 Group 1 & 3: Rates, Curves & Fixed Income (Desk Alpha)
 │   ├── Unified Front-to-Back Rates Curve Engine: Live & DB canonical `1W/ON–30Y` SOFR (`USOSFR*`), HIBOR (`HIHD*`+`HDSW*`), CNY NDIRS (`CNRR007`+`CCSWNI*`), ESTR, SONIA, TONA & SORA shared across `ForwardScanner`, `IRCurve`, `/rates` & `/quantlib`
 │   ├── SOFR/IRS term structures, Key-Rate DV01, OIS bootstrapping (/rates, /curve-hub, /curve-monitor)
@@ -51,8 +51,9 @@ Pikachu Platform Architecture (101 Routes / 60 Tab Modules / 10 Functional Group
 │   ├── Paper/Live OMS Execution Bridge: PaperOMS, IBKROMS (dual-authorized live-port guard), FIX 4.4 FIXOMS & PreTradeRiskGuard kill-switches (src/core/oms*.py)
 │   └── Trade Idea Funnel: Multi-factor scoring, z-score filters, candidate sizing (/funnel, /trade-scanner)
 └── 🤖 Group 10: AI Quant Lab, Multi-Agent Debate, RAG, MCP Gateway & Data Infrastructure (Desk Zeta)
+    ├── AI Copilot Orchestrator & Unified Capability Registry: LangGraph ReAct Copilot with typed Page-Command Bus (`/backtest` single & 1W–3M FX carry matrix automation), 26 lean bound tools + 2-step `discover_capabilities` / `invoke_capability` orchestration across 32 DAO-first engines (9 domains: `fx`, `vol`, `rates`, `macro`, `risk`, `portfolio`, `backtest`, `signals`, `agents`), SiliconFlow profile failover & DAO-centralized Perplexity Sonar web fallback (`src/core/capabilities/`, `src/core/copilot_commands.py`, `src/data/access/providers/perplexity.py`)
+    ├── Read-Only DAO-First MCP Server & Client Loader (`pikachu-quant-mcp`): JSON-RPC 2.0 MCP over stdio and loopback Flask HTTP (`127.0.0.1:8055`) exposing 16 allowlisted read-only tools (including `discover_capabilities` & `invoke_capability`) + 4 MCP resources (`pikachu://dao/tools`, `pikachu://dao/databases`, `pikachu://research/macro-themes`, `pikachu://capabilities/catalog`), plus Waitress-safe external MCP client loader (`run_mcp_server.py`, `src/gateway/mcp_server.py`, `src/core/mcp_client.py`, `config/mcp_servers.json`)
     ├── Live LangGraph Multi-Agent Trading Debate: 5-node DAO/RAG-grounded Analyst/Bull/Bear/Risk/PM committee (/tagents)
-    ├── Read-Only Local MCP Server & OpenBB-Pattern REST/OpenAPI 3.1 Gateway: 22 quant/DAO/RAG/Tier-0 tools + 3 MCP resources (run_gateway.py, src/gateway/)
     ├── Kronos AI Forecast: Amazon Chronos-Bolt, Nixtla StatsForecast, and deep pattern models (/kronos)
     ├── Research RAG & Information Capture Hub: 3-Way RRF (BM25 + TF-IDF + DuckDB Dense Embeddings), 1,074+ indexed chunks, Bloomberg Commentary & Dealer Inbox Collector, 7-Basket Google Trends Collector, 25-Source Data Catalog & 6-Dealer Harvester Fleet (/research-rag)
     ├── AI Command Center: Control plane for research runs & hypothesis staging (/ai-command)
@@ -120,10 +121,11 @@ docs/
 7. **Strict Browser Audit & Zero-Server-Restart Guarantee:**
    * Platform verification operates exclusively via passive HTTP/Playwright browser automation against `http://127.0.0.1:8050/`. Server kill commands (`taskkill /IM python.exe`, `pika restart`) are strictly prohibited during audit cycles.
    * Audit log parsers apply recency filtering (`--recent-hours`, `--since`) to eliminate stale evidence leakage.
-8. **Persistent AI Copilot & Single-Page In-App Navigation:**
+8. **Persistent AI Copilot, Page-Command Bus, Dynamic Orchestration & DAO-First Intelligence (V2.9.1):**
    * **Multi-Session Disk Persistence**: Conversation histories are stored in `data/copilot_sessions/{id}.json` via `CopilotSessionManager`, surviving browser refreshes and tab navigations via local storage session pointers (`dcc.Store(id="copilot-active-session-id", storage_type="local")`).
-   * **In-App Navigation Interceptor**: Internal Markdown links in chat (e.g. `[Rates RV](/rates-rv)`) are intercepted client-side by `assets/copilot_nav.js` to trigger single-page route changes without opening new browser tabs or reloading the page.
-   * **Viewport Grounding ("See What the User Sees")**: Current route pathname and master ticker are dynamically resolved via `CopilotContextResolver` and injected into the ReAct agent prompt, grounding conversational reasoning directly in the active dashboard view.
+   * **In-App Navigation & Typed Page-Command Bus**: Internal Markdown links (e.g. `[Rates RV](/rates-rv)`) are intercepted client-side by `assets/copilot_nav.js`, while `CopilotPageCommand` (`src/core/copilot_commands.py`) and `configure_backtest_page` drive `/backtest` controls (Single & Cross-Asset Matrix 1W–3M FX Carry) via `copilot-page-command` and `copilot-page-context` stores. `VALID_ROUTES` stays synced with `router.TAB_MAP`.
+   * **Viewport Grounding ("See What the User Sees")**: Current route pathname, master ticker, and route-matched `page_state` are resolved via `CopilotContextResolver` and injected into the ReAct agent prompt.
+   * **32-Capability Registry & DAO-Centralized Intelligence**: `discover_capabilities` and `invoke_capability` (`src/core/capabilities/`) dynamically validate and invoke 32 read-only engines across 9 domains with zero direct Bloomberg/Streamlit imports. `UnifiedDAO` auto-fetches on DB miss (`free.*` / `macro.china.*` views) and provides opt-in Perplexity Sonar web fallback (`src/data/access/providers/perplexity.py`).
 9. **Production DB Isolation, Canonical Primary-Key Ordering & Live KPI Parity (V2.7.3):**
    * **Test-Fixture Write Guard (`tests/conftest.py`)**: Mock provider fixtures (`fake_bbg_fetch` / `fake_wind_fetch`) intercept `MariaDBMarketStore.publish_version` on non-SQLite engines so `pytest` runs can never persist synthetic `100.0 ± 0.5` observations into live MariaDB (`pikachu_v2.daily_prices`).
    * **Canonical Primary-Key Ordering (`src/data/access/storage/mariadb.py`)**: `_read_rows` orders by `ORDER BY dp.trade_date, dp.symbol, dp.{id_col}` rather than `dp.field`, preventing older legacy `OHLC` rows from shadowing newer canonical `close_price` records.
@@ -143,22 +145,27 @@ To start the multi-tab Plotly Dash application via the institutional WSGI server
 ```bash
 python pikachu_dash.py
 ```
-The interface is served on `http://127.0.0.1:8050` via Waitress (`pika start` / `pika restart` via `pika.ps1`) with `101` routes across `60` specialized quantitative analytics tab modules.
+The interface is served on `http://127.0.0.1:8050` via Waitress (`pika start` / `pika restart` via `pika.ps1`) with `103` routes across `57` routed tab targets (`60` tab modules).
 
-To start the local **Read-Only REST/OpenAPI 3.1 Gateway** or **MCP Server (stdio)** for external notebooks and AI agents:
+To start the local **Read-Only DAO-First MCP Server (`pikachu-quant-mcp`)** for external AI clients (Antigravity, Claude Desktop, notebooks):
 ```powershell
-# Verify gateway capabilities, OpenAPI 3.1 spec, and MCP tool manifest
-python run_gateway.py --check
+# Print ready-to-paste MCP client configuration snippet
+python run_mcp_server.py --print-client-config
 
-# Launch local read-only REST API gateway on http://127.0.0.1:8060
-python run_gateway.py --mode rest --port 8060
+# Run local read-only MCP Server over JSON-RPC 2.0 stdio (default, clean stdout)
+python run_mcp_server.py
 
-# Run local read-only MCP Server over JSON-RPC 2.0 stdio
-python run_gateway.py --mode mcp
+# Launch local read-only MCP HTTP server on http://127.0.0.1:8055 (/health and POST /mcp)
+python run_mcp_server.py --http --host 127.0.0.1 --port 8055
 ```
 
 ### Verification & Testing
 ```powershell
+# Run V2.9.1 AI Copilot, 32-Capability Registry, DAO Intelligence & MCP Server Suites (39 Passing)
+pytest tests/core/test_capability_registry.py tests/gateway/test_pikachu_mcp.py `
+       tests/core/test_copilot_dao_intelligence.py tests/dash_app/test_copilot_page_interaction.py `
+       tests/dash_app/test_copilot_widget.py tests/data_access/test_canonical_positioning_research_dao.py -v --tb=short
+
 # Run V2.8.0 Four-Pillar Wishlist + Error-Log Hygiene Suites (100+ Passing)
 pytest tests/unit/test_factor_basket_lab.py tests/unit/test_macro_lead_lag_signal_factory.py `
        tests/unit/test_cta_multi_dealer_reversals.py tests/unit/test_rag_information_capture.py `

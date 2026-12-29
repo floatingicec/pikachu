@@ -1,5 +1,23 @@
 # Project Roadmap & Completed Institutional Upgrades
 
+## Completed Institutional Upgrades: Wave 1 Consolidation — Copilot Orchestration, DAO-First MCP, QuantLib 1.43 & Desk Engines (V2.9.1 — December 29, 2026)
+- [x] **P0: AI Copilot Typed Page-Command Bus & `/backtest` Automation (`src/core/copilot_commands.py`, `tool_schema.py`, `copilot_ui_tools.py`, `copilot_graph.py`, `copilot_context.py`, `backtest_tab.py`, `strategy_matrix_panel.py`)**:
+  - Replaced `kwargs`-wrapped backend tool schemas with strict Pydantic v2 models (`json_schema_to_pydantic`), synced `VALID_ROUTES` with `router.TAB_MAP` (`103` routes / `57` targets), purged synthetic fallbacks in backtest/plot/event-study/paper-trade tools, and wired `configure_backtest_page` + `copilot-page-command` / `copilot-page-context` stores for interactive Single & Cross-Asset Matrix (1W–3M FX Carry) runs.
+- [x] **P0: DAO-Centralized Copilot Intelligence & Perplexity Sonar (`src/data/access/providers/perplexity.py`, `src/data/access/facade.py`, `src/core/llm_tools.py`, `llm_providers.py`)**:
+  - Enforced strictly DAO-first Copilot access with zero direct Bloomberg imports; added parent-contract auto-fetch-on-miss for `free.*` / `macro.china.*` dataset views, bounded-TTL `PerplexityWebProvider` (`PERPLEXITY_API_KEY`), opt-in Research RAG web fallback (`allow_web_fallback=True`), `get_latest_quotes`, `get_reference_data`, `get_macro_themes`, and `web_research_perplexity`, while preserving SiliconFlow `profile_to_provider_config()` wiring.
+- [x] **P0: DAO-First Read-Only MCP Server (`pikachu-quant-mcp`) & Waitress-Safe Client Loader (`run_mcp_server.py`, `src/gateway/mcp_server.py`, `src/core/mcp_client.py`, `config/mcp_servers.json`)**:
+  - Delivered JSON-RPC 2.0 MCP (2024-11-05) over clean stdio (default) and loopback Flask HTTP (`127.0.0.1:8055`, `/health`, `POST /mcp`) exposing `16` allowlisted read-only tools + `4` MCP resources (`pikachu://dao/tools`, `pikachu://dao/databases`, `pikachu://research/macro-themes`, `pikachu://capabilities/catalog`).
+  - Added synchronous Waitress-safe `HTTPMCPClient` (60s failure cooldown) and Windows-safe `StdioMCPClient` (daemon stdout queue & stderr drainer threads) merged into `build_copilot_tools(include_mcp=True)`.
+- [x] **P0: Unified 32-Capability Registry, 2-Step Dynamic Orchestration & QuantLib 1.43 Swap Fix (`src/core/capabilities/`, `src/analytics/engines/swap_pricing_engine.py`)**:
+  - Built lazy-loaded, Pydantic-validated `CapabilityRegistry` registering `32` read-only DAO-first engines across `9` domains (`fx`, `vol`, `rates`, `macro`, `risk`, `portfolio`, `backtest`, `signals`, `agents`) callable from both Copilot and `pikachu-quant-mcp` via `discover_capabilities` and `invoke_capability` (keeping bound Copilot tools lean at `26`).
+  - Removed legacy `import streamlit` from `src/core/llm_tools.py` (`build_scenario` now queries `PREDEFINED_SCENARIOS` headless).
+  - Fixed QuantLib 1.43 `_preserve_index_history` compatibility in `src/analytics/engines/swap_pricing_engine.py` via `_INDEX_STUB_CACHE` and `Index.timeSeries()` / `clearFixings()` / `addFixings()`.
+- [x] **P0: Wave 1 Parallel Desk Streams Consolidated on `master`**:
+  - **Rates Quant (`rates-quant`)**: Forward RV Grid (`rates_forward_rv_engine.py`), real per-tenor horizon RV rolldown from DAO history, long-end 20Y/30Y slope extrapolation, and staleness flags (`rates_tab.py`).
+  - **FX Forward (`fx-forward`)**: Promoted `>=50bps` Turn Rich/Cheap trade ideas (`turn_predictor.py`, `quantlib_tab.py`) and removed negative-carry short bias in `ForwardScanner`.
+  - **Korea Flows & Shared AG Grid (`korea`)**: Institutional display overhaul, ECOS `802Y001` sync, and shared AG Grid theme polish (`korea_flows_*`, `ag_grid.py`).
+  - **Research RAG Harvester (`rag`)**: Tightened harvester relevance scoring and 5-layer AI chain scope (`config/harvester_rules.yaml`, `rag_harvester_view.py`).
+
 ## Completed Institutional Upgrades: 3-Layer Quant Architecture, IBKR Live Futures GEX & UBS Neo FX Exotics Parity (V2.9.0 — December 2026, branch `dec19threelayers`)
 - [x] **P0: Incremental 3-Layer Quantitative Pricing Architecture (`src/pricing/common/`, `src/pricing/{rates,fx,commodities,vol}/`, `src/pricing/registry.py`)**:
   - Built Layer 1 Shared Quant Kernel: immutable `MarketEnvironment` (`from_dao()` preferring `USD_SOFR_OIS` + in-memory `.bump()` shocks), typed Instruments & strict-JSON `ValuationResult`, `PricerProtocol`, QuantLib dual-currency `JointCalendar` FX value dates (`fx_value_dates`), static Butterfly & Calendar no-arbitrage validator (`validate_vol_surface_arbitrage`), and exact 2nd-order Taylor Greek P&L Attribution (`compute_greek_pnl_attribution`, `compute_book_scenario_pnl`).

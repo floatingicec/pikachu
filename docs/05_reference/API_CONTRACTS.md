@@ -1,8 +1,8 @@
 # System API Contracts & Service Interfaces
 ## Pikachu Quantitative Analytics Platform
 
-**Document Version:** 2.8.0  
-**Scope:** UnifiedDAO, Dual Storage Engine, Pricing Engines, Multi-Asset Factor Lab, Macro Lead-Lag Signal Factory, Multi-Dealer CTA Consensus, Information Capture RAG, and AI Gateway Interfaces
+**Document Version:** 2.9.1  
+**Scope:** UnifiedDAO (inc. Auto-Fetch-on-Miss & Perplexity Sonar), Dual Storage Engine, Pricing Engines, Multi-Asset Factor Lab, Macro Lead-Lag Signal Factory, Multi-Dealer CTA Consensus, Information Capture RAG, AI Copilot Page-Command Bus, 32-Capability Registry, and `pikachu-quant-mcp` Interfaces
 
 ---
 
@@ -478,3 +478,71 @@ def query_workflow_context(
     topic_filter: str | None = None, top_k: int = 5,
 ) -> list[dict[str, Any]]: ...
 ```
+
+---
+
+## 9. V2.9.1 Copilot Page-Command Bus, 32-Capability Registry, Perplexity DAO & `pikachu-quant-mcp` Contracts
+
+### 9.1 Typed Page-Command Bus (`src.core.copilot_commands`, `src.core.tool_schema`)
+```python
+class CopilotPageCommand(BaseModel):
+    command_id: str
+    target_route: str
+    action: str                     # e.g. "configure_backtest_page"
+    payload: dict[str, Any]         # normalized subtab, asset_classes, fx_pairs, windows, auto_run, etc.
+
+def json_schema_to_pydantic(
+    tool_name: str, parameters: dict[str, Any] | None
+) -> type[BaseModel]: ...
+```
+- Dispatched from `copilot_widget.py` into `dcc.Store(id="copilot-page-command", storage_type="memory")` and consumed with command-ID deduplication in `backtest_tab.py` / `strategy_matrix_panel.py`.
+- Active page summaries flow back via `dcc.Store(id="copilot-page-context", storage_type="memory")` into `CopilotContextResolver.format_system_context_prompt()`.
+
+### 9.2 Unified 32-Capability Registry (`src.core.capabilities`)
+```python
+@dataclass(frozen=True)
+class CapabilitySpec:
+    capability_id: str              # e.g. "rates.price_swap", "vol.dnt_pricer", "macro.taylor_rule"
+    domain: str                     # fx | vol | rates | macro | risk | portfolio | backtest | signals | agents
+    title: str
+    description: str
+    parameters: dict[str, Any]      # JSON Schema object validated via json_schema_to_pydantic
+    handler: Callable[[dict[str, Any]], str]
+    read_only: bool = True
+    tags: tuple[str, ...] = ()
+
+def get_capability_registry() -> CapabilityRegistry: ...
+def discover_capabilities(query: str = "", domain: str | None = None, limit: int = 12, read_only_only: bool = True) -> str: ...
+def invoke_capability(capability_id: str, params: dict[str, Any] | str | None = None, read_only_only: bool = True) -> str: ...
+```
+- Strictly DAO-first and read-only (`32` engines across `9` domains); accepts both `dict` and JSON-encoded `str` `params`; fails closed with `DataStatus.UNAVAILABLE: ...` on missing data or engine errors.
+
+### 9.3 DAO-Centralized Perplexity Sonar & Web Fallback (`src.data.access.providers.perplexity`, `src.data.access.facade`)
+```python
+class PerplexityWebProvider:
+    def search(
+        self, query: str, *, depth: str = "pro", recency: str = "week",
+        domains: Sequence[str] | None = None,
+    ) -> PerplexitySearchResult: ...
+
+# UnifiedDAO Research & Dataset Extensions:
+unified_dao.research.web_search(query, depth="pro", recency="week", domains=None) -> PerplexitySearchResult
+unified_dao.research.search(query, ..., allow_web_fallback: bool = False) -> RAGResponse  # attaches .web_fallback on local miss
+unified_dao.datasets.load(dataset_id, ...)  # auto-refreshes parent contract on miss for free.* / macro.china.* view IDs
+```
+
+### 9.4 DAO-First Read-Only MCP Server & Waitress-Safe Client (`src.gateway.mcp_server`, `src.core.mcp_client`, `run_mcp_server.py`)
+```python
+READ_ONLY_MCP_TOOLS: frozenset[str]  # 16 tools: 14 DAO/RAG/Backtest/Quant + discover_capabilities + invoke_capability
+
+class PikachuMCPServer:
+    def list_tools(self) -> list[dict[str, Any]]: ...
+    def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]: ...
+    def list_resources(self) -> list[dict[str, str]]: ...  # 4 URIs incl. pikachu://capabilities/catalog
+    def read_resource(self, uri: str) -> dict[str, Any]: ...
+    def handle_request(self, payload: Any) -> dict[str, Any] | None: ...
+
+def serve_stdio(server: PikachuMCPServer | None = None, in_stream=None, out_stream=None) -> None: ...
+def create_mcp_http_app(server: PikachuMCPServer | None = None) -> Flask: ...  # GET /health, POST /mcp
+```
+- External MCP servers configured in `config/mcp_servers.json` are loaded synchronously by `MCPClientManager` (`HTTPMCPClient` with 60s cooldown; Windows-safe `StdioMCPClient`) and merged into `build_copilot_tools(include_mcp=True)`.

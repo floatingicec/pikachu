@@ -1,11 +1,12 @@
 # System Architecture
 
-This document serves as the "North Star" for the Pikachu quantitative analytics and dashboard platform. It outlines how data flows from external providers into the dual storage engine and analytical data hub, gets processed by domain-specific engines, and is served across `101` dashboard routes (`57` routed targets / `60` tab modules / `225` callbacks) via Dash.
+This document serves as the "North Star" for the Pikachu quantitative analytics and dashboard platform. It outlines how data flows from external providers into the dual storage engine and analytical data hub, gets processed by domain-specific engines, and is served across `103` dashboard routes (`57` routed targets / `60` tab modules / `346` callbacks) via Dash and the DAO-first MCP server (`pikachu-quant-mcp`).
 
-## Institutional Standards (V2.9.0)
+## Institutional Standards (V2.9.1)
+- **AI Copilot Orchestration & DAO-First MCP (`src/core/capabilities/`, `src/core/copilot_commands.py`, `src/gateway/mcp_server.py`, `run_mcp_server.py`)**: 2-step dynamic discovery (`discover_capabilities` / `invoke_capability`) over `32` read-only DAO-first engines across `9` domains (`fx`, `vol`, `rates`, `macro`, `risk`, `portfolio`, `backtest`, `signals`, `agents`), typed Dash Page-Command Bus (`copilot-page-command` / `copilot-page-context`), DAO-centralized Perplexity Sonar web fallback (`src/data/access/providers/perplexity.py`), and JSON-RPC 2.0 MCP over stdio/loopback HTTP (`16` tools, `4` resources) plus Waitress-safe external MCP client loader (`src/core/mcp_client.py`).
 - **3-Layer Quantitative Pricing Architecture**: `src/pricing/common/` (Layer 1 shared `MarketEnvironment`, `ValuationResult`, `PricerProtocol`, QuantLib `JointCalendar`, static Butterfly/Calendar no-arbitrage checks, 2nd-order Greek P&L attribution) → `src/pricing/{rates,fx,commodities,vol}/` (Layer 2 specialist adapters & PEP 562 lazy facades) → `src/pricing/registry.py` (Layer 3 cross-asset book revaluation & scenario stress). See `docs/02_architecture/THREE_LAYER_PRICING_ARCHITECTURE.md`.
 - **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, and Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council (`8/8` `verify_issues_eliminated.py`, `60/60` tabs imported cleanly).
-- **Strict Zero-Mock Policy**: Strictly enforced across all `101` dashboard routes / `60` tab modules and backend calculation engines. When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
+- **Strict Zero-Mock Policy**: Strictly enforced across all `103` dashboard routes / `57` routed tab targets and backend calculation engines. When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
 - **Dual Storage Dialect Neutrality & Canonical Ordering**: Primary production uses MariaDB (`pikachu_v2` on `192.168.8.113:3307`), with zero-config standalone fallback to SQLite (`data/db/market.db`). Staging queries bind `id_col = "rowid" if dialect == "sqlite" else "id"`, and MariaDB reads order by canonical authority (`dataset_version IS NOT NULL`, `COALESCE(ingested_at, created_at)`, `close_price`, `id`) so stale legacy `OHLC` rows never shadow newer canonical records.
 - **PyArrow Pushdown Filtering**: PyArrow dataset filters on `date32[day]` columns enforce Python `datetime.date` typing, bypassing DuckDB random seek latency over network shares.
 - **Sub-Millisecond Dynamic Routing**: Module hot-reloading in `src/dash_app/router.py` is guarded with `DASH_HOT_RELOAD` to ensure $<1\text{ms}$ route latency.
@@ -197,9 +198,12 @@ The project is structured around a strict separation of concerns, broken down in
 *   **Role**: Shared infrastructure services consumed by all other packages.
 *   **Key Modules**:
     *   `settings.py` — Centralized `AppSettings` via pydantic-settings (credentials, paths, env config).
-    *   `llm_providers.py` — Universal **LiteLLM Gateway** (`LiteLLMProvider`) supporting 100+ LLMs (Anthropic Claude, OpenAI GPT, DeepSeek, Google Gemini, Groq, Ollama) with automated fallback routing and unified tool-calling.
+    *   `llm_providers.py` — Multi-provider LLM gateway (Anthropic, OpenAI, DeepSeek, SiliconFlow, Google Gemini, Groq, Perplexity Sonar, Ollama, LiteLLM) with automated failover routing and unified tool-calling.
+    *   `copilot_graph.py`, `copilot_commands.py`, `copilot_ui_tools.py`, `tool_schema.py` — LangGraph ReAct Copilot with strict Pydantic v2 tool schemas (zero `kwargs` wrapping), typed Page-Command Bus (`configure_backtest_page`), and SiliconFlow `profile_to_provider_config()` support.
+    *   `capabilities/` (`__init__.py`, `registry.py`, `fx_vol.py`, `rates_macro.py`, `risk_portfolio_signals.py`) — Unified thread-safe Capability Registry exposing `32` lazy-loaded, read-only DAO-first quant engines across `9` domains via `discover_capabilities` and `invoke_capability`.
+    *   `mcp_client.py` & `src/gateway/mcp_server.py` (`run_mcp_server.py`, `config/mcp_servers.json`) — DAO-first read-only MCP server (`pikachu-quant-mcp`: `16` tools, `4` resources over stdio and loopback Flask HTTP `127.0.0.1:8055`) and Waitress-safe external MCP client loader (`HTTPMCPClient`, `StdioMCPClient`, `MCPClientManager`).
     *   `agent_graph.py` & `agentic_workflow.py` — LangGraph-compiled multi-round tool loops and 7-stage research-to-approval workflow.
-    *   `llm_agent.py` / `llm_tools.py` — Agent orchestration and tool registries.
+    *   `llm_agent.py` / `llm_tools.py` — Agent orchestration and DAO-backed tool registries (zero direct Bloomberg or Streamlit imports).
     *   `oms.py` — Abstract Order Management System interface (`TradeInitiationRequest`).
     *   `alert_engine.py` — Alerting and notification infrastructure.
     *   `date_engine.py` — Trading calendar and date utilities.
@@ -322,13 +326,16 @@ The platform currently has **two parallel UI frameworks**:
 *   **Key Tabs**: FX Vol, Macro Monitor, Rates, Cross-Asset, Curve Hub, Portfolio, QuantLib, Seasonality, Signal Radar, Trade Scanner, XVA, Research Portal RAG (`/research-rag`), Central Bank Policy (`/cb-policy`), and LLM Profiles (`/llm-profiles`).
 *   **Global Task Center & Decoupled Execution**: Long-running scans (Rates RV, Cross-Asset RV pairs, Monte Carlo, Backtest) run asynchronously via `TaskManager`. A persistent header widget (`src/dash_app/components/task_center.py`) exposes active task count, elapsed timers, a slide-out drawer, and an instant OS-level 1-click **[✕ Kill]** button. Tabs re-attach or load finished results automatically upon return without losing state.
 
-#### Persistent AI Copilot, Viewport Context & In-App SPA Navigation
-*   **Role**: Embedded conversational intelligence assistant grounding quantitative analysis directly in the active dashboard view with multi-session persistence across browser reloads.
+#### Persistent AI Copilot, Page-Command Bus, Dynamic Orchestration & In-App SPA Navigation
+*   **Role**: Embedded conversational intelligence assistant grounding quantitative analysis directly in the active dashboard view, automating page workflows, orchestrating 32 backend quant engines, and persisting sessions across browser reloads.
 *   **Key Components**:
-    *   `src/dash_app/components/copilot_widget.py` — Slide-out Mantine drawer UI with active profile badges, session switching panel, `+ New Chat` trigger, and hydration callback restoring active turns from disk on page refresh via `dcc.Store(id="copilot-active-session-id", storage_type="local")`.
+    *   `src/dash_app/components/copilot_widget.py` — Slide-out Mantine drawer UI with active profile badges, session switching panel, `+ New Chat` trigger, multi-chart rendering, `copilot-page-command` dispatch, and disk hydration via `dcc.Store(id="copilot-active-session-id", storage_type="local")`.
+    *   `src/core/copilot_commands.py` — Typed `CopilotPageCommand` contract, route/horizon normalizers, matrix row matching, and `VALID_ROUTES` synchronization with `router.TAB_MAP` (`103` routes). Drives `/backtest` Single and Cross-Asset Matrix (1W–3M FX Carry) panels with command-ID deduplication.
+    *   `src/core/capabilities/` — Unified Capability Registry (`32` read-only DAO-first engines across `9` domains) exposed via `discover_capabilities` and `invoke_capability` to both the embedded Copilot (`26` bound tools) and `pikachu-quant-mcp` (`16` MCP tools, `4` resources).
     *   `src/core/copilot_session_manager.py` — Atomic server-side JSON session storage (`data/copilot_sessions/{id}.json`) with automated title derivation, timestamps, and master index (`index.json`).
-    *   `src/core/copilot_context.py` — Viewport context resolver mapping all 51 dashboard routes. Dynamically extracts `url.pathname` and `master-ticker.value` and injects structured system instructions (`### CURRENT USER VIEWPORT CONTEXT`) into `run_copilot` so the agent understands the active screen.
-    *   `assets/copilot_nav.js` — Client-side delegated click listener intercepting internal route links (`href.startsWith('/')`) in chat. Dispatches single-page route changes via `window.dash_clientside.set_props('url', { pathname: href })` without opening new tabs or triggering page refreshes.
+    *   `src/core/copilot_context.py` — Viewport context resolver mapping active `url.pathname`, `master-ticker.value`, and route-matched `copilot-page-context` (`page_state`) into structured `### CURRENT USER VIEWPORT CONTEXT` instructions for `run_copilot`.
+    *   `src/data/access/providers/perplexity.py` & `src/data/access/facade.py` — DAO-centralized `PerplexityWebProvider` (bounded TTL cache, fail-closed without `PERPLEXITY_API_KEY`), opt-in Research RAG web fallback (`allow_web_fallback=True`), and dataset parent-contract auto-fetch-on-miss for `free.*` / `macro.china.*` view IDs.
+    *   `assets/copilot_nav.js` — Client-side delegated click listener intercepting internal route links (`href.startsWith('/')`) in chat via `window.dash_clientside.set_props('url', { pathname: href })`.
     *   `scripts/verify_copilot_persistence.py` — 15-step authentic Playwright browser verification suite confirming persistence, in-app SPA jumping, and context grounding.
 
 #### J.P. Morgan (FINOS) Perspective WebAssembly OLAP Grid (`src/dash_app/components/perspective_grid.py`)

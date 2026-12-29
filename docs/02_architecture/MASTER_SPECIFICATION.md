@@ -433,27 +433,34 @@ The platform integrates an omnipresent **LangGraph ReAct AI Copilot** connected 
 │ Component                         │ Role & Integration Target          │
 ├───────────────────────────────────┼────────────────────────────────────┤
 │ LangGraph StateGraph ReAct Agent  │ `src/core/copilot_graph.py`        │
-│ Multi-LLM Profile Switcher        │ `src/core/llm_profiles.py` (9 LLMs)│
-│ Backend Headless Quant Tools      │ `src/core/llm_tools.py`            │
+│ Multi-LLM Profile Switcher        │ `src/core/llm_profiles.py` (+SF/PX)│
+│ Typed Tool Schema & Command Bus   │ `tool_schema.py`, `copilot_commands`│
+│ Unified 32-Capability Registry    │ `src/core/capabilities/` (9 domains)│
+│ Backend Headless DAO/Quant Tools  │ `src/core/llm_tools.py`            │
 │ Frontend UI Mutation & Plot Tools │ `src/core/copilot_ui_tools.py`     │
+│ DAO-First MCP Server & Client     │ `src/gateway/mcp_server.py`, `mcp_client.py`│
 │ Floating Chat Drawer & Action Bus │ `src/dash_app/components/`         │
 └───────────────────────────────────┴────────────────────────────────────┘
 ```
 
-### 6.1 Backtesting & Strategy Execution Tools
+### 6.1 Backtesting, Page-Command Bus & 32-Capability Dynamic Orchestration
+- **`configure_backtest_page` & `CopilotPageCommand` (`src/core/copilot_ui_tools.py`, `src/core/copilot_commands.py`)**:
+  - Emits multi-action `__ui_actions__` (`navigate` + `page_command`) consumed by `copilot-page-command` and deduplicated in `backtest_tab.py` / `strategy_matrix_panel.py`.
+  - Drives both `/backtest` **Single** mode (`symbol`, `strategy`, `mode`, `start_date`, `end_date`, `initial_capital`, `commission_bps`, `roll_mode`) and **Cross-Asset Matrix** mode (e.g. `USDJPY` 1W/2W/1M/3M FX Carry with `auto_run=True`), while publishing active `copilot-page-context` back into `CopilotContextResolver`.
 - **`run_backtest` (`src/core/llm_tools.py`)**:
-  - Headless invocation of `BacktestEngine` with dynamic strategy adapters (`momentum`, `carry`, `mean_reversion`, `breakout`, `rsi`, `sma`).
-  - Computes and returns formatted markdown scorecards: Total Return, Annualized Return, Sharpe Ratio, Sortino Ratio, Calmar Ratio, Max Drawdown %, Win Rate %, Profit Factor.
-  - Generates exact 4-way PnL vector decomposition: Spot Movement, Carry Yield, Curve Roll, Slippage Drag, and Net Total PnL.
-- **`plot_backtest_attribution` (`src/core/copilot_ui_tools.py`)**:
-  - Emits interactive Plotly `go.Waterfall` figures directly into the chat drawer displaying the 4-way attribution breakdown.
-- **`plot_backtest_equity_curve` (`src/core/copilot_ui_tools.py`)**:
-  - Emits dual-axis Plotly `go.Figure` rendering Cumulative Equity Index (left axis) and Underwater Drawdown % (right axis).
+  - Headless zero-mock backtesting: routes FX carry strategies (`carry`, `long_spot_carry`, `short_spot_carry`, `carry_direction`) to `run_strategy_matrix` (`1W`–`3M`) and single-asset strategies to `BacktestEngine` (`daily_*_pnl` attribution). Fails closed with `DataStatus.UNAVAILABLE` on missing data.
+- **2-Step Dynamic Capability Orchestration (`src/core/capabilities/`, `discover_capabilities`, `invoke_capability`)**:
+  - Keeps bound Copilot tools lean (**26 tools** with strict Pydantic v2 `args_schema` via `src/core/tool_schema.py`, zero `"kwargs"`), while unlocking **32 lazy-loaded, read-only DAO-first engines** across **9 domains** (`fx`: 5, `vol`: 4, `rates`: 6, `macro`: 5, `risk`: 3, `portfolio`: 2, `backtest`: 1, `signals`: 5, `agents`: 1).
+  - Validates inputs (both `dict` and JSON-stringified `params`) via Pydantic v2, fails closed with `DataStatus.UNAVAILABLE`, and eliminates legacy `streamlit` imports (`build_scenario` queries `PREDEFINED_SCENARIOS` directly).
+- **DAO-Centralized Intelligence & Perplexity Sonar (`src/data/access/providers/perplexity.py`, `facade.py`)**:
+  - Zero direct Bloomberg imports in Copilot/MCP modules; `load_series`, `get_fx_rate`, `get_latest_quotes`, `get_reference_data`, `fetch_economics`, `search_research_rag`, `get_macro_themes`, and `web_research_perplexity` route exclusively through `UnifiedDAO` (auto-fetching parent contracts on miss for `free.*` / `macro.china.*` view IDs and falling back to Perplexity Sonar when opted in).
+- **`plot_backtest_attribution` & `plot_backtest_equity_curve` (`src/core/copilot_ui_tools.py`)**:
+  - Emit interactive zero-mock Plotly figures directly into the chat drawer (supports rendering multiple `chart_figures` per turn).
 
 ### 6.2 UI Action Bus & State Synchronization
-The Copilot emits structured `UIAction` payloads (`navigate`, `filter`, `chart`, `alert`) consumed by Dash `dcc.Store`:
-- **Navigation**: Dynamically switches active routes across all 48+ platform tab groups.
-- **Parameter Mutation**: Updates target tickers, strategies, frequencies, and date ranges without page reloads.
+The Copilot emits structured `UIAction` payloads (`navigate`, `page_command`, `filter`, `chart`, `alert`) consumed by Dash `dcc.Store` (`copilot-page-command`, `copilot-page-context`, `url`):
+- **Navigation**: Dynamically switches active routes across all `103` routes (`VALID_ROUTES` synced with `router.TAB_MAP`).
+- **Parameter Mutation & Deduplication**: Updates target tickers, horizons, strategies, and date ranges on `/backtest` without page reloads, guarded by `bt-last-cmd-id` / `smx-last-cmd-id`.
 - **In-Chat Rendering**: Renders interactive Plotly JSON figures and Mantine alert notifications.
 
 ### 6.3 Live LangGraph Multi-Agent Trading Debate (`src/core/trading_agents_graph.py` & `/tagents`)
@@ -464,10 +471,15 @@ Replaces static mock UI components with a real compiled 5-node LangGraph `StateG
 4. **`risk_overseer`**: Enforces volatility-targeted sizing caps, VaR/drawdown checks, and data freshness gates.
 5. **`pm_decision`**: Produces weighted scorecard verdict (`LONG`, `SHORT`, `HOLD`, `ABSTAIN_DATA_UNAVAILABLE`) with full `audit_log` and immutable `research_only=True`, `can_execute_trade=False` guardrails. Bridged into `src/core/agentic_workflow.py` (`run_multi_agent_debate`).
 
-### 6.4 Read-Only Local MCP Server & OpenBB-Pattern REST/OpenAPI 3.1 Gateway (`src/gateway/`, `run_gateway.py`)
-- **Unified Service Layer (`PikachuGatewayService`)**: Exposes 22 read-only, zero-mock, Pydantic v2 validated handlers (`GatewayResponse` with `read_only: Literal[True]`) across UnifiedDAO (`get_market_history`, `resolve_ticker`, `list_datasets`, `get_freshness_status`), QuantLib/FX Pricing (`price_fx_option`, `price_dnt_option`, `price_fx_forward`, `price_irs_swap`, `price_swaption`, `calibrate_gk_fx_smile`, `check_vol_surface_arbitrage`), Scanners & Diagnostics (`get_basket_forwards`, `scan_xccy_basis`, `scan_fx_intervention`, `scan_demark`, `detect_hmm_vol_regime`, `evaluate_risk_overlay`, `analyze_fx_cointegration`), and Research RAG (`search_research`, `list_research_docs`, `score_cb_hawk_dove`, `list_data_catalog`).
-- **Multi-Backend REST API (`api_server.py`)**: Auto-selects `FastAPI -> Starlette ASGI -> Flask WSGI`, serving `/health`, `/openapi.json` (OpenAPI 3.1.0, 26 paths), `/docs`, `/api/v1/...`, and `/mcp` JSON-RPC over HTTP with 422 Pydantic validation and 405 rejection of mutating verbs.
-- **Standards-Compliant MCP Server (`mcp_server.py`)**: JSON-RPC 2.0 stdio transport (`initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read`) exposing all 22 tools + 3 resources (`pikachu://catalog/sources`, `pikachu://dao/freshness`, `pikachu://dao/datasets`), plus `build_official_mcp_server()` binding when the `mcp` SDK is installed.
+### 6.4 DAO-First Read-Only MCP Server (`pikachu-quant-mcp`) & External MCP Client Loader (`src/gateway/mcp_server.py`, `run_mcp_server.py`, `src/core/mcp_client.py`)
+- **DAO-First Read-Only MCP Server (`PikachuMCPServer`, `src/gateway/mcp_server.py`)**:
+  - Implements JSON-RPC 2.0 MCP (`2024-11-05`) with zero direct Bloomberg imports and zero `src.dash_app.app` imports (ensuring clean stdio stdout).
+  - Enforces a strict read-only allowlist (`READ_ONLY_MCP_TOOLS`, **16 tools**): `load_series`, `get_fx_rate`, `get_latest_quotes`, `get_reference_data`, `fetch_economics`, `list_tables`, `query_db`, `search_research_rag`, `get_macro_themes`, `web_research_perplexity`, `run_backtest`, `run_signal_radar`, `price_option`, `run_event_study`, `discover_capabilities`, and `invoke_capability` (unlocking all **32** registered quant engines). Mutating tools (e.g., `initiate_paper_trade`) are rejected with JSON-RPC `-32602`.
+  - Exposes **4 read-only JSON resources**: `pikachu://dao/tools`, `pikachu://dao/databases`, `pikachu://research/macro-themes`, and `pikachu://capabilities/catalog`.
+  - Transports (`run_mcp_server.py`): newline-delimited **stdio** (`serve_stdio`, default, all logs redirected to `sys.stderr`), loopback **Flask HTTP** (`create_mcp_http_app` on `127.0.0.1:8055` serving `GET /health` and `POST /mcp`, rejecting PUT/DELETE with `405`), plus `build_official_mcp_server()` adapter when the `mcp` SDK is installed.
+- **Waitress-Safe External MCP Client Loader (`src/core/mcp_client.py`, `config/mcp_servers.json`)**:
+  - Synchronous `HTTPMCPClient` (with 60s circuit-breaker cooldown and `${ENV_VAR}` header expansion) and Windows-safe `StdioMCPClient` (daemon stdout queue & stderr drainer threads) managed by `MCPClientManager`.
+  - Merged into `build_copilot_tools(include_mcp=True)` with `allow_tools`/`deny_tools` filtering, optional name prefixing, and automatic collision skipping against built-in tools.
 
 ### 6.5 Paper/Live OMS Execution Bridge & Pre-Trade Risk Kill-Switches (`src/core/oms_risk_guard.py`, `oms_adapters.py`, `oms.py`)
 - **Pre-Trade Risk Guard (`PreTradeRiskGuard`)**: Evaluates every `OrderIntent` prior to routing against single-order max notional, portfolio gross/net exposure caps, portfolio & incremental VaR limits, fat-finger price collar vs reference price, sliding-window per-minute/daily order rate limits, daily cumulative loss circuit breaker, and an emergency kill-switch (`engage_kill_switch` / `reset_kill_switch` with required authorizer and immutable audit trail).
