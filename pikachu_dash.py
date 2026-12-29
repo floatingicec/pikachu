@@ -233,7 +233,8 @@ def _acquire_port_lock(port: int, lock_dir: Path | None = None):
     target_dir = Path(lock_dir) if lock_dir is not None else Path(__file__).resolve().parent / "data" / "logs"
     target_dir.mkdir(parents=True, exist_ok=True)
     lock_path = target_dir / f"pikachu_dash_{int(port)}.lock"
-    fh = open(lock_path, "a+", encoding="utf-8")
+    lock_path.touch(exist_ok=True)
+    fh = open(lock_path, "r+", encoding="utf-8")
     try:
         lock_offset = 1024
         if os.name == "nt":

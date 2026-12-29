@@ -41,8 +41,17 @@ def test_single_instance_lock_allows_distinct_ports(tmp_path: Path):
 
 
 def test_single_instance_lock_reacquirable_after_release(tmp_path: Path):
+    import os
+
     port = _free_port()
+    lock_path = tmp_path / f"pikachu_dash_{port}.lock"
     h1 = pikachu_dash._acquire_port_lock(port, lock_dir=tmp_path)
     pikachu_dash._release_port_lock(h1)
+    lock_path.write_text("99999".ljust(1024), encoding="utf-8")
     h2 = pikachu_dash._acquire_port_lock(port, lock_dir=tmp_path)
-    pikachu_dash._release_port_lock(h2)
+    try:
+        with open(lock_path, "rb", buffering=0) as fh:
+            header = fh.read(1024).decode("utf-8", errors="replace").strip()
+        assert header == str(os.getpid())
+    finally:
+        pikachu_dash._release_port_lock(h2)

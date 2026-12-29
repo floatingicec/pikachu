@@ -45,7 +45,9 @@ def test_taylor_summary_uses_numeric_gap_and_consistent_five_tier_stance_rendere
     us_dive = rates_tab._build_taylor_deep_dive("US", "classic")
     us_payload = json.dumps(us_dive, cls=plotly.utils.PlotlyJSONEncoder, allow_nan=False)
     assert "Okun Output Gap" in us_payload
-    assert "text-danger" in us_payload
+    us_abs_gap = abs(float(us_row["gap"]))
+    expected_us_cls = "text-danger" if us_abs_gap >= 2.0 else ("text-warning" if us_abs_gap >= 0.75 else "text-success")
+    assert expected_us_cls in us_payload
 
     # Deep dive for Significantly Loose economy (IT) must use text-danger (red), NOT text-success (green)
     it_dive = rates_tab._build_taylor_deep_dive("IT", "classic")
