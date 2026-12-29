@@ -9,8 +9,15 @@ fly 2s5s10s) it compares the spot instrument with its forward-start version:
   * Horizon realised vol = std(daily Δfwd) × √(horizon days)
   * Roll / RV
 
+Curve convention: each row uses only its finite pillars. Spot rates are linearly
+interpolated inside the finite pillar range, held flat below the first finite pillar,
+and linearly extrapolated beyond the last finite pillar using the slope of the last
+two finite pillars. The forward formula F = (R(s+T)·(s+T) − R(s)·s) / T is a linear
+zero-rate approximation applied to par rates (screening-grade).
+
 Strictly zero-mock: instruments lacking pillars are skipped; instruments lacking
-history return status INSUFFICIENT_HISTORY with NaN metrics.
+history return status INSUFFICIENT_HISTORY with NaN metrics. Currencies lagging
+the freshest row by more than ``STALE_LAG_BDAYS`` business days are flagged STALE.
 """
 
 from __future__ import annotations
@@ -26,8 +33,11 @@ from src.pricing.rates.live_curve_loader import TENOR_TO_YEARS
 TRADING_DAYS_PER_MONTH = 21
 DEFAULT_WINDOW = 63
 GRID_HISTORY_TENORS = ("3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y")
+LONG_END_TENORS = ("20Y", "30Y")
 STATUS_VALID = "VALID"
+STATUS_STALE = "STALE"
 STATUS_INSUFFICIENT = "INSUFFICIENT_HISTORY"
+STALE_LAG_BDAYS = 5
 
 INSTRUMENTS: Dict[str, Dict[str, Any]] = {
     "1Y": {"type": "Outright", "weights": {"1Y": 1.0}},
@@ -43,8 +53,13 @@ INSTRUMENTS: Dict[str, Dict[str, Any]] = {
 GRID_COLUMNS = [
     "Currency", "Instrument", "Type", "Unit", "Spot Level", "Fwd Level",
     "Roll Fwd-Spot (bp)", "Roll / Qtr (bp)", "Z-Score (Fwd)", "RV Horizon (bp)",
-    "Roll / RV", "Obs", "As Of", "Status",
+    "Roll / RV", "Obs", "As Of", "Lag (bd)", "Status",
 ]
+
+
+def _validate_horizon_months(horizon_months: int) -> None:
+    if isinstance(horizon_months, bool) or not isinstance(horizon_months, (int, np.integer)) or horizon_months <= 0:
+        raise ValueError("horizon_months must be a positive integer")
 
 
 def _pillars(curve_hist: pd.DataFrame) -> tuple[np.ndarray, list[str]]:
@@ -52,13 +67,28 @@ def _pillars(curve_hist: pd.DataFrame) -> tuple[np.ndarray, list[str]]:
     return np.array([TENOR_TO_YEARS[c] for c in cols], dtype=float), cols
 
 
+def _interp_extrap_row(target: float, pillar_years: np.ndarray, row: np.ndarray) -> float:
+    """Linearly interpolate finite pillars; flat below first, last-segment slope beyond last."""
+    mask = np.isfinite(row)
+    if int(mask.sum()) < 2:
+        return float("nan")
+    px, py = pillar_years[mask], row[mask]
+    if target <= px[0]:
+        return float(py[0])
+    if target > px[-1]:
+        dx = px[-1] - px[-2]
+        return float(py[-1]) if dx <= 0 else float(py[-1] + (py[-1] - py[-2]) / dx * (target - px[-1]))
+    return float(np.interp(target, px, py))
+
+
 def spot_rate_series(curve_hist: pd.DataFrame, years: float) -> pd.Series:
-    """Interpolate each row of a date×tenor (%) history linearly in numeric years (flat beyond ends)."""
+    """Interpolate each row (%) linearly in numeric years (flat short end, last-slope long end)."""
     pillar_years, cols = _pillars(curve_hist)
     if len(cols) < 2:
         return pd.Series(dtype=float)
     mat = curve_hist[cols].to_numpy(dtype=float)
-    vals = np.array([np.interp(float(years), pillar_years, row) for row in mat])
+    target = float(years)
+    vals = [_interp_extrap_row(target, pillar_years, row) for row in mat]
     return pd.Series(vals, index=curve_hist.index, dtype=float)
 
 
@@ -90,7 +120,7 @@ def _nan_metrics(status: str, n_obs: int) -> dict:
 def compute_forward_rv_metrics(spot_bp: pd.Series, fwd_bp: pd.Series, window: int = DEFAULT_WINDOW,
                                horizon_days: int = DEFAULT_WINDOW) -> dict:
     """Workbook metrics on aligned spot/forward bp series; NaN + INSUFFICIENT_HISTORY when too short."""
-    aligned = pd.concat({"spot": spot_bp, "fwd": fwd_bp}, axis=1).dropna()
+    aligned = pd.concat({"spot": spot_bp, "fwd": fwd_bp}, axis=1).dropna().sort_index()
     n_obs = len(aligned)
     if n_obs < window + 1:
         return _nan_metrics(STATUS_INSUFFICIENT, n_obs)
@@ -118,6 +148,7 @@ def _instrument_metrics(curve_hist: pd.DataFrame, weights: Mapping[str, float],
 def tenor_forward_rv(curve_hist: pd.DataFrame, tenor: str, horizon_months: int = 3,
                      window: int = DEFAULT_WINDOW) -> dict:
     """Metrics for a single outright tenor (used by RolldownMatrixEngine for real per-tenor RV)."""
+    _validate_horizon_months(horizon_months)
     if curve_hist is None or curve_hist.empty or tenor not in curve_hist.columns:
         return _nan_metrics(STATUS_INSUFFICIENT, 0)
     return _instrument_metrics(curve_hist, {tenor: 1.0}, horizon_months, window)
@@ -137,13 +168,32 @@ def _grid_row(ccy: str, name: str, spec: Mapping[str, Any], m: dict, horizon_mon
         "Roll / Qtr (bp)": _round(m["roll_bp"] / (horizon_months / 3.0), 1),
         "Z-Score (Fwd)": _round(m["z_score"], 2), "RV Horizon (bp)": _round(m["rv_bp"], 1),
         "Roll / RV": _round(m["roll_to_rv"], 2), "Obs": m["n_obs"],
-        "As Of": str(m["as_of"])[:10] if m["as_of"] is not None else "", "Status": m["status"],
+        "As Of": str(m["as_of"])[:10] if m["as_of"] is not None else "",
+        "Lag (bd)": None, "Status": m["status"],
     }
+
+
+def _apply_staleness(df: pd.DataFrame) -> pd.DataFrame:
+    """Populate business-day lag vs freshest row and downgrade lagging VALID rows to STALE."""
+    if df.empty:
+        return df
+    dates = [np.datetime64(s, "D") if s else None for s in df["As Of"]]
+    valid_dates = [d for d in dates if d is not None]
+    if not valid_dates:
+        return df
+    latest = max(valid_dates)
+    lags = [int(np.busday_count(d, latest)) if d is not None else None for d in dates]
+    df["Lag (bd)"] = pd.Series(lags, index=df.index, dtype=object)
+    stale_mask = [s == STATUS_VALID and lag is not None and lag > STALE_LAG_BDAYS
+                  for s, lag in zip(df["Status"], lags)]
+    df.loc[stale_mask, "Status"] = STATUS_STALE
+    return df
 
 
 def build_forward_rv_grid(curve_histories: Mapping[str, pd.DataFrame], horizon_months: int = 3,
                           window: int = DEFAULT_WINDOW) -> pd.DataFrame:
     """One row per (currency, instrument) whose pillars all exist in that currency's history."""
+    _validate_horizon_months(horizon_months)
     rows = []
     for ccy, hist in curve_histories.items():
         if hist is None or hist.empty:
@@ -153,4 +203,4 @@ def build_forward_rv_grid(curve_histories: Mapping[str, pd.DataFrame], horizon_m
                 continue
             metrics = _instrument_metrics(hist, spec["weights"], horizon_months, window)
             rows.append(_grid_row(str(ccy).upper(), name, spec, metrics, horizon_months))
-    return pd.DataFrame(rows, columns=GRID_COLUMNS)
+    return _apply_staleness(pd.DataFrame(rows, columns=GRID_COLUMNS))

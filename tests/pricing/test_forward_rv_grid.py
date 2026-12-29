@@ -10,6 +10,7 @@ from src.pricing.rates.forward_rv_grid import (
     GRID_COLUMNS,
     GRID_HISTORY_TENORS,
     STATUS_INSUFFICIENT,
+    STATUS_STALE,
     STATUS_VALID,
     build_forward_rv_grid,
     compute_forward_rv_metrics,
@@ -113,3 +114,135 @@ def test_rates_tab_renders_forward_rv_grid_from_histories():
     assert "rates-forward-rv-grid" in text
     empty = str(rates_tab._render_forward_rv_grid({}))
     assert "INSUFFICIENT" in empty or "No canonical curve history" in empty
+
+
+def _walk_components(node):
+    yield node
+    children = getattr(node, "children", None)
+    if isinstance(children, (list, tuple)):
+        for ch in children:
+            yield from _walk_components(ch)
+    elif children is not None and not isinstance(children, (str, bytes)):
+        yield from _walk_components(children)
+
+
+def test_metrics_boundary_63_insufficient_64_valid():
+    idx = pd.bdate_range("2026-01-01", periods=64)
+    spot = pd.Series(100.0, index=idx)
+    fwd = pd.Series(105.0 + np.where(np.arange(64) % 2 == 0, 1.0, -1.0), index=idx)
+    m63 = compute_forward_rv_metrics(spot.iloc[:63], fwd.iloc[:63], window=63, horizon_days=63)
+    m64 = compute_forward_rv_metrics(spot, fwd, window=63, horizon_days=63)
+    assert m63["status"] == STATUS_INSUFFICIENT and m63["n_obs"] == 63
+    assert m64["status"] == STATUS_VALID and m64["n_obs"] == 64
+
+
+def test_metrics_sorts_unsorted_index():
+    idx = pd.bdate_range("2026-01-01", periods=70)
+    spot = pd.Series(100.0 + np.arange(70) * 0.1, index=idx)
+    fwd = pd.Series(110.0 + np.cumsum(np.where(np.arange(70) % 2 == 0, 1.0, -0.5)), index=idx)
+    perm = idx[::-1]
+    assert compute_forward_rv_metrics(spot.loc[perm], fwd.loc[perm]) == compute_forward_rv_metrics(spot, fwd)
+
+
+def test_metrics_zero_variance_flat_history():
+    flat = _static_hist(lambda y: 3.0, n_rows=70)
+    m = tenor_forward_rv(flat, "5Y", horizon_months=3, window=63)
+    assert m["status"] == STATUS_VALID
+    assert m["rv_bp"] == 0.0
+    assert math.isnan(m["z_score"])
+    assert math.isnan(m["roll_to_rv"])
+
+
+def test_spot_skips_per_row_nan_pillars_and_requires_two_finite():
+    hist = _static_hist(lambda y: 2.0 + 0.1 * y, n_rows=3)
+    hist.iloc[0, hist.columns.get_loc("5Y")] = np.nan
+    hist.iloc[1, :] = np.nan
+    hist.iloc[1, hist.columns.get_loc("1Y")] = 2.1
+    s = spot_rate_series(hist, 4.0)
+    assert s.iloc[0] == pytest.approx(2.4, abs=1e-9)
+    assert math.isnan(s.iloc[1])
+    assert s.iloc[2] == pytest.approx(2.4, abs=1e-9)
+
+
+def test_spot_extrapolates_last_segment_slope_beyond_last_pillar():
+    hist = _static_hist(lambda y: 2.0 + 0.1 * y, n_rows=3)
+    s = spot_rate_series(hist, 12.0)
+    assert s.iloc[-1] == pytest.approx(3.2, abs=1e-9)
+
+
+def test_spot_interpolates_10_25y_when_30y_pillar_present():
+    hist = _static_hist(lambda y: 2.0 + 0.1 * y, n_rows=3)
+    hist["30Y"] = 7.0  # 10Y=3.0, 30Y=7.0 -> slope 0.2/yr -> 10.25Y = 3.05
+    s = spot_rate_series(hist, 10.25)
+    assert s.iloc[-1] == pytest.approx(3.05, abs=1e-9)
+
+
+def test_attach_long_end_preserves_core_and_ffills_limit_5():
+    from src.dash_app.tabs import rates_tab
+
+    core_idx = pd.bdate_range("2026-01-01", periods=15)
+    core = pd.DataFrame({"7Y": 3.0, "10Y": 3.2}, index=core_idx)
+    # Long-end starts on row 3, has a value at row 3, then NaN/missing through row 14
+    long_df = pd.DataFrame(
+        {"7Y": [9.9] * 1, "10Y": [9.9] * 1, "30Y": [4.0]},
+        index=core_idx[3:4],
+    )
+    attached = rates_tab._attach_long_end(core, long_df)
+    assert list(attached.index) == list(core_idx)
+    assert (attached["10Y"] == 3.2).all()
+    assert attached["30Y"].iloc[:3].isna().all()
+    assert (attached["30Y"].iloc[3:9] == 4.0).all()  # row 3 + 5 forward-filled rows = rows 3..8
+    assert attached["30Y"].iloc[9:].isna().all()
+    assert list(rates_tab._attach_long_end(core, pd.DataFrame()).columns) == ["7Y", "10Y"]
+
+
+def test_staleness_flag_and_lag_bdays():
+    newer_idx = pd.bdate_range(end="2026-12-28", periods=80)
+    older_idx = pd.bdate_range(end="2026-12-14", periods=80)  # 10 business days before 2026-12-28
+    assert int(np.busday_count("2026-12-14", "2026-12-28")) == 10
+    newer = _linear_hist(80).set_axis(newer_idx)
+    older = _linear_hist(80, seed=9).set_axis(older_idx)
+    short = _linear_hist(20, seed=12)
+
+    grid = build_forward_rv_grid({"USD": newer, "SGD": older, "THB": short})
+    assert grid.columns.tolist().index("Lag (bd)") == grid.columns.tolist().index("As Of") + 1
+    usd = grid[grid["Currency"] == "USD"]
+    sgd = grid[grid["Currency"] == "SGD"]
+    thb = grid[grid["Currency"] == "THB"]
+    assert (usd["Status"] == STATUS_VALID).all()
+    assert (usd["Lag (bd)"] == 0).all()
+    assert (sgd["Status"] == STATUS_STALE).all()
+    assert (sgd["Lag (bd)"] == 10).all()
+    assert (thb["Status"] == STATUS_INSUFFICIENT).all()
+    assert thb["Lag (bd)"].isna().all()
+
+
+def test_invalid_horizon_months_raises():
+    hist = _linear_hist(70)
+    for bad in (0, -3):
+        with pytest.raises(ValueError, match="horizon_months must be a positive integer"):
+            build_forward_rv_grid({"USD": hist}, horizon_months=bad)
+        with pytest.raises(ValueError, match="horizon_months must be a positive integer"):
+            tenor_forward_rv(hist, "5Y", horizon_months=bad)
+
+
+def test_render_forward_rv_grid_stale_label_and_skips_empty_heatmap():
+    from dash import dcc
+    from src.dash_app.tabs import rates_tab
+
+    newer = _linear_hist(80).set_axis(pd.bdate_range(end="2026-12-28", periods=80))
+    older = _linear_hist(80, seed=9).set_axis(pd.bdate_range(end="2026-12-14", periods=80))
+    div = rates_tab._render_forward_rv_grid({"USD": newer, "SGD": older})
+    graphs = [c for c in _walk_components(div) if isinstance(c, dcc.Graph)]
+    assert len(graphs) == 1
+    y_labels = list(graphs[0].figure.data[0].y)
+    assert "USD" in y_labels
+    assert "SGD ⚠ 2026-12-14" in y_labels
+
+    # Flat history (all NaN Roll/RV) and short history (no VALID/STALE) skip dcc.Graph entirely
+    flat_div = rates_tab._render_forward_rv_grid({"USD": _static_hist(lambda y: 3.0, n_rows=70)})
+    assert [c for c in _walk_components(flat_div) if isinstance(c, dcc.Graph)] == []
+    assert "rates-forward-rv-grid" in str(flat_div)
+    short_div = rates_tab._render_forward_rv_grid({"USD": _linear_hist(20)})
+    assert [c for c in _walk_components(short_div) if isinstance(c, dcc.Graph)] == []
+    assert "rates-forward-rv-grid" in str(short_div)

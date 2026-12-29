@@ -9,7 +9,7 @@ from typing import Dict, List, Optional, Any, Tuple
 import numpy as np
 import pandas as pd
 
-from src.pricing.rates.forward_rv_grid import TRADING_DAYS_PER_MONTH, tenor_forward_rv
+from src.pricing.rates.forward_rv_grid import tenor_forward_rv
 
 
 @dataclass
@@ -109,19 +109,17 @@ class RolldownMatrixEngine:
         return df
 
     @staticmethod
-    def _tenor_vol_and_z(tenor: str, h_months: int, hist_curve_df: Optional[pd.DataFrame],
-                         hist_yield_series: Optional[pd.Series]) -> Tuple[float, float]:
+    def _tenor_vol_and_z(tenor: str, h_months: int, hist_curve_df: Optional[pd.DataFrame]) -> Tuple[float, float]:
         """Horizon realised vol (bp) and time-series z from real history; (nan, nan) when absent."""
         if hist_curve_df is not None and not hist_curve_df.empty and tenor in hist_curve_df.columns:
             m = tenor_forward_rv(hist_curve_df, tenor, horizon_months=h_months)
             return float(m["rv_bp"]), float(m["z_score"])
-        if hist_yield_series is not None and len(hist_yield_series) > 20:
-            daily_bp = hist_yield_series.diff().dropna() * 100.0
-            return float(daily_bp.std() * np.sqrt(h_months * TRADING_DAYS_PER_MONTH)), float("nan")
         return float("nan"), float("nan")
 
     @staticmethod
-    def _recommend(ratio: float, total_bps: float) -> str:
+    def _recommend(ratio: float, total_bps: float, rv_bps: float = float("nan")) -> str:
+        if np.isfinite(rv_bps) and rv_bps <= 1e-9:
+            return "Zero realised vol (flat history)"
         if not np.isfinite(ratio):
             return "Insufficient history (no realised vol)"
         if ratio >= 0.5 and total_bps > 0:
@@ -134,7 +132,6 @@ class RolldownMatrixEngine:
         self,
         currency: str,
         spot_curve: Dict[str, float],
-        hist_yield_series: Optional[pd.Series] = None,
         forward_horizon: str = "3M",
         hist_curve_df: Optional[pd.DataFrame] = None,
     ) -> List[RolldownOpportunity]:
@@ -151,14 +148,14 @@ class RolldownMatrixEngine:
             short_y = self._interpolate_spot_rate(spot_curve, h_years)
             carry_bps = (spot_y - short_y) * (h_years / rem_years) * 100.0
             total = rolldown_bps + carry_bps
-            rv_bps, z_score = self._tenor_vol_and_z(t_label, h_months, hist_curve_df, hist_yield_series)
+            rv_bps, z_score = self._tenor_vol_and_z(t_label, h_months, hist_curve_df)
             ratio = total / rv_bps if np.isfinite(rv_bps) and rv_bps > 1e-9 else float("nan")
             results.append(RolldownOpportunity(
                 currency=currency.upper(), tenor=t_label, forward_horizon=forward_horizon,
                 spot_yield=spot_y, forward_yield=self.compute_forward_rate(spot_curve, h_months, t_m),
                 rolldown_bps=rolldown_bps, carry_bps=carry_bps, total_carry_roll_bps=total,
                 realized_vol_bps=rv_bps, efficiency_ratio=ratio, z_score=z_score,
-                recommendation=self._recommend(ratio, total),
+                recommendation=self._recommend(ratio, total, rv_bps),
             ))
         return results
 
@@ -173,18 +170,18 @@ class RolldownMatrixEngine:
         curve_histories: Optional[Dict[str, pd.DataFrame]] = None,
     ) -> pd.DataFrame:
         """Aggregate and rank carry & rolldown opportunities; rows without real vol sort last."""
-        histories = curve_histories or {}
+        histories = {str(k).upper(): v for k, v in (curve_histories or {}).items()}
         rows = []
         for ccy, curve in curves_dict.items():
             for o in self.compute_rolldown_and_efficiency(
-                ccy, curve, forward_horizon=forward_horizon, hist_curve_df=histories.get(ccy)
+                ccy, curve, forward_horizon=forward_horizon, hist_curve_df=histories.get(str(ccy).upper())
             ):
                 rows.append({
                     "Currency": o.currency, "Tenor": o.tenor, "Horizon": o.forward_horizon,
                     "Spot Yield (%)": f"{o.spot_yield:.3f}%", "Fwd Yield (%)": f"{o.forward_yield:.3f}%",
                     "Rolldown (bps)": f"{o.rolldown_bps:+.1f}", "Carry (bps)": f"{o.carry_bps:+.1f}",
                     "Total Roll+Carry (bps)": f"{o.total_carry_roll_bps:+.1f}",
-                    "Realized Vol (bps)": self._fmt(o.realized_vol_bps, ".1f"),
+                    "Horizon RV (bps)": self._fmt(o.realized_vol_bps, ".1f"),
                     "Rolldown / Vol Ratio": self._fmt(o.efficiency_ratio, "+.2f"),
                     "Z-Score": self._fmt(o.z_score, "+.2f"),
                     "Action": o.recommendation,
@@ -192,5 +189,10 @@ class RolldownMatrixEngine:
         df = pd.DataFrame(rows)
         if not df.empty:
             key = pd.to_numeric(df["Rolldown / Vol Ratio"], errors="coerce")
-            df = df.assign(_k=key).sort_values("_k", ascending=False, na_position="last").drop(columns="_k")
+            df = (
+                df.assign(_k=key)
+                .sort_values("_k", ascending=False, na_position="last")
+                .drop(columns="_k")
+                .reset_index(drop=True)
+            )
         return df

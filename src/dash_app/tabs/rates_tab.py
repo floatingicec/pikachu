@@ -34,7 +34,13 @@ from src.pricing.rates.live_curve_loader import (
 from src.pricing.rates.rolldown_matrix import RolldownMatrixEngine
 from src.pricing.rates.em_rates_factor_model import EMRatesFactorModelEngine
 from src.pricing.rates.butterfly_engine import ButterflyEngine
-from src.pricing.rates.forward_rv_grid import GRID_HISTORY_TENORS, build_forward_rv_grid
+from src.pricing.rates.forward_rv_grid import (
+    GRID_HISTORY_TENORS,
+    LONG_END_TENORS,
+    STATUS_STALE,
+    STATUS_VALID,
+    build_forward_rv_grid,
+)
 from src.pricing.rates.inr_liquidity_engine import INRLiquidityEngine
 from src.pricing.rates.curve_pca_engine import CurvePCAEngine, PCA_SUPPORTED_CURRENCIES
 from src.pricing.rates.krd_pnl_engine import KeyRateDV01AndPnLEngine
@@ -210,16 +216,32 @@ def cached_curve_pca(ccy: str, lookback_days: int = 365):
     return curve_pca_engine.fit_pca(hist, currency=ccy)
 
 
+def _attach_long_end(core: pd.DataFrame, long_df: pd.DataFrame) -> pd.DataFrame:
+    """Left-join 20Y/30Y pillars onto core history without truncating core dates (ffill limit=5)."""
+    if core is None or core.empty or long_df is None or long_df.empty:
+        return core
+    extra_cols = [c for c in LONG_END_TENORS if c in long_df.columns and c not in core.columns]
+    if not extra_cols:
+        return core
+    joined = core.join(long_df[extra_cols], how="left")
+    joined[extra_cols] = joined[extra_cols].ffill(limit=5)
+    return joined
+
+
 @cache.memoize(timeout=300)
 def cached_forward_rv_histories(lookback_days: int = 400):
     """DB-only daily par-curve histories (date×tenor, %) for Forward RV Grid & rolldown RV."""
     histories = {}
+    long_tenors = ("7Y", "10Y") + LONG_END_TENORS
     for ccy in _RATES_DEFAULT_CCYS:
         hist = curve_pca_engine.fetch_curve_history(
             ccy, lookback_days=lookback_days, tenors=GRID_HISTORY_TENORS, min_obs=30, allow_ingest=False,
         )
         if hist is not None and not hist.empty:
-            histories[ccy] = hist
+            long_df = curve_pca_engine.fetch_curve_history(
+                ccy, lookback_days=lookback_days, tenors=long_tenors, min_obs=30, allow_ingest=False,
+            )
+            histories[ccy] = _attach_long_end(hist, long_df)
     return histories
 
 
@@ -249,27 +271,32 @@ def _render_forward_rv_grid(histories):
     if grid.empty:
         return dbc.Alert("DataStatus.INSUFFICIENT: No canonical curve history available for the "
                          "Forward RV Grid. Run curve ingestion from the Data Ingestion tab.", color="warning")
-    valid = grid[grid["Status"] == "VALID"]
-    pivot = valid.pivot_table(index="Currency", columns="Instrument", values="Roll / RV", aggfunc="last")
+    shown = grid[grid["Status"].isin((STATUS_VALID, STATUS_STALE))]
+    pivot = shown.pivot_table(index="Currency", columns="Instrument", values="Roll / RV", aggfunc="last")
     pivot = pivot.reindex(columns=[c for c in grid["Instrument"].unique() if c in pivot.columns])
-    fig = go.Figure(go.Heatmap(
-        z=pivot.to_numpy(), x=list(pivot.columns), y=list(pivot.index), colorscale="RdYlGn", zmid=0,
-        text=[[("" if pd.isna(v) else f"{v:+.2f}") for v in row] for row in pivot.to_numpy()],
-        texttemplate="%{text}", colorbar=dict(title="Roll / RV"),
-    ))
-    fig.update_layout(title="3M Forward Roll ÷ 3M Realised Vol (Fwd − Spot, DAO history)",
-                      template="plotly_dark", plot_bgcolor="rgba(0,0,0,0)",
-                      paper_bgcolor="rgba(0,0,0,0)", height=360)
-    return html.Div([
+    stale_as_of = shown[shown["Status"] == STATUS_STALE].groupby("Currency")["As Of"].first().to_dict()
+    y_labels = [f"{c} ⚠ {stale_as_of[c]}" if c in stale_as_of else c for c in pivot.index]
+    z_vals = pivot.to_numpy(dtype=float) if not pivot.empty else np.empty((0, 0))
+    children = [
         html.H5("Forward RV Grid (Vrate Sheet3 · 3M forward)", className="mt-4"),
         html.P("Roll = 3M-forward minus spot (bp). Z = forward vs its last 63 obs. RV = std of daily "
                "forward changes × √63. Outright levels in %, spreads/flies in bp. Rows with < 64 obs "
-               "show INSUFFICIENT_HISTORY.", className="small text-muted"),
-        dcc.Graph(figure=fig),
-        create_ag_grid(grid, id="rates-forward-rv-grid", title="Forward RV Grid", height=420,
-                       page_size=20, floating_filter=True, quick_filter=True,
-                       csv_filename="rates_forward_rv_grid.csv", status_cols=("Status",)),
-    ])
+               "show INSUFFICIENT_HISTORY; currencies lagging > 5 bdays show STALE.", className="small text-muted"),
+    ]
+    if z_vals.size > 0 and np.isfinite(z_vals).any():
+        fig = go.Figure(go.Heatmap(
+            z=z_vals, x=list(pivot.columns), y=y_labels, colorscale="RdYlGn", zmid=0,
+            text=[[("" if pd.isna(v) else f"{v:+.2f}") for v in row] for row in z_vals],
+            texttemplate="%{text}", colorbar=dict(title="Roll / RV"),
+        ))
+        fig.update_layout(title="3M Forward Roll ÷ 3M Realised Vol (Fwd − Spot, DAO history)",
+                          template="plotly_dark", plot_bgcolor="rgba(0,0,0,0)",
+                          paper_bgcolor="rgba(0,0,0,0)", height=360)
+        children.append(dcc.Graph(figure=fig))
+    children.append(create_ag_grid(grid, id="rates-forward-rv-grid", title="Forward RV Grid", height=420,
+                                   page_size=20, floating_filter=True, quick_filter=True,
+                                   csv_filename="rates_forward_rv_grid.csv", status_cols=("Status",)))
+    return html.Div(children)
 
 
 def layout():
@@ -948,7 +975,6 @@ def render_rates_content(active_tab):
     elif active_tab in ["tab-rolldown", "tab-7", 7]:
         # Memoized live multi-curve extraction from canonical DAO
         live_curves = cached_fetch_live_rates_curves()
-        rv_histories = cached_forward_rv_histories()
 
         if not live_curves:
             empty_heat = go.Figure()
@@ -963,6 +989,7 @@ def render_rates_content(active_tab):
                 dcc.Graph(figure=empty_heat)
             ])
 
+        rv_histories = cached_forward_rv_histories()
         rank_df = rolldown_engine.rank_cross_market_opportunities(
             live_curves, forward_horizon="3M", curve_histories=rv_histories
         )
@@ -998,10 +1025,10 @@ def render_rates_content(active_tab):
             z=z_matrix,
             x=tenors,
             y=currencies,
-            colorscale="Viridis",
+            colorscale="RdYlGn", zmid=0,
             text=[[("" if val is None else f"{val:+.2f}") for val in row] for row in z_matrix],
             texttemplate="%{text}",
-            colorbar=dict(title="Rolldown / Vol")
+            colorbar=dict(title="(Roll+Carry) / 3M RV")
         ))
         fig_heat.update_layout(
             title="Cross-Market 3M Rolldown / Volatility Efficiency Heatmap (Live Canonical Feeds)",
@@ -1012,7 +1039,7 @@ def render_rates_content(active_tab):
         )
         
         return html.Div([
-            dbc.Alert("💡 Quantitative model migrated from Vrate Rates Strategy. Measures forward curve rolldown normalized by realized yield volatility to identify institutional receive/pay carry sweet spots.", color="info"),
+            dbc.Alert("💡 Top table/heatmap: legacy Vrate Roll+Carry ÷ 3M horizon realised vol (per-tenor, from DAO curve history). Forward RV Grid below: workbook Sheet3 definition Roll = 3M-forward − spot ÷ 3M horizon RV. The two numerators differ by design; use the grid for like-for-like forward comparisons.", color="info"),
             html.H5("Cross-Market Forward Rolldown & Carry Efficiency Screener"),
             dbc.Row([
                 dbc.Col(dcc.Graph(figure=fig_heat), md=12)
