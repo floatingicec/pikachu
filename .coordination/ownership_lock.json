@@ -1,0 +1,334 @@
+{
+  "schema_version": "1.1",
+  "updated_at": "2026-12-29T11:20:00+08:00",
+  "wave": "Wave 2",
+  "canonical_repo": "C:\\PythonN",
+  "mirror_repo_readonly": "U:\\PythonN",
+  "u_mirror_status": "DIVERGED_UNRECONCILED_PHASE4_0a6e3b7d_DO_NOT_OVERWRITE",
+  "coordinator_chat_id": "f4b5e69d-34f5-4451-99c9-f0d78834fd6d",
+  "shared_server_port_8050_lock": {
+    "policy": "SINGLE_OWNER_COORDINATOR_ONLY",
+    "forbidden_while_any_chat_running": true,
+    "current_holder": "coordinator (f4b5e69d-34f5-4451-99c9-f0d78834fd6d)"
+  },
+  "git_shared_checkout_rules": {
+    "current_branch": "master",
+    "wave1_consolidation": "COMPLETE (6be62ef5 rag, 5e5facfd korea+ag-grid, a09680a2 copilot+mcp+siliconflow, b95c02de..44d8db7d+7f0be59d rates-quant, 15b273e3 fx-forward)",
+    "forbidden_commands_in_shared_checkout": [
+      "git checkout",
+      "git switch",
+      "git stash",
+      "git reset",
+      "git add -A",
+      "git add ."
+    ],
+    "worktree_root": "C:\\PythonN\\.worktrees"
+  },
+  "frozen_shared_files": {
+    "assets/ag_grid_theme.css": {
+      "status": "FROZEN",
+      "wave1_owner": "coordinator",
+      "rule": "FROZEN after Wave 1 merge (5e5facfd) — coordinator-approved PR only."
+    },
+    "assets/dashAgGridComponentFunctions.js": {
+      "status": "FROZEN",
+      "wave1_owner": "coordinator",
+      "rule": "FROZEN after Wave 1 merge (5e5facfd) — coordinator-approved PR only."
+    },
+    "src/dash_app/components/ag_grid.py": {
+      "status": "FROZEN",
+      "wave1_owner": "coordinator",
+      "rule": "FROZEN after Wave 1 merge (5e5facfd) — coordinator-approved PR only."
+    },
+    "src/dash_app/layout.py": {
+      "status": "FROZEN",
+      "wave1_owner": "coordinator",
+      "rule": "FROZEN — coordinator-approved changes only."
+    },
+    "src/data/access/facade.py": {
+      "status": "FROZEN",
+      "wave1_owner": "coordinator",
+      "rule": "FROZEN after Wave 1 merge (a09680a2) — coordinator-approved PR only."
+    },
+    "src/analytics/engines/swap_pricing_engine.py": {
+      "status": "FROZEN",
+      "wave1_owner": "coordinator",
+      "rule": "FROZEN after Wave 1 merge (a09680a2, QuantLib 1.43 _preserve_index_history fix) — coordinator-approved PR only."
+    },
+    "src/dash_app/router.py": {
+      "status": "WAVE_2_ACTIVE",
+      "wave2_owner": "rates-pages",
+      "owner_chat_id": "cea63b16-d8a3-4693-a286-558cb00173e1",
+      "rule": "Wave 2 owner rates-pages (cea63b16) ONLY inside C:\\PythonN\\.worktrees\\rates-pages-upgrade; additive URL aliases only (never remove existing routes consumed by copilot)."
+    },
+    "src/core/copilot_graph.py": {
+      "status": "WAVE_2_ACTIVE",
+      "wave2_owner": "copilot",
+      "owner_chat_id": "5e63e62d-509d-473e-9e6c-f2fe9fd322da",
+      "rule": "Wave 2 owner copilot (5e63e62d) inside C:\\PythonN\\.worktrees\\copilot-orchestration. MUST preserve SiliconFlow profile_to_provider_config() fix."
+    },
+    "src/core/llm_providers.py": {
+      "status": "WAVE_2_ACTIVE",
+      "wave2_owner": "copilot",
+      "owner_chat_id": "5e63e62d-509d-473e-9e6c-f2fe9fd322da",
+      "rule": "Wave 2 owner copilot (5e63e62d) inside C:\\PythonN\\.worktrees\\copilot-orchestration. MUST preserve SiliconFlow provider registration."
+    },
+    "src/dash_app/components/copilot_widget.py": {
+      "status": "WAVE_2_ACTIVE",
+      "wave2_owner": "copilot",
+      "owner_chat_id": "5e63e62d-509d-473e-9e6c-f2fe9fd322da",
+      "rule": "Wave 2 owner copilot (5e63e62d) inside C:\\PythonN\\.worktrees\\copilot-orchestration. MUST preserve dynamic profile badge."
+    },
+    "src/dash_app/tabs/rates_tab.py": {
+      "status": "WAVE_2_ACTIVE",
+      "wave2_owner": "rates-pages",
+      "owner_chat_id": "cea63b16-d8a3-4693-a286-558cb00173e1",
+      "rule": "Wave 2 owner rates-pages (cea63b16) ONLY inside C:\\PythonN\\.worktrees\\rates-pages-upgrade. MUST preserve 0289deee's Forward RV Grid & 7f0be59d staleness/long-end fixes."
+    },
+    "src/dash_app/tabs/quantlib_tab.py": {
+      "status": "WAVE_2_ACTIVE",
+      "wave2_owner": "rates-pages",
+      "owner_chat_id": "cea63b16-d8a3-4693-a286-558cb00173e1",
+      "rule": "Wave 2 Phase D owner rates-pages (cea63b16) ONLY inside C:\\PythonN\\.worktrees\\rates-pages-upgrade. MUST preserve dde9cf94's Turn Rich/Cheap cards."
+    },
+    "src/analytics/engines/quantlib_dash_engine.py": {
+      "status": "ADDITIVE_ONLY",
+      "wave1_owner": "fx-forward",
+      "rule": "Wave 1 committed at 15b273e3. Additive-only contract thereafter."
+    }
+  },
+  "streams": {
+    "korea": {
+      "chat_id": "7fed2ed4-fb92-475c-b147-2ec90cec85ca",
+      "title": "Korea",
+      "wave": "Wave 1",
+      "status": "WAVE_1_MERGED_IDLE",
+      "branch_or_worktree": "Merged to master at 5e5facfd",
+      "exclusive_globs": [
+        "src/dash_app/components/korea_flows_pit.py",
+        "src/dash_app/tabs/korea_flows_tab.py",
+        "src/dash_app/tabs/korea_flows_views.py",
+        "src/data/korea_flows/**",
+        "tests/unit/test_korea_*"
+      ],
+      "current_dirty_files": [],
+      "committed_pending_merge": [],
+      "do_not_touch": [
+        "assets/ag_grid_theme.css",
+        "assets/dashAgGridComponentFunctions.js",
+        "src/dash_app/components/ag_grid.py",
+        "src/core/copilot_graph.py",
+        "src/core/llm_*",
+        "src/core/capabilities/**",
+        "src/gateway/**",
+        "src/rag/**",
+        "src/pricing/rates/**",
+        "src/pricing/turn_predictor.py",
+        "src/dash_app/tabs/rates_tab.py",
+        "src/dash_app/tabs/quantlib_tab.py",
+        "src/dash_app/router.py"
+      ],
+      "api_contract_dependencies": [
+        "AG Grid shared CSS/JS frozen after Wave 1 merge (5e5facfd)"
+      ]
+    },
+    "copilot": {
+      "chat_id": "5e63e62d-509d-473e-9e6c-f2fe9fd322da",
+      "title": "AI Copilot Dashboard Functionality Evaluation",
+      "wave": "Wave 2",
+      "status": "WAVE_2_READY_WORKTREE",
+      "branch_or_worktree": "C:\\PythonN\\.worktrees\\copilot-orchestration (branch feat/copilot-orchestration)",
+      "exclusive_globs": [
+        "config/.env.example",
+        "config/mcp_servers.json",
+        "run_mcp_server.py",
+        "src/core/capabilities/**",
+        "src/core/copilot_graph.py",
+        "src/core/llm_providers.py",
+        "src/core/llm_tools.py",
+        "src/core/mcp_client.py",
+        "src/core/tool_schema.py",
+        "src/dash_app/components/copilot_widget.py",
+        "src/data/access/providers/__init__.py",
+        "src/data/access/providers/perplexity.py",
+        "src/gateway/**",
+        "tests/core/test_capability_registry.py",
+        "tests/core/test_copilot_dao_intelligence.py",
+        "tests/gateway/**"
+      ],
+      "current_dirty_files": [],
+      "committed_pending_merge": [],
+      "do_not_touch": [
+        "assets/ag_grid_theme.css",
+        "assets/dashAgGridComponentFunctions.js",
+        "src/dash_app/components/ag_grid.py",
+        "src/data/access/facade.py",
+        "src/analytics/engines/swap_pricing_engine.py",
+        "src/dash_app/tabs/korea_flows_*",
+        "src/dash_app/tabs/rates_tab.py",
+        "src/dash_app/tabs/quantlib_tab.py",
+        "src/dash_app/router.py",
+        "src/rag/**",
+        "src/pricing/rates/**",
+        "src/pricing/turn_predictor.py",
+        "tests/core/test_copilot_siliconflow_profile.py"
+      ],
+      "api_contract_dependencies": [
+        "Preserve profile_to_provider_config() SiliconFlow fix in copilot_graph.py",
+        "Wrap quant engines via read-only adapters in src/core/capabilities/ without rewriting tab UIs",
+        "Do NOT touch swaption_pricing_engine.py, swaption_pricer.py, or test_phase2_swap_and_swaption.py"
+      ]
+    },
+    "rates-quant": {
+      "chat_id": "0289deee-74b6-45e0-a7b8-f16d98177f75",
+      "title": "Argon Pikachu Orchestrator and Pokémon Teams",
+      "wave": "Wave 2",
+      "status": "WAVE_2_READY_WORKTREE",
+      "branch_or_worktree": "C:\\PythonN\\.worktrees\\rates-quant-engines (branch feat/rates-quant-engines)",
+      "exclusive_globs": [
+        "src/pricing/rates/**",
+        "src/analytics/engines/rates_forward_rv_engine.py",
+        "tests/pricing/test_forward_rv_grid.py",
+        "tests/pricing/test_rolldown_matrix_realised_vol.py",
+        "tests/pricing/test_curve_history_allow_ingest.py",
+        "tests/pricing/test_*rates*",
+        "docs/superpowers/plans/2026-12-29-forward-rv-grid.md",
+        ".superpowers/sdd/**"
+      ],
+      "current_dirty_files": [],
+      "committed_pending_merge": [],
+      "do_not_touch": [
+        "src/dash_app/tabs/rates_tab.py",
+        "src/dash_app/tabs/quantlib_tab.py",
+        "src/dash_app/router.py",
+        "src/core/capabilities/**",
+        "src/core/copilot_graph.py",
+        "src/pricing/turn_predictor.py",
+        "src/analytics/engines/fx_points_engine.py",
+        "src/strategies/fwdscanner.py",
+        "assets/ag_grid_theme.css"
+      ],
+      "api_contract_dependencies": [
+        "Wave 1 merged at b95c02de..44d8db7d + 7f0be59d (feat/forward-rv-grid archived pointer preserved)",
+        "Wave 2 engine-only: keep public signatures on src/pricing/rates/* backward-compatible (additive optional kwargs only)"
+      ]
+    },
+    "rates-pages": {
+      "chat_id": "cea63b16-d8a3-4693-a286-558cb00173e1",
+      "title": "Rates Fixing Predictor for HIBOR and SORA",
+      "wave": "Wave 2",
+      "status": "WAVE_2_READY_WORKTREE",
+      "branch_or_worktree": "C:\\PythonN\\.worktrees\\rates-pages-upgrade (branch feat/rates-pages-upgrade)",
+      "exclusive_globs": [
+        "src/dash_app/components/rates_desk_chrome.py",
+        "src/dash_app/components/rates_bg_jobs.py",
+        "src/dash_app/tabs/curve_hub_tab.py",
+        "src/dash_app/tabs/curve_monitor_tab.py",
+        "src/dash_app/components/curve_hub_renderers.py",
+        "src/dash_app/tabs/cb_policy_tab.py",
+        "src/analytics/engines/rate_decision.py",
+        "src/dash_app/tabs/singapore_rates_tab.py",
+        "src/dash_app/tabs/interbank_liquidity_tab.py",
+        "src/dash_app/tabs/india_rates_tab.py",
+        "src/dash_app/tabs/bond_issuance_tab.py",
+        "src/dash_app/tabs/rates_rv_tab.py",
+        "src/dash_app/tabs/xva_tab.py",
+        "src/dash_app/tabs/vol_lab_tab.py",
+        "src/dash_app/tabs/rates_tab.py",
+        "src/dash_app/tabs/quantlib_tab.py",
+        "src/dash_app/router.py"
+      ],
+      "current_dirty_files": [],
+      "committed_pending_merge": [],
+      "do_not_touch": [
+        "U:\\PythonN/**",
+        "src/pricing/rates/**",
+        "src/pricing/turn_predictor.py",
+        "src/core/copilot_graph.py",
+        "src/core/capabilities/**",
+        "assets/ag_grid_theme.css",
+        "assets/dashAgGridComponentFunctions.js",
+        "src/dash_app/components/ag_grid.py",
+        "src/data/access/facade.py",
+        "src/analytics/engines/swap_pricing_engine.py"
+      ],
+      "api_contract_dependencies": [
+        "Execute ONLY inside C:\\PythonN\\.worktrees\\rates-pages-upgrade (branch feat/rates-pages-upgrade)",
+        "Consume rates-quant (0289deee) Forward RV Grid & 7f0be59d staleness/long-end fixes in Phase B",
+        "Preserve fx-forward (dde9cf94) Turn Rich/Cheap cards in quantlib_tab.py Phase D",
+        "Keep router.py changes additive-only (preserve existing URLs referenced by copilot)"
+      ]
+    },
+    "fx-forward": {
+      "chat_id": "dde9cf94-184b-4117-a326-4c780e4245dc",
+      "title": "FX Forward Pricing Engine Analysis",
+      "wave": "Wave 1",
+      "status": "WAVE_1_MERGED_IDLE",
+      "branch_or_worktree": "Merged to master at 15b273e3",
+      "exclusive_globs": [
+        "src/pricing/turn_predictor.py",
+        "src/analytics/engines/fx_points_engine.py",
+        "src/strategies/fwdscanner.py",
+        "tests/pricing/test_turn_predictor.py"
+      ],
+      "current_dirty_files": [],
+      "committed_pending_merge": [],
+      "do_not_touch": [
+        "src/pricing/rates/**",
+        "src/dash_app/tabs/rates_tab.py",
+        "src/dash_app/tabs/quantlib_tab.py",
+        "src/core/copilot_graph.py",
+        "src/core/capabilities/**",
+        "assets/ag_grid_theme.css"
+      ],
+      "api_contract_dependencies": [
+        "Keep FXPointsEngine().get_forward_scanner_analysis signature stable for copilot capability fx.forward_scanner"
+      ]
+    },
+    "rag": {
+      "chat_id": "b9f0aedc-6c3e-4208-b653-1eda4c174b3d",
+      "title": "RAG",
+      "wave": "Wave 1",
+      "status": "WAVE_1_MERGED_IDLE",
+      "branch_or_worktree": "Merged to master at 6be62ef5",
+      "exclusive_globs": [
+        "config/harvester_rules.yaml",
+        "src/dash_app/components/rag_harvester_view.py",
+        "src/rag/ingestion/**",
+        "tests/rag/**"
+      ],
+      "current_dirty_files": [],
+      "committed_pending_merge": [],
+      "do_not_touch": [
+        "src/core/copilot_graph.py",
+        "src/core/capabilities/**",
+        "src/dash_app/tabs/korea_flows_*",
+        "src/pricing/**",
+        "assets/ag_grid_theme.css"
+      ],
+      "api_contract_dependencies": []
+    },
+    "coordinator": {
+      "chat_id": "f4b5e69d-34f5-4451-99c9-f0d78834fd6d",
+      "title": "PythonN Project Orchestrator Setup",
+      "wave": "All Waves",
+      "status": "ACTIVE_COORDINATOR",
+      "branch_or_worktree": "C:\\PythonN (master)",
+      "exclusive_globs": [
+        ".gitignore",
+        "AGENTS.md",
+        "docs/MULTI_CHAT_COORDINATION_BOARD.md",
+        ".coordination/**",
+        "scripts/check_coordination_locks.py",
+        "tests/core/test_copilot_siliconflow_profile.py"
+      ],
+      "current_dirty_files": [],
+      "committed_pending_merge": [],
+      "do_not_touch": [],
+      "api_contract_dependencies": [
+        "Enforces SiliconFlow profile_to_provider_config() regression test during Wave 3 merges",
+        "Owns Wave 3 sequential merges and single-PID port 8050 restarts"
+      ]
+    }
+  }
+}

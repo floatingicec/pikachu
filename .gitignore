@@ -54,3 +54,6 @@ src/models/kronos/
 *.pth
 *.bin
 *.safetensors
+
+# Isolated multi-chat git worktrees
+.worktrees/
