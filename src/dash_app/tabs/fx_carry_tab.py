@@ -14,6 +14,7 @@ from src.dash_app.components.factor_basket_lab_view import (
 )
 from src.dash_app.components.tv_chart import build_line_records, create_tv_chart
 from src.analytics.engines.fx_carry_engine import FXCarryEngine
+from src.core.copilot_commands import DESK_COMMAND_SPECS, consume_copilot_page_command
 from src.dash_app.utils import apply_plotly_theme
 from src.data.access.types import DataUnavailableError
 
@@ -172,6 +173,7 @@ def layout():
         html.H3("FX Carry Model & Factor Basket Lab"),
         html.P("CIP-implied 3M forward carry (bps p.a.), carry-to-vol efficiency, lagged carry drawdown, and multi-asset Citi ToT / Carry factor research lab", className="text-muted"),
         html.Hr(),
+        html.Div(id="fx-carry-copilot-focus-banner", className="mb-2"),
         dbc.Tabs(
             [
                 dbc.Tab(label="💱 Overview & Live Carry", tab_id="fx-carry-overview-tab", children=[overview_view]),
@@ -184,6 +186,40 @@ def layout():
 
 
 register_factor_basket_lab_callbacks(app, "fx-fbl")
+
+
+@app.callback(
+    Output("fx-carry-main-tabs", "active_tab"),
+    Output("fx-carry-copilot-focus-banner", "children"),
+    [Input("copilot-page-command", "data"), Input("url", "pathname")],
+    prevent_initial_call=True,
+)
+def apply_fx_carry_copilot_command(cmd, pathname):
+    """Apply typed Copilot focus command (subtab, pair, lookback_days) on /fx-carry."""
+    norm_path = str(pathname or "").strip().lower().rstrip("/") or "/"
+    if norm_path != "/fx-carry":
+        return dash.no_update, dash.no_update
+    parsed = consume_copilot_page_command(cmd, "/fx-carry")
+    if parsed is None:
+        return dash.no_update, dash.no_update
+    subtab = parsed.get("subtab")
+    tab_val = subtab if subtab in DESK_COMMAND_SPECS["/fx-carry"]["subtabs"] else dash.no_update
+    params = parsed.get("params") or {}
+    parts = []
+    if params.get("pair"):
+        parts.append(f"Pair {params['pair']}")
+    if params.get("lookback_days") is not None:
+        parts.append(f"Lookback {params['lookback_days']}D")
+    banner = (
+        dbc.Alert(
+            f"Copilot Focus: {' · '.join(parts)}",
+            color="dark",
+            className="py-1 px-3 mb-0 small border border-info",
+        )
+        if parts
+        else dash.no_update
+    )
+    return tab_val, banner
 
 @app.callback(
     [

@@ -10,6 +10,7 @@ from src.dash_app.components.bimodal_event_vol_view import (
     register_bimodal_event_callbacks,
 )
 from src.core.economic_calendar import ASIA_CB_EVENT_TYPES, KNOWN_EVENT_TYPES
+from src.core.copilot_commands import DESK_COMMAND_SPECS, consume_copilot_page_command
 
 def _safe_data(res):
     import pandas as pd
@@ -118,7 +119,7 @@ def layout():
                 html.Label('Lookback (days)', className='fw-bold mb-1'),
                 dcc.Slider(id='fxv-lb', min=60, max=730, step=10, value=370, marks={i: str(i) for i in [60, 365, 730]})
             ], md=4)
-        ])])], className='mb-2', style={'position': 'relative', 'zIndex': 1050}), dbc.Card([dbc.CardBody([dbc.Row([dbc.Col([html.Span('EVENT MARKERS', className='stitch-metric-label me-2'), dbc.Switch(id='fxv-ev-show', value=True, label='Show', className='d-inline-flex align-items-center mb-0')], width='auto', className='d-flex align-items-center gap-2'), dbc.Col([dbc.Collapse(dcc.Dropdown(id='fxv-ev-types', options=[{'label': str(t), 'value': t} for t in list(dict.fromkeys(list(ALL_EVENT_TYPES) + [k for k in KNOWN_EVENT_TYPES if k != 'CUSTOM']))], value=DEFAULT_EVENT_TYPES, multi=True, placeholder='Select macro / CB event markers...'), id='fxv-ev-collapse', is_open=True)], className='flex-grow-1', style={'minWidth': '240px'}), dbc.Col([dbc.Button('G10 CBs', id='fxv-ev-preset-cb', size='sm', color='secondary', outline=True, className='me-1'), dbc.Button('Asia CBs', id='fxv-ev-preset-asia', size='sm', color='secondary', outline=True, className='me-1'), dbc.Button('US Data', id='fxv-ev-preset-us', size='sm', color='secondary', outline=True, className='me-1'), dbc.Button('Clear', id='fxv-ev-preset-clear', size='sm', color='secondary', outline=True)], width='auto', className='d-flex align-items-center')], align='center', className='g-2')], className='py-2 px-3')], className='mb-3', style={'position': 'relative', 'zIndex': 1040}), dcc.Store(id='fxv-bt-handoff-store', storage_type='session'), dcc.Store(id='fxv-vs-handoff-store', storage_type='session'), dbc.Tabs([dbc.Tab(label='Vol Monitor', tab_id='tab-vol-mon'), dbc.Tab(label='RV Monitors', tab_id='tab-rv-mon'), dbc.Tab(label='Vol-Carry', tab_id='tab-vol-carry'), dbc.Tab(label='Vol Cone', tab_id='tab-vol-cone'), dbc.Tab(label='Correlation', tab_id='tab-correlation'), dbc.Tab(label='Options Scanners', tab_id='tab-options-scanners'), dbc.Tab(label='Visual Structuring', tab_id='tab-visual-structuring'), dbc.Tab(label='Vol Backtest', tab_id='tab-vol-backtest'), dbc.Tab(label='Macro Carry Model', tab_id='tab-macro-carry'), dbc.Tab(label='Microstructure', tab_id='tab-microstructure'), dbc.Tab(label='Crowded Trades', tab_id='tab-crowded-trades'), dbc.Tab(label='🎯 Event Risk (Bimodal Vol)', tab_id='tab-bimodal-event')], id='fxv-tabs', active_tab='tab-vol-mon'), html.Button(id='fxv-hidden-btn', style={'display': 'none'}), dcc.Loading(html.Div(id='fxv-tab-content', className='mt-3', children=None), target_components={'fxv-tab-content': 'children'}, overlay_style={'visibility': 'visible', 'opacity': 0.5})])
+        ])])], className='mb-2', style={'position': 'relative', 'zIndex': 1050}), dbc.Card([dbc.CardBody([dbc.Row([dbc.Col([html.Span('EVENT MARKERS', className='stitch-metric-label me-2'), dbc.Switch(id='fxv-ev-show', value=True, label='Show', className='d-inline-flex align-items-center mb-0')], width='auto', className='d-flex align-items-center gap-2'), dbc.Col([dbc.Collapse(dcc.Dropdown(id='fxv-ev-types', options=[{'label': str(t), 'value': t} for t in list(dict.fromkeys(list(ALL_EVENT_TYPES) + [k for k in KNOWN_EVENT_TYPES if k != 'CUSTOM']))], value=DEFAULT_EVENT_TYPES, multi=True, placeholder='Select macro / CB event markers...'), id='fxv-ev-collapse', is_open=True)], className='flex-grow-1', style={'minWidth': '240px'}), dbc.Col([dbc.Button('G10 CBs', id='fxv-ev-preset-cb', size='sm', color='secondary', outline=True, className='me-1'), dbc.Button('Asia CBs', id='fxv-ev-preset-asia', size='sm', color='secondary', outline=True, className='me-1'), dbc.Button('US Data', id='fxv-ev-preset-us', size='sm', color='secondary', outline=True, className='me-1'), dbc.Button('Clear', id='fxv-ev-preset-clear', size='sm', color='secondary', outline=True)], width='auto', className='d-flex align-items-center')], align='center', className='g-2')], className='py-2 px-3')], className='mb-3', style={'position': 'relative', 'zIndex': 1040}), dcc.Store(id='fxv-bt-handoff-store', storage_type='session'), dcc.Store(id='fxv-vs-handoff-store', storage_type='session'), html.Div(id='fxv-copilot-focus-banner', className='mb-2'), dbc.Tabs([dbc.Tab(label='Vol Monitor', tab_id='tab-vol-mon'), dbc.Tab(label='RV Monitors', tab_id='tab-rv-mon'), dbc.Tab(label='Vol-Carry', tab_id='tab-vol-carry'), dbc.Tab(label='Vol Cone', tab_id='tab-vol-cone'), dbc.Tab(label='Correlation', tab_id='tab-correlation'), dbc.Tab(label='Options Scanners', tab_id='tab-options-scanners'), dbc.Tab(label='Visual Structuring', tab_id='tab-visual-structuring'), dbc.Tab(label='Vol Backtest', tab_id='tab-vol-backtest'), dbc.Tab(label='Macro Carry Model', tab_id='tab-macro-carry'), dbc.Tab(label='Microstructure', tab_id='tab-microstructure'), dbc.Tab(label='Crowded Trades', tab_id='tab-crowded-trades'), dbc.Tab(label='🎯 Event Risk (Bimodal Vol)', tab_id='tab-bimodal-event')], id='fxv-tabs', active_tab='tab-vol-mon'), html.Button(id='fxv-hidden-btn', style={'display': 'none'}), dcc.Loading(html.Div(id='fxv-tab-content', className='mt-3', children=None), target_components={'fxv-tab-content': 'children'}, overlay_style={'visibility': 'visible', 'opacity': 0.5})])
 
 
 @app.callback(
@@ -193,6 +194,45 @@ def update_fx_pairs(unis, select_all_clicks, clear_clicks, current_pairs, curren
 @app.callback(Output('fxv-ev-collapse', 'is_open'), Input('fxv-ev-show', 'value'))
 def toggle_event_collapse(show):
     return bool(show)
+
+
+@app.callback(
+    Output('fxv-tabs', 'active_tab', allow_duplicate=True),
+    Output('fxv-pairs', 'value', allow_duplicate=True),
+    Output('fxv-copilot-focus-banner', 'children'),
+    [Input('copilot-page-command', 'data'), Input('url', 'pathname')],
+    [State('fxv-pairs', 'value'), State('fxv-pairs', 'options')],
+    prevent_initial_call=True,
+)
+def apply_fxvol_copilot_command(cmd, pathname, current_pairs, pair_opts):
+    """Apply typed Copilot focus command (subtab, pair, tenor) on /fxvol."""
+    norm_path = str(pathname or '').strip().lower().rstrip('/') or '/'
+    if norm_path != '/fxvol':
+        return dash.no_update, dash.no_update, dash.no_update
+    parsed = consume_copilot_page_command(cmd, '/fxvol')
+    if parsed is None:
+        return dash.no_update, dash.no_update, dash.no_update
+    subtab = parsed.get('subtab')
+    tab_val = subtab if subtab in DESK_COMMAND_SPECS['/fxvol']['subtabs'] else dash.no_update
+    params = parsed.get('params') or {}
+    pair = str(params.get('pair') or '').strip()
+    tenor = str(params.get('tenor') or '').strip()
+    pairs_val = dash.no_update
+    if pair:
+        norm_key = ''.join(ch for ch in pair.upper().replace('CURNCY', '') if ch.isalnum())
+        matched = next(
+            (o['value'] for o in (pair_opts or []) if isinstance(o, dict) and o.get('value') is not None
+             and (str(o['value']).strip().upper() == pair.upper()
+                  or ''.join(ch for ch in str(o['value']).upper().replace('CURNCY', '') if ch.isalnum()) == norm_key)),
+            None,
+        )
+        pairs_val = [matched] if matched is not None else [pair]
+    parts = ([f'Pair {pair}'] if pair else []) + ([f'Tenor {tenor}'] if tenor else [])
+    banner = (
+        dbc.Alert(f"Copilot Focus: {' · '.join(parts)}", color='dark', className='py-1 px-3 mb-0 small border border-info')
+        if parts else dash.no_update
+    )
+    return tab_val, pairs_val, banner
 
 def _visual_structuring_layout():
     return html.Div([html.H5('Visual Structuring'), html.P('Build sell-side style option visuals: payoff fan, probability bands, breakeven, multiples, and scenario tables.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Underlying'), dbc.Input(id='fxv-vs-underlying', value='QQQ.OQ')], width=2), dbc.Col([html.Label('Strategy'), dcc.Dropdown(id='fxv-vs-strategy', options=[{'label': x, 'value': x} for x in VISUAL_STRUCTURING_STRATEGIES], value='Call Spread', className='text-light')], width=3), dbc.Col([html.Label('Spot'), dbc.Input(id='fxv-vs-spot', type='number', value=695.33, step=0.01)], width=2), dbc.Col([html.Label('Forward'), dbc.Input(id='fxv-vs-forward', type='number', value=702.06, step=0.01)], width=2), dbc.Col([html.Label('Tenor Days'), dbc.Input(id='fxv-vs-tenor', type='number', value=92, min=1, step=1)], width=2)], className='g-2 mb-2'), dbc.Row([dbc.Col([html.Label('Lower / Strike'), dbc.Input(id='fxv-vs-lower', type='number', value=695.33, step=0.01)], width=2), dbc.Col([html.Label('Upper / Barrier'), dbc.Input(id='fxv-vs-upper', type='number', value=764.86, step=0.01)], width=2), dbc.Col([html.Label('Premium'), dbc.Input(id='fxv-vs-premium', type='number', value=28.97, min=0, step=0.01)], width=2), dbc.Col([html.Label('Implied Vol (%)'), dbc.Input(id='fxv-vs-vol', type='number', value=24.0, min=0.01, step=0.1)], width=2), dbc.Col([html.Label('Payout Multiplier'), dbc.Input(id='fxv-vs-payout', type='number', value=1.0, min=0, step=0.1)], width=2), dbc.Col([html.Label(' '), dbc.Button('Build Visual', id='fxv-vs-btn', color='primary', className='w-100')], width=2)], className='g-2 mb-3'), dbc.Row([dbc.Col([html.Label('Premium Source'), dcc.Dropdown(id='fxv-vs-premium-source', options=[{'label': x, 'value': x} for x in ['Manual', 'Model']], value='Manual', className='text-light')], width=3), dbc.Col([html.Label('Domestic Rate (%)'), dbc.Input(id='fxv-vs-r-dom', type='number', value=5.0, step=0.1)], width=3), dbc.Col([html.Label('Foreign / Dividend Rate (%)'), dbc.Input(id='fxv-vs-r-for', type='number', value=0.0, step=0.1)], width=3), dbc.Col([html.Label(' '), dbc.Button('Send to Vol Backtest', id='fxv-vs-send-bt-btn', color='info', outline=True, className='w-100')], width=3)], className='g-2 mb-3'), dcc.Loading(html.Div(id='fxv-vs-results'))])
