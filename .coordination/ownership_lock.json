@@ -1,10 +1,15 @@
 {
-  "schema_version": "1.1",
-  "updated_at": "2026-12-29T11:20:00+08:00",
+  "schema_version": "1.2",
+  "updated_at": "2026-12-29T18:30:00+08:00",
   "wave": "Wave 2",
   "canonical_repo": "C:\\PythonN",
   "mirror_repo_readonly": "U:\\PythonN",
-  "u_mirror_status": "DIVERGED_UNRECONCILED_PHASE4_0a6e3b7d_DO_NOT_OVERWRITE",
+  "u_mirror_status": "ARCHIVED_archive/u-phase4-2026-12-24_AND_PUSH_ONLY_BARE_BACKUP_U:\\PythonN_canonical.git",
+  "mechanical_guards": {
+    "git_pre_commit_hook": "scripts/git_hooks/pre-commit -> .git/hooks/pre-commit (runs check_coordination_locks.py --check-staged; override via PIKACHU_COORDINATOR_OVERRIDE=1)",
+    "single_instance_port_lock": "pikachu_dash.py:_acquire_port_lock(port) using data/logs/pikachu_dash_{port}.lock + SO_EXCLUSIVEADDRUSE probe",
+    "worktree_uat_ports": "8051+ with PIKACHU_DAO_WATCHDOG_ENABLED=0 (port 8050 reserved strictly for canonical master)"
+  },
   "coordinator_chat_id": "f4b5e69d-34f5-4451-99c9-f0d78834fd6d",
   "shared_server_port_8050_lock": {
     "policy": "SINGLE_OWNER_COORDINATOR_ONLY",
@@ -319,7 +324,12 @@
         "AGENTS.md",
         "docs/MULTI_CHAT_COORDINATION_BOARD.md",
         ".coordination/**",
-        "scripts/check_coordination_locks.py",
+        "scripts/**",
+        "pikachu_dash.py",
+        "src/backtest/**",
+        "src/dash_app/components/backtest_robustness_panel.py",
+        "tests/backtest/**",
+        "tests/dash_app/test_single_instance_port_lock.py",
         "tests/core/test_copilot_siliconflow_profile.py"
       ],
       "current_dirty_files": [],

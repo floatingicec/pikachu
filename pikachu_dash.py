@@ -225,8 +225,101 @@ def update_status_indicators(n_intervals):
     return badges, card
 
 
+_PORT_LOCK_HANDLE = None
+
+
+def _acquire_port_lock(port: int, lock_dir: Path | None = None):
+    """Acquire an OS-level single-instance lock + TCP check for ``port``."""
+    target_dir = Path(lock_dir) if lock_dir is not None else Path(__file__).resolve().parent / "data" / "logs"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = target_dir / f"pikachu_dash_{int(port)}.lock"
+    fh = open(lock_path, "a+", encoding="utf-8")
+    try:
+        lock_offset = 1024
+        if os.name == "nt":
+            import msvcrt
+
+            fh.seek(lock_offset)
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                try:
+                    fh.seek(0)
+                    existing = fh.read(lock_offset).strip() or "unknown"
+                except OSError:
+                    existing = "active"
+                raise RuntimeError(f"Port {port} is already locked (existing PID={existing}).") from exc
+        else:
+            import fcntl
+
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                try:
+                    fh.seek(0)
+                    existing = fh.read(lock_offset).strip() or "unknown"
+                except OSError:
+                    existing = "active"
+                raise RuntimeError(f"Port {port} is already locked (existing PID={existing}).") from exc
+
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            probe.bind(("127.0.0.1", int(port)))
+        except OSError as exc:
+            _release_port_lock(fh)
+            raise RuntimeError(f"Port {port} is already in use by another process.") from exc
+        finally:
+            probe.close()
+
+        pid_text = str(os.getpid())
+        fh.seek(0)
+        fh.write(pid_text.ljust(lock_offset))
+        fh.flush()
+        return fh
+    except RuntimeError:
+        if not fh.closed:
+            try:
+                fh.close()
+            except OSError:
+                pass
+        raise
+
+
+def _release_port_lock(handle) -> None:
+    """Release an acquired per-port OS lock handle safely."""
+    if handle is None or getattr(handle, "closed", True):
+        return
+    try:
+        handle.seek(1024)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    finally:
+        try:
+            handle.close()
+        except OSError:
+            pass
+
+
 if __name__ == '__main__':
+    import atexit
+
     port = int(os.environ.get('PORT', 8050))
+    try:
+        _PORT_LOCK_HANDLE = _acquire_port_lock(port)
+    except RuntimeError as _lock_err:
+        logging.error("Single-instance port lock rejected startup: %s", _lock_err)
+        sys.exit(2)
+    atexit.register(_release_port_lock, _PORT_LOCK_HANDLE)
     pid_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".pika.pid")
     try:
         with open(pid_file, "w", encoding="utf-8") as pf:

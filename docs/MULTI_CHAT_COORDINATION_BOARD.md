@@ -7,8 +7,12 @@
 **Machine-Readable Lock Registry:** [ownership_lock.json](file:///C:/PythonN/.coordination/ownership_lock.json)  
 **Pre-Edit Lock Check:** `C:\Users\carso\anaconda3\envs\antig\python.exe C:\PythonN\scripts\check_coordination_locks.py --stream <your-stream> <files...>`
 
-> [!WARNING]
-> **`U:\PythonN` Status (`DIVERGED_UNRECONCILED_PHASE4_0a6e3b7d_DO_NOT_OVERWRITE`):** `U:\PythonN` `master` (`0a6e3b7d`) holds diverged Dec-24 `phase4` commits not in `C:\PythonN`'s ancestry. Do **NOT** edit `U:\PythonN` and do **NOT** force-overwrite it until a separate reconciliation audit is run.
+> [!NOTE]
+> **`U:\PythonN` Archived & Push-Only Backup Active:** `U:\PythonN` `master` (`0a6e3b7d`) is archived safely on `archive/u-phase4-2026-12-24`. All 7 missing Phase 4 backtest hardening fixes + 3 missing Phase 3 test files are reconciled into `C:\PythonN` `master`. Backup sync runs one-way via `scripts/sync_nas_backup.ps1` → `U:\PythonN_canonical.git` (fetching `canonical-master` into `U:\PythonN` without touching its working tree).
+
+## Mechanical Guardrails Active
+- **Git `pre-commit` Hook:** `scripts/git_hooks/pre-commit` → `.git/hooks/pre-commit` invokes `check_coordination_locks.py --check-staged` across `C:\PythonN` and all `.worktrees/*` (`PIKACHU_COORDINATOR_OVERRIDE=1` for Coordinator merges).
+- **Single-Instance Per-Port Lock:** `pikachu_dash.py` acquires `data/logs/pikachu_dash_{port}.lock` + exclusive TCP probe before launching Waitress/watchdog. Use `PORT=8051`/`8052` + `PIKACHU_DAO_WATCHDOG_ENABLED=0` for feature worktree UAT.
 
 ---
 

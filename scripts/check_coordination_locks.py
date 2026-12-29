@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,21 @@ from typing import Dict, List, Tuple
 REPO_ROOT = Path(r"C:\PythonN")
 MIRROR_ROOT = Path(r"U:\PythonN")
 LOCK_FILE = REPO_ROOT / ".coordination" / "ownership_lock.json"
+BRANCH_STREAM_MAP: Dict[str, str] = {
+    "feat/rates-pages-upgrade": "rates-pages",
+    "feat/rates-quant-engines": "rates-quant",
+    "feat/copilot-orchestration": "copilot",
+    "feat/backtest-phase4-reconcile": "coordinator",
+    "master": "coordinator",
+}
+RECONCILE_EXTRA_GLOBS: Tuple[str, ...] = (
+    "src/backtest/**",
+    "src/dash_app/components/backtest_robustness_panel.py",
+    "pikachu_dash.py",
+    "scripts/**",
+    "tests/backtest/**",
+    "tests/dash_app/test_single_instance_port_lock.py",
+)
 
 
 def load_locks(lock_path: Path = LOCK_FILE) -> dict:
@@ -195,9 +211,43 @@ def run_stream_check(locks: dict, stream: str, files: List[str]) -> int:
     return 2 if blocked else 0
 
 
+def run_check_staged(locks: dict) -> int:
+    """Enforce stream ownership rules on git staged files (for pre-commit hook)."""
+    if os.environ.get("PIKACHU_COORDINATOR_OVERRIDE") == "1":
+        print("[OVERRIDE] PIKACHU_COORDINATOR_OVERRIDE=1; bypassing pre-commit lock check.")
+        return 0
+    cwd = Path.cwd()
+    branch = git_cmd(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])
+    staged_out = git_cmd(cwd, ["diff", "--cached", "--name-only"])
+    staged = [s.strip() for s in staged_out.splitlines() if s.strip() and not s.startswith("ERROR:")]
+    if not staged:
+        return 0
+    stream = BRANCH_STREAM_MAP.get(branch)
+    if stream is None:
+        print(f"[BLOCKED] Branch '{branch}' has no mapped coordination stream; set PIKACHU_COORDINATOR_OVERRIDE=1 if coordinator.")
+        return 2
+    blocked = False
+    for raw in staged:
+        norm = normalize_path(raw)
+        if branch in ("feat/backtest-phase4-reconcile", "master") and any(
+            matches_pattern(norm, pat) for pat in RECONCILE_EXTRA_GLOBS
+        ):
+            print(f"[OK     ] {norm} :: coordinator reconciliation/guardrail allowlist")
+            continue
+        verdict, reason = check_file_for_stream(norm, stream, locks)
+        print(f"[{verdict:7s}] {norm} (branch={branch}, stream={stream}) :: {reason}")
+        if verdict == "BLOCKED":
+            blocked = True
+        elif branch == "master" and verdict != "OK":
+            print(f"[BLOCKED] {norm} :: direct commit to 'master' rejected; use a feature worktree or PIKACHU_COORDINATOR_OVERRIDE=1.")
+            blocked = True
+    return 2 if blocked else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check C:\\PythonN multi-chat file locks.")
     parser.add_argument("--audit-all", action="store_true", help="Audit all dirty files.")
+    parser.add_argument("--check-staged", action="store_true", help="Validate git staged files for pre-commit hook.")
     parser.add_argument("--stream", type=str, help="Stream name to check files against.")
     parser.add_argument("files", nargs="*", help="File paths to verify.")
     args = parser.parse_args()
@@ -208,6 +258,8 @@ def main() -> int:
         return 1
     if args.audit_all:
         return run_audit_all(locks)
+    if args.check_staged:
+        return run_check_staged(locks)
     if args.stream:
         return run_stream_check(locks, args.stream, args.files)
     parser.print_help()

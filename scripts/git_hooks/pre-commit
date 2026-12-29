@@ -1,0 +1,3 @@
+#!/bin/sh
+# Mechanical multi-chat coordination lock guard (shared across C:\PythonN and all .worktrees/*).
+exec "C:/Users/carso/anaconda3/envs/antig/python.exe" "C:/PythonN/scripts/check_coordination_locks.py" --check-staged

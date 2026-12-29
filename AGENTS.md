@@ -21,7 +21,9 @@ Read [docs/MULTI_CHAT_COORDINATION_BOARD.md](docs/MULTI_CHAT_COORDINATION_BOARD.
    - `quantlib_tab.py`: preserve `dde9cf94`'s Turn Rich/Cheap cards.
    - `router.py`: additive URL aliases only.
    - `src/pricing/rates/**`: backward-compatible public signatures only.
-6. **Single-Owner Port `8050`:** Never kill or restart `pikachu_dash.py` / port `8050` unilaterally. Restarts are coordinated in Wave 3.
+6. **Single-Owner Port `8050` (Mechanically Locked):** `pikachu_dash.py` now enforces a per-port OS lock (`data/logs/pikachu_dash_{port}.lock` + TCP probe). Port `8050` serves canonical `master` **only**; test worktree UIs on `PORT=8051`/`8052` with `PIKACHU_DAO_WATCHDOG_ENABLED=0`.
+7. **Mechanical Git `pre-commit` Lock Hook:** `.git/hooks/pre-commit` (template in `scripts/git_hooks/pre-commit`) runs `check_coordination_locks.py --check-staged` on every commit across `C:\PythonN` and all `.worktrees/*`, blocking cross-stream edits and unapproved commits to `master` (Coordinator merges set `PIKACHU_COORDINATOR_OVERRIDE=1`).
+8. **One-Way NAS Backup:** `U:\PythonN` (`0a6e3b7d`) is archived at `archive/u-phase4-2026-12-24`; all 7 missing Phase 4 hardening fixes + 3 missing Phase 3 test files are reconciled into `C:\PythonN` `master`. Sync backup exclusively via `scripts/sync_nas_backup.ps1` → `U:\PythonN_canonical.git`.
 
 ## Quick Ownership Table
 
