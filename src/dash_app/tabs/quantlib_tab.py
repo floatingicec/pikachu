@@ -8,9 +8,15 @@ import pandas as pd
 import plotly.graph_objects as go
 
 from src.dash_app.components.perspective_grid import create_perspective_grid
+from src.dash_app.components.rates_desk_chrome import (
+    render_rates_provenance_bar,
+    stage_rates_trade_idea,
+)
 from src.dash_app.utils import _load_universes, apply_plotly_theme
 from src.analytics.engines import quantlib_dash_engine as quantlib_service
+from src.analytics.engines.curve_browser_engine import CurveBrowserEngine
 from src.analytics.engines.quantlib_dash_engine import QuantLibDashEngine
+from src.data.access.types import DataStatus
 from src.data.fx_bfix_windows import get_bfix_cut_dropdown_options
 
 DEFAULT_MANUAL_ROWS = [
@@ -92,6 +98,96 @@ def _metric_card(label, value, delta=None):
     return dbc.Card(dbc.CardBody(body), className="h-100")
 
 
+def _parse_curve_tenor_years(label: str) -> float:
+    raw = str(label or "").strip().upper()
+    fixed = {"ON": 1.0 / 365.0, "O/N": 1.0 / 365.0, "TN": 2.0 / 365.0, "SN": 3.0 / 365.0}
+    if raw in fixed:
+        return fixed[raw]
+    scales = {"D": 1.0 / 365.0, "W": 7.0 / 365.0, "M": 1.0 / 12.0, "Y": 1.0}
+    if len(raw) >= 2 and raw[-1] in scales:
+        try:
+            num = float(raw[:-1])
+            if math.isfinite(num) and num > 0.0:
+                return num * scales[raw[-1]]
+        except ValueError:
+            return float("inf")
+    return float("inf")
+
+
+def _load_dao_curve_rows(ccy: str):
+    """Load DB-only curve snapshot for ``{ccy}-OIS`` then ``{ccy}-IRS`` without fabrication."""
+    ccy_u = str(ccy or "USD").strip().upper()
+    cbe = CurveBrowserEngine()
+    for curve_key in (f"{ccy_u}-OIS", f"{ccy_u}-IRS"):
+        try:
+            dates = cbe.load_curve_dates(curve_key)
+            if not dates:
+                continue
+            snap = cbe.load_curve_snapshot(curve_key, dates[0])
+            tr = snap.get("tenor_rates") if isinstance(snap, dict) else {}
+            if not isinstance(tr, dict) or not tr:
+                continue
+            rows = []
+            for k, v in tr.items():
+                t_y = _parse_curve_tenor_years(k)
+                if not math.isfinite(t_y) or v is None:
+                    continue
+                rate_val = float(v)
+                if not math.isfinite(rate_val):
+                    continue
+                inst = "Deposit" if t_y < 1.0 else "Swap"
+                rows.append((t_y, {"tenor": str(k).strip().upper(), "rate_pct": round(rate_val, 4), "instrument": inst}))
+            if rows:
+                rows.sort(key=lambda item: item[0])
+                return [r for _, r in rows], curve_key, str(dates[0])[:10], None
+        except Exception:
+            continue
+    return None, None, None, f"No live DAO curve snapshot available for {ccy_u}-OIS or {ccy_u}-IRS."
+
+
+def _initial_quantlib_provenance_bar():
+    """Render honest DB-only provenance banner for the QuantLib workspace."""
+    cbe = CurveBrowserEngine()
+    for key in ("USD-OIS", "USD-IRS"):
+        try:
+            dates = cbe.load_curve_dates(key)
+            if dates:
+                return render_rates_provenance_bar(
+                    DataStatus.VALID,
+                    dates[0],
+                    f"CurveBrowserEngine ({key}) / FXPointsEngine (DAO-only)",
+                )
+        except Exception:
+            continue
+    return render_rates_provenance_bar(
+        DataStatus.UNAVAILABLE,
+        None,
+        "CurveBrowserEngine / FXPointsEngine (DAO-only)",
+        missing_feeds=["USD-OIS", "USD-IRS"],
+    )
+
+
+def _extract_top_turn_idea(pair: str, shown_ideas: list):
+    """Build JSON-safe summary dict for the top Turn Rich/Cheap idea or None."""
+    if not shown_ideas:
+        return None
+    top = shown_ideas[0]
+    if not isinstance(top, dict):
+        return None
+    return {
+        "pair": str(pair or "").upper(),
+        "signature": str(top.get("signature", "Turn")),
+        "trade_signal": str(top.get("trade_signal", "NEUTRAL")),
+        "trade_conviction": str(top.get("trade_conviction", "NONE")),
+        "turn_start": str(top.get("turn_start", "")),
+        "turn_end": str(top.get("turn_end", "")),
+        "rich_cheap_bps": top.get("rich_cheap_bps"),
+        "market_implied_bps": top.get("market_implied_bps"),
+        "prior_rate_bps": top.get("prior_rate_bps"),
+        "expected_edge_pips": top.get("expected_edge_pips"),
+    }
+
+
 def _create_ir_curve_layout():
     return html.Div(
         [
@@ -133,9 +229,8 @@ def _create_ir_curve_layout():
                             dbc.RadioItems(
                                 id="ql-curve-data-source",
                                 options=[
-                                    {"label": "Sample Data", "value": "Sample Data"},
-                                    {"label": "Bloomberg Live", "value": "Bloomberg Live"},
                                     {"label": "Manual Input", "value": "Manual Input"},
+                                    {"label": "DAO / Bloomberg Live", "value": "Bloomberg Live"},
                                 ],
                                 value="Manual Input",
                             ),
@@ -143,7 +238,13 @@ def _create_ir_curve_layout():
                         md=3,
                     ),
                     dbc.Col(
-                        dbc.Button("Build Curve", id="ql-curve-build-btn", color="primary", className="mt-4"),
+                        html.Div(
+                            [
+                                dbc.Button("Build Curve", id="ql-curve-build-btn", color="primary", className="me-2 mt-4"),
+                                dbc.Button("Load Live DAO Curve", id="ql-curve-load-dao-btn", color="outline-info", size="sm", className="mt-4"),
+                            ],
+                            className="d-flex flex-wrap align-items-center",
+                        ),
                         md=3,
                     ),
                 ],
@@ -743,7 +844,18 @@ def _create_turn_analyzer_layout():
             dcc.Loading(
                 [
                     html.Div(id="ql-turn-status", className="mb-3"),
-                    html.Div(id="ql-turn-broken-metrics", className="mb-3"),
+                    html.Div(
+                        [dcc.Store(id="ql-turn-top-idea-store", data=None, storage_type="session")],
+                        id="ql-turn-broken-metrics",
+                        className="mb-3",
+                    ),
+                    html.Div(
+                        [
+                            dbc.Button("Stage Top Turn Idea to Funnel", id="ql-turn-stage-btn", color="outline-success", size="sm"),
+                            html.Div(id="ql-turn-stage-feedback", className="mt-2"),
+                        ],
+                        className="mb-3",
+                    ),
                     dbc.Row(
                         [
                             dbc.Col(dcc.Graph(id="ql-turn-fig-ladder", figure=_empty_figure("Day-by-Day FX Points Ladder (Smooth vs Turn-Adjusted)")), lg=7),
@@ -768,6 +880,7 @@ def layout():
         [
             html.H2("QuantLib Pricer", className="mb-2 text-primary"),
             html.P("Interest rate curves, FX forward analytics, and options pricing powered by real QuantLib backends.", className="text-muted"),
+            _initial_quantlib_provenance_bar(),
             dbc.Tabs(
                 [
                     dbc.Tab(label="IR Curves", tab_id="quantlib-ir-curves-tab", id="quantlib-ir-curves-tab", children=[html.Div(_create_ir_curve_layout(), className="p-3 border border-top-0 rounded-bottom")]),
@@ -1388,7 +1501,12 @@ def run_or_update_turn_analyzer(
                 id="ql-turn-trade-ideas",
             )
 
-        broken_metrics = html.Div([broken_kpi_row, trade_ideas_panel])
+        top_idea = _extract_top_turn_idea(res["pair"], shown_ideas)
+        broken_metrics = html.Div([
+            broken_kpi_row,
+            trade_ideas_panel,
+            dcc.Store(id="ql-turn-top-idea-store", data=top_idea, storage_type="session"),
+        ])
 
         fig_ladder = res.get("fig_ladder") or _empty_figure("Day-by-Day FX Points Ladder")
         fig_turns = res.get("fig_turns") or _empty_figure("Upcoming Turn Jump Rates")
@@ -1432,3 +1550,69 @@ def run_or_update_turn_analyzer(
         return status_banner, broken_metrics, fig_ladder, fig_turns, turns_table, analogs_table, ladder_table
     except Exception as exc:
         return dbc.Alert(f"Turn analyzer error: {exc}", color="danger"), no_update, no_update, no_update, no_update, no_update, no_update
+
+
+@callback(
+    Output("ql-curve-manual-table", "data", allow_duplicate=True),
+    Output("ql-curve-status", "children", allow_duplicate=True),
+    Input("ql-curve-load-dao-btn", "n_clicks"),
+    State("ql-curve-ccy", "value"),
+    prevent_initial_call=True,
+)
+def load_dao_curve_into_manual_table(n_clicks, ccy):
+    """Populate the manual curve table strictly from live DAO snapshots."""
+    if not n_clicks:
+        return no_update, no_update
+    rows, curve_key, as_of_str, err = _load_dao_curve_rows(ccy)
+    if rows is None:
+        return (
+            no_update,
+            dbc.Alert(
+                f"{DataStatus.UNAVAILABLE.value}: {err} No sample rows were substituted.",
+                color="warning",
+            ),
+        )
+    return (
+        rows,
+        dbc.Alert(
+            f"Loaded {len(rows)} live DAO tenors from {curve_key} (as of {as_of_str}).",
+            color="success",
+        ),
+    )
+
+
+@callback(
+    Output("ql-turn-stage-feedback", "children"),
+    Input("ql-turn-stage-btn", "n_clicks"),
+    State("ql-turn-top-idea-store", "data"),
+    prevent_initial_call=True,
+)
+def stage_top_turn_idea(n_clicks, top_idea):
+    """Stage the highest-ranked Turn Rich/Cheap idea into the Trade Idea Funnel."""
+    if not n_clicks:
+        return no_update
+    if not isinstance(top_idea, dict) or not top_idea.get("signature"):
+        return dbc.Alert(
+            "No active Turn Rich/Cheap idea available to stage. Run Turn Analysis first.",
+            color="warning",
+            className="py-1 small mb-0",
+        )
+    pair = str(top_idea.get("pair") or "")
+    sig = str(top_idea.get("signature") or "Turn")
+    rc_bps = top_idea.get("rich_cheap_bps")
+    imp_bps = top_idea.get("market_implied_bps")
+    pri_bps = top_idea.get("prior_rate_bps")
+    z_proxy = (float(rc_bps) / 25.0) if rc_bps is not None else None
+    rationale = f"{top_idea.get('trade_signal', '')} | {top_idea.get('turn_start', '')}->{top_idea.get('turn_end', '')}"
+    if imp_bps is not None and pri_bps is not None:
+        rationale += f" | Mkt {float(imp_bps):+.1f} vs Prior {float(pri_bps):+.1f} bps"
+    return stage_rates_trade_idea(
+        structure=f"{sig} Turn ({top_idea.get('trade_signal', 'RV')})",
+        legs=[f"{pair} {sig} ({top_idea.get('turn_start', '')} -> {top_idea.get('turn_end', '')})"],
+        dv01=None,
+        carry_roll_bps=rc_bps,
+        z_score=z_proxy,
+        source_page="/quantlib",
+        currency=pair[:3],
+        rationale=rationale,
+    )
