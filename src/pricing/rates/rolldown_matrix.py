@@ -9,6 +9,8 @@ from typing import Dict, List, Optional, Any, Tuple
 import numpy as np
 import pandas as pd
 
+from src.pricing.rates.forward_rv_grid import TRADING_DAYS_PER_MONTH, tenor_forward_rv
+
 
 @dataclass
 class RolldownOpportunity:
@@ -30,6 +32,7 @@ class RolldownMatrixEngine:
     """
     Computes forward yield curves, roll down, carry, realized volatility,
     and Rolldown/Vol efficiency metrics across G10 and Asian EM curves.
+    Realised vol comes only from supplied DAO history (horizon-scaled, per tenor); absent history yields NaN.
     """
 
     TENORS = ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y"]
@@ -105,125 +108,89 @@ class RolldownMatrixEngine:
         df.index.name = "Tenor"
         return df
 
+    @staticmethod
+    def _tenor_vol_and_z(tenor: str, h_months: int, hist_curve_df: Optional[pd.DataFrame],
+                         hist_yield_series: Optional[pd.Series]) -> Tuple[float, float]:
+        """Horizon realised vol (bp) and time-series z from real history; (nan, nan) when absent."""
+        if hist_curve_df is not None and not hist_curve_df.empty and tenor in hist_curve_df.columns:
+            m = tenor_forward_rv(hist_curve_df, tenor, horizon_months=h_months)
+            return float(m["rv_bp"]), float(m["z_score"])
+        if hist_yield_series is not None and len(hist_yield_series) > 20:
+            daily_bp = hist_yield_series.diff().dropna() * 100.0
+            return float(daily_bp.std() * np.sqrt(h_months * TRADING_DAYS_PER_MONTH)), float("nan")
+        return float("nan"), float("nan")
+
+    @staticmethod
+    def _recommend(ratio: float, total_bps: float) -> str:
+        if not np.isfinite(ratio):
+            return "Insufficient history (no realised vol)"
+        if ratio >= 0.5 and total_bps > 0:
+            return "Strong Receive (Roll+Carry / RV ≥ 0.5)"
+        if ratio <= -0.5 and total_bps < 0:
+            return "Strong Pay (Roll+Carry / RV ≤ -0.5)"
+        return "Neutral / Relative Value"
+
     def compute_rolldown_and_efficiency(
         self,
         currency: str,
         spot_curve: Dict[str, float],
         hist_yield_series: Optional[pd.Series] = None,
-        forward_horizon: str = "3M"
+        forward_horizon: str = "3M",
+        hist_curve_df: Optional[pd.DataFrame] = None,
     ) -> List[RolldownOpportunity]:
-        """
-        Compute forward rolldown and Vrate's Rolldown/Vol efficiency metric across curve tenors.
-        """
+        """Rolldown + carry per tenor, scaled by real horizon realised vol (never a constant)."""
         h_months = {"3M": 3, "6M": 6, "9M": 9, "1Y": 12, "2Y": 24}.get(forward_horizon, 3)
         h_years = h_months / 12.0
         tenors_map = {"1Y": 12, "2Y": 24, "3Y": 36, "5Y": 60, "7Y": 84, "10Y": 120}
-
-        default_vol_bps = {
-            "USD": 65.0, "EUR": 55.0, "SGD": 45.0, "KRW": 70.0, "INR": 50.0, "JPY": 40.0
-        }.get(currency.upper(), 50.0)
-
-        if hist_yield_series is not None and len(hist_yield_series) > 20:
-            daily_diff_bps = hist_yield_series.diff().dropna() * 100.0
-            realized_vol_bps = float(daily_diff_bps.std() * np.sqrt(252))
-        else:
-            realized_vol_bps = default_vol_bps
-
-        opportunities = []
-        raw_efficiencies = []
-
+        results = []
         for t_label, t_m in tenors_map.items():
             t_years = t_m / 12.0
             spot_y = self._interpolate_spot_rate(spot_curve, t_years)
-            fwd_y = self.compute_forward_rate(spot_curve, h_months, t_m)
-
-            # Rolldown: Yield if we roll down the curve to (T - t)
-            rolled_tenor_years = max(0.25, t_years - h_years)
-            rolled_spot_y = self._interpolate_spot_rate(spot_curve, rolled_tenor_years)
-            rolldown_bps = (spot_y - rolled_spot_y) * 100.0
-
-            # Carry: Receive swap yield minus short funding rate over the horizon, scaled by remaining swap duration
-            short_y = self._interpolate_spot_rate(spot_curve, h_years)
             rem_years = max(0.25, t_years - h_years)
+            rolldown_bps = (spot_y - self._interpolate_spot_rate(spot_curve, rem_years)) * 100.0
+            short_y = self._interpolate_spot_rate(spot_curve, h_years)
             carry_bps = (spot_y - short_y) * (h_years / rem_years) * 100.0
-            total_carry_roll = rolldown_bps + carry_bps
-
-            # Vrate's Total Carry + Rolldown / Vol Efficiency Ratio
-            eff_ratio = total_carry_roll / max(realized_vol_bps * np.sqrt(h_years), 0.1)
-            raw_efficiencies.append(eff_ratio)
-
-            opportunities.append({
-                "currency": currency.upper(),
-                "tenor": t_label,
-                "forward_horizon": forward_horizon,
-                "spot_yield": spot_y,
-                "forward_yield": fwd_y,
-                "rolldown_bps": rolldown_bps,
-                "carry_bps": carry_bps,
-                "total_carry_roll_bps": total_carry_roll,
-                "realized_vol_bps": realized_vol_bps,
-                "efficiency_ratio": eff_ratio
-            })
-
-        mean_eff = float(np.mean(raw_efficiencies)) if raw_efficiencies else 0.0
-        std_eff = float(np.std(raw_efficiencies)) if raw_efficiencies and np.std(raw_efficiencies) > 1e-4 else 1.0
-
-        results = []
-        for opp in opportunities:
-            z_score = (opp["efficiency_ratio"] - mean_eff) / std_eff
-            if z_score > 0.8 and opp["total_carry_roll_bps"] > 0:
-                rec = "Strong Receive (Top Rolldown/Vol)"
-            elif z_score < -0.8 and opp["total_carry_roll_bps"] < 0:
-                rec = "Strong Pay (Negative Rolldown / Convexity)"
-            else:
-                rec = "Neutral / Relative Value"
-
+            total = rolldown_bps + carry_bps
+            rv_bps, z_score = self._tenor_vol_and_z(t_label, h_months, hist_curve_df, hist_yield_series)
+            ratio = total / rv_bps if np.isfinite(rv_bps) and rv_bps > 1e-9 else float("nan")
             results.append(RolldownOpportunity(
-                currency=opp["currency"],
-                tenor=opp["tenor"],
-                forward_horizon=opp["forward_horizon"],
-                spot_yield=opp["spot_yield"],
-                forward_yield=opp["forward_yield"],
-                rolldown_bps=opp["rolldown_bps"],
-                carry_bps=opp["carry_bps"],
-                total_carry_roll_bps=opp["total_carry_roll_bps"],
-                realized_vol_bps=opp["realized_vol_bps"],
-                efficiency_ratio=opp["efficiency_ratio"],
-                z_score=z_score,
-                recommendation=rec
+                currency=currency.upper(), tenor=t_label, forward_horizon=forward_horizon,
+                spot_yield=spot_y, forward_yield=self.compute_forward_rate(spot_curve, h_months, t_m),
+                rolldown_bps=rolldown_bps, carry_bps=carry_bps, total_carry_roll_bps=total,
+                realized_vol_bps=rv_bps, efficiency_ratio=ratio, z_score=z_score,
+                recommendation=self._recommend(ratio, total),
             ))
-
         return results
+
+    @staticmethod
+    def _fmt(value: float, spec: str) -> str:
+        return format(value, spec) if np.isfinite(value) else "n/a"
 
     def rank_cross_market_opportunities(
         self,
         curves_dict: Dict[str, Dict[str, float]],
-        forward_horizon: str = "3M"
+        forward_horizon: str = "3M",
+        curve_histories: Optional[Dict[str, pd.DataFrame]] = None,
     ) -> pd.DataFrame:
-        """
-        Aggregate and rank carry & rolldown opportunities across multiple currencies.
-        """
-        all_opps = []
+        """Aggregate and rank carry & rolldown opportunities; rows without real vol sort last."""
+        histories = curve_histories or {}
+        rows = []
         for ccy, curve in curves_dict.items():
-            opps = self.compute_rolldown_and_efficiency(ccy, curve, forward_horizon=forward_horizon)
-            for o in opps:
-                all_opps.append({
-                    "Currency": o.currency,
-                    "Tenor": o.tenor,
-                    "Horizon": o.forward_horizon,
-                    "Spot Yield (%)": f"{o.spot_yield:.3f}%",
-                    "Fwd Yield (%)": f"{o.forward_yield:.3f}%",
-                    "Rolldown (bps)": f"{o.rolldown_bps:+.1f}",
-                    "Carry (bps)": f"{o.carry_bps:+.1f}",
+            for o in self.compute_rolldown_and_efficiency(
+                ccy, curve, forward_horizon=forward_horizon, hist_curve_df=histories.get(ccy)
+            ):
+                rows.append({
+                    "Currency": o.currency, "Tenor": o.tenor, "Horizon": o.forward_horizon,
+                    "Spot Yield (%)": f"{o.spot_yield:.3f}%", "Fwd Yield (%)": f"{o.forward_yield:.3f}%",
+                    "Rolldown (bps)": f"{o.rolldown_bps:+.1f}", "Carry (bps)": f"{o.carry_bps:+.1f}",
                     "Total Roll+Carry (bps)": f"{o.total_carry_roll_bps:+.1f}",
-                    "Realized Vol (bps)": f"{o.realized_vol_bps:.1f}",
-                    "Rolldown / Vol Ratio": f"{o.efficiency_ratio:+.2f}",
-                    "Z-Score": f"{o.z_score:+.2f}",
-                    "Action": o.recommendation
+                    "Realized Vol (bps)": self._fmt(o.realized_vol_bps, ".1f"),
+                    "Rolldown / Vol Ratio": self._fmt(o.efficiency_ratio, "+.2f"),
+                    "Z-Score": self._fmt(o.z_score, "+.2f"),
+                    "Action": o.recommendation,
                 })
-
-        df = pd.DataFrame(all_opps)
+        df = pd.DataFrame(rows)
         if not df.empty:
-            df["_sort_key"] = df["Rolldown / Vol Ratio"].astype(float)
-            df = df.sort_values(by="_sort_key", ascending=False).drop(columns=["_sort_key"])
+            key = pd.to_numeric(df["Rolldown / Vol Ratio"], errors="coerce")
+            df = df.assign(_k=key).sort_values("_k", ascending=False, na_position="last").drop(columns="_k")
         return df
