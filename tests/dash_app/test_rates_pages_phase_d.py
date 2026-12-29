@@ -368,3 +368,32 @@ def test_new_functions_under_50_lines(rel_path: str, fn_names: list[str]):
         node = funcs[name]
         length = node.end_lineno - node.lineno + 1
         assert length <= 50, f"{rel_path}:{name} is {length} lines (> 50)"
+
+
+def test_turn_analyzer_backend_defaults_to_db_only_and_forwards_allow_ingest():
+    import pandas as pd
+    from unittest.mock import MagicMock, patch
+    from src.analytics.engines import fx_points_engine as fpe_mod
+    from src.analytics.engines import quantlib_dash_engine as qe
+    from src.strategies import fwdscanner as fs_mod
+
+    with patch.object(fpe_mod.FXPointsEngine, "get_turn_analysis", return_value={"success": False, "msg": "stop"}) as mock_ta:
+        qe.run_turn_analyzer_backend("USDCNH", lookahead_days=120, schedule_mode="full", bfix_cut="BGN")
+    assert mock_ta.call_args.kwargs.get("allow_ingest") is False
+
+    fake_scanner = MagicMock()
+    fake_scanner.run_analysis.return_value = pd.DataFrame()
+    fake_scanner.spot = None
+    with patch.object(fpe_mod, "ForwardScanner", return_value=fake_scanner):
+        res = fpe_mod.FXPointsEngine().get_turn_analysis(pair="USDCNH", allow_ingest=False)
+    assert res["success"] is False
+    fake_scanner.run_analysis.assert_called_once_with(allow_ingest=False)
+
+    mock_engine = MagicMock()
+    mock_engine.fetch_rates.return_value = ({}, "none")
+    with patch("src.analytics.engines.rates_curve_engine.RatesCurveEngine", return_value=mock_engine):
+        fs_mod.fetch_curve_for_ccy("USD", include_live_bbg=False)
+        assert mock_engine.fetch_rates.call_args.kwargs.get("include_live_bbg") is False
+        mock_engine.reset_mock()
+        fpe_mod.FXPointsEngine._resolve_benchmark_rates("USDCNH", include_live_bbg=False)
+        assert mock_engine.fetch_rates.call_args.kwargs.get("include_live_bbg") is False

@@ -107,11 +107,14 @@ def _add_unavailable_annotation(fig: go.Figure, message: str, yaxis_title: str) 
         yref="paper",
         x=0.5,
         y=0.5,
+        xanchor="center",
+        yanchor="middle",
+        align="center",
         showarrow=False,
-        font=dict(size=12, color="#b45309"),
+        font=dict(size=11, color="#b45309"),
     )
     fig.update_layout(
-        margin=dict(l=40, r=20, t=20, b=30),
+        margin=dict(l=20, r=20, t=20, b=20),
         xaxis=dict(visible=False),
         yaxis=dict(visible=False, title=yaxis_title),
         template="plotly_white",
@@ -1167,7 +1170,7 @@ def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
     else:
         _add_unavailable_annotation(
             fig3,
-            "UNAVAILABLE — MAS FX Swap Roll Wall feed not populated in Unified DAO",
+            "UNAVAILABLE — MAS FX Swap Roll Wall<br>feed not populated in Unified DAO",
             "Maturity Volume (USD M)",
         )
 
@@ -1186,7 +1189,7 @@ def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
     else:
         _add_unavailable_annotation(
             fig4,
-            "UNAVAILABLE — MAS Bill Issuance vs Maturity Pipeline feed not populated in Unified DAO",
+            "UNAVAILABLE — MAS Bill Issuance vs Maturity Pipeline<br>feed not populated in Unified DAO",
             "Net Drainage (SGD M)",
         )
 

@@ -98,7 +98,11 @@ def test_singapore_rates_provenance_annotations_and_staging() -> None:
     _, liq_banner, _, _, _, _, _, fig3, fig4 = out
     assert "DEGRADED" in _dump(liq_banner)
     assert "UNAVAILABLE — MAS FX Swap Roll Wall" in fig3.layout.annotations[0].text
+    assert "<br>" in fig3.layout.annotations[0].text
+    assert fig3.layout.annotations[0].align == "center"
     assert "UNAVAILABLE — MAS Bill Issuance vs Maturity Pipeline" in fig4.layout.annotations[0].text
+    assert "<br>" in fig4.layout.annotations[0].text
+    assert fig4.layout.annotations[0].align == "center"
     assert len(fig3.data) == 0
     assert len(fig4.data) == 0
 

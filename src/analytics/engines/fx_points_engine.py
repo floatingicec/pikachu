@@ -303,6 +303,7 @@ class FXPointsEngine:
         pair: str,
         base_rate: float | None = None,
         quote_rate: float | None = None,
+        include_live_bbg: bool = True,
     ) -> tuple[float, float]:
         """Resolve annualized decimal deposit/OIS benchmark yields via RatesCurveEngine."""
         from src.analytics.engines.rates_curve_engine import RatesCurveEngine
@@ -314,7 +315,7 @@ class FXPointsEngine:
         def _pick_rate(ccy: str, fallback: float) -> float:
             try:
                 pillars, _ = engine.fetch_rates(
-                    ccy, include_live_bbg=True, allow_static_fallback=True, max_tenor_years=1.0
+                    ccy, include_live_bbg=include_live_bbg, allow_static_fallback=True, max_tenor_years=1.0
                 )
                 for key in ("3M", "1M", "1W", "6M", "1Y"):
                     if key in pillars and pillars[key] is not None:
@@ -516,6 +517,7 @@ class FXPointsEngine:
         meetings: list[dict[str, Any]] | None = None,
         turns: list[dict[str, Any]] | None = None,
         schedule_mode: str = "calendar",
+        allow_ingest: bool = True,
     ) -> dict[str, Any]:
         """
         Generates a day-by-day FX forward points ladder with explicit flags and visual indicators
@@ -546,7 +548,7 @@ class FXPointsEngine:
                 "msg": f"{DataStatus.UNAVAILABLE.value}: Live FX spot unavailable for {pair}.",
             }
         if base_rate is None or quote_rate is None:
-            base_rate, quote_rate = self._resolve_benchmark_rates(pair, base_rate, quote_rate)
+            base_rate, quote_rate = self._resolve_benchmark_rates(pair, base_rate, quote_rate, include_live_bbg=allow_ingest)
 
         # Call canonical ladder pricer
         ladder_records = FXForwardPricer.build_daily_points_ladder(
@@ -785,7 +787,13 @@ class FXPointsEngine:
         if resolved_spot is None:
             try:
                 scanner = ForwardScanner(ccy_pair=clean_pair)
-                df_fwd = scanner.run_analysis()
+                if allow_ingest:
+                    df_fwd = scanner.run_analysis()
+                else:
+                    try:
+                        df_fwd = scanner.run_analysis(allow_ingest=False)
+                    except TypeError:
+                        df_fwd = scanner.run_analysis()
                 if getattr(scanner, "spot", None):
                     resolved_spot = float(scanner.spot)
                 raw_as_of = getattr(scanner, "as_of_date", None)
@@ -936,6 +944,7 @@ class FXPointsEngine:
             quote_rate=quote_rate,
             turns=resolved_turns,
             schedule_mode=schedule_mode,
+            allow_ingest=allow_ingest,
         )
         df_ladder = ladder_res.get("df_ladder", pd.DataFrame())
         fig_ladder = ladder_res.get("fig_ladder")

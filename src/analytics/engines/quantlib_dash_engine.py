@@ -174,6 +174,7 @@ def run_turn_analyzer_backend(
     use_asia_tn_window=False,
     window_agg='median',
     strict_bfix=False,
+    allow_ingest=False,
 ):
     from src.analytics.engines.fx_points_engine import FXPointsEngine
     from src.data.fx_bfix_windows import resolve_ui_bfix_cut
@@ -193,6 +194,7 @@ def run_turn_analyzer_backend(
         use_asia_tn_window=eff_win,
         window_agg=window_agg,
         strict_bfix=strict_bfix,
+        allow_ingest=allow_ingest,
     )
     if not res.get('success'):
         return {'success': False, 'msg': res.get('msg', 'Turn analysis failed.')}

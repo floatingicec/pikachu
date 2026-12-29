@@ -95,13 +95,13 @@ def _parse_pair(pair: str) -> Tuple[str, str]:
     return pair[:3], pair[3:]
 
 
-def fetch_curve_for_ccy(ccy: str):
+def fetch_curve_for_ccy(ccy: str, include_live_bbg: bool = True):
     """Fetch canonical base/benchmark rate curve via the project's shared RatesCurveEngine."""
     from src.analytics.engines.rates_curve_engine import RatesCurveEngine
 
     pillars, source = RatesCurveEngine().fetch_rates(
         ccy,
-        include_live_bbg=True,
+        include_live_bbg=include_live_bbg,
         allow_static_fallback=True,
         max_tenor_years=5.0,
     )
@@ -221,7 +221,7 @@ class ForwardScanner:
             name="Turn Type",
         )
 
-    def _load_canonical_forward_snapshot(self):
+    def _load_canonical_forward_snapshot(self, allow_ingest: bool = True):
         """Fallback reader for canonical fx_forwards snapshots via Unified DAO."""
         try:
             from datetime import date as _date
@@ -254,8 +254,8 @@ class ForwardScanner:
             ]).drop_duplicates("ticker").set_index("ticker")
             hist_pts = df_fx.pivot_table(index="quote_date", columns="ticker", values="pips", aggfunc="last").sort_index()
             hist_spot = df_fx.groupby("quote_date")["spot_implied"].median().sort_index().to_frame(name=self.spot_ticker)
-            base_dict = fetch_curve_for_ccy(self.base_ccy)
-            quote_dict = fetch_curve_for_ccy(self.quote_ccy)
+            base_dict = fetch_curve_for_ccy(self.base_ccy, include_live_bbg=allow_ingest)
+            quote_dict = fetch_curve_for_ccy(self.quote_ccy, include_live_bbg=allow_ingest)
             if base_dict:
                 self.as_of_date = snap_date
                 self.data_source = "canonical_fx_forwards"
@@ -315,14 +315,14 @@ class ForwardScanner:
                 hist_pts = hist_pts.loc[:, ~hist_pts.columns.duplicated()]
                 hist_spot = df[[self.spot_ticker]].dropna()
                 hist_quote = df[[quote_ticker]].dropna() if quote_ticker and quote_ticker in df.columns else None
-                base_dict = fetch_curve_for_ccy(self.base_ccy)
-                quote_dict = fetch_curve_for_ccy(self.quote_ccy)
+                base_dict = fetch_curve_for_ccy(self.base_ccy, include_live_bbg=allow_ingest)
+                quote_dict = fetch_curve_for_ccy(self.quote_ccy, include_live_bbg=allow_ingest)
                 if base_dict:
                     self.as_of_date = last_dt
                     self.dao_source = str(res.source or "canonical_db")
                     self.data_source = "bloomberg" if "bloomberg" in self.dao_source.lower() else "canonical_daily_prices"
                     return curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, hist_quote
-        canonical_res = self._load_canonical_forward_snapshot()
+        canonical_res = self._load_canonical_forward_snapshot(allow_ingest=allow_ingest)
         if canonical_res is not None:
             return canonical_res
         raise ValueError(f"No DAO market data available for {self.pair} ({self.base_ccy}/{self.quote_ccy})")
@@ -384,10 +384,10 @@ class ForwardScanner:
             return 'FLATTENER'
         return 'NEUTRAL'
 
-    def run_analysis(self):
+    def run_analysis(self, allow_ingest: bool = True):
         # 1-hour cache key to prevent repetitive Bloomberg fetches during session interaction
         import datetime as dt_mod
-        cache_key = (self.pair, self.imply_leg, dt_mod.date.today(), dt_mod.datetime.now().hour)
+        cache_key = (self.pair, self.imply_leg, dt_mod.date.today(), dt_mod.datetime.now().hour, bool(allow_ingest))
         if cache_key in _run_analysis_cache:
             logger.info(f"Returning cached run_analysis for {self.pair}")
             cached_res = _run_analysis_cache[cache_key]
@@ -400,7 +400,7 @@ class ForwardScanner:
             self.data_source = cached_res.get('data_source', 'cached')
             return self.df_res
 
-        curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, hist_quote = self._fetch_data()
+        curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, hist_quote = self._fetch_data(allow_ingest=allow_ingest)
 
         logger.info(f"Building {self.base_rate_name} OIS Curve via QuantLib...")
         base_curve, base_handle = ql_rates.create_ois_curve(base_dict, benchmark=self.base_rate_name)
