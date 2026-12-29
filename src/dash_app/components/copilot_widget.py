@@ -287,22 +287,38 @@ def _render_session_list(
     return cards
 
 
-def render_copilot_drawer(
-    initial_sessions: Optional[List[Dict[str, Any]]] = None,
-    active_session_id: Optional[str] = None,
-    initial_messages: Optional[List[Dict[str, Any]]] = None,
-) -> dmc.Drawer:
-    """Render the slide-out drawer containing the Copilot chat workspace and session management UI."""
+def _render_copilot_profile_badges() -> List[Any]:
+    """Render live active (and optional backup) LLM profile badges for the Copilot drawer header."""
     active_profile = get_active_profile()
     backup_profile = get_backup_profile()
 
-    provider = active_profile.get("provider", "custom").upper()
+    provider = str(active_profile.get("provider", "custom")).upper()
     model = active_profile.get("model", "Active Profile")
 
-    backup_badges = []
-    if backup_profile:
+    badges: List[Any] = [
+        dmc.Tooltip(
+            label="Active LLM Profile. Click to manage profiles.",
+            withArrow=True,
+            children=[
+                dmc.Anchor(
+                    href="/llm-profiles",
+                    style={"textDecoration": "none"},
+                    children=[
+                        dmc.Badge(
+                            f"⭐ {provider} / {model}",
+                            variant="gradient",
+                            gradient={"from": "teal", "to": "lime", "deg": 105},
+                            size="sm",
+                            style={"cursor": "pointer"},
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    ]
+    if backup_profile and backup_profile.get("name") != active_profile.get("name"):
         b_model = backup_profile.get("model", "Backup")
-        backup_badges.append(
+        badges.append(
             dmc.Tooltip(
                 label=f"Backup Failover Engine: {backup_profile.get('name')}",
                 withArrow=True,
@@ -316,7 +332,15 @@ def render_copilot_drawer(
                 ],
             )
         )
+    return badges
 
+
+def render_copilot_drawer(
+    initial_sessions: Optional[List[Dict[str, Any]]] = None,
+    active_session_id: Optional[str] = None,
+    initial_messages: Optional[List[Dict[str, Any]]] = None,
+) -> dmc.Drawer:
+    """Render the slide-out drawer containing the Copilot chat workspace and session management UI."""
     # Header with active profile metadata and session controls
     header_content = dmc.Group(
         justify="space-between",
@@ -334,28 +358,11 @@ def render_copilot_drawer(
             dmc.Group(
                 gap="xs",
                 children=[
-                    dmc.Tooltip(
-                        label="Active LLM Profile. Click to manage profiles.",
-                        withArrow=True,
-                        children=[
-                            dmc.Anchor(
-                                href="/llm-profiles",
-                                style={"textDecoration": "none"},
-                                children=[
-                                    dmc.Badge(
-                                        f"⭐ {provider} / {model}",
-                                        variant="gradient",
-                                        gradient={"from": "teal", "to": "lime", "deg": 105},
-                                        size="sm",
-                                        style={"cursor": "pointer"},
-                                    ),
-                                ],
-                            ),
-                        ],
+                    dmc.Group(
+                        id="copilot-profile-badges",
+                        gap="xs",
+                        children=_render_copilot_profile_badges(),
                     ),
-                ]
-                + backup_badges
-                + [
                     dmc.Button(
                         "+ New Chat",
                         id="copilot-new-chat-btn",
@@ -568,6 +575,17 @@ def render_copilot_widget() -> html.Div:
 # ---------------------------------------------------------------------------
 # Dash Callbacks for Copilot Interaction, Sessions & Global Action Bus
 # ---------------------------------------------------------------------------
+
+@callback(
+    Output("copilot-profile-badges", "children"),
+    Input("copilot-drawer", "opened"),
+    Input("url", "pathname"),
+    prevent_initial_call=True,
+)
+def refresh_copilot_profile_badges(drawer_opened: Optional[bool], pathname: Optional[str], **_kwargs: Any):
+    """Refresh active/backup LLM profile badges whenever the drawer opens or route changes."""
+    return _render_copilot_profile_badges()
+
 
 @callback(
     Output("copilot-drawer", "opened"),

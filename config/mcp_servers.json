@@ -1,0 +1,27 @@
+[
+  {
+    "name": "perplexity_mcp",
+    "enabled": false,
+    "transport": "http",
+    "url": "http://127.0.0.1:8060/mcp",
+    "headers": {
+      "Authorization": "Bearer ${PERPLEXITY_API_KEY}"
+    },
+    "prefix": "pplx_",
+    "timeout_seconds": 25.0,
+    "allow_tools": [],
+    "deny_tools": []
+  },
+  {
+    "name": "pikachu_quant_local",
+    "enabled": false,
+    "transport": "stdio",
+    "command": ["python", "run_mcp_server.py"],
+    "cwd": ".",
+    "env": {},
+    "prefix": "pqmcp_",
+    "timeout_seconds": 25.0,
+    "allow_tools": [],
+    "deny_tools": []
+  }
+]

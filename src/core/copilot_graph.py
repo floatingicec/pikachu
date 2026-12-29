@@ -33,6 +33,7 @@ from src.core.copilot_ui_tools import (
 )
 from src.core.llm_profiles import get_active_profile, profile_to_provider_config
 from src.core.llm_tools import get_registry
+from src.core.tool_schema import json_schema_to_pydantic as _json_schema_to_pydantic
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,17 @@ COPILOT_SYSTEM_PROMPT = (
     "3. Running headless backtest scorecards directly in chat (using run_backtest — supports strategy='carry' "
     "with horizon='1W'|'2W'|'1M'|'3M', start_date, end_date, slippage_bps).\n"
     "4. Generating interactive charts inside the chat (plot_quick_chart, plot_backtest_attribution, plot_backtest_equity_curve).\n"
-    "5. Triggering notifications (trigger_alert_modal) and querying DAO tables, FX rates, macro series, and QuantLib option prices.\n\n"
+    "5. Triggering notifications (trigger_alert_modal) and querying DAO-centralized intelligence:\n"
+    "   - Market & reference data: ALWAYS use get_latest_quotes, load_series, get_fx_rate, get_reference_data, and fetch_economics "
+    "(all backed by UnifiedDAO, which auto-fetches from governed upstream providers on DB miss/stale — never bypass DAO).\n"
+    "   - Institutional research & news: use search_research_rag / get_macro_themes for internal sell-side research "
+    "(with automatic DAO web fallback when local vault misses), and web_research_perplexity for live/breaking public news "
+    "(never send confidential portfolio holdings into web search).\n"
+    "   - Quant & ledger tools: query_db, list_tables, run_signal_radar, price_option, run_event_study, initiate_paper_trade.\n"
+    "6. Dynamic 2-step orchestration for specialized project engines across 9 domains "
+    "(fx, vol, rates, macro, risk, portfolio, backtest, signals, agents):\n"
+    "   - Step 1: Call discover_capabilities(query=..., domain=...) to find matching engine IDs and required parameters.\n"
+    "   - Step 2: Call invoke_capability(capability_id=..., params={...}) to run the DAO-first zero-mock engine.\n\n"
     "Zero-Mock Rule: Never invent metrics, returns, or Sharpe ratios. If a tool reports DataStatus.UNAVAILABLE, state that clearly.\n"
     "When a user asks to view a page (e.g. 'Take me to Backtesting', 'Show Rates RV'), call navigate_to_tab.\n"
     "Be concise, analytical, and professional."
@@ -59,40 +70,6 @@ COPILOT_SYSTEM_PROMPT = (
 # ---------------------------------------------------------------------------
 # Tool Registry Integration
 # ---------------------------------------------------------------------------
-
-_JSON_SCHEMA_TYPE_MAP: Dict[str, Any] = {
-    "string": str,
-    "integer": int,
-    "number": float,
-    "boolean": bool,
-    "object": Dict[str, Any],
-    "array": List[Any],
-}
-
-
-def _json_schema_to_pydantic(tool_name: str, parameters: Optional[Dict[str, Any]]) -> type[BaseModel]:
-    """Build a strict Pydantic v2 args_schema from a ToolDefinition JSON Schema object."""
-    schema = parameters if isinstance(parameters, dict) else {}
-    props = schema.get("properties", {}) if isinstance(schema.get("properties"), dict) else {}
-    required = set(schema.get("required", []) or [])
-    field_defs: Dict[str, Any] = {}
-
-    for prop_name, prop_spec in props.items():
-        spec = prop_spec if isinstance(prop_spec, dict) else {}
-        base_type = _JSON_SCHEMA_TYPE_MAP.get(str(spec.get("type", "")).lower(), Any)
-        desc = str(spec.get("description", "") or "")
-        if prop_name in required and "default" not in spec:
-            field_defs[prop_name] = (base_type, Field(..., description=desc))
-        elif "default" in spec:
-            default_val = spec["default"]
-            field_type = base_type if default_val is not None else Optional[base_type]
-            field_defs[prop_name] = (field_type, Field(default=default_val, description=desc))
-        else:
-            field_defs[prop_name] = (Optional[base_type], Field(default=None, description=desc))
-
-    safe_cls = "".join(part.capitalize() for part in str(tool_name).split("_")) or "Tool"
-    return create_model(f"{safe_cls}ToolInput", **field_defs)
-
 
 def _backend_tool_to_langchain(tool_def) -> StructuredTool:
     """Convert an internal Pikachu ToolDefinition to a LangChain StructuredTool with typed schema."""
@@ -110,8 +87,8 @@ def _backend_tool_to_langchain(tool_def) -> StructuredTool:
     )
 
 
-def build_copilot_tools() -> List[BaseTool]:
-    """Combine frontend UI mutation tools with backend quantitative tools."""
+def build_copilot_tools(include_mcp: bool = True) -> List[BaseTool]:
+    """Combine frontend UI mutation tools, backend DAO tools, and optional external MCP tools."""
     tools: List[BaseTool] = list(COPILOT_UI_TOOLS)
 
     # Exclude legacy navigate_to_tab from backend registry to prevent duplicate name conflict
@@ -124,6 +101,15 @@ def build_copilot_tools() -> List[BaseTool]:
     except Exception as exc:
         logger.warning(f"Error loading backend tools for Copilot: {exc}")
 
+    if include_mcp:
+        try:
+            from src.core.mcp_client import get_mcp_client_manager
+
+            existing = {t.name for t in tools}
+            tools.extend(get_mcp_client_manager().load_langchain_tools(existing_names=existing))
+        except Exception as exc:
+            logger.warning(f"Error loading external MCP tools for Copilot: {exc}")
+
     return tools
 
 
@@ -135,24 +121,44 @@ def get_chat_model(config_or_profile: Optional[Dict[str, Any]] = None):
     """Instantiate a LangChain chat model based on the active profile or provided config."""
     if config_or_profile is None:
         profile = get_active_profile()
+        cfg = profile_to_provider_config(profile)
+        provider = str(cfg.provider or "custom").lower().strip()
+        model_name = cfg.model
+        temperature = float(cfg.temperature)
+        max_tokens = int(cfg.max_tokens) if cfg.max_tokens else None
+        base_url = (cfg.base_url or "").strip() or None
+        api_key = (cfg.api_key or "").strip() or None
     else:
         profile = config_or_profile
-
-    provider = str(profile.get("provider", "custom")).lower()
-    model_name = profile.get("model", "")
-    temperature = float(profile.get("temperature", 0.2))
-    base_url = profile.get("base_url", "").strip() or None
-    api_key = profile.get("api_key", "").strip() or None
+        raw_provider = str(profile.get("provider", "custom")).lower().strip()
+        if raw_provider == "siliconflow":
+            cfg = profile_to_provider_config(profile)
+            provider = str(cfg.provider or "siliconflow").lower().strip()
+            model_name = cfg.model
+            temperature = float(cfg.temperature)
+            max_tokens = int(cfg.max_tokens) if cfg.max_tokens else None
+            base_url = (cfg.base_url or "").strip() or None
+            api_key = (cfg.api_key or "").strip() or None
+        else:
+            provider = raw_provider
+            model_name = profile.get("model", "")
+            temperature = float(profile.get("temperature", 0.2))
+            raw_max_tokens = profile.get("max_tokens")
+            max_tokens = int(raw_max_tokens) if raw_max_tokens else None
+            base_url = str(profile.get("base_url") or "").strip() or None
+            api_key = str(profile.get("api_key") or "").strip() or None
 
     # Check environment variable if profile key is blank
     if not api_key:
         env_map = {
             "openai": "OPENAI_API_KEY",
             "deepseek": "DEEPSEEK_API_KEY",
+            "siliconflow": "SILICONFLOW_API_KEY",
             "anthropic": "ANTHROPIC_API_KEY",
             "groq": "GROQ_API_KEY",
             "gemini": "GEMINI_API_KEY",
             "minimax": "MINIMAX_API_KEY",
+            "perplexity": "PERPLEXITY_API_KEY",
             "litellm": "LITELLM_API_KEY",
         }
         env_var = env_map.get(provider)
@@ -178,12 +184,16 @@ def get_chat_model(config_or_profile: Optional[Dict[str, Any]] = None):
         else:
             if provider == "deepseek":
                 base_url = "https://api.deepseek.com/v1"
+            elif provider == "siliconflow":
+                base_url = "https://api.siliconflow.cn/v1"
             elif provider == "groq":
                 base_url = "https://api.groq.com/openai/v1"
             elif provider == "ollama":
                 base_url = "http://localhost:11434/v1"
             elif provider == "minimax":
                 base_url = "https://api.minimax.chat/v1"
+            elif provider == "perplexity":
+                base_url = "https://api.perplexity.ai"
 
         default_headers: Dict[str, str] = {
             "User-Agent": "Pikachu-Quant/1.0",
@@ -195,14 +205,17 @@ def get_chat_model(config_or_profile: Optional[Dict[str, Any]] = None):
             else:
                 logger.warning("CF_AIG_AUTHORIZATION env var is not set; omitting cf-aig-authorization header.")
 
-        return ChatOpenAI(
-            model=model_name,
-            temperature=temperature,
-            base_url=base_url,
-            api_key=api_key or "sk-dummy",
-            default_headers=default_headers,
-            http_client=build_openai_compatible_http_client(base_url, timeout=30.0),
-        )
+        kwargs: Dict[str, Any] = {
+            "model": model_name,
+            "temperature": temperature,
+            "base_url": base_url,
+            "api_key": api_key or "sk-dummy",
+            "default_headers": default_headers,
+            "http_client": build_openai_compatible_http_client(base_url, timeout=30.0),
+        }
+        if max_tokens and max_tokens > 0:
+            kwargs["max_tokens"] = max_tokens
+        return ChatOpenAI(**kwargs)
 
 
 # ---------------------------------------------------------------------------

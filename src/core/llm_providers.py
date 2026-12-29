@@ -90,8 +90,10 @@ PROVIDER_MODELS: Dict[str, List[str]] = {
     "gemini":    ["gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash"],
     "groq":      ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"],
     "deepseek":  ["deepseek-chat", "deepseek-reasoner"],
+    "siliconflow": ["deepseek-ai/DeepSeek-V4.1-Flash"],
     "ollama":    ["llama3.2", "qwen2.5", "mistral", "phi4"],
     "minimax":   ["MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2.5", "MiniMax-M2.5-highspeed", "M2-her"],
+    "perplexity": ["sonar-pro", "sonar", "sonar-reasoning-pro", "sonar-deep-research"],
     "custom":    [],
 }
 
@@ -102,8 +104,10 @@ PROVIDER_BASE_URLS: Dict[str, str] = {
     "gemini":    "https://generativelanguage.googleapis.com/v1beta/openai",
     "groq":      "https://api.groq.com/openai/v1",
     "deepseek":  "https://api.deepseek.com/v1",
+    "siliconflow": "https://api.siliconflow.cn/v1",
     "ollama":    "http://localhost:11434/v1",
     "minimax":   "https://api.minimax.io/v1",
+    "perplexity": "https://api.perplexity.ai",
     "custom":    "",
 }
 
@@ -121,13 +125,17 @@ def load_provider_config(provider: str, model: str = "",
         "gemini":    "GEMINI_API_KEY",
         "groq":      "GROQ_API_KEY",
         "deepseek":  "DEEPSEEK_API_KEY",
+        "siliconflow": "SILICONFLOW_API_KEY",
         "ollama":    "",   # no key needed
         "minimax":   "MINIMAX_API_KEY",
+        "perplexity": "PERPLEXITY_API_KEY",
         "custom":    "",
     }
     env_urls = {
+        "siliconflow": "SILICONFLOW_BASE_URL",
         "ollama":  "OLLAMA_BASE_URL",
         "minimax": "MINIMAX_BASE_URL",
+        "perplexity": "PERPLEXITY_BASE_URL",
     }
 
     if provider == "custom":
@@ -212,7 +220,7 @@ def explain_provider_error_body(body: str) -> str:
 def normalize_openai_compatible_base_url(base_url: str) -> str:
     clean = (base_url or "").strip().rstrip("/")
     # Auto-upgrade public domain HTTP URLs that enforce HTTPS redirects to avoid 301 POST-to-GET 405 errors
-    if clean.startswith("http://") and ("rosematcha.cc" in clean or "openai.com" in clean or "deepseek.com" in clean):
+    if clean.startswith("http://") and ("rosematcha.cc" in clean or "openai.com" in clean or "deepseek.com" in clean or "siliconflow.cn" in clean):
         clean = "https://" + clean[7:]
     if "rosematcha.cc/antigravity/v1" in clean:
         clean = clean.replace("/antigravity/v1", "/v1")

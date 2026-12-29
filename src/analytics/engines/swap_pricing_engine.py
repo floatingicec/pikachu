@@ -138,39 +138,67 @@ def _build_ois_index(
     )
 
 
+_INDEX_STUB_CACHE: Dict[str, ql.Index] = {}
+
+
 def _get_ibor_index_name(conv: CurveConvention) -> str:
     if conv.currency == "EUR" and conv.ibor_tenor_months == 6:
-        return ql.Euribor6M().name()
-    return ql.IborIndex(
-        conv.ibor_index_name,
-        ql.Period(conv.ibor_tenor_months, ql.Months),
-        conv.settlement_days,
-        _resolve_currency(conv.currency),
-        _resolve_calendar(conv.calendar_name),
-        ql.ModifiedFollowing,
-        False,
-        _resolve_day_counter(conv.float_day_count),
-    ).name()
+        idx = ql.Euribor6M()
+    else:
+        idx = ql.IborIndex(
+            conv.ibor_index_name,
+            ql.Period(conv.ibor_tenor_months, ql.Months),
+            conv.settlement_days,
+            _resolve_currency(conv.currency),
+            _resolve_calendar(conv.calendar_name),
+            ql.ModifiedFollowing,
+            False,
+            _resolve_day_counter(conv.float_day_count),
+        )
+    name = idx.name()
+    _INDEX_STUB_CACHE[name] = idx
+    return name
 
 
 @contextmanager
 def _preserve_index_history(index_names: Iterable[str]) -> Iterator[None]:
     """Snapshot and restore QuantLib global IndexManager histories on exit."""
     im = ql.IndexManager.instance()
-    snapshots: Dict[str, Optional[Tuple[List[ql.Date], List[float]]]] = {}
-    for name in dict.fromkeys(index_names):
-        if im.hasHistory(name):
-            hist = im.getHistory(name)
-            snapshots[name] = (list(hist.dates()), list(hist.values()))
-        else:
-            snapshots[name] = None
+    names = list(dict.fromkeys(index_names))
+    if hasattr(im, "hasHistory"):
+        snapshots: Dict[str, Optional[Tuple[List[ql.Date], List[float]]]] = {}
+        for name in names:
+            if im.hasHistory(name):
+                hist = im.getHistory(name)
+                snapshots[name] = (list(hist.dates()), list(hist.values()))
+            else:
+                snapshots[name] = None
+        try:
+            yield
+        finally:
+            for name, snap in snapshots.items():
+                im.clearHistory(name)
+                if snap is not None and snap[0]:
+                    im.setHistory(name, ql.RealTimeSeries(snap[0], snap[1]))
+        return
+
+    # QuantLib >= 1.43 removed IndexManager.hasHistory/getHistory/clearHistory/setHistory.
+    idx_snapshots: List[Tuple[ql.Index, Optional[Tuple[List[ql.Date], List[float]]]]] = []
+    for name in names:
+        idx = _INDEX_STUB_CACHE.get(name)
+        if idx is None:
+            continue
+        ts = idx.timeSeries()
+        dates = list(ts.dates())
+        vals = list(ts.values())
+        idx_snapshots.append((idx, (dates, vals) if dates else None))
     try:
         yield
     finally:
-        for name, snap in snapshots.items():
-            im.clearHistory(name)
+        for idx, snap in idx_snapshots:
+            idx.clearFixings()
             if snap is not None and snap[0]:
-                im.setHistory(name, ql.RealTimeSeries(snap[0], snap[1]))
+                idx.addFixings(snap[0], snap[1], True)
 
 
 def _build_ibor_index(

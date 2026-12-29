@@ -1200,6 +1200,62 @@ class _ReferenceNamespace:
         )
 
 
+_DATASET_REFRESH_PREFIXES: tuple[str, ...] = (
+    "free.fred",
+    "free.ken_french",
+    "free.sec_edgar",
+    "free.shiller",
+    "free.us_treasury",
+    "free.kaggle",
+    "free.crypto",
+    "free.finra",
+    "free.cftc_cot",
+    "free.lse_options_chain",
+    "macro.china.property",
+    "macro.china.fiscal",
+    "macro.china.provincial_fiscal",
+)
+_REFRESH_SYMBOL_FILTER_KEYS: tuple[str, ...] = (
+    "series_id",
+    "ticker",
+    "symbol",
+    "contract_code",
+    "tenor",
+    "symbols",
+)
+
+
+def _resolve_dataset_refresh_target(
+    dataset_id: str,
+    filters: Mapping[str, object] | None,
+) -> tuple[str, tuple[str, ...]]:
+    """Map view dataset IDs to parent refresh contracts and extract symbol hints from filters."""
+    clean_id = str(dataset_id or "").strip()
+    refresh_id = clean_id
+    for prefix in _DATASET_REFRESH_PREFIXES:
+        if clean_id == prefix or clean_id.startswith(f"{prefix}."):
+            refresh_id = prefix
+            break
+    symbols: list[str] = []
+    if isinstance(filters, Mapping):
+        for key in _REFRESH_SYMBOL_FILTER_KEYS:
+            val = filters.get(key)
+            if val is None:
+                continue
+            if isinstance(val, str):
+                text = val.strip()
+                if text:
+                    symbols.append(text)
+            elif isinstance(val, (list, tuple, set)):
+                for item in val:
+                    text = str(item or "").strip()
+                    if text:
+                        symbols.append(text)
+            if symbols:
+                break
+    return refresh_id, tuple(dict.fromkeys(symbols))
+
+
 class _DatasetNamespace:
     """Stored analytical and derived datasets."""
 
@@ -1304,8 +1360,10 @@ class _DatasetNamespace:
         if not dispatched and (is_stale or result.status == DataStatus.UNAVAILABLE or result.data is None or result.data.empty):
             if admin is not None and policy != AccessPolicy.BACKTEST:
                 try:
+                    eff_filters = request.filters if isinstance(request, DatasetRequest) else filters
+                    refresh_ds, refresh_syms = _resolve_dataset_refresh_target(req_dataset_id, eff_filters)
                     # Attempt an on-demand governed refresh on backend providers
-                    refresh_job = admin.refresh(dataset_id=req_dataset_id, force=True)
+                    refresh_job = admin.refresh(dataset_id=refresh_ds, symbols=refresh_syms, force=True)
                     if refresh_job is not None:
                         # Re-read newly ingested canonical data
                         second_result = self._get_service().load(request, filters=filters)
@@ -2224,6 +2282,71 @@ class _ResearchNamespace:
                 warnings=(DataWarning(code="TOPICAL_DIGEST_FAILED", message=str(exc), severity="warning"),),
             )
 
+    def web_search(
+        self,
+        query: str,
+        *,
+        model: str = "sonar-pro",
+        recency: str | None = "week",
+        domains: Sequence[str] | None = None,
+        allow_live: bool = True,
+        cache_ttl: int = 900,
+        policy: AccessPolicy | None = None,
+        provider: object | None = None,
+    ) -> DataResult[dict[str, object]]:
+        """Run governed live web intelligence via Perplexity Sonar with TTL cache & BACKTEST guard."""
+        from .context import get_current_context
+        from .providers.perplexity import get_perplexity_provider
+
+        retrieved_at = datetime.now(timezone.utc)
+        ctx = get_current_context()
+        eff_allow_live = bool(allow_live)
+        if policy is AccessPolicy.BACKTEST or (ctx is not None and ctx.policy is AccessPolicy.BACKTEST):
+            eff_allow_live = False
+        prov = provider if provider is not None else get_perplexity_provider()
+        try:
+            res = prov.search(
+                query,
+                model=model,
+                recency=recency,
+                domains=domains,
+                allow_live=eff_allow_live,
+                cache_ttl=cache_ttl,
+            )
+            source_tag = "perplexity_cache" if res.cached else f"perplexity:{res.model}"
+            return DataResult(
+                data={
+                    "query": res.query,
+                    "model": res.model,
+                    "answer": res.answer,
+                    "citations": list(res.citations),
+                    "cached": res.cached,
+                },
+                status=DataStatus.VALID,
+                source=source_tag,
+                as_of=res.retrieved_at,
+                retrieved_at=res.retrieved_at,
+                sla_status="ON_TIME",
+                coverage=1.0,
+                dataset_id="research.web.perplexity",
+            )
+        except Exception as exc:
+            return DataResult(
+                data=None,
+                status=DataStatus.UNAVAILABLE,
+                source="perplexity",
+                retrieved_at=retrieved_at,
+                sla_status="UNKNOWN",
+                dataset_id="research.web.perplexity",
+                warnings=(
+                    DataWarning(
+                        code="PERPLEXITY_WEB_UNAVAILABLE",
+                        message=str(exc),
+                        severity="warning",
+                    ),
+                ),
+            )
+
     def search(
         self,
         query: str,
@@ -2234,8 +2357,11 @@ class _ResearchNamespace:
         strategist_id: str | None = None,
         half_life_days: float = 90.0,
         synthesize_with_llm: bool = True,
+        allow_web_fallback: bool = False,
+        web_model: str = "sonar-pro",
+        web_recency: str | None = "week",
     ) -> DataResult[object]:
-        """Run canonical 4-stage RAG retrieval through the DAO with explicit source provenance."""
+        """Run canonical 4-stage RAG retrieval through the DAO with optional Perplexity fallback."""
         retrieved_at = datetime.now(timezone.utc)
         vector_index = None
         try:
@@ -2258,6 +2384,27 @@ class _ResearchNamespace:
                 topic=topic,
                 strategist_id=strategist_id,
             )
+            if not resp.citations and allow_web_fallback:
+                web_res = self.web_search(query, model=web_model, recency=web_recency)
+                if web_res.status in {DataStatus.VALID, DataStatus.DEGRADED} and web_res.data:
+                    setattr(resp, "web_fallback", web_res.data)
+                    return DataResult(
+                        data=resp,
+                        status=DataStatus.DEGRADED,
+                        source=f"research_rag+{web_res.source}",
+                        as_of=web_res.as_of or retrieved_at,
+                        retrieved_at=retrieved_at,
+                        sla_status="ON_TIME",
+                        coverage=1.0,
+                        dataset_id="research.rag.search",
+                        warnings=(
+                            DataWarning(
+                                code="RESEARCH_RAG_WEB_FALLBACK",
+                                message="No local research RAG hits; fell back to Perplexity live web intelligence.",
+                                severity="warning",
+                            ),
+                        ),
+                    )
             return DataResult(
                 data=resp,
                 status=DataStatus.VALID if resp.citations else DataStatus.DEGRADED,

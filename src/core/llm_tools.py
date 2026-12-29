@@ -145,27 +145,70 @@ def _tool_list_tables(args: Dict) -> str:
     return "\n".join(lines)
 
 
+def _parse_symbol_list(raw: Any) -> List[str]:
+    """Parse comma-separated strings or sequences into deduplicated non-empty symbols."""
+    items: List[str] = []
+    if isinstance(raw, str):
+        items = [part.strip() for part in raw.split(",")]
+    elif isinstance(raw, (list, tuple, set)):
+        items = [str(part).strip() for part in raw]
+    elif raw is not None:
+        items = [str(raw).strip()]
+    return list(dict.fromkeys(sym for sym in items if sym))
+
+
+def _status_and_source(res: Any) -> tuple[str, str]:
+    raw_status = getattr(res, "status", "UNKNOWN")
+    status_name = str(getattr(raw_status, "value", raw_status)).upper()
+    source = str(getattr(res, "source", None) or "unknown")
+    return status_name, source
+
+
+def _format_web_research_block(web_data: Dict[str, Any], source_tag: str, query: str) -> str:
+    """Format a Perplexity web-intelligence payload with numbered clickable citations."""
+    model_name = str(web_data.get("model") or "sonar-pro")
+    answer = str(web_data.get("answer") or "").strip()
+    citations = [str(u).strip() for u in (web_data.get("citations") or []) if str(u).strip()]
+    cached_tag = " | cached" if web_data.get("cached") else ""
+    lines = [
+        f"### [Live Web / Perplexity ({model_name})]{cached_tag}",
+        f"- **Query:** {query} | **Source:** `{source_tag}`",
+        "",
+        answer or "(empty response)",
+    ]
+    if citations:
+        lines.append("")
+        lines.append("**Citations:**")
+        for idx, url in enumerate(citations, start=1):
+            lines.append(f"[{idx}] {url}")
+    return "\n".join(lines)
+
+
 def _tool_load_series(args: Dict) -> str:
-    ticker = args.get("ticker", "").strip()
-    days = int(args.get("days", 90))
+    ticker = str(args.get("ticker", "")).strip()
+    days = max(1, int(args.get("days", 90)))
     if not ticker:
         return "Error: ticker is required"
     try:
         from src.data.access.frame_utils import pivoted_to_long
+
         end = date.today()
         start = end - timedelta(days=days)
-        df_raw = unified_dao.market.history(
+        res = unified_dao.market.ensure_history(
             symbols=(ticker,),
             start=start,
             end=end,
             fields=("open_price", "high_price", "low_price", "close_price", "volume"),
-        ).require_usable()
-        df = pivoted_to_long(df_raw)
+            allow_ingest=True,
+        )
+        status_name, source = _status_and_source(res)
+        if status_name == "UNAVAILABLE" or res.data is None or res.data.empty:
+            return f"DataStatus.UNAVAILABLE: No series data found for {ticker} (last {days}d)."
+        df = pivoted_to_long(res.data)
         tail_str = df.tail(10).to_string()
-        res_head = f"**{ticker} (last {days}d, {len(df)} rows):**"
-        return f"{res_head}\n`\n{tail_str}\n`"
-    except Exception as e:
-        return f"Error loading {ticker}: {e}"
+        return f"**{ticker} (last {days}d, {len(df)} rows | status=`{status_name}` | source=`{source}`):**\n`\n{tail_str}\n`"
+    except Exception as exc:
+        return f"DataStatus.UNAVAILABLE: Error loading {ticker}: {exc}"
 
 
 def _tool_query_db(args: Dict) -> str:
@@ -217,11 +260,6 @@ def _tool_navigate_to_tab(args: Dict) -> str:
                 idx = val
                 break
     if idx >= 0:
-        try:
-            import streamlit as st
-            st.session_state["active_tab"] = idx
-        except Exception:
-            pass
         return f"✅ Navigated to tab: {tab_name} (index {idx})"
     available = sorted(set(TAB_MAP.keys()))
     return f"Unknown tab '{tab_name}'. Available: {', '.join(available)}"
@@ -237,31 +275,102 @@ def _tool_list_tools(args: Dict) -> str:
 
 
 def _tool_get_fx_rate(args: Dict) -> str:
-    pair = args.get("pair", "CNH Curncy").strip()
-    days = int(args.get("days", 5))
+    pair = str(args.get("pair", "CNH Curncy")).strip()
+    days = max(1, int(args.get("days", 5)))
     try:
         from src.data.access.frame_utils import pivoted_to_long
+
         end = date.today()
         start = end - timedelta(days=days)
-        df_raw = unified_dao.market.history(
+        res = unified_dao.market.ensure_history(
             symbols=(pair,),
             start=start,
             end=end,
             fields=("close_price",),
-        ).require_usable()
-        df = pivoted_to_long(df_raw, value_col="close_price")
+            allow_ingest=True,
+        )
+        status_name, source = _status_and_source(res)
+        if status_name == "UNAVAILABLE" or res.data is None or res.data.empty:
+            return f"DataStatus.UNAVAILABLE: No FX price data found for {pair}."
+        df = pivoted_to_long(res.data, value_col="close_price")
         if df.empty or "close_price" not in df.columns:
-            return f"No price data found for {pair}"
+            return f"DataStatus.UNAVAILABLE: No FX price data found for {pair}."
         df = df.dropna(subset=["close_price"]).sort_values("trade_date")
         if df.empty:
-            return f"No price data found for {pair}"
-        last = df.iloc[-1]
-        val = float(last["close_price"])
+            return f"DataStatus.UNAVAILABLE: No FX price data found for {pair}."
+        val = float(df.iloc[-1]["close_price"])
         tail_str = df.tail(5).to_string()
-        res_head = f"**{pair}** last {days}d — latest close: {val:.4f}"
-        return f"{res_head}\n`\n{tail_str}\n`"
-    except Exception as e:
-        return f"Error fetching {pair}: {e}"
+        return f"**{pair}** last {days}d — latest close: {val:.4f} (status=`{status_name}` | source=`{source}`)\n`\n{tail_str}\n`"
+    except Exception as exc:
+        return f"DataStatus.UNAVAILABLE: Error fetching {pair}: {exc}"
+
+
+def _tool_get_latest_quotes(args: Dict) -> str:
+    """Fetch latest closing quotes via UnifiedDAO (canonical-first + auto-ingest on miss)."""
+    symbols = _parse_symbol_list(args.get("symbols"))
+    if not symbols:
+        return "Error: `symbols` is required (e.g. 'USDJPY Curncy, EURUSD Curncy')."
+    lookback_days = max(1, int(args.get("lookback_days", 30)))
+    try:
+        res = unified_dao.market.latest_quotes(
+            symbols,
+            lookback_days=lookback_days,
+            allow_ingest=True,
+        )
+        status_name, source = _status_and_source(res)
+        quotes = res.data if isinstance(res.data, dict) else {}
+        if status_name == "UNAVAILABLE" or not quotes:
+            return f"DataStatus.UNAVAILABLE: No quotes available for {', '.join(symbols)}."
+        as_of_s = str(getattr(res, "as_of", "") or "")[:10] or "N/A"
+        lines = [
+            f"### Latest Quotes (status=`{status_name}` | source=`{source}` | as_of=`{as_of_s}`)",
+            "",
+            "| Symbol | Latest Close |",
+            "| :--- | :--- |",
+        ]
+        for sym, val in quotes.items():
+            lines.append(f"| `{sym}` | `{float(val):.4f}` |")
+        missing = list(getattr(res, "missing", ()) or ())
+        if missing:
+            lines.append(f"\n*Missing:* {', '.join(missing)}")
+        return "\n".join(lines)
+    except Exception as exc:
+        return f"DataStatus.UNAVAILABLE: Latest quotes lookup failed: {exc}"
+
+
+def _tool_get_reference_data(args: Dict) -> str:
+    """Fetch governed reference snapshot, bulk table, or field history via UnifiedDAO."""
+    symbols = _parse_symbol_list(args.get("symbols"))
+    fields = _parse_symbol_list(args.get("fields"))
+    mode = str(args.get("mode", "snapshot")).strip().lower()
+    if not symbols or not fields:
+        return "Error: both `symbols` and `fields` are required."
+    try:
+        if mode == "bulk":
+            res = unified_dao.reference.bulk(symbols, fields[0], allow_ingest=True)
+        elif mode == "history":
+            days = max(1, int(args.get("days", 90)))
+            end_d = date.today()
+            start_d = end_d - timedelta(days=days)
+            res = unified_dao.reference.fields_history(
+                symbols, fields, start=start_d, end=end_d, allow_ingest=True
+            )
+        else:
+            res = unified_dao.reference.snapshot(symbols, fields, allow_ingest=True)
+        status_name, source = _status_and_source(res)
+        df = getattr(res, "data", None)
+        if status_name == "UNAVAILABLE" or df is None or getattr(df, "empty", True):
+            warns = "; ".join(getattr(w, "message", str(w)) for w in (getattr(res, "warnings", ()) or ()))
+            suffix = f" ({warns})" if warns else ""
+            return f"DataStatus.UNAVAILABLE: Reference {mode} unavailable for {symbols}{suffix}."
+        missing = list(getattr(res, "missing", ()) or ())
+        miss_note = f" | missing={missing}" if missing else ""
+        return (
+            f"### Reference Data ({mode} | status=`{status_name}` | source=`{source}`{miss_note})\n"
+            f"```\n{df.tail(20).to_string()}\n```"
+        )
+    except Exception as exc:
+        return f"DataStatus.UNAVAILABLE: Reference {mode} query failed: {exc}"
 
 
 def _tool_run_signal_radar(args: Dict) -> str:
@@ -285,33 +394,49 @@ def _tool_run_signal_radar(args: Dict) -> str:
 
 
 def _tool_fetch_economics(args: Dict) -> str:
-    source = args.get("source", "fred").lower()
-    series_id = args.get("series_id", "")
-    if not series_id:
-        return "Error: series_id is required (e.g. 'GDP', 'UNRATE', 'CPIAUCSL')"
+    """Fetch macro/economic datasets strictly via UnifiedDAO (auto-fetches on DB miss)."""
+    source = str(args.get("source", "fred")).strip().lower()
+    series_id = str(args.get("series_id", "")).strip()
+    if source == "fred" and not series_id:
+        return "Error: `series_id` is required for FRED (e.g. 'GDP', 'UNRATE', 'CPIAUCSL')."
     try:
         if source == "fred":
-            import os
-            import sys
-            fincept_dir = os.getenv("FINCEPT_SCRIPTS_DIR", "").strip()
-            if fincept_dir and fincept_dir not in sys.path:
-                sys.path.append(fincept_dir)
-            from fred_data import get_series
-            fred_key = os.getenv("FRED_API_KEY", "")
-            if not fred_key:
-                return "FRED_API_KEY not set in .env — add it to use FRED data"
-            result = get_series(series_id, api_key=fred_key)
-            if result.get("status") == "ok":
-                obs = result.get("observations", [])[-10:]
-                lines = [f"**FRED {series_id} (last {len(obs)} obs):**"]
-                for o in obs:
-                    lines.append(f"  {o.get('date','?')}: {o.get('value','?')}")
-                return "\n".join(lines)
-            return f"FRED error: {result.get('error', 'unknown')}"
+            res = unified_dao.free.fred_history(
+                series_id=series_id.upper(),
+                start_date=date.today() - timedelta(days=365 * 3),
+                limit=50,
+            )
+            label = f"FRED {series_id.upper()}"
+        elif source == "us_treasury":
+            res = unified_dao.free.us_treasury_history(
+                tenor=series_id.upper() or None,
+                limit=50,
+            )
+            label = f"US Treasury {series_id.upper() or 'Curve'}"
+        elif source == "cftc_cot":
+            res = unified_dao.free.cftc_cot_history(
+                contract_code=series_id or None,
+                limit=50,
+            )
+            label = f"CFTC COT {series_id or 'Latest'}"
+        elif source == "sec_edgar":
+            if not series_id:
+                return "Error: `series_id` (ticker) is required for sec_edgar."
+            res = unified_dao.free.sec_filings(ticker=series_id.upper(), limit=20)
+            label = f"SEC Filings {series_id.upper()}"
         else:
-            return f"Source '{source}' not yet supported. Use: fred"
-    except Exception as e:
-        return f"Economics fetch error: {e}"
+            return f"Unsupported source '{source}'. Supported: fred, us_treasury, cftc_cot, sec_edgar."
+
+        status_name, prov_source = _status_and_source(res)
+        df = getattr(res, "data", None)
+        if status_name == "UNAVAILABLE" or df is None or getattr(df, "empty", True):
+            return f"DataStatus.UNAVAILABLE: {label} returned no observations from UnifiedDAO."
+        return (
+            f"### {label} (status=`{status_name}` | source=`{prov_source}` | rows={len(df)})\n"
+            f"```\n{df.tail(10).to_string(index=False)}\n```"
+        )
+    except Exception as exc:
+        return f"DataStatus.UNAVAILABLE: Economics fetch error ({source}): {exc}"
 
 
 def _tool_price_option(args: Dict) -> str:
@@ -351,23 +476,58 @@ def _tool_price_option(args: Dict) -> str:
 
 
 def _tool_build_scenario(args: Dict) -> str:
-    scenario_name = args.get("scenario_name", "")
-    if not scenario_name:
-        return "Error: scenario_name is required"
+    scenario_name = str(args.get("scenario_name", "") or "").strip()
     try:
-        from src.risk.scenario_engine import ScenarioShock
-        # Return info about available scenarios from session state
-        import streamlit as st
-        scenarios = st.session_state.get("scenarios", [])
-        if not scenarios:
-            return "No scenarios defined yet. Go to the Scenario Planner tab to create scenarios."
-        match = next((s for s in scenarios if scenario_name.lower() in str(s).lower()), None)
-        if match:
-            return f"**Scenario '{scenario_name}':**\n```\n{match}\n```"
-        names = [str(s) for s in scenarios]
+        from src.risk.scenario_engine import PREDEFINED_SCENARIOS
+
+        if not PREDEFINED_SCENARIOS:
+            return "DataStatus.UNAVAILABLE: No predefined macro scenarios configured."
+        if not scenario_name or scenario_name.lower() in {"all", "list", "*"}:
+            lines = ["**Predefined Macro Scenarios:**"]
+            for scen in PREDEFINED_SCENARIOS:
+                lines.append(f"- **{scen.name}** (prob={scen.probability:.0%})")
+            return "\n".join(lines)
+        match = next(
+            (s for s in PREDEFINED_SCENARIOS if scenario_name.lower() in s.name.lower()),
+            None,
+        )
+        if match is not None:
+            lines = [
+                f"**{match.name}**",
+                f"- **Probability**: {match.probability:.2f} ({match.probability:.0%})",
+                "- **Shocks**:",
+            ]
+            for factor, val in match.shocks.items():
+                lines.append(f"  - `{factor}`: {val:+g}")
+            return "\n".join(lines)
+        names = [s.name for s in PREDEFINED_SCENARIOS]
         return f"Scenario '{scenario_name}' not found. Available: {', '.join(names)}"
     except Exception as e:
-        return f"Scenario error: {e}"
+        return f"DataStatus.UNAVAILABLE: Scenario error — {e}"
+
+
+def _tool_discover_capabilities(args: Dict[str, Any]) -> str:
+    from src.core.capabilities import discover_capabilities
+
+    return discover_capabilities(
+        query=str(args.get("query", "") or ""),
+        domain=args.get("domain"),
+        limit=int(args.get("limit", 12)),
+        read_only_only=True,
+    )
+
+
+def _tool_invoke_capability(args: Dict[str, Any]) -> str:
+    from src.core.capabilities import invoke_capability
+
+    cid = str(args.get("capability_id", "") or "").strip()
+    if not cid:
+        return "DataStatus.UNAVAILABLE: capability_id is required. Call discover_capabilities first."
+    return invoke_capability(
+        capability_id=cid,
+        params=args.get("params"),
+        read_only_only=True,
+    )
 
 
 _CARRY_MATRIX_STRATEGIES = {
@@ -602,6 +762,8 @@ def _tool_search_research_rag(args: Dict) -> str:
     except (TypeError, ValueError):
         half_life_days = 90.0
 
+    allow_web_fallback = bool(args.get("allow_web_fallback", True))
+
     try:
         res = unified_dao.research.search(
             query,
@@ -611,21 +773,33 @@ def _tool_search_research_rag(args: Dict) -> str:
             strategist_id=strategist_id,
             half_life_days=half_life_days,
             synthesize_with_llm=False,
+            allow_web_fallback=allow_web_fallback,
         )
     except TypeError:
-        # Backward compatibility if a test stub lacks synthesize_with_llm
-        res = unified_dao.research.search(
-            query,
-            top_sources=top_sources,
-            region=region,
-            topic=topic,
-            strategist_id=strategist_id,
-            half_life_days=half_life_days,
-        )
+        # Backward compatibility if a test stub lacks newer kwargs
+        try:
+            res = unified_dao.research.search(
+                query,
+                top_sources=top_sources,
+                region=region,
+                topic=topic,
+                strategist_id=strategist_id,
+                half_life_days=half_life_days,
+                synthesize_with_llm=False,
+            )
+        except TypeError:
+            res = unified_dao.research.search(
+                query,
+                top_sources=top_sources,
+                region=region,
+                topic=topic,
+                strategist_id=strategist_id,
+                half_life_days=half_life_days,
+            )
     except Exception as exc:
         return f"DataStatus.UNAVAILABLE: Research RAG search failed: {exc}"
 
-    status_name = str(getattr(getattr(res, "status", None), "value", getattr(res, "status", ""))).upper()
+    status_name, prov_source = _status_and_source(res)
     resp = getattr(res, "data", None)
     if status_name == "UNAVAILABLE" or resp is None:
         warn_msgs = [getattr(w, "message", str(w)) for w in (getattr(res, "warnings", ()) or ())]
@@ -634,9 +808,16 @@ def _tool_search_research_rag(args: Dict) -> str:
 
     citations = list(getattr(resp, "citations", None) or [])
     if not citations:
+        web_fb = getattr(resp, "web_fallback", None)
+        if isinstance(web_fb, dict) and web_fb.get("answer"):
+            header = (
+                "No local Research RAG excerpts matched; used DAO live web fallback.\n\n"
+                + _format_web_research_block(web_fb, prov_source, query)
+            )
+            return header
         return (
-            f"No matching institutional research excerpts found in Research RAG for query: '{query}'. "
-            "Try broader keywords or remove region/topic filters."
+            f"DataStatus.UNAVAILABLE: No matching institutional research excerpts found in Research RAG "
+            f"for query: '{query}'."
         )
 
     plan = getattr(resp, "execution_plan", None) or {}
@@ -670,6 +851,68 @@ def _tool_search_research_rag(args: Dict) -> str:
             f"> {excerpt}"
         )
     return "\n\n".join(lines)
+
+
+_PERPLEXITY_DEPTH_MAP: Dict[str, str] = {
+    "fast": "sonar",
+    "pro": "sonar-pro",
+    "reasoning": "sonar-reasoning-pro",
+}
+
+
+def _tool_get_macro_themes(args: Dict[str, Any]) -> str:
+    """Return rolling sell-side macro themes and emerging topical clusters via UnifiedDAO."""
+    window_days = max(1, int(args.get("window_days", 10)))
+    limit = max(1, min(50, int(args.get("limit", 10))))
+    sections: List[str] = []
+    try:
+        themes_res = unified_dao.research.macro_themes(window_days=window_days, limit=limit)
+        t_status, t_src = _status_and_source(themes_res)
+        t_df = getattr(themes_res, "data", None)
+        if t_status != "UNAVAILABLE" and t_df is not None and not getattr(t_df, "empty", True):
+            sections.append(
+                f"### Rolling Macro Themes ({window_days}d | status=`{t_status}` | source=`{t_src}`)\n"
+                f"```\n{t_df.head(limit).to_string(index=False)}\n```"
+            )
+    except Exception as exc:
+        logger.debug("macro_themes unavailable: %s", exc)
+
+    try:
+        digest_res = unified_dao.research.topical_digest(timeframe="1w")
+        d_status, d_src = _status_and_source(digest_res)
+        clusters = getattr(digest_res, "data", None)
+        if d_status != "UNAVAILABLE" and isinstance(clusters, list) and clusters:
+            lines = [f"### Topical Digest (1w | status=`{d_status}` | source=`{d_src}`)"]
+            for c in clusters[:limit]:
+                dealers = ", ".join(c.get("primary_dealers") or []) or "N/A"
+                lines.append(f"- **{c.get('topic_label', 'Topic')}** — {c.get('document_count', 0)} docs (dealers: {dealers})")
+            sections.append("\n".join(lines))
+    except Exception as exc:
+        logger.debug("topical_digest unavailable: %s", exc)
+
+    if not sections:
+        return f"DataStatus.UNAVAILABLE: No macro themes or topical clusters available for the last {window_days}d."
+    return "\n\n".join(sections)
+
+
+def _tool_web_research_perplexity(args: Dict[str, Any]) -> str:
+    """Run live public web macro/news research via UnifiedDAO Perplexity Sonar provider."""
+    query = str(args.get("query", "")).strip()
+    if not query:
+        return "Error: `query` is required."
+    depth = str(args.get("depth", "pro")).strip().lower()
+    model = _PERPLEXITY_DEPTH_MAP.get(depth, "sonar-pro")
+    recency = str(args.get("recency", "week")).strip().lower() or "week"
+    try:
+        res = unified_dao.research.web_search(query, model=model, recency=recency, allow_live=True)
+    except Exception as exc:
+        return f"DataStatus.UNAVAILABLE: Perplexity web research failed: {exc}"
+    status_name, prov_source = _status_and_source(res)
+    if status_name == "UNAVAILABLE" or not isinstance(res.data, dict):
+        warns = "; ".join(getattr(w, "message", str(w)) for w in (getattr(res, "warnings", ()) or ()))
+        hint = warns or "Set PERPLEXITY_API_KEY in .env to enable live web research."
+        return f"DataStatus.UNAVAILABLE: {hint}"
+    return _format_web_research_block(res.data, prov_source, query)
 
 
 def _tool_initiate_paper_trade(kwargs: Dict[str, Any]) -> str:
@@ -715,16 +958,48 @@ def _build_registry() -> ToolRegistry:
 
     reg.register(ToolDefinition(
         name="load_series",
-        description="Load OHLCV price series from MariaDB for a Bloomberg ticker",
+        description="Load OHLCV price series through UnifiedDAO (canonical DB first, auto-ingests from governed providers on miss/stale)",
         parameters={
             "type": "object",
             "properties": {
-                "ticker": {"type": "string", "description": "Bloomberg ticker e.g. 'CNH Curncy', 'USGG10YR Index'"},
+                "ticker": {"type": "string", "description": "Ticker or alias e.g. 'USDJPY Curncy', 'CNH Curncy', 'USGG10YR Index'"},
                 "days":   {"type": "integer", "description": "Number of calendar days to look back", "default": 90},
             },
             "required": ["ticker"],
         },
         handler=_tool_load_series,
+        category="data",
+    ))
+
+    reg.register(ToolDefinition(
+        name="get_latest_quotes",
+        description="Get latest closing quotes for one or more symbols through UnifiedDAO (auto-ingests missing/stale symbols)",
+        parameters={
+            "type": "object",
+            "properties": {
+                "symbols": {"type": "string", "description": "Comma-separated symbols e.g. 'USDJPY Curncy, EURUSD Curncy, SPX Index'"},
+                "lookback_days": {"type": "integer", "description": "Lookback window in calendar days", "default": 30},
+            },
+            "required": ["symbols"],
+        },
+        handler=_tool_get_latest_quotes,
+        category="data",
+    ))
+
+    reg.register(ToolDefinition(
+        name="get_reference_data",
+        description="Fetch reference snapshots, bulk tables, or multi-field history strictly through UnifiedDAO (cached & quota-governed, auto-fetches on miss)",
+        parameters={
+            "type": "object",
+            "properties": {
+                "symbols": {"type": "string", "description": "Comma-separated tickers e.g. 'USDJPY Curncy, SPX Index'"},
+                "fields": {"type": "string", "description": "Comma-separated field names e.g. 'PX_LAST, NAME' or 'DVD_HIST_ALL'"},
+                "mode": {"type": "string", "description": "'snapshot' (default), 'bulk', or 'history'", "default": "snapshot"},
+                "days": {"type": "integer", "description": "Lookback days when mode='history'", "default": 90},
+            },
+            "required": ["symbols", "fields"],
+        },
+        handler=_tool_get_reference_data,
         category="data",
     ))
 
@@ -747,11 +1022,11 @@ def _build_registry() -> ToolRegistry:
 
     reg.register(ToolDefinition(
         name="get_fx_rate",
-        description="Get recent FX rate history for a currency pair from MariaDB",
+        description="Get recent FX rate history for a currency pair through UnifiedDAO (canonical DB first, auto-ingests on miss/stale)",
         parameters={
             "type": "object",
             "properties": {
-                "pair": {"type": "string", "description": "Bloomberg FX ticker e.g. 'CNH Curncy', 'JPY Curncy'"},
+                "pair": {"type": "string", "description": "FX pair or ticker e.g. 'USDJPY', 'CNH Curncy', 'JPY Curncy'"},
                 "days": {"type": "integer", "description": "Days of history", "default": 5},
             },
             "required": ["pair"],
@@ -762,12 +1037,12 @@ def _build_registry() -> ToolRegistry:
 
     reg.register(ToolDefinition(
         name="fetch_economics",
-        description="Fetch macroeconomic data series (FRED, World Bank, IMF)",
+        description="Fetch macroeconomic & public datasets strictly via UnifiedDAO (auto-fetches on miss): fred, us_treasury, cftc_cot, sec_edgar",
         parameters={
             "type": "object",
             "properties": {
-                "source":    {"type": "string", "description": "Data source: fred", "default": "fred"},
-                "series_id": {"type": "string", "description": "Series ID e.g. 'GDP', 'UNRATE', 'CPIAUCSL'"},
+                "source":    {"type": "string", "description": "DAO free dataset: fred, us_treasury, cftc_cot, or sec_edgar", "default": "fred"},
+                "series_id": {"type": "string", "description": "Series/tenor/contract/ticker ID e.g. 'GDP', 'UNRATE', 'CPIAUCSL', '10Y', 'AAPL'"},
             },
             "required": ["series_id"],
         },
@@ -930,9 +1205,9 @@ def _build_registry() -> ToolRegistry:
     reg.register(ToolDefinition(
         name="search_research_rag",
         description=(
-            "Search the institutional Research RAG vault (dealer PDFs, Bloomberg commentary, "
-            "Google Trends narratives, and strategist notes) using 4-stage hybrid BM25 + vector "
-            "retrieval with recency decay. Returns numbered citations [1]..[N] for grounded answers."
+            "Search the institutional Research RAG vault via UnifiedDAO (dealer PDFs, Bloomberg commentary, "
+            "and strategist notes) with recency decay. Automatically falls back to live Perplexity web "
+            "research when allow_web_fallback=True and local vault has no matches."
         ),
         parameters={
             "type": "object",
@@ -943,10 +1218,42 @@ def _build_registry() -> ToolRegistry:
                 "topic": {"type": "string", "description": "Optional topic filter (Inflation, Economics, Monetary Policy, Fiscal Policy, Rates, Relative Value, Money Markets, FX, Volatility, Positioning & Flows, Commodities, Credit, Equities, Cross-Asset, Geopolitics)"},
                 "strategist_id": {"type": "string", "description": "Optional strategist lens (citi_kit, jpm_barry, ubs_detmeister, nomura_lu, bofa_qiao, or 'all')"},
                 "half_life_days": {"type": "number", "description": "Recency decay half-life in days", "default": 90.0},
+                "allow_web_fallback": {"type": "boolean", "description": "Fall back to live Perplexity web search if local RAG has no hits", "default": True},
             },
             "required": ["query"],
         },
         handler=_tool_search_research_rag,
+        category="research",
+    ))
+
+    reg.register(ToolDefinition(
+        name="get_macro_themes",
+        description="Get rolling sell-side macro themes and emerging 1-week topical clusters via UnifiedDAO",
+        parameters={
+            "type": "object",
+            "properties": {
+                "window_days": {"type": "integer", "description": "Rolling window in calendar days", "default": 10},
+                "limit": {"type": "integer", "description": "Maximum themes/clusters to return", "default": 10},
+            },
+            "required": [],
+        },
+        handler=_tool_get_macro_themes,
+        category="research",
+    ))
+
+    reg.register(ToolDefinition(
+        name="web_research_perplexity",
+        description="Run live public web macro/market/news research with citations via UnifiedDAO Perplexity Sonar. Never pass confidential portfolio holdings.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Sanitized public macro/market/news question"},
+                "depth": {"type": "string", "description": "'fast' (sonar), 'pro' (sonar-pro), or 'reasoning' (sonar-reasoning-pro)", "default": "pro"},
+                "recency": {"type": "string", "description": "Freshness window: hour, day, week, month, or year", "default": "week"},
+            },
+            "required": ["query"],
+        },
+        handler=_tool_web_research_perplexity,
         category="research",
     ))
 
@@ -963,6 +1270,44 @@ def _build_registry() -> ToolRegistry:
         },
         handler=_tool_initiate_paper_trade,
         category="trading",
+    ))
+
+    reg.register(ToolDefinition(
+        name="discover_capabilities",
+        description=(
+            "Search and discover specialized Pikachu quant/pricing/risk/macro/portfolio/signal/backtest/agent "
+            "capabilities across 9 domains (fx, vol, rates, macro, risk, portfolio, backtest, signals, agents). "
+            "Use this before invoke_capability when no direct top-level tool matches the request."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keywords describing the engine or analysis (e.g. 'dnt barrier', 'taylor rule', 'xva', 'swap')"},
+                "domain": {"type": "string", "description": "Optional domain filter: fx, vol, rates, macro, risk, portfolio, backtest, signals, agents"},
+                "limit": {"type": "integer", "description": "Max capabilities to return", "default": 12},
+            },
+            "required": [],
+        },
+        handler=_tool_discover_capabilities,
+        category="orchestration",
+    ))
+
+    reg.register(ToolDefinition(
+        name="invoke_capability",
+        description=(
+            "Validate parameters and invoke any read-only specialized capability discovered via discover_capabilities "
+            "(strictly DAO-first, zero-mock)."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "capability_id": {"type": "string", "description": "Exact capability_id returned by discover_capabilities (e.g. 'rates.price_swap')"},
+                "params": {"type": "object", "description": "JSON object of capability parameters matching the discovered schema"},
+            },
+            "required": ["capability_id"],
+        },
+        handler=_tool_invoke_capability,
+        category="orchestration",
     ))
 
     return reg

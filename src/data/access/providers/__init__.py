@@ -13,6 +13,11 @@ from .base import (
 )
 from .bloomberg import BloombergProvider
 from .krx import KRXProvider
+from .perplexity import (
+    PerplexitySearchResult,
+    PerplexityWebProvider,
+    get_perplexity_provider,
+)
 from .public_market import PublicMarketProvider
 from .web import ApprovedWebClient, ApprovedWebResponse
 from .wind import WindProvider
@@ -25,6 +30,8 @@ __all__ = [
     "BloombergProvider",
     "KRXProvider",
     "MarketDataProvider",
+    "PerplexitySearchResult",
+    "PerplexityWebProvider",
     "ProviderBatch",
     "ProviderConfigurationError",
     "ProviderError",
@@ -34,5 +41,6 @@ __all__ = [
     "ProviderUnavailableError",
     "PublicMarketProvider",
     "WindProvider",
+    "get_perplexity_provider",
     "wind_worker",
 ]
