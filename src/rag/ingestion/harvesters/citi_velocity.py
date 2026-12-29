@@ -56,7 +56,7 @@ class CitiVelocityHarvester(BasePortalHarvester):
 
     portal_id = "citi"
     portal_name = "Citi Velocity"
-    login_url = "https://www.citivelocity.com/"
+    login_url = "https://www.citivelocity.com/login/"
     research_url = "https://www.citivelocity.com/cv2/go/Content"
 
     def _effective_research_url(self) -> str:

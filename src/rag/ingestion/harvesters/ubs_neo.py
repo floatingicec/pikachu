@@ -181,47 +181,59 @@ class UBSNeoHarvester(ConfigurableWebHarvester):
         if is_mock_page(page) or not hasattr(page, "evaluate") or limit <= 0:
             return []
         q = (query or "*").strip() or "*"
-        api_url = (
-            f"{_UBS_GLOBAL_CONTENT_PATH}?q={quote_plus(q)}"
-            f"&cmsOffset=0&researchOffset=0&wmrOffset=0&limit={max(1, min(int(limit), 40))}"
-        )
-        try:
-            payload = page.evaluate(
-                """async ([url, cid, bodyObj]) => {
-                    try {
-                        const opts = {
-                            method: bodyObj ? 'POST' : 'GET',
-                            credentials: 'include',
-                            headers: {
-                                'x-client-component-id': cid,
-                                'x-original-client-component-id': cid,
-                                'Accept': 'application/json',
-                            },
-                        };
-                        if (bodyObj) {
-                            opts.headers['Content-Type'] = 'application/json';
-                            opts.body = JSON.stringify(bodyObj);
-                        }
-                        const resp = await fetch(url, opts);
-                        if (!resp.ok) return {ok: false, status: resp.status};
-                        return {ok: true, data: await resp.json()};
-                    } catch (e) {
-                        return {ok: false, error: String(e)};
-                    }
-                }""",
-                [api_url, _UBS_CLIENT_COMPONENT_ID, post_body],
+        items: List[Any] = []
+        page_sz = 40
+        max_pages = max(1, min((int(limit) + page_sz - 1) // page_sz, 3))
+        for page_idx in range(max_pages):
+            offset = page_idx * page_sz
+            req_lim = max(1, min(int(limit) - len(items), page_sz)) if page_idx == 0 and limit < page_sz else page_sz
+            api_url = (
+                f"{_UBS_GLOBAL_CONTENT_PATH}?q={quote_plus(q)}"
+                f"&cmsOffset={offset}&researchOffset={offset}&wmrOffset={offset}&limit={req_lim}"
             )
-        except Exception as exc:
-            logger.debug("[%s] UBS global-content fetch failed: %s", self.portal_id, exc)
-            return []
+            try:
+                payload = page.evaluate(
+                    """async ([url, cid, bodyObj]) => {
+                        try {
+                            const opts = {
+                                method: bodyObj ? 'POST' : 'GET',
+                                credentials: 'include',
+                                headers: {
+                                    'x-client-component-id': cid,
+                                    'x-original-client-component-id': cid,
+                                    'Accept': 'application/json',
+                                },
+                            };
+                            if (bodyObj) {
+                                opts.headers['Content-Type'] = 'application/json';
+                                opts.body = JSON.stringify(bodyObj);
+                            }
+                            const resp = await fetch(url, opts);
+                            if (!resp.ok) return {ok: false, status: resp.status};
+                            return {ok: true, data: await resp.json()};
+                        } catch (e) {
+                            return {ok: false, error: String(e)};
+                        }
+                    }""",
+                    [api_url, _UBS_CLIENT_COMPONENT_ID, post_body],
+                )
+            except Exception as exc:
+                logger.debug("[%s] UBS global-content fetch failed (page %d): %s", self.portal_id, page_idx, exc)
+                break
 
-        if not isinstance(payload, dict) or not payload.get("ok"):
-            return []
+            if not isinstance(payload, dict) or not payload.get("ok"):
+                break
 
-        data = payload.get("data") or {}
-        cats = data.get("categories") if isinstance(data, dict) else {}
-        items = cats.get("global-content") if isinstance(cats, dict) else None
-        if not isinstance(items, list):
+            data = payload.get("data") or {}
+            cats = data.get("categories") if isinstance(data, dict) else {}
+            batch = cats.get("global-content") if isinstance(cats, dict) else None
+            if not isinstance(batch, list) or not batch:
+                break
+            items.extend(batch)
+            if len(batch) < req_lim or len(items) >= int(limit) * 2:
+                break
+
+        if not items:
             return []
 
         # Collect GPNs for optional batch name resolution

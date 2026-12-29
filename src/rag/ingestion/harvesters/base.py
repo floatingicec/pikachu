@@ -284,20 +284,17 @@ class BasePortalHarvester(ABC):
         max_reports: Optional[int] = None
     ) -> List[DiscoveredReport]:
         """
-        Evaluates candidate reports against ManifestStore deduplication and HarvesterRulesEngine criteria.
-        Filters out already downloaded reports and publications not matching author/keyword/category watchlists.
-        Reports marked ``from_subscription=True`` are approved whenever within ``max_lookback_days``.
-        Respects max_reports cap if specified.
+        Evaluates ALL unique non-duplicate candidate reports against ManifestStore deduplication,
+        single-stock exclusion, and macro/strategy/AI-5-layer relevance scoring (0-100).
+        Ranks approved reports by (relevance_score DESC, publication_date DESC) BEFORE applying
+        max_reports so the highest-value macro & AI-cycle reports always win download slots.
         """
-        passed: List[DiscoveredReport] = []
+        scored_candidates: List[tuple[int, str, int, DiscoveredReport]] = []
         seen_batch_ids: set[str] = set()
         seen_batch_titles: set[str] = set()
         limit = max_reports if (max_reports is not None and max_reports > 0) else None
 
-        for r in reports:
-            if limit is not None and len(passed) >= limit:
-                break
-
+        for idx, r in enumerate(reports):
             # 0. In-batch deduplication (by report_id and normalized title)
             tkey = _normalize_title_key(r.title)
             if r.report_id in seen_batch_ids or (len(tkey) >= 12 and tkey in seen_batch_titles):
@@ -308,62 +305,91 @@ class BasePortalHarvester(ABC):
                 logger.debug(f"[{self.portal_id}] Skipping duplicate report {r.report_id}: {r.title}")
                 continue
 
-            # 2. Rule evaluation (subscribed reports bypass narrow keyword/category filter, still respect lookback)
-            if getattr(r, "from_subscription", False):
-                if hasattr(self.rules_engine, "is_within_lookback"):
-                    should_harvest = self.rules_engine.is_within_lookback(
-                        portal=self.portal_id,
-                        pub_date=r.publication_date,
+            # Extract optional tags & summary metadata
+            extra = r.extra_metadata if isinstance(r.extra_metadata, dict) else {}
+            raw_tags = extra.get("tags") or extra.get("topics") or extra.get("keywords") or []
+            if isinstance(raw_tags, list):
+                tag_list = [
+                    str(t.get("name") if isinstance(t, dict) else t).strip()
+                    for t in raw_tags
+                    if t
+                ]
+            elif isinstance(raw_tags, str) and raw_tags.strip():
+                tag_list = [t.strip() for t in re.split(r"[,;|]", raw_tags) if t.strip()]
+            else:
+                tag_list = []
+            summary_txt = str(
+                extra.get("summary")
+                or extra.get("abstract")
+                or extra.get("description")
+                or extra.get("subtitle")
+                or ""
+            ).strip()[:600]
+            from_sub = bool(getattr(r, "from_subscription", False))
+
+            # 2. Rule & Relevance Gate evaluation (both regular and subscribed feeds obey lookback + single-stock + min_relevance_score)
+            try:
+                should_harvest = self.rules_engine.should_harvest(
+                    portal=self.portal_id,
+                    title=r.title,
+                    authors=r.authors,
+                    category=r.category,
+                    pub_date=r.publication_date,
+                    tags=tag_list or None,
+                    summary=summary_txt,
+                    from_subscription=from_sub,
+                )
+            except TypeError:
+                if from_sub:
+                    should_harvest = (
+                        self.rules_engine.is_within_lookback(portal=self.portal_id, pub_date=r.publication_date)
+                        if hasattr(self.rules_engine, "is_within_lookback")
+                        else True
                     )
                 else:
-                    should_harvest = True
-            else:
-                extra = r.extra_metadata if isinstance(r.extra_metadata, dict) else {}
-                raw_tags = extra.get("tags") or extra.get("topics") or extra.get("keywords") or []
-                if isinstance(raw_tags, list):
-                    tag_list = [
-                        str(t.get("name") if isinstance(t, dict) else t).strip()
-                        for t in raw_tags
-                        if t
-                    ]
-                elif isinstance(raw_tags, str) and raw_tags.strip():
-                    tag_list = [t.strip() for t in re.split(r"[,;|]", raw_tags) if t.strip()]
-                else:
-                    tag_list = []
-                summary_txt = str(
-                    extra.get("summary")
-                    or extra.get("abstract")
-                    or extra.get("description")
-                    or extra.get("subtitle")
-                    or ""
-                ).strip()[:600]
-                try:
                     should_harvest = self.rules_engine.should_harvest(
                         portal=self.portal_id,
                         title=r.title,
                         authors=r.authors,
                         category=r.category,
                         pub_date=r.publication_date,
+                    )
+
+            if not should_harvest:
+                logger.debug(f"[{self.portal_id}] Report {r.report_id} rejected by rules/relevance gate: {r.title}")
+                continue
+
+            # 3. Compute 0-100 relevance score for top-K prioritization
+            rel_score = 60
+            rel_reasons: List[str] = []
+            if hasattr(self.rules_engine, "score_report"):
+                try:
+                    rel_score, rel_reasons = self.rules_engine.score_report(
+                        portal=self.portal_id,
+                        title=r.title,
+                        authors=r.authors,
+                        category=r.category,
                         tags=tag_list or None,
                         summary=summary_txt,
+                        from_subscription=from_sub,
                     )
-                except TypeError:
-                    should_harvest = self.rules_engine.should_harvest(
-                        portal=self.portal_id,
-                        title=r.title,
-                        authors=r.authors,
-                        category=r.category,
-                        pub_date=r.publication_date,
-                    )
-            if not should_harvest:
-                logger.debug(f"[{self.portal_id}] Report {r.report_id} did not match harvest rules: {r.title}")
-                continue
+                except Exception:
+                    pass
+            if isinstance(r.extra_metadata, dict):
+                r.extra_metadata["relevance_score"] = rel_score
+                r.extra_metadata["relevance_reasons"] = rel_reasons
 
             seen_batch_ids.add(r.report_id)
             if len(tkey) >= 12:
                 seen_batch_titles.add(tkey)
-            passed.append(r)
+            pub_key = str(r.publication_date or "")
+            scored_candidates.append((rel_score, pub_key, -idx, r))
 
+        # Rank highest relevance first, breaking ties by newest publication date then feed order
+        scored_candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+        passed = [item[3] for item in scored_candidates]
+        if limit is not None:
+            passed = passed[:limit]
         return passed
 
     def harvest_new_reports(

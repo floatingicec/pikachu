@@ -27,8 +27,8 @@ logger = logging.getLogger(__name__)
 # Canonical portal login endpoints
 PORTAL_LOGIN_URLS: Dict[str, str] = {
     "jpmm": "https://jpmm.com",
-    "citi": "https://www.citivelocity.com/",
-    "citi_velocity": "https://www.citivelocity.com/",
+    "citi": "https://www.citivelocity.com/login/",
+    "citi_velocity": "https://www.citivelocity.com/login/",
     "gs": "https://marquee.gs.com/s/home",
     "gs_marquee": "https://marquee.gs.com/s/home",
     "bnp": "https://markets360.bnpparibas.com/contentportal/portal-content-service/markets360",

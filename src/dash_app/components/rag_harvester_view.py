@@ -46,7 +46,7 @@ PORTALS = [
         "name": "Citi Velocity",
         "code": "Citi",
         "icon": "carbon:data-vis-4",
-        "url": "https://citivelocity.com",
+        "url": "https://www.citivelocity.com/login/",
     },
     {
         "id": "gs",

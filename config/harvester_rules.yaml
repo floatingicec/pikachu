@@ -35,7 +35,6 @@ jpmm:
   - Emerging Markets Research
   - Cross-Asset Strategy
   - Equity Strategy
-  - Global Research
   - Industry and Policy Thematics
   - Global Rates Strategy
   - Commodities Strategy
@@ -72,9 +71,7 @@ jpmm:
   - Rates Strategy
   - FX Compass
   - Equity Strategy
-  - Sector Preview
-  - Q3 Preview
-  - Earnings
+  - S&P 500 Earnings
   # Macro, Inflation, Labor & 9-Angle Economics
   - CPI
   - Core PCE
@@ -202,17 +199,17 @@ jpmm:
   - Defensives
   - Market Breadth
   - Earnings Revisions
-  - Valuation
-  - Overweight
-  - Underweight
-  max_lookback_days: 14
+  - Equity Valuation
+  max_lookback_days: 180
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 5
+  max_search_queries: 8
+  exclude_single_stock: true
+  min_relevance_score: 50
 citi:
   enabled: true
   name: Citi Velocity
-  login_url: https://www.citivelocity.com/
+  login_url: https://www.citivelocity.com/login/
   research_url: https://www.citivelocity.com/cv2/go/Content
   min_download_interval_sec: 35.0
   max_download_interval_sec: 180.0
@@ -348,7 +345,7 @@ citi:
   - Credit Spreads
   - Private Credit
   - Equity Strategy
-  - Earnings
+  - S&P 500 Earnings
   - Semiconductors
   - AI Capex
   - Stock Connect
@@ -374,13 +371,13 @@ citi:
   - Defensives
   - Market Breadth
   - Earnings Revisions
-  - Valuation
-  - Overweight
-  - Underweight
-  max_lookback_days: 14
+  - Equity Valuation
+  max_lookback_days: 180
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 5
+  max_search_queries: 8
+  exclude_single_stock: true
+  min_relevance_score: 50
 gs:
   enabled: true
   name: Goldman Sachs Marquee
@@ -518,12 +515,12 @@ gs:
   - Private Credit
   - CRE
   - S&P 500
-  - Earnings
-  - EPS
+  - S&P 500 Earnings
+  - S&P 500 EPS
   - AI Capex
   - Semiconductors
   - Sector Rotation
-  - Buyback
+  - Equity Buybacks
   - China Stimulus
   # Macro & Equity Strategy Linkages
   - Macro Strategy
@@ -549,13 +546,13 @@ gs:
   - Defensives
   - Market Breadth
   - Earnings Revisions
-  - Valuation
-  - Overweight
-  - Underweight
-  max_lookback_days: 14
+  - Equity Valuation
+  max_lookback_days: 180
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 5
+  max_search_queries: 8
+  exclude_single_stock: true
+  min_relevance_score: 50
   extra_research_urls:
   - https://marquee.gs.com/content/research/themes/homepage-macro-global.html
   - https://marquee.gs.com/content/research/themes/homepage-rates.html
@@ -683,7 +680,7 @@ bnp:
   - Credit Spreads
   - Private Credit
   - Equity Strategy
-  - Earnings
+  - S&P 500 Earnings
   - Semiconductors
   - Volatility
   # Macro & Equity Strategy Linkages
@@ -708,13 +705,13 @@ bnp:
   - Defensives
   - Market Breadth
   - Earnings Revisions
-  - Valuation
-  - Overweight
-  - Underweight
-  max_lookback_days: 14
+  - Equity Valuation
+  max_lookback_days: 180
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 5
+  max_search_queries: 8
+  exclude_single_stock: true
+  min_relevance_score: 50
 db:
   enabled: true
   name: Deutsche Bank Research
@@ -840,7 +837,7 @@ db:
   - Private Credit
   - CRE
   - Equity Strategy
-  - Earnings
+  - S&P 500 Earnings
   - AI Capex
   - Semiconductors
   - Volatility
@@ -866,13 +863,13 @@ db:
   - Defensives
   - Market Breadth
   - Earnings Revisions
-  - Valuation
-  - Overweight
-  - Underweight
-  max_lookback_days: 14
+  - Equity Valuation
+  max_lookback_days: 180
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 5
+  max_search_queries: 8
+  exclude_single_stock: true
+  min_relevance_score: 50
 ms:
   enabled: true
   name: Morgan Stanley Matrix
@@ -1007,8 +1004,8 @@ ms:
   - Private Credit
   - CRE
   - S&P 500
-  - Earnings
-  - EPS
+  - S&P 500 Earnings
+  - S&P 500 EPS
   - AI Capex
   - Semiconductors
   - Sector Rotation
@@ -1035,13 +1032,13 @@ ms:
   - Defensives
   - Market Breadth
   - Earnings Revisions
-  - Valuation
-  - Overweight
-  - Underweight
-  max_lookback_days: 14
+  - Equity Valuation
+  max_lookback_days: 180
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 5
+  max_search_queries: 8
+  exclude_single_stock: true
+  min_relevance_score: 50
 ubs:
   enabled: true
   name: UBS Neo
@@ -1171,7 +1168,7 @@ ubs:
   - Credit Spreads
   - Private Credit
   - Equity Strategy
-  - Earnings
+  - S&P 500 Earnings
   - AI Capex
   - Semiconductors
   - Factor Rotation
@@ -1198,13 +1195,13 @@ ubs:
   - Defensives
   - Market Breadth
   - Earnings Revisions
-  - Valuation
-  - Overweight
-  - Underweight
-  max_lookback_days: 14
+  - Equity Valuation
+  max_lookback_days: 180
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 5
+  max_search_queries: 8
+  exclude_single_stock: true
+  min_relevance_score: 50
 vanda:
   enabled: true
   name: Vanda Research
@@ -1266,8 +1263,8 @@ vanda:
   - Nasdaq
   - Semiconductors
   - AI Capex
-  - Earnings
-  - Buyback
+  - S&P 500 Earnings
+  - Equity Buybacks
   - ETF Flows
   - Rates
   - Treasury
@@ -1304,7 +1301,9 @@ vanda:
   - Defensives
   - Market Breadth
   - Snapshot
-  max_lookback_days: 14
+  max_lookback_days: 180
   max_downloads_per_run: 20
   enable_watchlist_search: true
-  max_search_queries: 5
+  max_search_queries: 8
+  exclude_single_stock: true
+  min_relevance_score: 50

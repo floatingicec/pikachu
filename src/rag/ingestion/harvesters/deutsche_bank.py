@@ -137,43 +137,56 @@ class DeutscheBankHarvester(ConfigurableWebHarvester):
         """Queries DB Research `/research/api/1.0/research/latest` inside the authenticated browser."""
         if not hasattr(page, "evaluate"):
             return []
-        url = (
-            f"{_DB_LATEST_API_PATH}?includeFacets=false"
-            f"&itemsPerPage={max(1, min(int(limit), 20))}"
-            f"&sortBy=date&sortOrder=desc&startIndex=0"
-        )
+        base_params = ""
         if search_term and search_term.strip():
-            url += f"&searchTerm={quote_plus(search_term.strip())}"
+            base_params += f"&searchTerm={quote_plus(search_term.strip())}"
         if extra_params:
             for k, v in extra_params.items():
                 if k and v:
-                    url += f"&{quote_plus(str(k))}={quote_plus(str(v))}"
+                    base_params += f"&{quote_plus(str(k))}={quote_plus(str(v))}"
 
-        try:
-            payload = page.evaluate(
-                """async (apiUrl) => {
-                    try {
-                        const resp = await fetch(apiUrl, {credentials: 'include'});
-                        if (!resp.ok) return {ok: false, status: resp.status};
-                        const data = await resp.json();
-                        return {ok: true, status: resp.status, data};
-                    } catch (e) {
-                        return {ok: false, error: String(e)};
-                    }
-                }""",
-                url,
+        items: List[Any] = []
+        page_size = 20
+        max_pages = max(1, min((int(limit) + page_size - 1) // page_size, 6))
+        for page_idx in range(max_pages):
+            remaining = max(1, int(limit) - len(items))
+            batch_sz = min(page_size, remaining) if page_idx == 0 and limit < page_size else page_size
+            url = (
+                f"{_DB_LATEST_API_PATH}?includeFacets=false"
+                f"&itemsPerPage={batch_sz}"
+                f"&sortBy=date&sortOrder=desc&startIndex={page_idx * page_size}{base_params}"
             )
-        except Exception as exc:
-            logger.debug("[%s] DB latest API evaluate failed: %s", self.portal_id, exc)
-            return []
+            try:
+                payload = page.evaluate(
+                    """async (apiUrl) => {
+                        try {
+                            const resp = await fetch(apiUrl, {credentials: 'include'});
+                            if (!resp.ok) return {ok: false, status: resp.status};
+                            const data = await resp.json();
+                            return {ok: true, status: resp.status, data};
+                        } catch (e) {
+                            return {ok: false, error: String(e)};
+                        }
+                    }""",
+                    url,
+                )
+            except Exception as exc:
+                logger.debug("[%s] DB latest API evaluate failed (page %d): %s", self.portal_id, page_idx, exc)
+                break
 
-        if not isinstance(payload, dict) or not payload.get("ok"):
-            return []
+            if not isinstance(payload, dict) or not payload.get("ok"):
+                break
 
-        root = payload.get("data") or {}
-        inner = root.get("data") if isinstance(root, dict) and isinstance(root.get("data"), dict) else root
-        items = inner.get("items") if isinstance(inner, dict) else None
-        if not isinstance(items, list):
+            root = payload.get("data") or {}
+            inner = root.get("data") if isinstance(root, dict) and isinstance(root.get("data"), dict) else root
+            batch = inner.get("items") if isinstance(inner, dict) else None
+            if not isinstance(batch, list) or not batch:
+                break
+            items.extend(batch)
+            if len(batch) < batch_sz or len(items) >= int(limit) * 2:
+                break
+
+        if not items:
             return []
 
         reports: List[DiscoveredReport] = []

@@ -206,11 +206,11 @@ class BNPParibasHarvester(ConfigurableWebHarvester):
             return []
         try:
             cfg = self.rules_engine.get_portal_config(self.portal_id)
-            lookback = max(getattr(cfg, "max_lookback_days", 14) * 2, 30) if cfg else 30
+            lookback = max(int(getattr(cfg, "max_lookback_days", 14) or 14), 30) if cfg else 30
         except Exception:
             lookback = 30
         body = self._build_query_payload(
-            num_entries=max(limit, 36),
+            num_entries=min(max(limit, 36), 120),
             search_text=search_text,
             lookback_days=lookback,
         )
