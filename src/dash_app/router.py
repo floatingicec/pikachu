@@ -44,6 +44,7 @@ TAB_MAP = {
     "/quantlib": "quantlib_tab",
     "/scenario": "scenario_tab",
     "/rates-rv": "rates_rv_scanner_tab",
+    "/riskv": "rates_rv_scanner_tab",
     "/monte-carlo": "monte_carlo_tab",
     "/backtest": "backtest_tab",
     "/commodity": "commodity_tab",
