@@ -30,6 +30,7 @@ from src.dash_app.components.rates_desk_chrome import (
     render_rates_provenance_bar,
     stage_rates_trade_idea,
 )
+from src.core.copilot_commands import consume_copilot_page_command
 from src.pricing.rates.curve_dynamics import (
     STATUS_UNAVAILABLE as CD_UNAVAILABLE,
     compute_forward_forward_slopes,
@@ -109,11 +110,17 @@ def _build_xccy_components(pair: str = "USDKRW"):
 
     status_label = str(matrix.get("data_status", "DEGRADED"))
     status_color = "success" if status_label == "LIVE" else "warning"
+    spot_fx = matrix.get("spot_fx")
+    slope_bps = matrix.get("fwd_basis_slope_bps")
+    fly_bps = matrix.get("fly_curvature_bps")
+    spot_str = f"{float(spot_fx):.4f}" if isinstance(spot_fx, (int, float)) else "N/A"
+    slope_str = f"{float(slope_bps):+.1f} bps" if isinstance(slope_bps, (int, float)) else "N/A"
+    fly_str = f"{float(fly_bps):+.1f} bps" if isinstance(fly_bps, (int, float)) else "N/A"
     summary_row = dbc.Row([
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("SPOT FX", className="text-muted d-block"), html.H5(f"{matrix.get('spot_fx', 0):.4f}", className="mb-0")]), className="h-100"), md=2),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("SPOT FX", className="text-muted d-block"), html.H5(spot_str, className="mb-0")]), className="h-100"), md=2),
         dbc.Col(dbc.Card(dbc.CardBody([html.Small("DAY COUNT", className="text-muted d-block"), html.H5(str(matrix.get("day_count", "Act/365")), className="mb-0")]), className="h-100"), md=2),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("BASIS SLOPE (9x12 - 0x3)", className="text-muted d-block"), html.H5(f"{matrix.get('fwd_basis_slope_bps', 0):+.1f} bps", className="mb-0")]), className="h-100"), md=3),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("FLY CURVATURE", className="text-muted d-block"), html.H5(f"{matrix.get('fly_curvature_bps', 0):+.1f} bps", className="mb-0")]), className="h-100"), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("BASIS SLOPE (9x12 - 0x3)", className="text-muted d-block"), html.H5(slope_str, className="mb-0")]), className="h-100"), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("FLY CURVATURE", className="text-muted d-block"), html.H5(fly_str, className="mb-0")]), className="h-100"), md=3),
         dbc.Col(dbc.Card(dbc.CardBody([html.Small("XCCY CURVE STATUS", className="text-muted d-block"), dbc.Badge("LIVE DAO" if status_label == "LIVE" else "REFERENCE CURVES", color=status_color, className="mt-1")]), className="h-100"), md=2),
     ], className="g-2 mb-3 align-items-stretch")
     return segments, curve_fig, spec_fig, summary_row
@@ -306,6 +313,34 @@ def layout():
             dbc.Col(dcc.Graph(id="rrv-xccy-spectrum-chart", figure=_init_xccy[2]), md=6),
         ], className="mt-3"),
     ], fluid=True, className="mt-4")
+
+
+@callback(
+    Output("rrv-currency", "value"),
+    Output("rrv-dislocation-mode", "value"),
+    Output("rrv-xccy-pair", "value"),
+    Input("copilot-page-command", "data"),
+    Input("url", "pathname"),
+    prevent_initial_call=True,
+)
+def apply_rates_rv_copilot_command(cmd, pathname):
+    """Apply Copilot currency, model, and XCCY pair commands strictly on /rates-rv."""
+    norm_path = str(pathname or "").strip().lower().rstrip("/")
+    if norm_path != "/rates-rv":
+        return no_update, no_update, no_update
+    parsed = consume_copilot_page_command(cmd, "/rates-rv")
+    if not parsed:
+        return no_update, no_update, no_update
+    params = parsed.get("params") or {}
+    valid_ccys = {"USD", "EUR", "HKD", "CNH", "SGD", "KRW"}
+    valid_modes = {"pca_3f", "pca_2f", "policy_spread", "raw_level"}
+    ccy_raw = str(params.get("currency") or "").strip().upper()
+    mode_raw = str(params.get("model") or "").strip().lower()
+    pair_raw = str(params.get("xccy_pair") or "").strip().upper()
+    ccy_out = ccy_raw if ccy_raw in valid_ccys else no_update
+    mode_out = mode_raw if mode_raw in valid_modes else no_update
+    pair_out = pair_raw if pair_raw in XCCY_PAIR_SPECS else no_update
+    return ccy_out, mode_out, pair_out
 
 
 @callback(

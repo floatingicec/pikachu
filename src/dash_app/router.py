@@ -76,6 +76,7 @@ TAB_MAP = {
     "/logs": "system_logs_tab",
     "/singapore-rates": "singapore_rates_tab",
     "/interbank-liquidity": "interbank_liquidity_tab",
+    "/india-rates": "interbank_liquidity_tab",
     "/stock-connect": "pikachu_pretrade_tabs",
     "/earnings": "quantamental_tab",
     "/factor-beta": "vision_quant_tab",
