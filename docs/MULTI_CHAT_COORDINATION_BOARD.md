@@ -1,7 +1,7 @@
 # Multi-Chat Coordination Board (`C:\PythonN`)
 
-**Updated:** `2026-12-29 11:20 HKT`  
-**Status:** **WAVE 1 COMPLETE ON `master`** · **WAVE 2 WORKTREES ACTIVE**  
+**Updated:** `2026-12-29 22:32 HKT`  
+**Status:** **WAVE 1 + WAVE 2 PHASES A–C + COPILOT PHASE 2/2b COMPLETE ON `master` (`8fb4cc46`)** · **PHASE D NEXT**  
 **Coordinator Chat:** [PythonN Project Orchestrator Setup](conversation://f4b5e69d-34f5-4451-99c9-f0d78834fd6d) (`f4b5e69d-34f5-4451-99c9-f0d78834fd6d`)  
 **Canonical Repo:** `C:\PythonN` (`master`)  
 **Machine-Readable Lock Registry:** [ownership_lock.json](file:///C:/PythonN/.coordination/ownership_lock.json)  
@@ -56,12 +56,24 @@ Coordinator (`f4b5e69d`) approval required to edit:
 
 ---
 
-## 4. Wave 3 — Sequential Verified Merge to `master`
+## 4. Wave 2 Merged Milestones & Wave 3 Plan
 
-1. Merge `feat/rates-quant-engines` → pytest + verify backward-compatible public signatures.
-2. Merge `feat/rates-pages-upgrade` (**Phase A → C → B → D**) → pytest + browser UAT (verify Forward RV Grid & Turn Rich/Cheap cards preserved).
-3. Merge `feat/copilot-orchestration` → pytest + verify SiliconFlow + MCP roundtrip.
-4. Perform **ONE** clean single-PID restart of port `8050` after each Wave 3 merge.
+| Batch | Commit SHA(s) on `master` | Scope Merged |
+| :--- | :--- | :--- |
+| **Wave 2 Batch 1 (`rates-quant` + `rates-pages` Phase A)** | `10105725`, `9fb79b3c` | Cross-market beta spreads, multi-window regression, curve dynamics, `rates_desk_chrome.py`, `rates_bg_jobs.py`, `/curve-hub`, `/curve-monitor`, `/cb-policy` |
+| **Wave 2 Batch 2 (Lock/PID fix + Phase B + Copilot Phase 2)** | `13181dfe`, `eefc1a8a`, `4afb471f` | Windows PID-header lockfile overwrite fix, `/rates-rv` dynamic cards & Funnel staging, `/rates` Curve Dynamics & Beta Spread panel, `DESK_COMMAND_SPECS` (8 desks) + 7 `configure_*_page` relay tools |
+| **Wave 2 Batch 3 (Phase C + Copilot Phase 2b Relay Consumers)** | `6b642678` (`94a5dca5`), `8fb4cc46` (`24947329`) | `/singapore-rates` provenance/UNAVAILABLE annotations/staging, `/interbank-liquidity` SG de-dup + `/india-rates` alias, `/bond-issuance` zero-mock + live `dao.market.latest_quotes` FX divisors, and `consume_copilot_page_command` consumers across all **7 flagship desks** (`/rates`, `/rates-rv`, `/curve-hub`, `/cb-policy`, `/fxvol`, `/fx-carry`, `/portfolio`) |
+
+**Remaining Next Batch — Phase D (`rates-pages`):**
+1. `/quantlib` cleanup (preserving `dde9cf94`'s Turn Rich/Cheap cards).
+2. `/xva` real IRS CVA/DVA/FVA/PFE.
+3. `/vol-lab` real Bachelier swaption vol cube.
+
+**Wave 3 — Sequential Verified Merge Protocol:**
+1. Confirm zero file overlap between active worktree branches and run `check_coordination_locks.py`.
+2. Merge sequentially into `C:\PythonN` `master`, fast-forward all 3 worktrees, and run combined pytest + callback graph check.
+3. Sync one-way NAS backup (`scripts/sync_nas_backup.ps1` → `U:\PythonN_canonical.git`).
+4. Perform **ONE** clean single-PID restart of port `8050` (verify `/healthz` HTTP `200` and `LOCKFILE_PID == LIVE_PID`).
 
 ---
 
