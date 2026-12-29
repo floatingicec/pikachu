@@ -34,6 +34,7 @@ from src.pricing.rates.live_curve_loader import (
 from src.pricing.rates.rolldown_matrix import RolldownMatrixEngine
 from src.pricing.rates.em_rates_factor_model import EMRatesFactorModelEngine
 from src.pricing.rates.butterfly_engine import ButterflyEngine
+from src.pricing.rates.forward_rv_grid import GRID_HISTORY_TENORS, build_forward_rv_grid
 from src.pricing.rates.inr_liquidity_engine import INRLiquidityEngine
 from src.pricing.rates.curve_pca_engine import CurvePCAEngine, PCA_SUPPORTED_CURRENCIES
 from src.pricing.rates.krd_pnl_engine import KeyRateDV01AndPnLEngine
@@ -210,6 +211,19 @@ def cached_curve_pca(ccy: str, lookback_days: int = 365):
 
 
 @cache.memoize(timeout=300)
+def cached_forward_rv_histories(lookback_days: int = 400):
+    """DB-only daily par-curve histories (date×tenor, %) for Forward RV Grid & rolldown RV."""
+    histories = {}
+    for ccy in _RATES_DEFAULT_CCYS:
+        hist = curve_pca_engine.fetch_curve_history(
+            ccy, lookback_days=lookback_days, tenors=GRID_HISTORY_TENORS, min_obs=30, allow_ingest=False,
+        )
+        if hist is not None and not hist.empty:
+            histories[ccy] = hist
+    return histories
+
+
+@cache.memoize(timeout=300)
 def cached_step_ois_bootstrap(ccy: str):
     try:
         return meeting_ois_engine.bootstrap_currency(ccy, include_live_bbg=False)
@@ -226,6 +240,36 @@ def cached_move_regime():
 def _get_swaption_pricer():
     """Load the current volatility cube on demand."""
     return SwaptionPricer()
+
+
+def _render_forward_rv_grid(histories):
+    """Vrate Sheet3 port: per-currency Level / Fwd−Spot roll / Z / 3M RV / Roll÷RV grid."""
+    from src.dash_app.components.ag_grid import create_ag_grid
+    grid = build_forward_rv_grid(histories or {}, horizon_months=3)
+    if grid.empty:
+        return dbc.Alert("DataStatus.INSUFFICIENT: No canonical curve history available for the "
+                         "Forward RV Grid. Run curve ingestion from the Data Ingestion tab.", color="warning")
+    valid = grid[grid["Status"] == "VALID"]
+    pivot = valid.pivot_table(index="Currency", columns="Instrument", values="Roll / RV", aggfunc="last")
+    pivot = pivot.reindex(columns=[c for c in grid["Instrument"].unique() if c in pivot.columns])
+    fig = go.Figure(go.Heatmap(
+        z=pivot.to_numpy(), x=list(pivot.columns), y=list(pivot.index), colorscale="RdYlGn", zmid=0,
+        text=[[("" if pd.isna(v) else f"{v:+.2f}") for v in row] for row in pivot.to_numpy()],
+        texttemplate="%{text}", colorbar=dict(title="Roll / RV"),
+    ))
+    fig.update_layout(title="3M Forward Roll ÷ 3M Realised Vol (Fwd − Spot, DAO history)",
+                      template="plotly_dark", plot_bgcolor="rgba(0,0,0,0)",
+                      paper_bgcolor="rgba(0,0,0,0)", height=360)
+    return html.Div([
+        html.H5("Forward RV Grid (Vrate Sheet3 · 3M forward)", className="mt-4"),
+        html.P("Roll = 3M-forward minus spot (bp). Z = forward vs its last 63 obs. RV = std of daily "
+               "forward changes × √63. Outright levels in %, spreads/flies in bp. Rows with < 64 obs "
+               "show INSUFFICIENT_HISTORY.", className="small text-muted"),
+        dcc.Graph(figure=fig),
+        create_ag_grid(grid, id="rates-forward-rv-grid", title="Forward RV Grid", height=420,
+                       page_size=20, floating_filter=True, quick_filter=True,
+                       csv_filename="rates_forward_rv_grid.csv", status_cols=("Status",)),
+    ])
 
 
 def layout():
@@ -904,6 +948,7 @@ def render_rates_content(active_tab):
     elif active_tab in ["tab-rolldown", "tab-7", 7]:
         # Memoized live multi-curve extraction from canonical DAO
         live_curves = cached_fetch_live_rates_curves()
+        rv_histories = cached_forward_rv_histories()
 
         if not live_curves:
             empty_heat = go.Figure()
@@ -918,7 +963,9 @@ def render_rates_content(active_tab):
                 dcc.Graph(figure=empty_heat)
             ])
 
-        rank_df = rolldown_engine.rank_cross_market_opportunities(live_curves, forward_horizon="3M")
+        rank_df = rolldown_engine.rank_cross_market_opportunities(
+            live_curves, forward_horizon="3M", curve_histories=rv_histories
+        )
         
         from src.dash_app.components.ag_grid import create_ag_grid
         table_rolldown = create_ag_grid(
@@ -938,10 +985,13 @@ def render_rates_content(active_tab):
         z_matrix = []
         for ccy in currencies:
             row_vals = []
-            opps = rolldown_engine.compute_rolldown_and_efficiency(ccy, live_curves[ccy], forward_horizon="3M")
+            opps = rolldown_engine.compute_rolldown_and_efficiency(
+                ccy, live_curves[ccy], forward_horizon="3M", hist_curve_df=rv_histories.get(ccy)
+            )
             opp_map = {o.tenor: o.efficiency_ratio for o in opps}
             for t in tenors:
-                row_vals.append(round(opp_map.get(t, 0.0), 2))
+                val = opp_map.get(t, float("nan"))
+                row_vals.append(round(val, 2) if pd.notna(val) else None)
             z_matrix.append(row_vals)
             
         fig_heat = go.Figure(data=go.Heatmap(
@@ -949,7 +999,7 @@ def render_rates_content(active_tab):
             x=tenors,
             y=currencies,
             colorscale="Viridis",
-            text=[[f"{val:+.2f}" for val in row] for row in z_matrix],
+            text=[[("" if val is None else f"{val:+.2f}") for val in row] for row in z_matrix],
             texttemplate="%{text}",
             colorbar=dict(title="Rolldown / Vol")
         ))
@@ -968,7 +1018,8 @@ def render_rates_content(active_tab):
                 dbc.Col(dcc.Graph(figure=fig_heat), md=12)
             ], className="mb-4"),
             html.H6("Ranked Relative-Value Carry & Rolldown Opportunities (3M Horizon)"),
-            table_rolldown
+            table_rolldown,
+            _render_forward_rv_grid(rv_histories)
         ])
 
     elif active_tab == "tab-pca-rv":

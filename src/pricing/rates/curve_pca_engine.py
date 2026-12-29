@@ -106,6 +106,7 @@ class CurvePCAEngine:
         lookback_days: int = 365,
         tenors: Sequence[str] = PCA_DEFAULT_TENORS,
         min_obs: int = 30,
+        allow_ingest: bool = True,
     ) -> pd.DataFrame:
         """Load canonical daily swap rate history for a currency across standard tenors."""
         ccy = str(currency or "USD").upper().strip()
@@ -129,6 +130,7 @@ class CurvePCAEngine:
                 start=start_dt,
                 end=end_dt,
                 fields=("close_price",),
+                allow_ingest=allow_ingest,
             )
             raw = res.data if hasattr(res, "data") else res
             if raw is None or not isinstance(raw, pd.DataFrame) or raw.empty:

@@ -102,3 +102,14 @@ def test_grid_skips_missing_pillars_and_formats_units():
     assert usd.loc["5Y", "Spot Level"] == pytest.approx(full["5Y"].iloc[-1], abs=1e-3)
     assert usd.loc["2s5s", "Roll / Qtr (bp)"] == pytest.approx(usd.loc["2s5s", "Roll Fwd-Spot (bp)"] / 2.0, abs=0.08)
     assert (usd["Status"] == STATUS_VALID).all()
+
+
+def test_rates_tab_renders_forward_rv_grid_from_histories():
+    from src.dash_app.tabs import rates_tab
+
+    div = rates_tab._render_forward_rv_grid({"USD": _linear_hist(90)})
+    text = str(div)
+    assert "Forward RV Grid" in text
+    assert "rates-forward-rv-grid" in text
+    empty = str(rates_tab._render_forward_rv_grid({}))
+    assert "INSUFFICIENT" in empty or "No canonical curve history" in empty
