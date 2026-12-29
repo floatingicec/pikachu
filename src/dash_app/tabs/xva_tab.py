@@ -1,10 +1,17 @@
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
+from src.dash_app.components.ag_grid import create_ag_grid
+from src.dash_app.components.rates_desk_chrome import (
+    render_rates_provenance_bar,
+    stage_rates_trade_idea,
+)
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
 from src.dash_app.utils import apply_plotly_theme
+from src.data.access.types import DataStatus
+from src.pricing.rates.irs_xva_engine import compute_irs_xva_profile
 
 from src.risk.xva_engine import (
     trades_from_dicts,
@@ -23,6 +30,140 @@ def _empty_dark_fig(title: str) -> go.Figure:
     apply_plotly_theme(fig)
     fig.update_layout(title=title, height=340)
     return fig
+
+def _opt_float(val):
+    if val is None or val == "":
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def _create_irs_xva_controls():
+    curve_opts = [
+        {"label": k, "value": k}
+        for k in ("USD-OIS", "USD-IRS", "EUR-OIS", "SGD-OIS", "GBP-OIS", "JPY-OIS")
+    ]
+    return html.Div([
+        dbc.Row([
+            dbc.Col([html.Label("Discount Curve"), dbc.Select(id="xva-irs-curve", options=curve_opts, value="USD-OIS")], md=2),
+            dbc.Col([html.Label("Direction"), dbc.Select(id="xva-irs-direction", options=[{"label": "Payer", "value": "Payer"}, {"label": "Receiver", "value": "Receiver"}], value="Payer")], md=2),
+            dbc.Col([html.Label("Notional (USD)"), dbc.Input(id="xva-irs-notional", type="number", value=10_000_000, min=100_000, step=1_000_000)], md=2),
+            dbc.Col([html.Label("Tenor (Yrs)"), dbc.Input(id="xva-irs-tenor", type="number", value=5, min=1, max=30, step=1)], md=2),
+            dbc.Col([html.Label("Fixed Rate (%)"), dbc.Input(id="xva-irs-fixed-rate", type="number", value=None, placeholder="Par (live)", step=0.05)], md=2),
+            dbc.Col([html.Label("Normal Vol (bps/yr)"), dbc.Input(id="xva-irs-vol-bps", type="number", value=None, placeholder="60D realized", step=1.0)], md=2),
+        ], className="g-2 mb-2"),
+        dbc.Row([
+            dbc.Col([html.Label("Cpty CDS (bps)"), dbc.Input(id="xva-irs-cpty-cds", type="number", value=120, min=1, step=5)], md=2),
+            dbc.Col([html.Label("Own CDS (bps)"), dbc.Input(id="xva-irs-own-cds", type="number", value=60, min=1, step=5)], md=2),
+            dbc.Col([html.Label("Funding Spread (bps)"), dbc.Input(id="xva-irs-funding-spread", type="number", value=80, step=5)], md=2),
+            dbc.Col([html.Label("Recovery (%)"), dbc.Input(id="xva-irs-recovery", type="number", value=40, min=0, max=95, step=5)], md=2),
+            dbc.Col([html.Label("CSA Threshold (USD)"), dbc.Input(id="xva-irs-csa-threshold", type="number", value=None, placeholder="Uncollateralized", step=100_000)], md=2),
+            dbc.Col([
+                dbc.Button("Compute IRS XVA & Humped PFE", id="xva-irs-run-btn", color="primary", size="sm", className="mt-4 w-100"),
+            ], md=2),
+        ], className="g-2 mb-3"),
+    ])
+
+
+def _create_irs_xva_tab():
+    return dbc.Tab(label="IRS XVA (CVA/DVA/FVA & Humped PFE)", tab_id="xva-irs", children=[
+        html.Div([
+            _create_irs_xva_controls(),
+            html.Div([
+                dbc.Button("Stage IRS XVA Hedge Idea", id="xva-irs-stage-btn", color="outline-success", size="sm"),
+                html.Div(id="xva-irs-stage-feedback", className="mt-2"),
+            ], className="mb-3"),
+            dcc.Store(id="xva-irs-summary-store", storage_type="session"),
+            dcc.Loading(html.Div(id="xva-irs-output")),
+        ], className="pt-3"),
+    ])
+
+
+def _build_irs_xva_provenance(res: dict):
+    status = res.get("status", DataStatus.UNAVAILABLE.value)
+    curve_key = res.get("curve_key", "USD-OIS")
+    prov = res.get("provenance") or "irs_xva_engine"
+    missing = [curve_key] if status == DataStatus.UNAVAILABLE.value else None
+    return render_rates_provenance_bar(status, res.get("as_of_date"), f"{curve_key} | {prov}", missing_feeds=missing)
+
+
+def _build_irs_xva_kpi_row(res: dict):
+    def _card(title, main_val, sub_val, cls_name):
+        return dbc.Col(dbc.Card(dbc.CardBody([
+            html.H6(title, className="small text-muted mb-1"),
+            html.H5(main_val, className=f"{cls_name} mb-0"),
+            html.Small(sub_val, className="text-muted"),
+        ]), className="h-100"), md=True)
+
+    return dbc.Row([
+        _card("Unilateral CVA", f"${res['cva_usd']:,.0f}", f"{res['cva_bps']:+.2f} bps", "text-danger"),
+        _card("Own DVA", f"${res['dva_usd']:,.0f}", f"{res['dva_bps']:+.2f} bps", "text-info"),
+        _card("FVA", f"${res['fva_usd']:,.0f}", f"{res['fva_bps']:+.2f} bps", "text-warning"),
+        _card("Total XVA", f"${res['total_xva_usd']:,.0f}", f"{res['total_xva_bps']:+.2f} bps", "text-success" if res["total_xva_usd"] <= 0 else "text-primary"),
+        _card("Peak Humped PFE 95%/99%", f"${res['peak_pfe_95']:,.0f}", f"99%: ${res['peak_pfe_99']:,.0f} @ {res['peak_pfe_tenor_years']:.2f}Y", "text-info"),
+    ], className="g-2 mb-3")
+
+
+def _build_irs_humped_pfe_fig(res: dict) -> go.Figure:
+    fig = go.Figure()
+    t = res.get("tenors") or []
+    fig.add_trace(go.Scatter(x=t, y=res.get("ee") or [], mode="lines+markers", name="EE", line=dict(color="#00d2ff", width=2.2)))
+    fig.add_trace(go.Scatter(x=t, y=res.get("ene") or [], mode="lines+markers", name="ENE", line=dict(color="#9c6ade", width=2.0, dash="dash")))
+    fig.add_trace(go.Scatter(x=t, y=res.get("pfe_95") or [], mode="lines+markers", name="PFE 95%", line=dict(color="#ffa000", width=2.2)))
+    fig.add_trace(go.Scatter(x=t, y=res.get("pfe_99") or [], mode="lines+markers", name="PFE 99%", line=dict(color="#ff5252", width=2.2, dash="dot")))
+    apply_plotly_theme(fig)
+    fig.update_layout(
+        title=f"Humped IRS Exposure Profile — {res['curve_key']} {res['tenor_years']:g}Y",
+        xaxis_title="Time (Years)",
+        yaxis_title="Exposure (USD)",
+        height=360,
+    )
+    return fig
+
+
+def _build_irs_xva_breakdown_fig(res: dict) -> go.Figure:
+    labels = ["CVA", "-DVA", "FVA", "Total XVA"]
+    vals = [res["cva_usd"], -res["dva_usd"], res["fva_usd"], res["total_xva_usd"]]
+    colors = ["#ff5252", "#00d2ff", "#ffa000", "#00c853"]
+    fig = go.Figure(go.Bar(x=labels, y=vals, marker_color=colors, text=[f"${v:,.0f}" for v in vals], textposition="outside"))
+    apply_plotly_theme(fig)
+    fig.update_layout(title="XVA Charge Breakdown (USD)", yaxis_title="USD", height=360)
+    return fig
+
+
+def _build_irs_schedule_grid(res: dict):
+    rows = res.get("profile") or []
+    df = pd.DataFrame(rows).rename(columns={
+        "tenor_years": "Time (Y)",
+        "annuity": "Rem. Annuity",
+        "ee_usd": "EE (USD)",
+        "ene_usd": "ENE (USD)",
+        "pfe_95_usd": "PFE 95% (USD)",
+        "pfe_99_usd": "PFE 99% (USD)",
+    })
+    return create_ag_grid(df, id="xva-irs-schedule-grid", title="IRS Exposure Schedule", height=340)
+
+
+def _summarize_irs_xva(res: dict) -> dict:
+    return {
+        "curve_key": res.get("curve_key"),
+        "direction": "Payer" if res.get("is_payer") else "Receiver",
+        "tenor_years": res.get("tenor_years"),
+        "notional": res.get("notional"),
+        "par_rate_pct": res.get("par_rate_pct"),
+        "fixed_rate_pct": res.get("fixed_rate_pct"),
+        "total_xva_usd": res.get("total_xva_usd"),
+        "total_xva_bps": res.get("total_xva_bps"),
+        "cva_bps": res.get("cva_bps"),
+        "dva_bps": res.get("dva_bps"),
+        "fva_bps": res.get("fva_bps"),
+        "peak_pfe_95": res.get("peak_pfe_95"),
+        "peak_pfe_tenor_years": res.get("peak_pfe_tenor_years"),
+        "annuity_0": res.get("annuity_0"),
+    }
+
 
 def _create_xva_layout():
     port_options = []
@@ -178,11 +319,17 @@ def _create_xva_layout():
                     html.Div(id="xva-profile-table"),
                 ]),
             ]),
+            _create_irs_xva_tab(),
         ], id="xva-tabs", active_tab="xva-saccr")
     ])
 
 layout = dbc.Container([
-    html.H2("⚖️ XVA & Funding", className="mb-4 text-primary"),
+    html.H2("⚖️ XVA & Funding", className="mb-2 text-primary"),
+    render_rates_provenance_bar(
+        DataStatus.DEGRADED,
+        None,
+        "SA-CCR/FVA (Illustrative) | IRS XVA (Live DB Curve)",
+    ),
     _create_xva_layout()
 ], fluid=True, className="mt-4")
 
@@ -490,3 +637,95 @@ def import_staged_ticket_to_xva(n_clicks, current_rows, global_state):
     rows = list(current_rows or [])
     rows.append(ticket.to_xva_trade_dict())
     return rows, dbc.Alert(f"Imported TradeTicket [{ticket.ticket_id}] ({ticket.symbol}) into SA-CCR table.", color="success", className="py-1 small")
+
+
+@callback(
+    Output("xva-irs-output", "children"),
+    Output("xva-irs-summary-store", "data"),
+    Input("xva-irs-run-btn", "n_clicks"),
+    State("xva-irs-curve", "value"),
+    State("xva-irs-direction", "value"),
+    State("xva-irs-notional", "value"),
+    State("xva-irs-tenor", "value"),
+    State("xva-irs-fixed-rate", "value"),
+    State("xva-irs-vol-bps", "value"),
+    State("xva-irs-cpty-cds", "value"),
+    State("xva-irs-own-cds", "value"),
+    State("xva-irs-funding-spread", "value"),
+    State("xva-irs-recovery", "value"),
+    State("xva-irs-csa-threshold", "value"),
+    prevent_initial_call=False,
+)
+def run_irs_xva(
+    n_clicks, curve_key="USD-OIS", direction="Payer", notional=10_000_000,
+    tenor_years=5, fixed_rate_pct=None, vol_bps=None, cpty_cds_bps=120,
+    own_cds_bps=60, funding_spread_bps=80, recovery_pct=40, csa_threshold=None,
+):
+    """Compute bilateral IRS CVA/DVA/FVA and humped exposure profile from live DB curve."""
+    try:
+        rec_val = float(recovery_pct if recovery_pct is not None else 40.0)
+        res = compute_irs_xva_profile(
+            notional=float(notional or 10_000_000.0),
+            tenor_years=float(tenor_years or 5.0),
+            fixed_rate_pct=_opt_float(fixed_rate_pct),
+            is_payer=(str(direction or "Payer").strip().lower() != "receiver"),
+            normal_vol_bps=_opt_float(vol_bps),
+            cpty_cds_bps=float(cpty_cds_bps if cpty_cds_bps is not None else 120.0),
+            own_cds_bps=float(own_cds_bps if own_cds_bps is not None else 60.0),
+            funding_spread_bps=float(funding_spread_bps if funding_spread_bps is not None else 80.0),
+            recovery=(rec_val / 100.0 if rec_val > 1.0 else rec_val),
+            csa_threshold=_opt_float(csa_threshold),
+            curve_key=str(curve_key or "USD-OIS"),
+        )
+    except Exception as exc:
+        prov = render_rates_provenance_bar(DataStatus.UNAVAILABLE, None, str(curve_key or "USD-OIS"))
+        return html.Div([prov, dbc.Alert(f"IRS XVA computation error: {exc}", color="danger")]), None
+    prov_bar = _build_irs_xva_provenance(res)
+    if res.get("status") == DataStatus.UNAVAILABLE.value:
+        err_msg = res.get("error", "Curve or volatility history unavailable in DAO.")
+        return html.Div([prov_bar, dbc.Alert(f"{DataStatus.UNAVAILABLE.value}: {err_msg}", color="warning")]), None
+    body = html.Div([
+        prov_bar,
+        _build_irs_xva_kpi_row(res),
+        dbc.Row([
+            dbc.Col(dcc.Graph(id="xva-irs-pfe-fig", figure=_build_irs_humped_pfe_fig(res)), lg=7),
+            dbc.Col(dcc.Graph(id="xva-irs-breakdown-fig", figure=_build_irs_xva_breakdown_fig(res)), lg=5),
+        ], className="g-2 mb-3"),
+        _build_irs_schedule_grid(res),
+    ])
+    return body, _summarize_irs_xva(res)
+
+
+@callback(
+    Output("xva-irs-stage-feedback", "children"),
+    Input("xva-irs-stage-btn", "n_clicks"),
+    State("xva-irs-summary-store", "data"),
+    prevent_initial_call=True,
+)
+def stage_irs_xva_idea(n_clicks, summary):
+    """Stage the computed IRS XVA hedge idea into the Trade Idea Funnel."""
+    if not n_clicks:
+        return no_update
+    if not isinstance(summary, dict) or not summary.get("curve_key"):
+        return dbc.Alert("Compute an IRS XVA profile before staging.", color="warning", className="py-1 small mb-0")
+    curve = str(summary["curve_key"])
+    tenor = summary.get("tenor_years", 5)
+    direction = summary.get("direction", "Payer")
+    notl = float(summary.get("notional") or 10_000_000.0)
+    ann_0 = float(summary.get("annuity_0") or 0.0)
+    dv01 = abs(notl * ann_0 * 0.0001)
+    xva_bps = summary.get("total_xva_bps")
+    rationale = (
+        f"Total XVA={xva_bps} bps | Peak PFE95=${float(summary.get('peak_pfe_95') or 0):,.0f} "
+        f"@ {summary.get('peak_pfe_tenor_years')}Y"
+    )
+    return stage_rates_trade_idea(
+        structure=f"{tenor:g}Y {direction} IRS XVA Hedge",
+        legs=[f"{curve} {tenor:g}Y {direction} (${notl/1e6:.1f}M)"],
+        dv01=round(dv01, 2),
+        carry_roll_bps=xva_bps,
+        z_score=(float(xva_bps) / 5.0) if xva_bps is not None else None,
+        source_page="/xva",
+        currency=curve.split("-")[0],
+        rationale=rationale,
+    )
