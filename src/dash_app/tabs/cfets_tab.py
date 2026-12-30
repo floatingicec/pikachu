@@ -299,13 +299,13 @@ def update_currency_baskets(
 
     traj_fig.add_hline(y=100.0, line_dash="dash", line_color="gray", annotation_text="Base 100.0 Anchor")
     traj_fig.update_layout(
-        title=f"Asian Currency Baskets — Geometric Trajectory ({horizon_days}D Horizon, User-Anchored to 100.0)",
+        title=dict(text=f"Asian Currency Baskets — Geometric Trajectory ({horizon_days}D Horizon, User-Anchored to 100.0)", x=0.01, y=0.97, yanchor="top"),
         height=420,
         template="plotly_dark",
         xaxis_title="Date",
         yaxis_title="Basket Level (Anchor = 100.0)",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-        margin=dict(l=40, r=40, t=60, b=40)
+        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0.0),
+        margin=dict(l=40, r=40, t=92, b=40)
     )
 
     # Build individual constituent time-series chart (% change over horizon)
@@ -339,13 +339,13 @@ def update_currency_baskets(
 
     ts_fig.add_hline(y=0.0, line_dash="dash", line_color="gray")
     ts_fig.update_layout(
-        title=f"Constituent Currencies Time Series (% Change vs USD over {horizon_days}D)",
+        title=dict(text=f"Constituent Currencies Time Series (% Change vs USD over {horizon_days}D)", x=0.01, y=0.97, yanchor="top"),
         height=420,
         template="plotly_dark",
         xaxis_title="Date",
         yaxis_title="Cumulative Return (%)",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-        margin=dict(l=40, r=40, t=60, b=40)
+        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0.0),
+        margin=dict(l=40, r=40, t=92, b=40)
     )
 
     # Build forward term structure curves from live canonical DAO FX forward points
@@ -388,13 +388,13 @@ def update_currency_baskets(
                 })
 
     fwd_fig.update_layout(
-        title="Basket Forward Curves Implied from Live FX Forward Points (Canonical DAO)",
+        title=dict(text="Basket Forward Curves Implied from Live FX Forward Points (Canonical DAO)", x=0.01, y=0.97, yanchor="top"),
         height=420,
         template="plotly_dark",
         xaxis_title="Tenor Milestone",
         yaxis_title="Implied Forward Level",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-        margin=dict(l=40, r=40, t=60, b=40)
+        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0.0),
+        margin=dict(l=40, r=40, t=92, b=40)
     )
 
     # Metric KPI cards
@@ -556,13 +556,13 @@ def update_forward_basket_range_and_trade_idea(basket_key, tenor, lookback_days)
     ))
 
     range_fig.update_layout(
-        title=f"{basket_key} {tenor} Forward Basket vs Spot Trajectory with {lookback_days}D Statistical Range Bands",
+        title=dict(text=f"{basket_key} {tenor} Forward Basket vs Spot Trajectory with {lookback_days}D Statistical Range Bands", x=0.01, y=0.97, yanchor="top"),
         height=450,
         template="plotly_dark",
         xaxis_title="Date",
         yaxis_title="Basket Level (Base = 100.0)",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-        margin=dict(l=40, r=40, t=60, b=40),
+        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0.0),
+        margin=dict(l=40, r=40, t=92, b=40),
         hovermode="x unified",
     )
 

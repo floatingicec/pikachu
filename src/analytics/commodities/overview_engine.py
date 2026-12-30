@@ -160,7 +160,13 @@ class CommodityOverviewEngine:
         self._cache.clear()
 
     def _fetch_market_frame(
-        self, symbols: tuple[str, ...], start_dt: date, ref_date: date, cutoff_utc: datetime
+        self,
+        symbols: tuple[str, ...],
+        start_dt: date,
+        ref_date: date,
+        cutoff_utc: datetime,
+        *,
+        allow_ingest: bool = False,
     ) -> tuple[pd.DataFrame, list[str]]:
         warnings: list[str] = []
         try:
@@ -172,6 +178,7 @@ class CommodityOverviewEngine:
                     start=start_dt,
                     end=ref_date,
                     fields=("close_price", "high_price", "low_price", "volume"),
+                    allow_ingest=allow_ingest,
                 )
             else:
                 res = self._dao.market.history(
@@ -327,10 +334,11 @@ class CommodityOverviewEngine:
         lookback_days: int = 400,
         sector: Optional[str] = None,
         include_cot: bool = True,
+        allow_ingest: bool = False,
     ) -> dict[str, Any]:
         """Return ranked cross-commodity overview, flags, KPIs, and drilldown histories."""
         ref_date = as_of or date.today()
-        cache_key = (ref_date.isoformat(), int(lookback_days), str(sector or "all"), bool(include_cot))
+        cache_key = (ref_date.isoformat(), int(lookback_days), str(sector or "all"), bool(include_cot), bool(allow_ingest))
         now_m = _time.monotonic()
         if self._cache_ttl > 0 and cache_key in self._cache:
             ts, payload = self._cache[cache_key]
@@ -339,7 +347,9 @@ class CommodityOverviewEngine:
         specs = get_commodity_universe(sector)
         start_dt = ref_date - timedelta(days=max(60, int(lookback_days)))
         cutoff_utc = datetime.combine(ref_date, time(23, 59, 59), tzinfo=timezone.utc)
-        mkt_df, w_mkt = self._fetch_market_frame(get_all_required_symbols(sector), start_dt, ref_date, cutoff_utc)
+        mkt_df, w_mkt = self._fetch_market_frame(
+            get_all_required_symbols(sector), start_dt, ref_date, cutoff_utc, allow_ingest=allow_ingest
+        )
         metrics_df, w_met = self._fetch_metrics_frame(start_dt, ref_date, cutoff_utc)
         cot_map = self._fetch_cot_map(include_cot)
         payload = self._assemble_payload(specs, mkt_df, metrics_df, ref_date, cot_map, w_mkt + w_met)

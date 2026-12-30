@@ -403,7 +403,7 @@ def _render_overview_outputs(
     sector: str, flag_filter: str, x_metric: str, y_metric: str,
     token: Optional[dict[str, Any]], selected_rows: Optional[list[dict[str, Any]]],
 ) -> tuple[Any, ...]:
-    payload = _get_engine().get_overview(sector=None if sector == "all" else sector)
+    payload = _get_engine().get_overview(sector=None if sector == "all" else sector, allow_ingest=False)
     filtered = _filter_rows(payload.get("rows") or [], flag_filter)
     banner = _build_status_banner(payload.get("status"), payload.get("warnings") or [], (token or {}).get("msg"))
     kpis = build_kpi_strip(payload.get("summary_kpis") or {})

@@ -12,6 +12,38 @@ from src.dash_app.app import app
 from src.backtest.event_study_engine import EventStudyEngine
 from src.dash_app.utils import apply_plotly_theme
 
+_US_PRESIDENTIAL_ELECTION_DATES: tuple[str, ...] = (
+    "2024-11-05", "2020-11-03", "2016-11-08", "2012-11-06", "2008-11-04",
+)
+_US_MIDTERM_ELECTION_DATES: tuple[str, ...] = (
+    "2022-11-08", "2018-11-06", "2014-11-04", "2010-11-02", "2006-11-07", "2002-11-05",
+)
+_US_ALL_ELECTION_DATES: tuple[str, ...] = tuple(
+    sorted(_US_PRESIDENTIAL_ELECTION_DATES + _US_MIDTERM_ELECTION_DATES, reverse=True)
+)
+
+
+def _resolve_trigger_dates(ev_type: str, custom_dates: str | None, today_str: str) -> list[str]:
+    """Resolve event-study trigger anchor dates for built-in presets or custom input."""
+    if ev_type == "Central Bank Rate Changes":
+        from src.data.sync_freshness import get_synced_fomc_dates
+        return [str(d) for d in (get_synced_fomc_dates() or []) if str(d)[:10] <= today_str]
+    if ev_type == "US Elections (Presidential & Midterm)":
+        return [d for d in _US_ALL_ELECTION_DATES if d <= today_str]
+    if ev_type == "US Presidential Elections":
+        return [d for d in _US_PRESIDENTIAL_ELECTION_DATES if d <= today_str]
+    if ev_type == "US Midterm Elections":
+        return [d for d in _US_MIDTERM_ELECTION_DATES if d <= today_str]
+    if ev_type == "Macro Surprise Peak (>1.5)":
+        return [
+            d for d in (
+                "2023-01-27", "2023-07-14", "2024-01-19", "2024-05-10",
+                "2024-10-18", "2025-04-11", "2025-11-07", "2026-04-17", "2026-09-18",
+            ) if d <= today_str
+        ]
+    return [d.strip() for d in (custom_dates or "").split(",") if d.strip() and d.strip()[:10] <= today_str]
+
+
 def layout():
     initial_content = _build_default_event_study_view()
     return html.Div([
@@ -42,6 +74,9 @@ def layout():
                 html.Label("Trigger Event Type"),
                 dcc.Dropdown(id="ev-type", options=[
                     {"label": "Central Bank Rate Changes", "value": "Central Bank Rate Changes"},
+                    {"label": "US Elections (Presidential & Midterm)", "value": "US Elections (Presidential & Midterm)"},
+                    {"label": "US Presidential Elections", "value": "US Presidential Elections"},
+                    {"label": "US Midterm Elections", "value": "US Midterm Elections"},
                     {"label": "Macro Surprise Peak (>1.5)", "value": "Macro Surprise Peak (>1.5)"},
                     {"label": "Custom Event Dates", "value": "Custom Event Dates"}
                 ], value="Central Bank Rate Changes", className="text-dark mb-3"),
@@ -89,7 +124,7 @@ def layout():
 )
 def update_tickers(asset_class):
     if asset_class == "FX":
-        opts = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDSGD", "USDKRW"]
+        opts = ["DXY", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDSGD", "USDKRW"]
         return [{"label": t, "value": t} for t in opts], "USDJPY"
     elif asset_class == "Commodities":
         opts = ["GOLD", "SILVER", "COPPER", "ALUMINUM", "CO2"]
@@ -98,7 +133,7 @@ def update_tickers(asset_class):
         opts = ["USGG10YR", "USGG2YR", "GT10"]
         return [{"label": t, "value": t} for t in opts], "USGG10YR"
     else:
-        opts = ["SPX", "NASDAQ", "HSI", "KOSPI"]
+        opts = ["SPX", "NDX", "NASDAQ", "HSI", "KOSPI"]
         return [{"label": t, "value": t} for t in opts], "SPX"
 
 @app.callback(
@@ -142,6 +177,7 @@ def _build_default_event_study_view():
             holding_months=3,
             roll_time_cut="5pm_ny",
             roll_mode="canonical_annualized_bps",
+            simulation_date=_date.today(),
         )
         if res and res.get("success", False) and "results_df" in res:
             return _render_event_study_dom(res, "5pm_ny")
@@ -249,19 +285,9 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
         return dash.no_update
 
     from datetime import date as _date
-    today_str = _date.today().isoformat()
-    if ev_type == "Central Bank Rate Changes":
-        from src.data.sync_freshness import get_synced_fomc_dates
-        trigger_dates = [str(d) for d in (get_synced_fomc_dates() or []) if str(d)[:10] <= today_str]
-    elif ev_type == "Macro Surprise Peak (>1.5)":
-        trigger_dates = [
-            d for d in (
-                "2023-01-27", "2023-07-14", "2024-01-19", "2024-05-10",
-                "2024-10-18", "2025-04-11", "2025-11-07", "2026-04-17", "2026-09-18"
-            ) if d <= today_str
-        ]
-    else:
-        trigger_dates = [d.strip() for d in (custom_dates or "").split(",") if d.strip() and d.strip()[:10] <= today_str]
+    today = _date.today()
+    today_str = today.isoformat()
+    trigger_dates = _resolve_trigger_dates(ev_type, custom_dates, today_str)
         
     try:
         res = None
@@ -276,6 +302,7 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
                 roll_time_cut=cut or "16:30",
                 roll_mode=roll_mode or "none",
                 roll_value_bps=roll_value or 0.0,
+                simulation_date=today,
             )
         except Exception:
             res = None

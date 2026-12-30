@@ -293,6 +293,26 @@ def test_ui_uses_aggrid_no_legacy_datatable_and_top_margin():
     assert empty_fig.layout.margin.t >= 64
 
 
+def test_overview_defaults_to_db_only_allow_ingest_false():
+    from src.analytics.commodities.overview_engine import CommodityOverviewEngine
+
+    dates = _make_business_dates(270)
+    mkt_df, metrics_df = _build_synthetic_frames(dates)
+    calls: list[dict[str, Any]] = []
+
+    class _EnsureDAO(_FakeDAO):
+        def ensure_history(self, **kwargs: Any) -> DataResult[pd.DataFrame]:
+            calls.append(dict(kwargs))
+            return self.history(**kwargs)
+
+    eng = CommodityOverviewEngine(dao=_EnsureDAO(mkt_df, metrics_df), cache_ttl_sec=0.0)
+    eng.get_overview(include_cot=False)
+    assert calls and calls[-1]["allow_ingest"] is False
+
+    eng.get_overview(include_cot=False, allow_ingest=True)
+    assert calls[-1]["allow_ingest"] is True
+
+
 def test_ast_all_new_functions_max_50_lines():
     root = Path(__file__).resolve().parents[2]
     targets = [

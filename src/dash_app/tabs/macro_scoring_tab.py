@@ -524,13 +524,14 @@ def _build_apac_cpi_real_rate_fig(df: pd.DataFrame) -> go.Figure:
             x=plot_df["Country"], y=plot_df["CB Target (%)"], mode="markers",
             name="CB Target (%)", marker=dict(symbol="diamond", size=10, color="#facc15"),
         ))
-    fig.update_layout(
-        title="CPI YoY vs. CB Target & Real Policy Rate (%)", barmode="group",
-        xaxis_title="Economy", yaxis_title="% p.a.", height=440,
-        template="plotly_dark", legend=dict(orientation="h", y=1.12, x=0),
-        margin=dict(l=45, r=20, t=60, b=45),
-    )
     apply_plotly_theme(fig)
+    fig.update_layout(
+        title=dict(text="CPI YoY vs. CB Target & Real Policy Rate (%)", x=0.01, y=0.97, yanchor="top"),
+        barmode="group",
+        xaxis_title="Economy", yaxis_title="% p.a.", height=440,
+        template="plotly_dark", legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0.0),
+        margin=dict(l=45, r=20, t=88, b=45),
+    )
     return fig
 
 

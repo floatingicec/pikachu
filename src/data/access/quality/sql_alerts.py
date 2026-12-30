@@ -54,6 +54,28 @@ def _str_to_dt(value: Any) -> datetime | None:
     return datetime.fromisoformat(raw).astimezone(timezone.utc)
 
 
+def _bounded_json_list(values: Sequence[str], max_bytes: int = 60000) -> str:
+    """Serialize a string sequence to JSON, bounding size for MariaDB TEXT columns."""
+    items = list(values)
+    encoded = json.dumps(items)
+    if len(encoded.encode("utf-8")) <= max_bytes:
+        return encoded
+    if len(items) > 500:
+        omitted = len(items) - 500
+        bounded = items[:250] + [f"... (+{omitted} omitted)"] + items[-250:]
+        candidate = json.dumps(bounded)
+        if len(candidate.encode("utf-8")) <= max_bytes:
+            return candidate
+    keep = max(1, min(len(items) // 2, 100))
+    while keep > 1:
+        omitted = len(items) - 2 * keep
+        candidate = json.dumps(items[:keep] + [f"... (+{omitted} omitted)"] + items[-keep:])
+        if len(candidate.encode("utf-8")) <= max_bytes:
+            return candidate
+        keep //= 2
+    return json.dumps([f"... ({len(items)} items omitted)"])
+
+
 def _row_to_issue(row: Any) -> DataIssue:
     mapping = row._mapping if hasattr(row, "_mapping") else row
     first_seen = _str_to_dt(mapping["first_seen"])
@@ -154,8 +176,8 @@ class SQLIssueStore:
             "code": issue.code,
             "severity": issue.severity,
             "message": issue.message,
-            "symbols_json": json.dumps(list(issue.symbols)),
-            "affected_dates_json": json.dumps(list(issue.affected_dates)),
+            "symbols_json": _bounded_json_list(issue.symbols),
+            "affected_dates_json": _bounded_json_list(issue.affected_dates),
             "fields_json": json.dumps(list(issue.fields)),
             "first_seen": _dt_to_str(issue.first_seen),
             "last_seen": _dt_to_str(issue.last_seen),

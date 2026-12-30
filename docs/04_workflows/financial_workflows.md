@@ -1,7 +1,7 @@
 # 📈 Pikachu Platform — Financial Professional Market Analysis Workflows
 
-> **Document Version**: 2.7  
-> **Last Updated**: 2026-10-24  
+> **Document Version**: 2.8  
+> **Last Updated**: 2026-12-31  
 > **Scope**: Dedicated financial practitioner workflow guide for **Quantitative Portfolio Managers, Macro Strategists, and Derivatives Structurers**. Contains institutional use cases across Macro Political Cycles, FX Volatility Smiles, Taylor Rules, Cross-Asset Microstructure, Exotic Barrier Pricing, Systematic Strangle Delta-Hedging, Portfolio Backtesting, and Stress Testing.
 >
 > 💡 **For System Testing & UAT Database Workflows**: See [`workflow.md`](file:///u:/PythonN/workflow.md).
@@ -56,7 +56,6 @@
     - [Workflow 8.8: Asian Currency Basket & Intraday Valuation Monitor (CFETS, THB, SGD, TWD Basket Change within 180 Days)](#workflow-88-asian-currency-basket--intraday-valuation-monitor-cfets-thb-sgd-twd-basket-change-within-180-days)
     - [Workflow 8.9: Asian FX Swap Points, Forward Slices & Calendar Roll Alpha Strategy](#workflow-89-asian-fx-swap-points-forward-slices--calendar-roll-alpha-strategy)
     - [Workflow 8.10: Singapore Rates, SORA Term Structure, Cross-Market RV & Trade Structuring Workbench](#workflow-810-singapore-rates-sora-term-structure-cross-market-rv--trade-structuring-workbench)
-    - [Workflow 8.11: Singapore & India Interbank Liquidity, Central Bank Corridors & NDOIS Mispricing](#workflow-811-singapore--india-interbank-liquidity-central-bank-corridors--ndois-mispricing)
     - [Workflow 8.11: Singapore & India Interbank Liquidity, Central Bank Corridors & NDOIS Mispricing](#workflow-811-singapore--india-interbank-liquidity-central-bank-corridors--ndois-mispricing)
 
 ---
@@ -134,15 +133,16 @@
 
 ##### 3. Step-by-Step Dashboard Navigation & Actions
 1. Navigate to **Event Study Analyzer** (`/event-study`).
-2. Set **Asset Class** to `Equities`, `Rates`, or `FX`, then select **Ticker** (e.g. `SPX`, `NDX`, `US10Y`, `USDJPY`, or `DXY`).
-3. Set **Trigger Event Type** $\rightarrow$ `Custom Event Dates`.
-4. In the **Custom Dates** box, enter historical election anchors: `2022-11-08, 2018-11-06, 2014-11-04, 2010-11-02, 2006-11-07`.
-5. Set **Pre-Event Lookback Window** (`id='ev-pre-days'`) to `90` calendar days (`63` trading days) and **Holding Horizon** to `90` days (`Long` or `Short`).
-6. Click **🚀 Run Event Study Analysis** (`id='ev-run-btn'`).
-7. Review the **Symmetric Trajectory Fan Chart**:
-   - Spans $[-63, +63]$ trading days normalized to $T_0 = 0.0\%$.
-   - Renders individual historical cycle paths, the bold **Median Trajectory**, and the shaded **Interquartile Range ($Q_{25}\text{–}Q_{75}$)** dispersion band.
-8. Repeat for US Dollar Index (`DXY`) and 10Y Yields (`US10Y`) to evaluate cross-asset correlation and policy pricing lead-lag.
+2. Set **Asset Class** to `Equities`, `Rates`, or `FX`, then select **Ticker** (e.g. `SPX`, `NDX`, `USGG10YR`, `USGG2YR`, `USDJPY`, `EURUSD`, or `DXY`).
+3. Set **Trigger Event Type** $\rightarrow$ choose one of the built-in presets:
+   - `US Elections (Presidential & Midterm)` (combined 2002–2024 anchors),
+   - `US Presidential Elections` (`2024-11-05, 2020-11-03, 2016-11-08, 2012-11-06, 2008-11-04`),
+   - `US Midterm Elections` (`2022-11-08, 2018-11-06, 2014-11-04, 2010-11-02, 2006-11-07, 2002-11-05`), or
+   - `Custom Event Dates` to enter arbitrary comma-separated `YYYY-MM-DD` anchors.
+4. Set **Direction** (`Long` or `Short`), **Holding Horizon (Months)** slider (`1–6`), **Daily Roll pricing Cut** (`9am_london`, `4pm_london`, or `5pm_ny`), and **Roll treatment** (`Spot only (no roll)`, canonical, or manual bps).
+5. Click **🚀 Run Vector Backtest** (`id='ev-run-btn'`).
+6. Review the **Performance & Risk Metrics** (Total Trades, Win Rate, Avg P&L, Sharpe, VaR 95%), **Mean Return Path** (with 1 Std Dev band, Spot Attribution, and Roll Attribution), **Underwater Drawdowns** (mean & worst-trade MAE), and the **Simulated Trades Blotter**.
+7. Repeat for US Dollar Index (`DXY`) and 10Y Yields (`USGG10YR`) to evaluate cross-asset correlation and policy pricing lead-lag.
 
 ##### 4. Quantitative Formulation & Engine Contract
 - **Cumulative Trajectory Normalized to $T_0$**:
@@ -609,26 +609,21 @@ where $K_1 = 0.5 \times L, K_2 = K_1 + 0.0001$, solved via QuantLib's `AnalyticD
   - Maturity: 1 Week ($T_0 + 7\text{ days}$)
   - Notional: `$10,000,000`
 - **Hedging Schedule Comparison**:
-  - **Strategy A (Daily Tokyo Fixing)**: Rebalance spot hedge once per day at Tokyo 3:00 PM BFIX cut (`cut='tokyo_3pm'`).
-  - **Strategy B (4-Hour Intraday)**: Rebalance spot hedge every 4 hours around the clock (`freq='4h'`).
+  - **Implemented Live (`FXVolBacktestEngine` on `/fxvol` → `Vol Backtest`)**: Daily BFIX cut (`BGN`, `Tokyo 15:00 (T150)`, `New York 10:00 (N100)`), **Band** delta-hedging, and **Whalley-Wilmott** optimal band hedging are implemented and sweepable.
+  - **Roadmap Extension**: **Strategy B (4-Hour Intraday continuous rebalancing, `freq='4h'`)** is a planned intraday roadmap extension once continuous 4H FX vol surface bars are persisted.
   - **Execution Slippage**: $0.5\text{ bps}$ per spot hedge rebalance trade.
 
 ##### 3. Step-by-Step Dashboard Navigation & Actions
-1. Navigate to **Seasonality Scanner** (`/seasonality`).
-2. In the **Universe Preset** dropdown, select `G10_FX` or `COMMODITIES`.
-3. Set **Lookback Horizon (Years)** (`#seas-wb-years`) $\rightarrow$ slider extends up to `10 Years` (marks: 1Y, 3Y, 5Y, 10Y).
-4. Set **Holding Period Window** $\rightarrow$ `10 Days` to `30 Days`.
-5. Set **Minimum Historical Win Rate** $\rightarrow$ `75%`.
-6. Click **⚡ Run Full-Universe Seasonality Scan** (`id='seas-wb-run-btn'`).
-7. Inspect the **Top Seasonal Opportunities Blotter**:
-   - Switch between **Active Signals** and **Upcoming Signals** sub-tabs.
-   - Both `Long` and `Short` seasonal windows are scanned and evaluated without early loop termination.
-   - Review Win Rate (%), Sharpe ratio, Average Return (%), and Max Drawdown (%).
-8. Inspect the **Single-Asset Seasonality Deep-Dive** (`#seas-single-ticker`, `#seas-single-btn`):
-   - Enter ticker (e.g. `AUDNZD Curncy`, `SPX Index`, `CL1 Comdty`).
-   - Renders the **Day-of-Year (DOY) Normalized Path Overlay Chart** across historical years.
-   - Renders the **Year $\times$ Month Return Heatmap** and **Monthly Win-Rate Table** (identifying structurally positive months vs negative months).
-9. Navigate to **Strategy Backtester** (`/backtest`), select **📅 Seasonality Calendar Walk-Forward (Workflow 8.7)** in strategy options, and run systematic walk-forward execution.
+1. Navigate to **FX Volatility & Options** (`/fxvol`) and open the **Vol Backtest** sub-tab (`tab-vol-backtest`).
+2. In the strategy controls:
+   - Set **Pair** to `USDJPY`.
+   - Set **Structure** to `35D Strangle`, **Direction** to `Short`, and **Tenor** to `1W`.
+   - Set **Valuation Cut** to `Tokyo 15:00 (T150)` (and toggle Asia BFIX where applicable) and **Sizing Mode** to `Fixed Notional` (or `Constant Vega ($)`).
+3. Compare hedging policies:
+   - Set **Delta Hedge** to `Daily` (BFIX close rebalancing) and run the backtest.
+   - Switch **Delta Hedge** to `Band` or `Whalley-Wilmott`, or run a 1D/2D **Parameter Sweep** over `delta_hedge` (`none,daily,band,whalley_wilmott`) and `hedge_band` (`0.02,0.05,0.10,0.15,0.20`).
+4. Inspect the **PnL Attribution Waterfall / Series** (Premium / Vega / Gamma / Hedge-Carry / Transaction Costs) and **Hedge Comparison Metrics** to evaluate turnover vs gamma tracking error.
+5. *(Note)*: True 4-hour intraday rebalancing (`freq='4h'`) is tracked as a planned roadmap extension beyond the current daily BFIX / Band / Whalley-Wilmott engine.
 
 ##### 4. Quantitative Formulation
 $$\text{Total Realized PnL} = \underbrace{\Pi_{\text{premium}}}_{\text{Initial Premium Collected}} - \underbrace{\Pi_T(S_T)}_{\text{Option Payoff at Expiry}} + \underbrace{\sum_{k=0}^{M-1} \Delta_{t_k} (S_{t_{k+1}} - S_{t_k})}_{\text{Realized Spot Hedge PnL}} - \underbrace{\sum_{k=0}^{M-1} c \cdot |\Delta_{t_{k+1}} - \Delta_{t_k}| \cdot S_{t_k}}_{\text{Cumulative Transaction Costs}}$$
@@ -1590,25 +1585,17 @@ Systematically identify, price, and capture **Covered Interest Parity (CIP) disl
   2. *TREPS vs WACR Spread*: The collateral premium. A widening spread indicates scarcity of sovereign collateral or pressure on non-bank financial institutions (NBFIs) that fund through TREPS rather than the interbank call market.
 
 ##### 3. Step-by-Step Practical Walkthrough
-1. **Step 1: Open the Interbank Liquidity Monitor**:
-   - In the left sidebar, click **RATES** $\rightarrow$ **Interbank Liquidity (SG & IN)** (`/interbank-liquidity`).
+1. **Step 1: Open the Singapore or India Rates Monitors**:
+   - **Singapore (SGD SORA)** has been de-duplicated onto the dedicated **Singapore Rates Workbench** (`/singapore-rates`); `/interbank-liquidity` also provides a direct redirect card to it.
+   - **India (INR RBI & WACR)** is hosted on **Interbank Liquidity** (`/interbank-liquidity`) and its direct alias `/india-rates`.
    - Select the **Analysis Horizon** (e.g. 90 Days or 1 Year).
 
-2. **Step 2: Inspect Singapore (SGD SORA) Liquidity**:
-   - Click the **Singapore (SGD SORA)** tab.
-   - Review the **SORA Overnight** headline card and its positioning within the **MAS Standing Facility Corridor** ($0.90\% - 1.90\%$).
-   - Examine the **Composite SGD Funding Stress Gauge** ($\approx +0.11\sigma$, Neutral / Balanced).
-   - Review the **6-Factor Pillar Breakdown Table**:
-     - *Front Spread (ON - 1M)*: Checks for immediate funding tightness.
-     - *USD/SGD FX Swap CIP Basis*: Detects cross-currency dollar scarcity.
-     - *14D Roll Wall Pressure*: Monitors upcoming liquidity drains from maturing FX swaps.
-     - *MAS Bill Weekly Net Drainage*: Quantifies net liquidity withdrawal by MAS.
-     - *SORA Slope (2Y - 1M)*: Term-structure carry and liquidity curve slope.
-     - *MAS Bill vs SGS Spread*: Credit/liquidity premium between central bank bills and sovereign debt.
-   - Analyze the **SORA OIS Term Structure** (1M through 10Y) to evaluate forward hedging costs.
+2. **Step 2: Inspect Singapore (SGD SORA) Liquidity (`/singapore-rates`)**:
+   - Open `/singapore-rates` to review the **SORA Overnight** headline, **MAS Standing Facility Corridor**, **Composite SGD Funding Stress Gauge**, **6-Factor Pillar Breakdown Table**, and **SORA OIS Term Structure** (1M through 10Y).
+   - Unavailable feeds are explicitly flagged (`DataStatus.UNAVAILABLE`) under Strict Zero-Mock.
 
-3. **Step 3: Analyze India (INR RBI & WACR) Liquidity**:
-   - Click the **India (INR RBI & WACR)** tab.
+3. **Step 3: Analyze India (INR RBI & WACR) Liquidity (`/interbank-liquidity` or `/india-rates`)**:
+   - Open `/interbank-liquidity` (or directly navigate to `/india-rates`).
    - Check the **WACR (Operating Target)** vs. **Repo Rate (6.50%)**:
      - If WACR > Repo, liquidity is in the upper corridor half (deficit condition).
    - Check the **TREPS** rate and the **Collateral Spread** (TREPS - WACR):
