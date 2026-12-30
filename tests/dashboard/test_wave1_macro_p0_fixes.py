@@ -98,6 +98,16 @@ def test_funding_stress_usd_sign_inversion_and_fx_carry_expansion():
     for p in ("USDTWD", "USDIDR", "USDPHP", "USDMYR", "USDMXN", "USDZAR"):
         assert p in FXCarryEngine.PAIRS
 
+    # Verify TradeIdeaFunnelEngine.build_fx_carry_candidates formats NaN basis_zscore as N/A (no NameError / +nan)
+    from src.analytics.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
+    sample_carry = pd.DataFrame([{
+        "pair": "USDCHF", "carry_bps": 457.5, "carry_zscore": 1.9, "fwd_zscore": -2.1, "basis_zscore": float("nan"),
+    }])
+    built = TradeIdeaFunnelEngine.build_fx_carry_candidates(sample_carry)
+    assert len(built) == 1
+    assert "Basis Z N/A" in built.iloc[0]["Evidence"]
+    assert "nan" not in built.iloc[0]["Evidence"].lower()
+
 
 def test_nfp_feature_masks_unreleased_nan_and_uses_oos_ci():
     from src.analytics.engines.nfp_feature_engine import NFPFeatureTransformer
