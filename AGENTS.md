@@ -10,12 +10,12 @@ Read [docs/MULTI_CHAT_COORDINATION_BOARD.md](docs/MULTI_CHAT_COORDINATION_BOARD.
    ```powershell
    C:\Users\carso\anaconda3\envs\antig\python.exe C:\PythonN\scripts\check_coordination_locks.py --stream <your-stream> <files...>
    ```
-   Do not edit files returning `BLOCKED` without Coordinator (`f4b5e69d`) approval.
+   Do not edit files returning `BLOCKED` without Coordinator (`f5496ba6`) approval.
 3. **Use Your Wave 2 Worktree:** Never run `git checkout`, `git switch`, `git stash`, `git reset`, `git add -A`, or `git add .` in shared `C:\PythonN` (`master`). Heavy Wave 2 work runs exclusively inside:
    - `rates-pages` (`cea63b16`) → `C:\PythonN\.worktrees\rates-pages-upgrade` (`feat/rates-pages-upgrade`)
-   - `rates-quant` (`0289deee`) → `C:\PythonN\.worktrees\rates-quant-engines` (`feat/rates-quant-engines`)
+   - `rates-quant` (`f5496ba6`) → `C:\PythonN\.worktrees\rates-quant-engines` (`feat/rates-quant-engines`)
    - `copilot` (`5e63e62d`) → `C:\PythonN\.worktrees\copilot-orchestration` (`feat/copilot-orchestration`)
-4. **Frozen Shared Files:** Coordinator (`f4b5e69d`) approval is required for `assets/ag_grid_theme.css`, `assets/dashAgGridComponentFunctions.js`, `src/dash_app/components/ag_grid.py`, `src/dash_app/layout.py`, `src/data/access/facade.py`, and `src/analytics/engines/swap_pricing_engine.py`. **Preserve SiliconFlow `profile_to_provider_config()` in `copilot_graph.py`.**
+4. **Frozen Shared Files:** Coordinator (`f5496ba6`) approval is required for `assets/ag_grid_theme.css`, `assets/dashAgGridComponentFunctions.js`, `src/dash_app/components/ag_grid.py`, `src/dash_app/layout.py`, `src/data/access/facade.py`, and `src/analytics/engines/swap_pricing_engine.py`. **Preserve SiliconFlow `profile_to_provider_config()` in `copilot_graph.py`.**
 5. **Preserve Shipped Wave 1 Features & Signatures:**
    - `rates_tab.py`: preserve `0289deee`'s Forward RV Grid & `7f0be59d` staleness/long-end fixes.
    - `quantlib_tab.py`: preserve `dde9cf94`'s Turn Rich/Cheap cards.
@@ -30,9 +30,9 @@ Read [docs/MULTI_CHAT_COORDINATION_BOARD.md](docs/MULTI_CHAT_COORDINATION_BOARD.
 | Stream | Chat ID | Status / Worktree | Exclusive Zone |
 | :--- | :--- | :--- | :--- |
 | `rates-pages` | `cea63b16` | Wave 2 `.worktrees\rates-pages-upgrade` | Phase A–D tabs, `rates_desk_chrome.py`, `rates_bg_jobs.py`, `rate_decision.py`, `rates_tab.py`, `quantlib_tab.py`, `router.py` (additive) |
-| `rates-quant` | `0289deee` | Wave 2 `.worktrees\rates-quant-engines` | `src/pricing/rates/**`, `rates_forward_rv_engine.py`, `tests/pricing/*` (no UI edits) |
+| `rates-quant` | `f5496ba6` | Wave 2 `.worktrees\rates-quant-engines` | `src/pricing/rates/**`, `rates_forward_rv_engine.py`, `tests/pricing/*` (no UI edits) |
 | `copilot` | `5e63e62d` | Wave 2 `.worktrees\copilot-orchestration` | `src/core/capabilities/**`, `copilot_graph.py`, `llm_providers.py`, `llm_tools.py`, `copilot_widget.py`, `src/gateway/**` |
 | `korea` | `7fed2ed4` | Wave 1 merged (`5e5facfd`) | `korea_flows_*`, `src/data/korea_flows/**`, `tests/unit/test_korea_*` (AG Grid frozen) |
 | `fx-forward` | `dde9cf94` | Wave 1 merged (`15b273e3`) | `turn_predictor.py`, `fx_points_engine.py`, `fwdscanner.py`, `test_turn_predictor.py` |
 | `rag` | `b9f0aedc` | Wave 1 merged (`6be62ef5`) | `config/harvester_rules.yaml`, `rag_harvester_view.py`, `src/rag/ingestion/**`, `tests/rag/**` |
-| `coordinator` | `f4b5e69d` | `C:\PythonN` (`master`) | `.gitignore`, `AGENTS.md`, board/locks, `check_coordination_locks.py`, port `8050`, Wave 3 merges |
+| `coordinator` | `f5496ba6` | `C:\PythonN` (`master`) | `.gitignore`, `AGENTS.md`, board/locks, `check_coordination_locks.py`, port `8050`, Wave 3 merges |

@@ -1,8 +1,8 @@
 # Multi-Chat Coordination Board (`C:\PythonN`)
 
-**Updated:** `2026-12-29 23:08 HKT`  
+**Updated:** `2026-12-31 01:10 HKT`  
 **Status:** **WAVE 1 + WAVE 2 PHASES A–D + COPILOT PHASE 2/2b 100% COMPLETE ON `master` (`2604fd22`)**  
-**Coordinator Chat:** [PythonN Project Orchestrator Setup](conversation://f4b5e69d-34f5-4451-99c9-f0d78834fd6d) (`f4b5e69d-34f5-4451-99c9-f0d78834fd6d`)  
+**Coordinator Chat:** [Argon Pikachu Orchestrator v2](conversation://f5496ba6-067a-43ff-9acc-a92ea5b916c0) (`f5496ba6-067a-43ff-9acc-a92ea5b916c0`)  
 **Canonical Repo:** `C:\PythonN` (`master`)  
 **Machine-Readable Lock Registry:** [ownership_lock.json](file:///C:/PythonN/.coordination/ownership_lock.json)  
 **Pre-Edit Lock Check:** `C:\Users\carso\anaconda3\envs\antig\python.exe C:\PythonN\scripts\check_coordination_locks.py --stream <your-stream> <files...>`
@@ -35,18 +35,18 @@ All 5 Wave 1 streams are cleanly consolidated onto `C:\PythonN` `master` with at
 | Stream | Chat | Status | Worktree Path & Branch | Exclusive Zone | Key Constraint |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`rates-pages`** | [Rates Fixing / Pages](conversation://cea63b16-d8a3-4693-a286-558cb00173e1) (`cea63b16`) | `WAVE_2_READY_WORKTREE` | `C:\PythonN\.worktrees\rates-pages-upgrade` (`feat/rates-pages-upgrade`) | `rates_desk_chrome.py`, `rates_bg_jobs.py`, `rate_decision.py`, Phase A–D tabs (`curve_hub`, `curve_monitor`, `cb_policy`, `singapore_rates`, `interbank_liquidity`, `india_rates`, `bond_issuance`, `rates_rv`, `xva`, `vol_lab`), `rates_tab.py`, `quantlib_tab.py`, `router.py` | **UNBLOCKED** inside worktree only! Preserve `0289deee`'s Forward RV Grid & `7f0be59d` staleness/long-end (`rates_tab.py`), `dde9cf94`'s Turn Rich/Cheap cards (`quantlib_tab.py`), and keep `router.py` additive-only. No edits to `src/pricing/rates/**`. |
-| **`rates-quant`** | [Argon / Rates RV](conversation://0289deee-74b6-45e0-a7b8-f16d98177f75) (`0289deee`) | `WAVE_2_READY_WORKTREE` | `C:\PythonN\.worktrees\rates-quant-engines` (`feat/rates-quant-engines`) | `src/pricing/rates/**`, `src/analytics/engines/rates_forward_rv_engine.py`, `tests/pricing/test_*rates*`, `test_forward_rv_grid.py`, `test_rolldown_matrix_realised_vol.py`, `test_curve_history_allow_ingest.py` | **Engines only** — NO UI tab edits (`rates_tab.py`, `quantlib_tab.py`, `router.py`). Keep public signatures backward-compatible. |
+| **`rates-quant`** | [Argon Pikachu Orchestrator v2](conversation://f5496ba6-067a-43ff-9acc-a92ea5b916c0) (`f5496ba6`) | `WAVE_2_READY_WORKTREE` | `C:\PythonN\.worktrees\rates-quant-engines` (`feat/rates-quant-engines`) | `src/pricing/rates/**`, `src/analytics/engines/rates_forward_rv_engine.py`, `tests/pricing/test_*rates*`, `test_forward_rv_grid.py`, `test_rolldown_matrix_realised_vol.py`, `test_curve_history_allow_ingest.py` | **Engines only** — NO UI tab edits (`rates_tab.py`, `quantlib_tab.py`, `router.py`). Keep public signatures backward-compatible. |
 | **`copilot`** | [AI Copilot Eval](conversation://5e63e62d-509d-473e-9e6c-f2fe9fd322da) (`5e63e62d`) | `WAVE_2_READY_WORKTREE` | `C:\PythonN\.worktrees\copilot-orchestration` (`feat/copilot-orchestration`) | `src/core/capabilities/**`, `copilot_graph.py`, `llm_providers.py`, `llm_tools.py`, `mcp_client.py`, `tool_schema.py`, `copilot_widget.py`, `src/gateway/**`, `tests/core/test_capability_registry.py`, `tests/gateway/**` | MUST preserve `profile_to_provider_config()` SiliconFlow fix. Wrap engines via read-only adapters; no tab UI rewrites. |
 | **`korea`** | [Korea](conversation://7fed2ed4-fb92-475c-b147-2ec90cec85ca) (`7fed2ed4`) | `WAVE_1_MERGED_IDLE` | Merged (`5e5facfd`) | `korea_flows_*`, `src/data/korea_flows/**`, `tests/unit/test_korea_*` | Shared AG Grid files are now **FROZEN**. |
 | **`fx-forward`** | [FX Forward Pricing](conversation://dde9cf94-184b-4117-a326-4c780e4245dc) (`dde9cf94`) | `WAVE_1_MERGED_IDLE` | Merged (`15b273e3`) | `turn_predictor.py`, `fx_points_engine.py`, `fwdscanner.py`, `tests/pricing/test_turn_predictor.py` | `quantlib_tab.py` handed off to `rates-pages` for Wave 2 Phase D. |
 | **`rag`** | [RAG](conversation://b9f0aedc-6c3e-4208-b653-1eda4c174b3d) (`b9f0aedc`) | `WAVE_1_MERGED_IDLE` | Merged (`6be62ef5`) | `config/harvester_rules.yaml`, `rag_harvester_view.py`, `src/rag/ingestion/**`, `tests/rag/**` | Complete on `master`. |
-| **`coordinator`** | [Orchestrator Setup](conversation://f4b5e69d-34f5-4451-99c9-f0d78834fd6d) (`f4b5e69d`) | `ACTIVE_COORDINATOR` | `C:\PythonN` (`master`) | `.gitignore`, `AGENTS.md`, `docs/MULTI_CHAT_COORDINATION_BOARD.md`, `.coordination/**`, `scripts/check_coordination_locks.py`, `test_copilot_siliconflow_profile.py` | Owns frozen shared files, Wave 3 merges, and single-PID port `8050`. |
+| **`coordinator`** | [Argon Pikachu Orchestrator v2](conversation://f5496ba6-067a-43ff-9acc-a92ea5b916c0) (`f5496ba6`) | `ACTIVE_COORDINATOR` | `C:\PythonN` (`master`) | `.gitignore`, `AGENTS.md`, `docs/MULTI_CHAT_COORDINATION_BOARD.md`, `.coordination/**`, `scripts/check_coordination_locks.py`, `test_copilot_siliconflow_profile.py` | Owns frozen shared files, Wave 3 merges, and single-PID port `8050`. |
 
 ---
 
 ## 3. Frozen Shared Files (Post-Wave 1)
 
-Coordinator (`f4b5e69d`) approval required to edit:
+Coordinator (`f5496ba6`) approval required to edit:
 - `assets/ag_grid_theme.css`
 - `assets/dashAgGridComponentFunctions.js`
 - `src/dash_app/components/ag_grid.py`

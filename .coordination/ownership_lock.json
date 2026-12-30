@@ -1,6 +1,6 @@
 {
   "schema_version": "1.2",
-  "updated_at": "2026-12-29T18:30:00+08:00",
+  "updated_at": "2026-12-31T01:10:00+08:00",
   "wave": "Wave 2",
   "canonical_repo": "C:\\PythonN",
   "mirror_repo_readonly": "U:\\PythonN",
@@ -10,11 +10,11 @@
     "single_instance_port_lock": "pikachu_dash.py:_acquire_port_lock(port) using data/logs/pikachu_dash_{port}.lock + SO_EXCLUSIVEADDRUSE probe",
     "worktree_uat_ports": "8051+ with PIKACHU_DAO_WATCHDOG_ENABLED=0 (port 8050 reserved strictly for canonical master)"
   },
-  "coordinator_chat_id": "f4b5e69d-34f5-4451-99c9-f0d78834fd6d",
+  "coordinator_chat_id": "f5496ba6-067a-43ff-9acc-a92ea5b916c0",
   "shared_server_port_8050_lock": {
     "policy": "SINGLE_OWNER_COORDINATOR_ONLY",
     "forbidden_while_any_chat_running": true,
-    "current_holder": "coordinator (f4b5e69d-34f5-4451-99c9-f0d78834fd6d)"
+    "current_holder": "coordinator (f5496ba6-067a-43ff-9acc-a92ea5b916c0)"
   },
   "git_shared_checkout_rules": {
     "current_branch": "master",
@@ -189,8 +189,8 @@
       ]
     },
     "rates-quant": {
-      "chat_id": "0289deee-74b6-45e0-a7b8-f16d98177f75",
-      "title": "Argon Pikachu Orchestrator and Pokémon Teams",
+      "chat_id": "f5496ba6-067a-43ff-9acc-a92ea5b916c0",
+      "title": "Argon Pikachu Orchestrator v2",
       "wave": "Wave 2",
       "status": "WAVE_2_READY_WORKTREE",
       "branch_or_worktree": "C:\\PythonN\\.worktrees\\rates-quant-engines (branch feat/rates-quant-engines)",
@@ -326,8 +326,8 @@
       "api_contract_dependencies": []
     },
     "coordinator": {
-      "chat_id": "f4b5e69d-34f5-4451-99c9-f0d78834fd6d",
-      "title": "PythonN Project Orchestrator Setup",
+      "chat_id": "f5496ba6-067a-43ff-9acc-a92ea5b916c0",
+      "title": "Argon Pikachu Orchestrator v2",
       "wave": "All Waves",
       "status": "ACTIVE_COORDINATOR",
       "branch_or_worktree": "C:\\PythonN (master)",
