@@ -591,7 +591,30 @@ def get_fomc_meeting_path(
 def _compute_live_taylor_rule(
     unemployment_fallback: float | None = None,
 ) -> dict[str, float | None]:
-    """Compute live Taylor (1993) estimate using FRED CPILFESL YoY and USURTOT unemployment."""
+    """Compute US Taylor (1993) estimate unified with TaylorRuleEngine (fallback to FRED CPILFESL)."""
+    unemp: float | None = None
+    unemp_dp = _read_daily_prices_latest(("USURTOT Index",), lookback_days=400, allow_ingest=False)
+    u_val, _ = _latest_scalar(unemp_dp, "USURTOT Index")
+    if u_val is not None and 0.5 <= u_val <= 25.0:
+        unemp = u_val
+    elif unemployment_fallback is not None and 0.5 <= float(unemployment_fallback) <= 25.0:
+        unemp = float(unemployment_fallback)
+
+    try:
+        from src.risk.taylor_rule_engine import TaylorRuleEngine
+
+        us_tr = TaylorRuleEngine().compute_taylor_rate("US", variant="classic")
+        tr_val = us_tr.get("taylor_rate")
+        if tr_val is not None and np.isfinite(float(tr_val)):
+            return {
+                "taylor_rule_estimate": round(float(tr_val), 2),
+                "output_gap": round(float(us_tr["output_gap"]), 2) if us_tr.get("output_gap") is not None else None,
+                "unemployment": round(float(unemp), 2) if unemp is not None else None,
+                "core_cpi_yoy": round(float(us_tr["inflation"]), 2) if us_tr.get("inflation") is not None else None,
+            }
+    except Exception as exc:
+        logger.debug("Unified TaylorRuleEngine US lookup failed; falling back to FRED CPILFESL: %s", exc)
+
     core_pi: float | None = None
     cpi_s = _load_macro_parquet("CPILFESL")
     if len(cpi_s) >= 13:
@@ -602,17 +625,9 @@ def _compute_live_taylor_rule(
         )
         for col in ("CPI XYOY Index", "CPI YOY Index"):
             val, _ = _latest_scalar(cpi_dp, col)
-            if val is not None:
-                core_pi = val
+            if val is not None and abs(float(val)) <= 30.0:
+                core_pi = float(val)
                 break
-
-    unemp: float | None = None
-    unemp_dp = _read_daily_prices_latest(("USURTOT Index",), lookback_days=400, allow_ingest=False)
-    u_val, _ = _latest_scalar(unemp_dp, "USURTOT Index")
-    if u_val is not None and 0.5 <= u_val <= 25.0:
-        unemp = u_val
-    elif unemployment_fallback is not None and 0.5 <= float(unemployment_fallback) <= 25.0:
-        unemp = float(unemployment_fallback)
 
     if core_pi is None or unemp is None:
         return {"taylor_rule_estimate": None, "output_gap": None, "unemployment": unemp, "core_cpi_yoy": core_pi}
@@ -1267,6 +1282,7 @@ def _attach_ois_fields(
         "ois_6m": ois_curve.get("ois_6m"),
         "ois_1y": ois_1y,
         "ois_2y": ois_curve.get("ois_2y"),
+        "ois_ref_policy_rate": ref_pol,
         "ois_1y_implied_bps": implied_1y_bps,
     })
     return out

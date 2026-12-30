@@ -445,6 +445,22 @@ def _handle_vanda_structured(force: bool = False, **kwargs: Any) -> Dict[str, An
     return adapter.sync_all(headless=True)
 
 
+def _handle_cftc_cot(force: bool = False, **kwargs: Any) -> Dict[str, Any]:
+    from datetime import timedelta
+    from src.data import unified_dao
+    from src.data.access.free_sources.cftc_cot import refresh_cftc_cot
+
+    eng = unified_dao._get_components().query._canonical_store.engine
+    start_dt = date(2018, 1, 1) if force else (date.today() - timedelta(days=35))
+    res = refresh_cftc_cot(eng, start=start_dt)
+    return {
+        "status": "SUCCESS" if str(getattr(res, "status", "")).upper() in ("SUCCESS", "OK", "VALID") else str(getattr(res, "status", "COMPLETED")),
+        "rows": int(getattr(res, "records_updated", 0) or 0),
+        "as_of": res.max_date.isoformat() if getattr(res, "max_date", None) is not None else None,
+        "message": str(getattr(res, "message", "") or "CFTC COT refreshed."),
+    }
+
+
 def _wire_default_handlers(dispatcher: Optional[IngestionDispatcher] = None) -> None:
     """Wire default upstream fetcher handlers to the dispatcher."""
     target = dispatcher if dispatcher is not None else ingestion_dispatcher
@@ -477,6 +493,12 @@ def _wire_default_handlers(dispatcher: Optional[IngestionDispatcher] = None) -> 
         target.register(ds_id, _handle_fx_carry)
 
     target.register("macro.central_bank_policy.latest", _handle_cb_policy)
+
+    for ds_id in (
+        "free.cftc_cot.latest",
+        "free.cftc_cot.history",
+    ):
+        target.register(ds_id, _handle_cftc_cot)
 
     for ds_id in (
         "positioning.canonical.latest",

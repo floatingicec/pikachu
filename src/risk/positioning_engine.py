@@ -543,11 +543,13 @@ class PositioningEngine:
         if not snapshots:
             return pd.DataFrame()
 
+        _inv_ccys = {"JPY", "CAD", "CHF", "MXN"}
         rows = []
         for s in snapshots:
             rows.append({
                 "Currency": s.asset,
                 "Pair": s.ccy_pair,
+                "IMM Polarity": "Foreign/USD (Inv vs Pair)" if s.asset in _inv_ccys else "Aligned with Pair",
                 "Report Date": s.report_date or str(s.date),
                 "Net Contracts": s.net_contracts,
                 "Net % OI": round(s.net_as_pct_oi, 1),
@@ -561,76 +563,6 @@ class PositioningEngine:
             })
 
         return pd.DataFrame(rows)
-
-    def get_commodity_positioning(self, lookback_days: int = 1095) -> tuple[pd.DataFrame, Dict[str, pd.DataFrame]]:
-        """
-        Compute live Commodity CFTC Disaggregated COT (Managed Money Net Long) positioning summary
-        and multi-year historical series aligned with underlying commodity prices.
-        """
-        cot_map = self.fetch_commodity_cot(lookback_days=lookback_days)
-        if not cot_map:
-            return pd.DataFrame(), {}
-
-        # Fetch aligned front-month/spot prices in one batch
-        px_syms = tuple(sorted({info["spot_ticker"] for info in COMMODITY_COT_TICKERS.values()}))
-        end = _dt.datetime.now()
-        start = end - _dt.timedelta(days=lookback_days)
-        try:
-            px_hist = _canonical_close_history(px_syms, start, end, data_access=self._data_access)
-        except Exception:
-            px_hist = pd.DataFrame()
-
-        summary_rows = []
-        enriched_histories: Dict[str, pd.DataFrame] = {}
-
-        for commodity, df in cot_map.items():
-            if df.empty:
-                continue
-            info = COMMODITY_COT_TICKERS[commodity]
-            df = df.copy()
-            spot_sym = info["spot_ticker"]
-            if not px_hist.empty and spot_sym in px_hist.columns:
-                df["price"] = px_hist[spot_sym].reindex(df.index).ffill()
-            enriched_histories[commodity] = df
-
-            latest = df.iloc[-1]
-            net_val = float(latest["net_contracts"])
-            wow_val = float(latest["weekly_change"]) if pd.notna(latest.get("weekly_change")) else 0.0
-            z1 = float(latest["zscore_1y"]) if pd.notna(latest.get("zscore_1y")) else 0.0
-            z3 = float(latest["zscore_3y"]) if pd.notna(latest.get("zscore_3y")) else z1
-            series_net = df["net_contracts"].dropna()
-            pct_3y = float((series_net <= net_val).mean() * 100.0) if not series_net.empty else 50.0
-
-            if z3 >= ZSCORE_THRESHOLDS["extreme_long"]:
-                sig = "EXTREME LONG"
-            elif z3 >= ZSCORE_THRESHOLDS["crowded_long"]:
-                sig = "CROWDED LONG"
-            elif z3 <= ZSCORE_THRESHOLDS["extreme_short"]:
-                sig = "EXTREME SHORT"
-            elif z3 <= ZSCORE_THRESHOLDS["crowded_short"]:
-                sig = "CROWDED SHORT"
-            else:
-                sig = "NEUTRAL"
-
-            last_idx = df.index[-1]
-            as_of = last_idx.date().isoformat() if hasattr(last_idx, "date") else str(last_idx)[:10]
-            summary_rows.append({
-                "Commodity": commodity,
-                "COT Ticker": info["net_long"],
-                "Contract": info["oi"],
-                "As Of": as_of,
-                "Net Managed Money": int(round(net_val)),
-                "WoW Change": int(round(wow_val)),
-                "1Y Z-Score": round(z1, 2),
-                "3Y Z-Score": round(z3, 2),
-                "3Y %ile": round(pct_3y, 1),
-                "Crowding Signal": sig,
-            })
-
-        summary_df = pd.DataFrame(summary_rows)
-        if not summary_df.empty:
-            summary_df = summary_df.sort_values("3Y Z-Score", key=lambda s: s.abs(), ascending=False).reset_index(drop=True)
-        return summary_df, enriched_histories
 
     def get_positioning_timeseries(self, ccy: str,
                                    lookback_days: int = None) -> pd.DataFrame:
@@ -649,9 +581,11 @@ class PositioningEngine:
                            lookback_days: int = 365) -> List[GammaExposure]:
         """
         Estimate dealer gamma exposure using:
-            GEX_proxy = OI * Spot^2 * ATM_Vol * sqrt(T)
-        
-        Where T = 1/12 (1-month options horizon).
+            GEX_proxy = OI / (ATM_Vol * sqrt(T))
+
+        Where T = 1/12 (1-month options horizon). Inverse vol-time scaling matches
+        Black-Scholes ATM gamma proportionality (1 / (sigma * sqrt(T))) and avoids
+        quote-unit distortion across currency pairs (e.g. JPY vs AUD).
         
         High gamma = dealers are long gamma â†’ price will be pinned (mean-reverting).
         Low gamma = dealers are short gamma â†’ price will accelerate (trending).
@@ -800,10 +734,9 @@ class PositioningEngine:
                 if combined.empty:
                     continue
 
-                # Gamma proxy: OI * spot^2 * vol * sqrt(T)
+                # ATM gamma proxy: OI / (vol * sqrt(T)) — inverse vol-time scaling, spot-unit free
                 combined["gamma_proxy"] = (
-                    combined["oi"] * combined["spot"] ** 2 *
-                    combined["vol"] * np.sqrt(T)
+                    combined["oi"] / (combined["vol"].clip(lower=0.01) * np.sqrt(T))
                 )
 
                 # Z-score of gamma proxy (adaptive min_periods when OI history < 60d)

@@ -179,6 +179,7 @@ FRED_TICKER_MAP = {
     'CO1': 'DCOILBRENTEU',
     'CPI': 'CPIAUCSL',
     'CPI YOY INDEX': 'CPIAUCSL',
+    'CPI XYOY INDEX': 'CPILFESL',
     'CPIAUCSL': 'CPIAUCSL',
     'CORECPI': 'CPILFESL',
     'CPILFESL': 'CPILFESL',
@@ -377,6 +378,26 @@ def _fetch_cftc_cot_series(contract_code: str, metric: str, start_str: str, end_
     except Exception as exc:
         logger.warning('Failed to fetch CFTC COT series %s/%s: %s', contract_code, metric, exc)
         return pd.DataFrame()
+
+
+_FRED_YOY_TRANSFORM_SYMBOLS: frozenset[str] = frozenset({"CPI YOY INDEX", "CPI XYOY INDEX"})
+
+
+def _transform_fred_series_if_needed(clean_sym: str, df_fred: pd.DataFrame) -> pd.DataFrame:
+    """Convert raw FRED index levels (~337) into YoY % before storing in % YoY tickers."""
+    if df_fred is None or df_fred.empty or clean_sym not in _FRED_YOY_TRANSFORM_SYMBOLS:
+        return df_fred
+    out = df_fred.copy()
+    out["date"] = pd.to_datetime(out["date"], errors="coerce")
+    out["value"] = pd.to_numeric(out["value"], errors="coerce")
+    out = out.dropna(subset=["date", "value"]).sort_values("date").reset_index(drop=True)
+    if out.empty:
+        return out
+    if float(out["value"].abs().median()) > 30.0:
+        out["value"] = (out["value"] / out["value"].shift(12) - 1.0) * 100.0
+        out = out.dropna(subset=["value"]).reset_index(drop=True)
+    out["date"] = out["date"].dt.strftime("%Y-%m-%d")
+    return out
 
 
 def _fetch_fred_csv(fred_id: str) -> pd.DataFrame:
@@ -618,7 +639,7 @@ class PublicMarketProvider:
                 fred_id = FRED_TICKER_MAP.get(base_sym)
 
             if fred_id:
-                df_fred = _fetch_fred_csv(fred_id)
+                df_fred = _transform_fred_series_if_needed(clean_sym, _fetch_fred_csv(fred_id))
                 if not df_fred.empty:
                     df_fred['date_str'] = df_fred['date'].astype(str)
                     mask = (df_fred['date_str'] >= start_str) & (df_fred['date_str'] <= end_str)

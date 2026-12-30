@@ -783,13 +783,15 @@ class VolAnalyzer:
             hv = hist_df[pair].dropna()
             if iv.empty or hv.empty:
                 continue
-            diff = (iv - hv).dropna()
+            iv_al, hv_al = iv.align(hv, join="inner")
+            diff = (iv_al - hv_al).dropna()
             if diff.empty:
                 continue
             
-            latest_iv = iv.iloc[-1]
-            latest_hv = hv.iloc[-1]
-            latest_diff = diff.iloc[-1]
+            latest_dt = diff.index[-1]
+            latest_iv = float(iv_al.loc[latest_dt])
+            latest_hv = float(hv_al.loc[latest_dt])
+            latest_diff = float(diff.iloc[-1])
             
             ma70 = ma70_df.get(pair, np.nan)
             sd70 = sd70_df.get(pair, np.nan)

@@ -347,6 +347,7 @@ class NFPPredictorModel:
         consensus_median: Optional[float] = None,
         consensus_std: Optional[float] = None,
         blend_consensus: bool = False,
+        oos_residuals: Optional[np.ndarray] = None,
     ) -> NFPPredictionOutput:
         """Generate point nowcast, reconciled sectoral breakdown, confidence interval, and attributions."""
         if X is None or X.empty:
@@ -397,7 +398,15 @@ class NFPPredictorModel:
                 f_s += delta * DEFAULT_SECTOR_RATIOS["services"]
                 f_gov += delta * DEFAULT_SECTOR_RATIOS["gov"]
 
-        low_d, up_d = self.calibrate_intervals(self.residuals_, confidence=0.80)
+        resid_source = self.residuals_
+        if oos_residuals is not None:
+            oos_arr = np.asarray(oos_residuals, dtype=float)
+            valid_oos = oos_arr[np.isfinite(oos_arr)]
+            if len(valid_oos) >= 5:
+                resid_source = valid_oos
+                if not (consensus_median is not None and blend_consensus):
+                    eff_se = max(float(np.std(valid_oos)), 5.0)
+        low_d, up_d = self.calibrate_intervals(resid_source, confidence=0.80)
         return NFPPredictionOutput(
             target_date=target_d, point_forecast=float(eff_pred), forecast_goods=float(f_g),
             forecast_services=float(f_s), forecast_gov=float(f_gov), standard_error=eff_se,

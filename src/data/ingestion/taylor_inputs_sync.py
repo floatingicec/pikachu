@@ -245,7 +245,7 @@ def get_live_policy_rate_overrides(
     data_access: Any = None,
     *,
     lookback_days: int = 21,
-    allow_ingest: bool = True,
+    allow_ingest: bool = False,
 ) -> Dict[str, Tuple[float, date]]:
     """Fetch live daily policy rates for all Taylor economies via canonical DAO market layer."""
     from src.data import unified_dao

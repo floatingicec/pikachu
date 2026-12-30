@@ -237,28 +237,23 @@ def fetch_chinese_macro_momentum(lookback_days: int = 730) -> pd.DataFrame:
         values="metric_value", aggfunc="last",
     )
     pivot.index = pd.to_datetime(pivot.index, errors="coerce")
-    pivot = pivot[pivot.index.notna()].sort_index().ffill()
+    pivot = pivot[pivot.index.notna()].sort_index()
     if pivot.empty:
         return pd.DataFrame()
 
-    mom = pivot.diff(periods=1)
-    zscores = mom.apply(_zscore)
-
-    latest = pivot.iloc[-1]
-    prev = pivot.iloc[-2] if len(pivot) >= 2 else latest
-    latest_mom = mom.iloc[-1] if len(mom) >= 1 else pd.Series(0.0, index=latest.index)
-    latest_z = zscores.iloc[-1] if len(zscores) >= 1 else pd.Series(0.0, index=latest.index)
-    as_of = str(pivot.index.max())[:10]
-
     rows = []
     for code, label in CN_INDICATORS.items():
-        if code not in latest.index:
+        if code not in pivot.columns:
             continue
-        cur_val = float(latest[code]) if pd.notna(latest.get(code)) else 0.0
-        prv_val = float(prev[code]) if pd.notna(prev.get(code)) else 0.0
-        mom_val = float(latest_mom[code]) if pd.notna(latest_mom.get(code)) else 0.0
-        z_val = float(latest_z[code]) if pd.notna(latest_z.get(code)) else 0.0
-        z_col = zscores[code] if code in zscores.columns else pd.Series(dtype=float)
+        s = pd.to_numeric(pivot[code], errors="coerce").dropna().sort_index()
+        if s.empty:
+            continue
+        mom_s = s.diff(periods=1)
+        z_col = _zscore(mom_s)
+        cur_val = float(s.iloc[-1])
+        prv_val = float(s.iloc[-2]) if len(s) >= 2 else cur_val
+        mom_val = float(mom_s.iloc[-1]) if len(mom_s) >= 1 and pd.notna(mom_s.iloc[-1]) else 0.0
+        z_val = float(z_col.iloc[-1]) if not z_col.empty and pd.notna(z_col.iloc[-1]) else 0.0
         z_1m = _z_delta(z_col, 1)  # monthly data: 1 obs = 1M
         z_3m = _z_delta(z_col, 3)  # 3 obs = 3M
         rows.append({
@@ -272,7 +267,7 @@ def fetch_chinese_macro_momentum(lookback_days: int = 730) -> pd.DataFrame:
             "z_score": round(z_val, 2),
             "z_change_1m": round(z_1m, 2),
             "z_change_3m": round(z_3m, 2),
-            "as_of_date": as_of,
+            "as_of_date": str(s.index.max())[:10],
             "signal": _signal_from_z(z_val),
         })
 
@@ -603,12 +598,25 @@ def _compute_time_decay_weights(
     dfs: List[pd.DataFrame],
     half_life_days: int = 60,
 ) -> List[float]:
-    """Compute time-decay weights for each non-empty component DataFrame."""
-    weights = [1.0 if (df is not None and not df.empty) else 0.0 for df in dfs]
-    total = sum(weights)
-    if total == 0:
-        return [1.0 / max(len(weights), 1)] * len(weights)
-    return [w / total for w in weights]
+    """Compute exponential time-decay weights from each component's latest as_of_date."""
+    hl = max(1.0, float(half_life_days))
+    today = date.today()
+    raw_weights: List[float] = []
+    for df in dfs:
+        if df is None or df.empty:
+            raw_weights.append(0.0)
+            continue
+        if "as_of_date" in df.columns:
+            parsed = pd.to_datetime(df["as_of_date"], errors="coerce").dropna()
+            if not parsed.empty:
+                age_days = max(0, (today - parsed.max().date()).days)
+                raw_weights.append(float(0.5 ** (age_days / hl)))
+                continue
+        raw_weights.append(1.0)
+    total = sum(raw_weights)
+    if total <= 0.0:
+        return [1.0 / max(len(raw_weights), 1)] * len(raw_weights)
+    return [w / total for w in raw_weights]
 
 
 def _compute_coherence(all_signals: pd.DataFrame) -> float:
@@ -830,14 +838,15 @@ def compute_china_cpi_ppi_dislocation(cn_df: Optional[pd.DataFrame] = None) -> d
     cpi_val = round(float(cpi_row.iloc[0]["current_value"]), 2)
     ppi_val = round(float(ppi_row.iloc[0]["current_value"]), 2)
     spread_pp = round(cpi_val - ppi_val, 2)
-    as_of_raw = str(cpi_row.iloc[0].get("as_of_date", "") or ppi_row.iloc[0].get("as_of_date", ""))[:10]
-    stale_days = 0
-    try:
-        parsed_dt = pd.to_datetime(as_of_raw, errors="coerce")
-        if pd.notna(parsed_dt):
-            stale_days = max(0, (date.today() - parsed_dt.date()).days)
-    except Exception:
-        stale_days = 0
+    cpi_as_of = str(cpi_row.iloc[0].get("as_of_date", "") or "")[:10]
+    ppi_as_of = str(ppi_row.iloc[0].get("as_of_date", "") or "")[:10]
+    cpi_dt = pd.to_datetime(cpi_as_of, errors="coerce") if cpi_as_of else pd.NaT
+    ppi_dt = pd.to_datetime(ppi_as_of, errors="coerce") if ppi_as_of else pd.NaT
+    valid_dts = [d.date() for d in (cpi_dt, ppi_dt) if pd.notna(d)]
+    oldest_dt = min(valid_dts) if valid_dts else None
+    as_of_raw = oldest_dt.isoformat() if oldest_dt is not None else (cpi_as_of or ppi_as_of)
+    date_gap_days = abs((cpi_dt.date() - ppi_dt.date()).days) if (pd.notna(cpi_dt) and pd.notna(ppi_dt)) else 0
+    stale_days = max(0, (date.today() - oldest_dt).days) if oldest_dt is not None else 0
 
     if spread_pp > 0.5:
         regime = "Downstream Margin Expansion (CPI > PPIRM)"
@@ -852,6 +861,9 @@ def compute_china_cpi_ppi_dislocation(cn_df: Optional[pd.DataFrame] = None) -> d
         "ppi_val": ppi_val,
         "spread_pp": spread_pp,
         "as_of_date": as_of_raw,
+        "cpi_as_of": cpi_as_of,
+        "ppi_as_of": ppi_as_of,
+        "date_gap_days": int(date_gap_days),
         "stale_days": int(stale_days),
         "is_stale": bool(stale_days > 45),
         "regime": regime,

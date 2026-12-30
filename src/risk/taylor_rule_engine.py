@@ -203,7 +203,7 @@ class TaylorRuleEngine:
         """Overlay live canonical daily policy rates on top of DB macro snapshots."""
         clean = clean.copy()
         clean["rate_as_of"] = clean["report_date"]
-        overrides = get_live_policy_rate_overrides(self._data_access)
+        overrides = get_live_policy_rate_overrides(self._data_access, allow_ingest=False)
         if not overrides:
             return clean
         for code, (live_rate, rate_dt) in overrides.items():
@@ -217,7 +217,6 @@ class TaylorRuleEngine:
                 clean.at[idx, "policy_rate"] = float(live_rate)
                 clean.at[idx, "rate_as_of"] = rate_ts
                 if rate_ts > prev_ts:
-                    clean.at[idx, "report_date"] = rate_ts
                     src = str(clean.at[idx, "source"] or "")
                     if "DAO" not in src.upper():
                         clean.at[idx, "source"] = f"{src}+DAO_LIVE" if src else "DAO_LIVE"
@@ -508,7 +507,8 @@ class TaylorRuleEngine:
                         effr_m = s.combine_first(effr_m).sort_index()
                         break
             if "CPI XYOY Index" in df.columns:
-                c = pd.to_numeric(df["CPI XYOY Index"], errors="coerce").dropna().resample("ME").last()
+                c = pd.to_numeric(df["CPI XYOY Index"], errors="coerce").dropna()
+                c = c.loc[c.abs() <= 30.0].resample("ME").last().dropna()
                 if not c.empty:
                     infl_yoy = c.combine_first(infl_yoy).sort_index()
         except Exception as exc:
@@ -652,7 +652,8 @@ class TaylorRuleEngine:
                 
             raw_implied = r_star + pi + alpha * (pi - pi_star) + beta * y
             implied_rate = (rho * actual_rate + (1.0 - rho) * raw_implied) if rho > 0.0 else raw_implied
-            implied_rate = max(0.0, implied_rate)
+            if not self.allow_negative:
+                implied_rate = max(0.0, implied_rate)
             
             results.append({
                 'parameter': param,

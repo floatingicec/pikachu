@@ -52,8 +52,8 @@ from src.data.macro_nfp_fetcher import (
 logger = logging.getLogger(__name__)
 
 _MODEL_OPTIONS = [
-    {"label": "Dual-Track Ensemble (ElasticNet + Sectoral)", "value": "ensemble"},
-    {"label": "Top-Down ElasticNet Shrinkage", "value": "elastic_net"},
+    {"label": "Dual-Track Ensemble (RidgeCV/ElasticNet + Sectoral)", "value": "ensemble"},
+    {"label": "Top-Down Regularized Shrinkage (RidgeCV / ElasticNet)", "value": "elastic_net"},
     {"label": "Dynamic Factor Model (3-Factor PCA)", "value": "dfm"},
     {"label": "Bottom-Up 3-Sector Sum", "value": "sectoral_bottom_up"},
 ]
@@ -147,7 +147,9 @@ def _build_header_controls() -> dbc.Row:
                     html.Small("Consensus Override (k)", className="d-block mb-1", style={"color": "#cbd5e1", "fontSize": "11px"}),
                     dbc.Input(
                         id="nfp-consensus-override",
-                        type="number",
+                        type="text",
+                        inputMode="decimal",
+                        debounce=False,
                         value=None,
                         placeholder="e.g. 160",
                         size="sm",
@@ -589,7 +591,14 @@ def _run_model_on_bundle(bundle: Dict[str, Any], model_type: str) -> Tuple[NFPVa
         model_type=model_type, consensus=bundle["cons_s"], sector_targets=bundle["sec_targets"],
     )
     model = NFPPredictorModel(model_type=model_type).fit(bundle["X_val"], bundle["y_val"], sector_targets=bundle["sec_targets"])
-    pred = model.predict(bundle["pred_row"], consensus_median=bundle["latest_cons"])
+    oos_resid = None
+    hf = getattr(summary, "historical_forecasts", None)
+    if isinstance(hf, pd.DataFrame) and {"actual", "point_forecast"}.issubset(hf.columns):
+        diff = pd.to_numeric(hf["actual"], errors="coerce") - pd.to_numeric(hf["point_forecast"], errors="coerce")
+        valid_diff = diff.dropna().to_numpy(dtype=float)
+        if len(valid_diff) >= 5:
+            oos_resid = valid_diff
+    pred = model.predict(bundle["pred_row"], consensus_median=bundle["latest_cons"], oos_residuals=oos_resid)
     return summary, pred, model
 
 

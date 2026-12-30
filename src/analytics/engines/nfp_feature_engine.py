@@ -51,19 +51,22 @@ class NFPFeatureTransformer:
 
     def _causal_zscore(self, series: pd.Series) -> pd.Series:
         """Standardize a feature series using strictly causal expanding statistics (zero lookahead)."""
-        num = pd.to_numeric(series, errors="coerce").ffill(limit=2)
-        if num.dropna().empty:
+        raw = pd.to_numeric(series, errors="coerce")
+        was_missing = raw.isna()
+        if raw.dropna().empty:
             return pd.Series(0.0, index=series.index, dtype=float)
         # Use lagged expanding mean/std so observation t never uses future data
-        exp_mean = num.expanding(min_periods=self.min_periods).mean().shift(1)
-        exp_std = num.expanding(min_periods=self.min_periods).std(ddof=1).shift(1)
+        exp_mean = raw.expanding(min_periods=self.min_periods).mean().shift(1)
+        exp_std = raw.expanding(min_periods=self.min_periods).std(ddof=1).shift(1)
         # Safe causal initialization for the earliest rows using only up-to-t observations
-        init_mean = num.expanding(min_periods=1).mean()
-        init_std = num.expanding(min_periods=2).std(ddof=1)
+        init_mean = raw.expanding(min_periods=1).mean()
+        init_std = raw.expanding(min_periods=2).std(ddof=1)
         mu = exp_mean.combine_first(init_mean)
         sigma = exp_std.combine_first(init_std).replace(0.0, np.nan)
-        z = (num - mu) / sigma
+        z = (raw - mu) / sigma
         z = z.replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        # Mask originally missing/unreleased rows to exact 0.0 (never leak prior-month values)
+        z = z.where(~was_missing, 0.0)
         return z.clip(-self.clip_z, self.clip_z)
 
     @staticmethod

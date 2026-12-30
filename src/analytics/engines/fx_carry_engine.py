@@ -30,14 +30,29 @@ _PAIR_SPOT_SWAP_MAP: dict[str, tuple[str, str]] = {
     "USDSGD": ("USDSGD Curncy", "SGD3M Curncy"),
     "USDKRW": ("USDKRW Curncy", "KWN3M Curncy"),
     "USDINR": ("USDINR Curncy", "IRN3M Curncy"),
+    "USDTWD": ("USDTWD Curncy", "NTN3M Curncy"),
+    "USDIDR": ("USDIDR Curncy", "IHN3M Curncy"),
+    "USDPHP": ("USDPHP Curncy", "PPN3M Curncy"),
+    "USDMYR": ("USDMYR Curncy", "MRN3M Curncy"),
+    "USDMXN": ("USDMXN Curncy", "MXN3M Curncy"),
+    "USDZAR": ("USDZAR Curncy", "ZAR3M Curncy"),
 }
+
+_DAY_COUNT_365_PAIRS: frozenset[str] = frozenset({
+    "GBPUSD", "AUDUSD", "NZDUSD", "USDSGD", "USDMYR", "USDTHB", "USDZAR",
+})
 
 
 class FXCarryEngine:
     PAIRS: list[str] = list(_PAIR_SPOT_SWAP_MAP.keys())
 
     @classmethod
-    def _fetch_from_canonical_swaps(cls, lookback_days: int = 760) -> pd.DataFrame:
+    def _fetch_from_canonical_swaps(
+        cls,
+        lookback_days: int = 760,
+        *,
+        allow_ingest: bool = False,
+    ) -> pd.DataFrame:
         """Compute live-fresh CIP implied 3M carry (bps p.a.) from canonical daily_prices."""
         symbols = tuple(
             sym for pair in cls.PAIRS for sym in _PAIR_SPOT_SWAP_MAP[pair]
@@ -50,6 +65,7 @@ class FXCarryEngine:
             start=start_d,
             end=end_d,
             fields=("close_price",),
+            allow_ingest=allow_ingest,
         )
         raw = getattr(res, "data", None)
         if raw is None or raw.empty:
@@ -81,11 +97,16 @@ class FXCarryEngine:
                 continue
 
             scale = FXForwardPricer.pip_scale(pair)
-            # CIP: F = S + pts/scale; Long pair earns (r_base - r_quote) ≈ -(pts/scale)/S * (365/90)
-            carry_bps = -(aligned["pts_3m"] / scale) / aligned["spot_close"] * (365.0 / 90.0) * 10000.0
+            day_basis = 365.0 if pair in _DAY_COUNT_365_PAIRS else 360.0
+            # CIP: F = S + pts/scale; Long pair earns (r_base - r_quote) ≈ -(pts/scale)/S * (day_basis/90)
+            carry_bps = -(aligned["pts_3m"] / scale) / aligned["spot_close"] * (day_basis / 90.0) * 10000.0
             roll_mean = carry_bps.rolling(252, min_periods=20).mean()
             roll_std = carry_bps.rolling(252, min_periods=20).std().replace(0.0, np.nan)
             carry_z = ((carry_bps - roll_mean) / roll_std).fillna(0.0)
+
+            pts_mean = aligned["pts_3m"].rolling(252, min_periods=20).mean()
+            pts_std = aligned["pts_3m"].rolling(252, min_periods=20).std().replace(0.0, np.nan)
+            fwd_z = ((aligned["pts_3m"] - pts_mean) / pts_std).fillna(0.0)
 
             spot_ret = aligned["spot_close"].pct_change(fill_method=None)
             spot_vol_pct = (spot_ret.rolling(21, min_periods=10).std() * np.sqrt(252.0) * 100.0).replace(0.0, np.nan)
@@ -96,7 +117,7 @@ class FXCarryEngine:
                 "pair": pair,
                 "carry_bps": carry_bps.round(4).to_numpy(),
                 "carry_zscore": carry_z.round(4).to_numpy(),
-                "fwd_zscore": carry_z.round(4).to_numpy(),
+                "fwd_zscore": fwd_z.round(4).to_numpy(),
                 "basis_zscore": np.nan,
                 "spot_close": aligned["spot_close"].round(6).to_numpy(),
                 "pts_3m": aligned["pts_3m"].round(4).to_numpy(),
@@ -113,9 +134,14 @@ class FXCarryEngine:
         return out.sort_values(["analysis_date", "pair"]).reset_index(drop=True)
 
     @classmethod
-    def fetch_latest_fx_carry(cls, lookback_days: int = 365) -> pd.DataFrame:
+    def fetch_latest_fx_carry(
+        cls,
+        lookback_days: int = 365,
+        *,
+        allow_ingest: bool = False,
+    ) -> pd.DataFrame:
         """Return latest live CIP-implied FX carry snapshot per pair from canonical daily_prices."""
-        df = cls._fetch_from_canonical_swaps(lookback_days=lookback_days)
+        df = cls._fetch_from_canonical_swaps(lookback_days=lookback_days, allow_ingest=allow_ingest)
         if df is None or df.empty:
             return pd.DataFrame()
         latest = (

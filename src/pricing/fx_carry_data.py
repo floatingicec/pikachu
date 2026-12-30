@@ -14,6 +14,7 @@ from typing import Dict, List, Optional
 import warnings
 
 from src.data import dao
+from src.data.access.live_helpers import load_live_history
 from .fx_carry_tickers import FX_TICKERS, US_TICKERS, FXTicker
 
 logger = logging.getLogger(__name__)
@@ -80,9 +81,18 @@ def fetch_fx_data(
         US_TICKERS["debt"],
     ]
     
-    # Fetch BDH
+    # Fetch close prices via canonical Unified DAO (DB-only default; zero Bloomberg burn)
     try:
-        df = bw.bdh(tickers, "PX_LAST", start_date, end_date)
+        res = load_live_history(
+            dao,
+            symbols=tickers,
+            start=start_date,
+            end=end_date,
+            fields=("close_price",),
+            allow_ingest=False,
+        )
+        df = getattr(res, "data", None)
+        df = df.copy() if isinstance(df, pd.DataFrame) else pd.DataFrame()
     except Exception:
         df = pd.DataFrame()
 

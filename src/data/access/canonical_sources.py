@@ -141,8 +141,8 @@ def _read_cftc_positioning(
             """
             SELECT report_type, contract_code, contract_name, asset_class,
                    report_date, noncomm_net, open_interest, unit, source
-            FROM free_cftc_cot
-            WHERE report_date = (SELECT MAX(report_date) FROM free_cftc_cot)
+            FROM cftc_cot_reports
+            WHERE report_date = (SELECT MAX(report_date) FROM cftc_cot_reports)
             """
         )
         df = pd.read_sql(sql, engine)

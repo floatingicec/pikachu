@@ -70,6 +70,15 @@ def fetch_carry_stress_history(days: int = 365) -> pd.DataFrame:
     return pivot
 
 
+_QUOTE_USD_PAIRS: frozenset[str] = frozenset({"EURUSD", "GBPUSD", "AUDUSD", "NZDUSD"})
+
+
+def _usd_signed_z(pair: str, z: float) -> float:
+    """Convert quoted-pair carry z-score into Long-USD-positive convention."""
+    clean = str(pair or "").upper().replace("/", "").replace(" CURNCY", "").strip()
+    return -float(z) if clean in _QUOTE_USD_PAIRS else float(z)
+
+
 def compute_composite_stress(carry_pivot: Optional[pd.DataFrame] = None) -> pd.DataFrame:
     """Compute composite funding stress index from carry z-scores.
 
@@ -97,10 +106,14 @@ def compute_composite_stress(carry_pivot: Optional[pd.DataFrame] = None) -> pd.D
         if len(day_vals) < 2:
             continue
 
-        avg_z = float(day_vals.mean())
-        avg_abs_z = float(day_vals.abs().mean())
-        std_z = float(day_vals.std())
-        n = int(len(day_vals))
+        signed_vals = pd.Series(
+            {p: _usd_signed_z(str(p), float(v)) for p, v in day_vals.items()},
+            dtype=float,
+        )
+        avg_z = float(signed_vals.mean())
+        avg_abs_z = float(signed_vals.abs().mean())
+        std_z = float(signed_vals.std())
+        n = int(len(signed_vals))
 
         # Composite: 50% avg_abs_z + 50% std_z (both normalised to ~same scale)
         composite = 0.5 * min(avg_abs_z / 1.5, 2.0) + 0.5 * min(std_z / 1.0, 2.0)
@@ -116,8 +129,8 @@ def compute_composite_stress(carry_pivot: Optional[pd.DataFrame] = None) -> pd.D
             "composite_score": composite,
             "stress_label": label,
             "n_pairs": n,
-            "n_long_usd": int((day_vals > 0).sum()),
-            "n_short_usd": int((day_vals < 0).sum()),
+            "n_long_usd": int((signed_vals > 0).sum()),
+            "n_short_usd": int((signed_vals < 0).sum()),
         })
 
     result = pd.DataFrame(rows)
@@ -178,9 +191,10 @@ def get_latest_pair_stress() -> pd.DataFrame:
         return "Low"
 
     latest["stress"] = latest["carry_zscore"].apply(_classify_row)
-    latest["direction"] = latest["carry_zscore"].apply(
-        lambda z: "Long USD carry" if z > 0 else "Short USD carry"
-    )
+    latest["direction"] = [
+        "Long USD carry" if _usd_signed_z(p, z) > 0 else "Short USD carry"
+        for p, z in zip(latest["pair"], latest["carry_zscore"])
+    ]
     return latest
 
 

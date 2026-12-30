@@ -487,7 +487,8 @@ class TradeIdeaFunnelEngine:
                     "Priority": priority,
                     "Evidence": (
                         f"Carry {carry_bps:+.0f} bps | Carry Z {carry_z:+.1f} | "
-                        f"Forward Z {forward_z:+.1f} | Basis Z {basis_z:+.1f}"
+                        f"Forward Z {forward_z:+.1f}"
+                        + (f" | Basis Z {basis_z:+.1f}" if np.isfinite(basis_z) else " | Basis Z N/A")
                     ),
                 }
             )
