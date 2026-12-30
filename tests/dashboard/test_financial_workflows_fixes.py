@@ -130,6 +130,14 @@ def test_financial_workflows_doc_drift_resolved():
     assert "/india-rates" in wf811
 
 
+def test_public_market_maps_dxy_to_ice_yahoo_ticker():
+    from src.data.access.providers import public_market
+
+    assert public_market.YAHOO_TICKER_MAP["DXY INDEX"] == "DX-Y.NYB"
+    assert public_market._resolve_yahoo_ticker("DXY Index") == "DX-Y.NYB"
+    assert public_market._resolve_yahoo_ticker("DXY") == "DX-Y.NYB"
+
+
 def test_new_and_modified_helpers_ast_max_50_lines():
     targets = [
         ("src/dash_app/tabs/event_study_tab.py", ("_resolve_trigger_dates",)),

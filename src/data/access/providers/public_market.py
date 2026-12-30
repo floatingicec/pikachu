@@ -304,6 +304,9 @@ YAHOO_TICKER_MAP = {
     'IBEX INDEX': '^IBEX',
     'FTSEMIB INDEX': 'FTSEMIB.MI',
     'OMX INDEX': '^OMXS30',
+    'DXY INDEX': 'DX-Y.NYB',
+    'DXY': 'DX-Y.NYB',
+    'DX-Y.NYB': 'DX-Y.NYB',
 }
 
 # Explicit multiplicative unit conversions so Yahoo quotes match canonical Bloomberg scale.
