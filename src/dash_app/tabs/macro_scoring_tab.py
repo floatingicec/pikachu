@@ -352,13 +352,31 @@ def _render_weights_tab():
     ])
 
 
+def _format_angle_coverage(df_scores: pd.DataFrame) -> pd.Series:
+    """Format non-null 9-angle coverage counts per economy (e.g. '5/9 (56%)')."""
+    angle_cols = [a for a in DEFAULT_WEIGHTS.keys() if a in df_scores.columns]
+    total = max(len(DEFAULT_WEIGHTS), 1)
+    if not angle_cols:
+        return pd.Series([f"0/{total} (0%)"] * len(df_scores), index=df_scores.index)
+    counts = df_scores[angle_cols].apply(pd.to_numeric, errors="coerce").notna().sum(axis=1)
+    return counts.apply(lambda n: f"{int(n)}/{total} ({int(round(100.0 * int(n) / total))}%)")
+
+
 def _render_details_tab(df_scores: pd.DataFrame):
-    """Render per-country 9-angle score matrix table."""
-    numeric_cols = [c for c in df_scores.columns if c not in ["Country", "Date", "Sentiment"]]
+    """Render per-country 9-angle score matrix table with explicit Angle Coverage."""
+    view_df = df_scores.copy()
+    view_df["Angle Coverage"] = _format_angle_coverage(view_df)
+    if "Composite Score" in view_df.columns:
+        cols_order = list(view_df.columns)
+        cols_order.remove("Angle Coverage")
+        idx = cols_order.index("Composite Score") + 1
+        cols_order.insert(idx, "Angle Coverage")
+        view_df = view_df[cols_order]
+    numeric_cols = [c for c in view_df.columns if c not in ["Country", "Date", "Sentiment", "Angle Coverage"]]
     cols = [
         {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}}
-        if df_scores[i].dtype in ["float64", "float32"] else {"name": i, "id": i}
-        for i in df_scores.columns
+        if view_df[i].dtype in ["float64", "float32"] else {"name": i, "id": i}
+        for i in view_df.columns
     ]
     cond = [
         {"if": {"filter_query": f"{{{col}}} >= 50", "column_id": col}, "backgroundColor": "rgba(0, 255, 0, 0.2)"}
@@ -369,9 +387,9 @@ def _render_details_tab(df_scores: pd.DataFrame):
     ]
     return html.Div([
         html.H4("Detailed Angle Scores"),
-        html.P("All individual angle scores (0-100) per country.", className="text-muted"),
+        html.P("All individual angle scores (0-100) and angle coverage per country.", className="text-muted"),
         PerspectiveDataTable(
-            data=_records_json_safe(df_scores),
+            data=_records_json_safe(view_df),
             columns=cols,
             style_table={"overflowX": "auto"},
             style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold"},
@@ -704,60 +722,37 @@ def render_tab_content(active_tab, data):
 )
 def update_leaderboard(selected_regions, data):
     if not data:
-        empty_alert = dbc.Alert(
-            "DataStatus.UNAVAILABLE: No macro scores available for leaderboard.",
-            color="warning",
-        )
-        return go.Figure(), empty_alert
-    if not selected_regions:
-        selected_regions = ["G7", "Asia", "EM", "Unknown"]
-
+        return go.Figure(), dbc.Alert("DataStatus.UNAVAILABLE: No macro scores available for leaderboard.", color="warning")
+    selected_regions = selected_regions or ["G7", "Asia", "EM", "Unknown"]
     df_scores = pd.DataFrame(data)
-    if df_scores.empty or "Country" not in df_scores.columns or "Composite Score" not in df_scores.columns:
+    if df_scores.empty or not {"Country", "Composite Score"}.issubset(df_scores.columns):
         return go.Figure(), dbc.Alert("DataStatus.UNAVAILABLE: Macro score columns missing.", color="warning")
-
     df_scores["Region"] = df_scores["Country"].apply(lambda x: COUNTRY_INFO.get(x, {}).get("region", "Unknown"))
-    disp_df = df_scores[df_scores["Region"].isin(selected_regions)]
-    disp_df = disp_df.sort_values("Composite Score", ascending=False).reset_index(drop=True)
-
-    fig = go.Figure()
+    disp_df = df_scores[df_scores["Region"].isin(selected_regions)].sort_values("Composite Score", ascending=False).reset_index(drop=True)
+    disp_df["Angle Coverage"] = _format_angle_coverage(disp_df)
     color_map = {"Asia": "#4361ee", "G7": "#f72585"}
-    colors = [color_map.get(r, "#00d2ff") for r in disp_df["Region"]]
+    fig = go.Figure()
     if not disp_df.empty:
         fig.add_trace(go.Bar(
-            x=disp_df["Country"],
-            y=disp_df["Composite Score"],
-            marker_color=colors,
-            text=disp_df["Composite Score"].round(1),
-            textposition="auto",
+            x=disp_df["Country"], y=disp_df["Composite Score"],
+            marker_color=[color_map.get(r, "#00d2ff") for r in disp_df["Region"]],
+            text=disp_df["Composite Score"].round(1), textposition="auto",
+            customdata=disp_df["Angle Coverage"],
+            hovertemplate="<b>%{x}</b><br>Score: %{y:.1f}<br>Coverage: %{customdata}<extra></extra>",
         ))
-    as_of_str = ""
-    if "Date" in disp_df.columns:
-        valid_dates = disp_df["Date"].dropna().astype(str)
-        if not valid_dates.empty:
-            as_of_str = str(valid_dates.max())[:10]
-    chart_title = (
-        f"Composite Macro Score by Country (As-Of {as_of_str})"
-        if as_of_str
-        else "Composite Macro Score by Country"
-    )
+    as_of_str = str(disp_df["Date"].dropna().astype(str).max())[:10] if ("Date" in disp_df.columns and not disp_df["Date"].dropna().empty) else ""
     fig.update_layout(
-        title=chart_title,
-        yaxis_title="Composite Score (0-100)",
-        height=450,
-        xaxis={"categoryorder": "total descending"},
-        template="plotly_dark",
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
+        title=f"Composite Macro Score by Country (As-Of {as_of_str})" if as_of_str else "Composite Macro Score by Country",
+        yaxis_title="Composite Score (0-100)", height=450, xaxis={"categoryorder": "total descending"},
+        template="plotly_dark", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
     )
-    cols_to_show = [c for c in ("Country", "Date", "Composite Score", "Sentiment") if c in disp_df.columns]
+    cols_to_show = [c for c in ("Country", "Date", "Composite Score", "Angle Coverage", "Sentiment") if c in disp_df.columns]
     table_df = disp_df[cols_to_show].copy()
     if "Date" in table_df.columns:
         table_df["Date"] = table_df["Date"].astype(str).str.slice(0, 10)
         table_df = table_df.rename(columns={"Date": "As-Of"})
     table = PerspectiveDataTable(
-        data=_records_json_safe(table_df),
-        columns=[{"name": i, "id": i} for i in table_df.columns],
+        data=_records_json_safe(table_df), columns=[{"name": i, "id": i} for i in table_df.columns],
         style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold"},
         style_cell={"backgroundColor": "#111111", "color": "white", "textAlign": "left"},
     )

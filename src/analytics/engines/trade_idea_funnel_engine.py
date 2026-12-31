@@ -141,7 +141,7 @@ class TradeIdeaFunnelEngine:
         if any(token in source for token in ("RV", "Carry", "Rates")):
             src_pts = 8.0
             reasons.append(f"{source} model")
-        elif any(token in source for token in ("Signal", "Asymmetry", "Vol", "Macro", "Canonical")):
+        elif any(token in source for token in ("Signal", "Asymmetry", "Vol", "Macro", "Canonical", "Taylor", "COT")):
             src_pts = 6.0
             reasons.append(f"{source} model")
 
@@ -653,6 +653,138 @@ class TradeIdeaFunnelEngine:
         return pd.DataFrame(rows, columns=cls.CANDIDATE_COLUMNS)
 
     @classmethod
+    def build_macro_scoring_candidates(cls, scores: pd.DataFrame) -> pd.DataFrame:
+        """Convert 9-Angle Macro Scoring rows (min 4/9 angle coverage) into CANDIDATE_COLUMNS."""
+        if scores is None or scores.empty:
+            return pd.DataFrame(columns=cls.CANDIDATE_COLUMNS)
+        from src.strategies.macro_framework import COUNTRY_INFO
+
+        angle_cols = [
+            "bop_score", "inflation_score", "growth_score", "financial_score",
+            "monetary_score", "fiscal_score", "tot_score", "capital_flows_score", "political_score",
+        ]
+        short_cols = ["CA", "CPI", "GROWTH", "FCI", "MON", "GFS", "TOT", "KA", "WGI"]
+        cols_present = [c for c in angle_cols if c in scores.columns] or [c for c in short_cols if c in scores.columns]
+        cc_col = "country_code" if "country_code" in scores.columns else ("Country" if "Country" in scores.columns else None)
+        comp_col = "composite_score" if "composite_score" in scores.columns else ("Composite Score" if "Composite Score" in scores.columns else None)
+        sent_col = "overall_sentiment" if "overall_sentiment" in scores.columns else ("Sentiment" if "Sentiment" in scores.columns else None)
+        if not cc_col or not comp_col or not cols_present:
+            return pd.DataFrame(columns=cls.CANDIDATE_COLUMNS)
+
+        work = scores.copy()
+        work["_comp"] = pd.to_numeric(work[comp_col], errors="coerce")
+        work["_n_ang"] = work[cols_present].apply(pd.to_numeric, errors="coerce").notna().sum(axis=1)
+        elig = work[(work["_n_ang"] >= 4) & work["_comp"].notna()].copy()
+        if len(elig) < 3:
+            return pd.DataFrame(columns=cls.CANDIDATE_COLUMNS)
+        std = float(elig["_comp"].std())
+        if not math.isfinite(std) or std <= 1e-8:
+            return pd.DataFrame(columns=cls.CANDIDATE_COLUMNS)
+        mean_v = float(elig["_comp"].mean())
+        rows: list[dict[str, str]] = []
+        for _, r in elig.iterrows():
+            z = float((r["_comp"] - mean_v) / std)
+            if abs(z) < 0.8:
+                continue
+            cc = str(r[cc_col]).upper().strip()
+            ccy = COUNTRY_INFO.get(cc, {}).get("currency", cc)
+            direction = "LONG" if z > 0 else "SHORT"
+            sent = str(r.get(sent_col, "neutral") if sent_col else "neutral")
+            rows.append({
+                "Candidate": f"{ccy} Macro {direction}",
+                "Asset Class": "FX",
+                "Source": "Macro Scoring",
+                "Expression": "Macro Fundamental Basket",
+                "Priority": "High" if abs(z) >= 1.5 else "Watch",
+                "Evidence": f"Score {float(r['_comp']):.1f}/100 ({int(r['_n_ang'])}/9 angles) | z={z:+.2f} | {sent}",
+            })
+        return pd.DataFrame(rows, columns=cls.CANDIDATE_COLUMNS)
+
+    @classmethod
+    def build_taylor_rule_candidates(cls, taylor_df: pd.DataFrame) -> pd.DataFrame:
+        """Convert Taylor Rule policy gaps (|gap_bps| >= 100) into rates PAY/RECEIVE candidates."""
+        if taylor_df is None or taylor_df.empty:
+            return pd.DataFrame(columns=cls.CANDIDATE_COLUMNS)
+        req = {"currency", "taylor_rate", "actual_rate", "gap_bps"}
+        if not req.issubset(taylor_df.columns):
+            return pd.DataFrame(columns=cls.CANDIDATE_COLUMNS)
+
+        work = taylor_df.copy()
+        work["_gap"] = pd.to_numeric(work["gap_bps"], errors="coerce")
+        work = work[work["_gap"].notna()].copy()
+        if work.empty:
+            return pd.DataFrame(columns=cls.CANDIDATE_COLUMNS)
+        std = float(work["_gap"].std()) if len(work) > 1 else 100.0
+        std = std if (math.isfinite(std) and std > 1e-6) else 100.0
+        mean_g = float(work["_gap"].mean())
+        rows: list[dict[str, str]] = []
+        for _, r in work.iterrows():
+            gap = float(r["_gap"])
+            if abs(gap) < 100.0:
+                continue
+            ccy = str(r["currency"]).upper().strip()
+            direction = "PAY" if gap >= 100.0 else "RECEIVE"
+            z = (gap - mean_g) / std
+            stance = str(r.get("stance") or "Policy Gap")
+            rows.append({
+                "Candidate": f"{ccy} 2Y {direction}",
+                "Asset Class": "Rates",
+                "Source": "Taylor Rule",
+                "Expression": "2Y OIS Policy Gap",
+                "Priority": "High" if abs(gap) >= 175.0 else "Watch",
+                "Evidence": f"Taylor {float(r['taylor_rate']):.2f}% vs Policy {float(r['actual_rate']):.2f}% ({gap:+.0f} bps) | z={z:+.2f} | {stance}",
+            })
+        return pd.DataFrame(rows, columns=cls.CANDIDATE_COLUMNS)
+
+    @classmethod
+    def build_cftc_cot_candidates(cls, fx_snaps: list, cmd_df: pd.DataFrame | None = None) -> pd.DataFrame:
+        """Convert CFTC COT FX & commodity crowding extremes (|3Y z| >= 1.5) with strict IMM polarity."""
+        quote_usd_imm = {"EUR", "GBP", "AUD", "NZD"}
+        rows: list[dict[str, str]] = []
+        for snap in fx_snaps or []:
+            z = getattr(snap, "zscore_3y", None)
+            if z is None or not math.isfinite(float(z)) or abs(float(z)) < 1.5:
+                continue
+            z = float(z)
+            asset = str(getattr(snap, "asset", "")).upper().strip()
+            pair = str(getattr(snap, "ccy_pair", asset)).upper().strip()
+            # Crowded short foreign ccy (z < 0) -> squeeze UP foreign ccy
+            is_quote_usd = asset in quote_usd_imm
+            direction = ("LONG" if is_quote_usd else "SHORT") if z <= -1.5 else ("SHORT" if is_quote_usd else "LONG")
+            pct = float(getattr(snap, "percentile_3y", 50.0) or 50.0)
+            sig = str(getattr(snap, "signal", "EXTREME"))
+            sqz = str(getattr(snap, "squeeze_risk", "ELEVATED"))
+            rows.append({
+                "Candidate": f"{pair} {direction}",
+                "Asset Class": "FX",
+                "Source": "CFTC COT Positioning",
+                "Expression": "Contrarian Squeeze / Crowding",
+                "Priority": "High" if abs(z) >= 2.0 else "Watch",
+                "Evidence": f"COT 3Y z={z:+.2f} ({pct:.0f}%ile) | {sig} | Squeeze {sqz}",
+            })
+        if isinstance(cmd_df, pd.DataFrame) and not cmd_df.empty and "3Y Z-Score" in cmd_df.columns:
+            for _, r in cmd_df.iterrows():
+                try:
+                    z = float(r["3Y Z-Score"])
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(z) or abs(z) < 1.5:
+                    continue
+                contract = str(r.get("Contract") or r.get("Commodity") or "").strip()
+                direction = "LONG" if z <= -1.5 else "SHORT"
+                pct = float(r.get("3Y %ile", 50.0) or 50.0)
+                sig = str(r.get("Crowding Signal") or "EXTREME")
+                rows.append({
+                    "Candidate": f"{contract} {direction}",
+                    "Asset Class": "Commodity",
+                    "Source": "CFTC COT Positioning",
+                    "Expression": "Contrarian Squeeze / Crowding",
+                    "Priority": "High" if abs(z) >= 2.0 else "Watch",
+                    "Evidence": f"COT 3Y z={z:+.2f} ({pct:.0f}%ile) | {sig}",
+                })
+        return pd.DataFrame(rows, columns=cls.CANDIDATE_COLUMNS)
+
+    @classmethod
     def generate_and_save_all_ideas(cls) -> None:
         """Run scanners concurrently with strict timeouts so UI clicks never stall."""
         import concurrent.futures
@@ -690,18 +822,39 @@ class TradeIdeaFunnelEngine:
             signal_engine = SignalEngine(min_confidence=cfg.SIGNAL_MIN_CONFIDENCE)
             return cls.build_signal_candidates(signal_engine.run_all_strategies())
 
+        def _run_macro_scoring():
+            from src.data import unified_dao
+            df = unified_dao.datasets.load("macro.scores.latest_all", filters={}).require_usable()
+            return cls.build_macro_scoring_candidates(df)
+
+        def _run_taylor_rule():
+            from src.risk.taylor_rule_engine import TaylorRuleEngine
+            df = TaylorRuleEngine().compute_all_countries()
+            return cls.build_taylor_rule_candidates(df)
+
+        def _run_cftc_cot():
+            from src.risk.positioning_engine import PositioningEngine
+            pe = PositioningEngine()
+            fx_snaps = pe.get_fx_positioning()
+            cmd_out = pe.get_commodity_positioning()
+            cmd_df = cmd_out[0] if isinstance(cmd_out, (list, tuple)) and cmd_out else (cmd_out if isinstance(cmd_out, pd.DataFrame) else pd.DataFrame())
+            return cls.build_cftc_cot_candidates(fx_snaps, cmd_df)
+
         tasks = {
             "Canonical Cross-Asset": cls._generate_fast_canonical_candidates,
             "FX Carry": _run_fx_carry,
             "Rates RV": _run_rates_rv,
             "FX Vol": _run_fx_vol,
             "Signal Engine": _run_signal,
+            "Macro Scoring": _run_macro_scoring,
+            "Taylor Rule": _run_taylor_rule,
+            "CFTC COT": _run_cftc_cot,
         }
         import threading
         import time
 
         _log = logging.getLogger(__name__)
-        sem = threading.Semaphore(4)
+        sem = threading.Semaphore(8)
         res_lock = threading.Lock()
         results: dict[str, tuple[pd.DataFrame | None, Exception | None]] = {}
 

@@ -219,8 +219,8 @@ def _render_demark_view(pair="EURUSD", df=None, timeframe="Daily", chart_engine=
         setup_bar_y = np.where(setup > 0, setup * setup_scale, 0)
         setup_bar_y_neg = np.where(setup < 0, setup * setup_scale, 0)
         
-        fig.add_trace(go.Bar(x=df["trade_date"], y=setup_bar_y, name="Bullish Setup", marker_color="#00c853", opacity=0.45, yaxis="y2"))
-        fig.add_trace(go.Bar(x=df["trade_date"], y=setup_bar_y_neg, name="Bearish Setup", marker_color="#ff1744", opacity=0.45, yaxis="y2"))
+        fig.add_trace(go.Bar(x=df["trade_date"], y=setup_bar_y, name="TD Sell Setup (+1..+9)", marker_color="#ff5252", opacity=0.45, yaxis="y2"))
+        fig.add_trace(go.Bar(x=df["trade_date"], y=setup_bar_y_neg, name="TD Buy Setup (-1..-9)", marker_color="#00c853", opacity=0.45, yaxis="y2"))
         
         cd13_mask = np.abs(countdown) >= 13
         if cd13_mask.any():
@@ -280,15 +280,15 @@ def _render_demark_view(pair="EURUSD", df=None, timeframe="Daily", chart_engine=
     # Summary
     desc = summary.get("signal_description", "Neutral")
     if summary.get("buy_signal_active"):
-        interp = dbc.Alert(dcc.Markdown(f"**{desc}** — A completed bullish setup followed by countdown progression suggests upside exhaustion may be nearing completion. Monitor for trend reversal signals."), color="success", className="mt-3")
+        interp = dbc.Alert(dcc.Markdown(f"**{desc}** — Completed TD Buy Setup (-9, {perf_text}) indicates **downside exhaustion** and a potential **bullish reversal (BUY)**. Monitor TD stop below recent low minus True Range."), color="success", className="mt-3")
     elif summary.get("sell_signal_active"):
-        interp = dbc.Alert(dcc.Markdown(f"**{desc}** — A completed bearish setup followed by countdown progression suggests downside exhaustion may be nearing completion. Monitor for trend reversal signals."), color="danger", className="mt-3")
-    elif summary.get("setup_complete_bullish"):
-        interp = dbc.Alert(dcc.Markdown(f"**Bullish Setup at 9 ({perf_text})** — The TD Sequential has completed a bullish setup. A countdown phase would confirm the pattern. Progression past 13 indicates trend exhaustion."), color="info", className="mt-3")
-    elif summary.get("setup_complete_bearish"):
-        interp = dbc.Alert(dcc.Markdown(f"**Bearish Setup at -9 ({perf_text})** — The TD Sequential has completed a bearish setup. A countdown phase would confirm the pattern. Progression past -13 indicates trend exhaustion."), color="info", className="mt-3")
+        interp = dbc.Alert(dcc.Markdown(f"**{desc}** — Completed TD Sell Setup (+9, {perf_text}) indicates **upside exhaustion** and a potential **bearish reversal (SELL)**. Monitor TD stop above recent high plus True Range."), color="danger", className="mt-3")
+    elif latest_setup == 9:
+        interp = dbc.Alert(dcc.Markdown(f"**TD Sell Setup +9 ({perf_text}) — Bearish Exhaustion / Sell Watch** — Nine consecutive closes above the close 4 bars earlier signal upside exhaustion (potential SELL / reversal). Countdown progression toward +13 reinforces exhaustion."), color="warning", className="mt-3")
+    elif latest_setup == -9:
+        interp = dbc.Alert(dcc.Markdown(f"**TD Buy Setup -9 ({perf_text}) — Bullish Exhaustion / Buy Watch** — Nine consecutive closes below the close 4 bars earlier signal downside exhaustion (potential BUY / reversal). Countdown progression toward -13 reinforces exhaustion."), color="info", className="mt-3")
     else:
-        interp = dbc.Alert(dcc.Markdown(f"**Status:** {desc} (Setup `{latest_setup}`, Countdown `{latest_countdown}/13`, Perfection: `{perf_text}`)."), color="secondary", className="mt-3")
+        interp = dbc.Alert(dcc.Markdown(f"**Status:** {desc} (Setup `{latest_setup:+d}`, Countdown `{latest_countdown:+d}/13`, Perfection: `{perf_text}`)."), color="secondary", className="mt-3")
 
     # Cross-Asset TD9 / TD13 Scanner
     scanner_children = []

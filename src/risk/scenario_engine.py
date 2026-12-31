@@ -46,9 +46,9 @@ class ScenarioResult:
 
 
 PREDEFINED_SCENARIOS = [
-    ScenarioShock(name="🇨🇳 China Hard Landing", probability=0.15, shocks={"USD_CNH": 5.0, "US10Y_bps": -50.0, "SPX": -15.0, "XAU": 10.0, "EURUSD": -2.0, "USDJPY": -2.0, "VIX_pts": 10.0, "HY_OAS_bps": 120.0}),
-    ScenarioShock(name="🏦 Fed Panic Easing", probability=0.20, shocks={"USD_CNH": -3.0, "US10Y_bps": -80.0, "SPX": 8.0, "XAU": 15.0, "EURUSD": 2.0, "USDJPY": -5.0, "VIX_pts": -6.0, "HY_OAS_bps": -40.0}),
-    ScenarioShock(name="🌍 Global Recession", probability=0.25, shocks={"USD_CNH": 2.0, "US10Y_bps": -100.0, "SPX": -20.0, "XAU": 12.0, "EURUSD": -1.0, "USDJPY": -3.0, "VIX_pts": 16.0, "HY_OAS_bps": 220.0}),
-    ScenarioShock(name="💥 FX Liquidity Crisis", probability=0.10, shocks={"USD_CNH": 8.0, "US10Y_bps": 30.0, "SPX": -25.0, "XAU": 20.0, "EURUSD": -5.0, "USDJPY": -2.0, "VIX_pts": 22.0, "HY_OAS_bps": 300.0}),
-    ScenarioShock(name="⚖️ Base Case / Consensus", probability=0.30, shocks={"USD_CNH": 0.0, "US10Y_bps": 0.0, "SPX": 0.0, "XAU": 0.0, "EURUSD": 0.0, "USDJPY": 0.0, "VIX_pts": 0.0, "HY_OAS_bps": 0.0}),
+    ScenarioShock(name="🇨🇳 China Hard Landing", probability=0.15, shocks={"USD_CNH": 5.0, "US2Y_bps": -70.0, "US10Y_bps": -50.0, "DFII10_bps": -25.0, "SPX": -15.0, "XAU": 10.0, "CL1": -18.0, "EURUSD": -2.0, "USDJPY": -2.0, "USDINR": 2.5, "USDKRW": 5.0, "VIX_pts": 10.0, "HY_OAS_bps": 120.0}),
+    ScenarioShock(name="🏦 Fed Panic Easing", probability=0.20, shocks={"USD_CNH": -3.0, "US2Y_bps": -120.0, "US10Y_bps": -80.0, "DFII10_bps": -50.0, "SPX": 8.0, "XAU": 15.0, "CL1": 6.0, "EURUSD": 2.0, "USDJPY": -5.0, "USDINR": -1.5, "USDKRW": -3.0, "VIX_pts": -6.0, "HY_OAS_bps": -40.0}),
+    ScenarioShock(name="🌍 Global Recession", probability=0.25, shocks={"USD_CNH": 2.0, "US2Y_bps": -140.0, "US10Y_bps": -100.0, "DFII10_bps": -45.0, "SPX": -20.0, "XAU": 12.0, "CL1": -25.0, "EURUSD": -1.0, "USDJPY": -3.0, "USDINR": 3.5, "USDKRW": 6.0, "VIX_pts": 16.0, "HY_OAS_bps": 220.0}),
+    ScenarioShock(name="💥 FX Liquidity Crisis", probability=0.10, shocks={"USD_CNH": 8.0, "US2Y_bps": 50.0, "US10Y_bps": 30.0, "DFII10_bps": 45.0, "SPX": -25.0, "XAU": 20.0, "CL1": -12.0, "EURUSD": -5.0, "USDJPY": -2.0, "USDINR": 4.0, "USDKRW": 7.5, "VIX_pts": 22.0, "HY_OAS_bps": 300.0}),
+    ScenarioShock(name="⚖️ Base Case / Consensus", probability=0.30, shocks={"USD_CNH": 0.0, "US2Y_bps": 0.0, "US10Y_bps": 0.0, "DFII10_bps": 0.0, "SPX": 0.0, "XAU": 0.0, "CL1": 0.0, "EURUSD": 0.0, "USDJPY": 0.0, "USDINR": 0.0, "USDKRW": 0.0, "VIX_pts": 0.0, "HY_OAS_bps": 0.0}),
 ]

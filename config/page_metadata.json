@@ -509,13 +509,15 @@
   },
   "/cross-asset": {
     "route": "/cross-asset",
-    "title": "CFTC COT Positioning",
+    "title": "Cross-Asset Correlation & Analytics",
+    "breadcrumb_sub": "Cross-Asset Correlation",
     "group_id": "market-evidence",
     "group_label": "ANALYSIS: MARKET EVIDENCE",
-    "description": "Cross-Asset Correlation & Risk Vectors",
+    "description": "Cross-Asset Correlation, Risk Regimes, Relative Value & CIP Basis Analytics",
     "sources": [
-      "market.daily_prices / cot_data",
-      "CFTC Portal | Bloomberg | DAO"
+      "Unified DAO Cross-Asset Daily Returns Store",
+      "BIS Cross-Currency Basis Repository",
+      "Bloomberg / DAO Canonical Feeds"
     ],
     "calc_method": "Computing rolling cross-asset correlation matrices",
     "steps": [

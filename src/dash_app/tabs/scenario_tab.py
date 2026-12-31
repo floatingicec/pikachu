@@ -204,7 +204,11 @@ def _create_trade_ideas_layout():
             dbc.Col([
                 html.Label("Instrument"),
                 dbc.Select(id="trade-instrument", options=[
-                    {"label": i, "value": i} for i in ["USD_CNH", "US10Y_bps", "SPX", "XAU", "EURUSD", "USDJPY", "VIX_pts", "HY_OAS_bps"]
+                    {"label": i, "value": i} for i in [
+                        "USD_CNH", "US2Y_bps", "US10Y_bps", "DFII10_bps",
+                        "SPX", "XAU", "CL1", "EURUSD", "USDJPY",
+                        "USDINR", "USDKRW", "VIX_pts", "HY_OAS_bps",
+                    ]
                 ], value="USD_CNH")
             ], width=4),
             dbc.Col([
@@ -222,15 +226,24 @@ def _create_trade_ideas_layout():
                     {"label": "Long", "value": 1},
                     {"label": "Short", "value": -1}
                 ], value=1, inline=True)
-            ], width=4),
+            ], width=3),
             dbc.Col([
                 html.Label("Notional (USD)"),
                 dbc.Input(id="trade-notional", type="number", value=1000000, step=100000)
-            ], width=4),
+            ], width=3),
             dbc.Col([
-                html.Label("Sensitivity"),
+                html.Label("Sensitivity (e.g. 8.0 for 10Y dur, 1.9 for 2Y)"),
                 dbc.Input(id="trade-sensitivity", type="number", value=1.0, step=0.1)
-            ], width=4),
+            ], width=3),
+            dbc.Col([
+                html.Label("Sensitivity Unit"),
+                dbc.Select(id="trade-sensitivity-unit", options=[
+                    {"label": "Duration / Beta (yrs or beta)", "value": "duration"},
+                    {"label": "DV01 ($ per bp)", "value": "dv01"},
+                    {"label": "Vega ($ per vol pt)", "value": "vega"},
+                    {"label": "Spot Delta (1x notional)", "value": "spot"},
+                ], value="duration")
+            ], width=3),
         ], className="mb-3"),
         
         dbc.Button("Add Trade", id="add-trade-btn", color="primary", className="mb-4"),
@@ -459,9 +472,10 @@ def render_active_scenarios(scenarios):
     State("trade-dir", "value"),
     State("trade-notional", "value"),
     State("trade-sensitivity", "value"),
+    State("trade-sensitivity-unit", "value"),
     prevent_initial_call=False
 )
-def manage_trades(add_n, del_ns, load_n, portfolio_id, store_data, name, instrument, asset_class, direction, notional, sensitivity):
+def manage_trades(add_n, del_ns, load_n, portfolio_id, store_data, name, instrument, asset_class, direction, notional, sensitivity, sensitivity_unit="duration"):
     ctx = dash.callback_context
     if not ctx.triggered:
         return no_update
@@ -475,7 +489,8 @@ def manage_trades(add_n, del_ns, load_n, portfolio_id, store_data, name, instrum
             "asset_class": asset_class,
             "direction": direction,
             "notional": notional,
-            "sensitivity": sensitivity
+            "sensitivity": sensitivity,
+            "sensitivity_unit": sensitivity_unit or "duration",
         })
     elif trigger_id == "load-portfolio-btn" and portfolio_id:
         mtm = engine.mark_to_market(portfolio_id)
@@ -512,9 +527,11 @@ def render_active_trades(trades):
     items = []
     for i, t in enumerate(trades):
         dir_str = "Long" if t["direction"] == 1 else "Short"
+        unit_str = t.get("sensitivity_unit", "duration")
+        sens_str = t.get("sensitivity", 1.0)
         items.append(
             dbc.Row([
-                dbc.Col(html.Span([html.Strong(t["name"]), f" — {dir_str} {t['instrument']} @ ${t['notional']:,.0f}"])),
+                dbc.Col(html.Span([html.Strong(t["name"]), f" — {dir_str} {t['instrument']} @ ${t['notional']:,.0f} ({sens_str} {unit_str})"])),
                 dbc.Col(dbc.Button("Delete", id={"type": "del-trade-btn", "index": i}, color="danger", size="sm"), width=1)
             ], className="mb-2 align-items-center")
         )
@@ -550,18 +567,19 @@ def run_scenario_optimizer(n_clicks, scenarios_data, trades_data):
         trades = [TradeIdea(**t) for t in trades_data]
         
         total_prob = sum(s.probability for s in scenarios)
+        seen_names: set[str] = set()
         normalized_scenarios = []
-        if total_prob > 1e-9:
-            for s in scenarios:
-                s_copy = copy.copy(s)
+        for idx, s in enumerate(scenarios):
+            s_copy = copy.copy(s)
+            if total_prob > 1e-9:
                 s_copy.probability /= total_prob
-                normalized_scenarios.append(s_copy)
-        else:
-            equal_prob = 1.0 / len(scenarios) if scenarios else 0.0
-            for s in scenarios:
-                s_copy = copy.copy(s)
-                s_copy.probability = equal_prob
-                normalized_scenarios.append(s_copy)
+            else:
+                s_copy.probability = 1.0 / len(scenarios) if scenarios else 0.0
+            base_name = s_copy.name
+            if base_name in seen_names:
+                s_copy.name = f"{base_name} (#{idx + 1})"
+            seen_names.add(s_copy.name)
+            normalized_scenarios.append(s_copy)
 
         df_results = rank_trades(trades, normalized_scenarios)
         
@@ -570,13 +588,14 @@ def run_scenario_optimizer(n_clicks, scenarios_data, trades_data):
             empty_fig = go.Figure().update_layout(template="plotly_dark", height=400)
             return alert, html.Div(), empty_fig, empty_fig
             
+        from src.risk.scenario_pricer import resolve_shock_key
         best_trade = df_results.iloc[0]
         total_book_epnl = float(df_results["E[P&L]"].sum())
         top_title = "Top Ranked Trade" if float(best_trade["E[P&L]"]) >= 0 else "Top Ranked (Min Loss)"
         book_color = "text-success" if total_book_epnl >= 0 else "text-danger"
         missing_instruments = sorted({
             t.instrument for t in trades
-            if not any(t.instrument in s.shocks for s in normalized_scenarios)
+            if not any(resolve_shock_key(t.instrument, s.shocks) is not None for s in normalized_scenarios)
         })
         metrics_row = dbc.Row([
             dbc.Col(dbc.Card(dbc.CardBody([html.H6(top_title), html.H4(best_trade["Trade"]), html.Small(f"Sharpe: {best_trade['Scenario Sharpe']:.2f}")]), color="dark", outline=True), md=3),
@@ -587,7 +606,7 @@ def run_scenario_optimizer(n_clicks, scenarios_data, trades_data):
         if missing_instruments:
             metrics = html.Div([
                 dbc.Alert(
-                    f"Missing direct shock factors for {', '.join(missing_instruments)} — fallback / zero sensitivity applied.",
+                    f"Missing direct shock factors for {', '.join(missing_instruments)} — failed closed to 0.0 sensitivity (no cross-asset fallback).",
                     color="warning",
                     className="mb-3 py-2 small",
                 ),
@@ -596,7 +615,32 @@ def run_scenario_optimizer(n_clicks, scenarios_data, trades_data):
         else:
             metrics = metrics_row
         
+        heatmap_data = [
+            list(res.pnl_by_scenario.values())
+            for res in df_results["_result"]
+        ]
+        heatmap_y = list(df_results["Trade"])
+        scen_names = [s.name for s in normalized_scenarios]
+
         display_df = df_results[["Trade", "E[P&L]", "P&L Std", "Scenario Sharpe", "Best Scenario"]].copy()
+        portfolio_note = html.Div()
+        if len(df_results) > 1:
+            port_vec = np.sum(np.array(heatmap_data, dtype=float), axis=0)
+            probs_arr = np.array([s.probability for s in normalized_scenarios], dtype=float)
+            p_epnl = float(np.sum(probs_arr * port_vec))
+            p_std = float(np.sqrt(max(0.0, float(np.sum(probs_arr * (port_vec - p_epnl) ** 2)))))
+            p_sharpe = p_epnl / p_std if p_std > 0 else 0.0
+            p_best = scen_names[int(np.argmax(port_vec))] if scen_names else "N/A"
+            heatmap_data.append(port_vec.tolist())
+            heatmap_y.append("PORTFOLIO TOTAL")
+            portfolio_note = html.Div(
+                [
+                    html.Strong("PORTFOLIO TOTAL: ", className="text-info"),
+                    f"E[P&L] ${p_epnl:,.0f} | Std ${p_std:,.0f} | Sharpe {p_sharpe:.2f} | Best: {p_best}",
+                ],
+                className="small text-light mt-2 px-2 py-1 border border-info rounded",
+            )
+
         display_df["E[P&L]"] = display_df["E[P&L]"].apply(lambda x: f"${x:,.0f}" if pd.notna(x) else "$0")
         display_df["P&L Std"] = display_df["P&L Std"].apply(lambda x: f"${x:,.0f}" if pd.notna(x) else "$0")
         display_df["Scenario Sharpe"] = display_df["Scenario Sharpe"].apply(lambda x: f"{x:.2f}" if pd.notna(x) else "0.00")
@@ -609,16 +653,12 @@ def run_scenario_optimizer(n_clicks, scenarios_data, trades_data):
             style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
             style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
         )
-        
-        heatmap_data = [
-            list(res.pnl_by_scenario.values())
-            for res in df_results["_result"]
-        ]
+        metrics = html.Div([metrics, portfolio_note]) if len(df_results) > 1 else metrics
 
         fig_heat = go.Figure(data=go.Heatmap(
             z=heatmap_data,
-            x=[s.name for s in scenarios],
-            y=df_results["Trade"],
+            x=scen_names,
+            y=heatmap_y,
             colorscale="RdYlGn",
             text=[[f"${v:,.0f}" for v in row] for row in heatmap_data],
             texttemplate="%{text}",
@@ -649,14 +689,16 @@ def run_scenario_optimizer_wrapper(n_clicks, scenarios_data, trades_data):
         t_dict = dict(t)
         if "asset_class" not in t_dict or not t_dict["asset_class"]:
             inst = str(t_dict.get("instrument", "")).upper()
-            if "10Y" in inst or "BPS" in inst:
+            if any(k in inst for k in ("10Y", "2Y", "DFII", "BPS")):
                 t_dict["asset_class"] = "rates"
             elif "VIX" in inst:
                 t_dict["asset_class"] = "vol"
             elif "OAS" in inst or "HY" in inst:
                 t_dict["asset_class"] = "credit"
-            elif inst in {"USD_CNH", "EURUSD", "USDJPY"}:
+            elif inst in {"USD_CNH", "EURUSD", "USDJPY", "USDINR", "USDKRW"}:
                 t_dict["asset_class"] = "fx"
+            elif inst in {"XAU", "CL1"}:
+                t_dict["asset_class"] = "commodity"
             else:
                 t_dict["asset_class"] = "equity"
         norm_trades.append(t_dict)

@@ -1839,7 +1839,7 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             try:
                 sym = item['symbol']
                 bt_data = BacktestData()
-                bt_data.load_from_sql([sym], item['start_date'], item['end_date'])
+                bt_data.load_from_sql(_collect_backtest_symbols(sym, item.get('params')), item['start_date'], item['end_date'])
                 strat_inst = create_strategy_with_adapters(item['strategy_name'], item['params'], bt_data=bt_data, symbol=sym)
                 item_roll_spec = resolve_roll_spec(
                     item.get('roll_mode', 'none'),
@@ -2011,7 +2011,7 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
         t_start = time.time()
         kc_dt, dc_obj = _resolve_pit_args(knowledge_cutoff, decision_clock)
         bt_data = BacktestData()
-        bt_data.load_from_sql([symbol], start_d, end_d, knowledge_cutoff=kc_dt, decision_clock=dc_obj)
+        bt_data.load_from_sql(_collect_backtest_symbols(symbol, params), start_d, end_d, knowledge_cutoff=kc_dt, decision_clock=dc_obj)
         strat_inst = create_strategy_with_adapters(strat, params, bt_data=bt_data, symbol=symbol)
         selected_roll_spec = resolve_roll_spec(roll_mode, roll_value, symbol, start_d)
         res = run_backtest(
@@ -2270,7 +2270,57 @@ def _build_pit_carry_frame(
     return piv.reindex(dates).ffill(limit=5).fillna(0.0)
 
 
-def render_portfolio_backtest_output(trades=None, knowledge_cutoff=None):
+def _collect_backtest_symbols(symbol: str, params: dict | None = None) -> list[str]:
+    """Return canonical symbol list for backtest data loading (including optional leg2)."""
+    symbols = [str(symbol).strip()] if symbol else []
+    leg2 = str((params or {}).get('leg2') or '').strip()
+    if leg2 and leg2 not in symbols:
+        symbols.append(leg2)
+    return symbols
+
+
+def _fetch_pit_sofr_series(
+    dates: pd.DatetimeIndex, start_d: date, end_d: date, cutoff_utc: datetime
+) -> pd.Series | None:
+    """Fetch strictly PIT floating-leg benchmark rate (SOFRRATE Index, fallback FEDL01 Index)."""
+    from src.data.access.types import AccessPolicy
+
+    try:
+        res = unified_dao.market.history(
+            symbols=('SOFRRATE Index', 'FEDL01 Index'),
+            start=start_d,
+            end=end_d,
+            fields=('close_price',),
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=cutoff_utc,
+        )
+        df = getattr(res, 'data', None)
+    except Exception:
+        return None
+    if df is None or df.empty:
+        return None
+    sofr = pd.to_numeric(df['SOFRRATE Index'], errors='coerce') if 'SOFRRATE Index' in df.columns else pd.Series(index=df.index, dtype=float)
+    fedl = pd.to_numeric(df['FEDL01 Index'], errors='coerce') if 'FEDL01 Index' in df.columns else pd.Series(index=df.index, dtype=float)
+    combined = sofr.combine_first(fedl).sort_index().dropna()
+    if combined.empty:
+        return None
+    return combined.reindex(dates).ffill(limit=5).bfill(limit=5)
+
+
+def _parse_iso_date_safe(val) -> date | None:
+    """Parse an optional ISO date string/object safely without raising."""
+    if not val:
+        return None
+    try:
+        ts = pd.to_datetime(val, errors='coerce')
+        return ts.date() if pd.notna(ts) else None
+    except Exception:
+        return None
+
+
+def render_portfolio_backtest_output(
+    trades=None, knowledge_cutoff=None, start_date=None, end_date=None, initial_capital=None
+):
     """Render Multi-Asset Portfolio Backtest KPIs, real market-driven Taylor attribution, and monthly heatmap."""
     from datetime import timezone
     from src.data.access.types import AccessPolicy
@@ -2278,8 +2328,14 @@ def render_portfolio_backtest_output(trades=None, knowledge_cutoff=None):
 
     active_trades = trades if isinstance(trades, list) and trades else DEFAULT_PB_TRADES
     symbols = tuple({str(t.get('symbol') or 'SPX Index') for t in active_trades if t.get('symbol')})
-    end_d = pd.to_datetime(knowledge_cutoff).date() if knowledge_cutoff else date.today()
-    start_d = end_d - timedelta(days=120)
+    end_req = _parse_iso_date_safe(end_date)
+    kc_req = _parse_iso_date_safe(knowledge_cutoff)
+    if end_req and kc_req:
+        end_d = min(end_req, kc_req)
+    else:
+        end_d = end_req or kc_req or date.today()
+    start_req = _parse_iso_date_safe(start_date)
+    start_d = start_req if (start_req and start_req < end_d) else (end_d - timedelta(days=120))
     cutoff_utc = datetime(end_d.year, end_d.month, end_d.day, 23, 59, 59, tzinfo=timezone.utc)
 
     px_df = pd.DataFrame()
@@ -2293,7 +2349,9 @@ def render_portfolio_backtest_output(trades=None, knowledge_cutoff=None):
             knowledge_cutoff=cutoff_utc,
         )
         if res is not None and res.data is not None and not res.data.empty:
-            px_df = res.data.sort_index().tail(65)
+            px_df = res.data.sort_index()
+            if start_req is None:
+                px_df = px_df.tail(65)
     except Exception:
         px_df = pd.DataFrame()
 
@@ -2316,6 +2374,8 @@ def render_portfolio_backtest_output(trades=None, knowledge_cutoff=None):
         dates = pd.to_datetime(px_df.index)
         n_obs = len(dates)
         carry_frame = _build_pit_carry_frame(raw_cdf, dates, end_d)
+        has_swap = any(str(t.get('trade_type') or '').lower() in ('swap', 'irs') for t in active_trades)
+        sofr_series = _fetch_pit_sofr_series(dates, start_d, end_d, cutoff_utc) if has_swap else None
         spot_s = np.zeros(n_obs)
         carry_s = np.zeros(n_obs)
         shift_s = np.zeros(n_obs)
@@ -2350,9 +2410,14 @@ def render_portfolio_backtest_output(trades=None, knowledge_cutoff=None):
                 mod_dur = min(9.5, tenor * 0.85)
                 fixed_r = float(t.get('fixed_rate') or first_valid)
                 s_vals = s.ffill(limit=5).fillna(first_valid).to_numpy(dtype=float)
+                float_vals = sofr_series.to_numpy(dtype=float) if sofr_series is not None else s_vals
                 shift_s += sign * notional * mod_dur * (diff_s / 100.0)
-                carry_s += (fixed_r - s_vals) / 100.0 * (notional * (-sign)) / 252.0
-                roll_s += (s_vals * 0.025 / 100.0) * notional / 252.0
+                carry_s += (fixed_r - float_vals) / 100.0 * (notional * (-sign)) / 252.0
+                if sofr_series is not None:
+                    annual_roll_ret = ((s_vals - float_vals) / max(tenor, 1.0)) * mod_dur / 100.0
+                    roll_s += (-sign) * annual_roll_ret * notional / 252.0
+                else:
+                    roll_s += (-sign) * (s_vals * 0.025 / 100.0) * notional / 252.0
                 slip_s[0] -= abs(notional) * 0.00015
             else:
                 strike = float(t.get('strike') or first_valid)
@@ -2365,7 +2430,11 @@ def render_portfolio_backtest_output(trades=None, knowledge_cutoff=None):
 
     daily_tot = spot_s + carry_s + shift_s + roll_s + slip_s + resid_s
     tot_pnl = float(np.sum(daily_tot))
-    capital_base = 10_000_000.0
+    try:
+        cap_val = float(initial_capital) if initial_capital is not None else 0.0
+    except (TypeError, ValueError):
+        cap_val = 0.0
+    capital_base = cap_val if cap_val > 0 else 10_000_000.0
     daily_ret = daily_tot / capital_base
     ann_ret = (tot_pnl / capital_base) * (252.0 / max(1, n_obs)) * 100.0
     ret_std = float(np.std(daily_ret, ddof=1)) if n_obs > 1 else 0.0
@@ -2426,11 +2495,23 @@ def render_portfolio_backtest_output(trades=None, knowledge_cutoff=None):
 @app.callback(
     Output('pb-output-container', 'children'),
     Input('pb-run-btn', 'n_clicks'),
-    State('pb-trades-store', 'data'),
+    [
+        State('pb-trades-store', 'data'),
+        State('bt-start', 'value'),
+        State('bt-end', 'value'),
+        State('bt-capital', 'value'),
+        State('bt-knowledge-cutoff', 'value'),
+    ],
     prevent_initial_call=True,
 )
-def update_portfolio_backtest(n_clicks, trades):
-    return render_portfolio_backtest_output(trades)
+def update_portfolio_backtest(n_clicks, trades, start_date=None, end_date=None, capital=None, knowledge_cutoff=None):
+    return render_portfolio_backtest_output(
+        trades=trades,
+        knowledge_cutoff=knowledge_cutoff,
+        start_date=start_date,
+        end_date=end_date,
+        initial_capital=capital,
+    )
 
 
 def _build_dnt_status_banner(res: dict, pair: str) -> dbc.Alert:

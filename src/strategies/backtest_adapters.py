@@ -120,6 +120,14 @@ class VRPAdapter(Strategy):
         self.signals = signals
         return signals
 
+def _leg_weight_scale(leg1_weight: float, leg2_weight: float) -> float:
+    """Compute relative leg exposure scale factor (1.0 for balanced 50/50 weights)."""
+    w1 = max(0.0, float(leg1_weight))
+    w2 = max(0.0, float(leg2_weight))
+    denom = max(w1 + w2, 1e-6)
+    return round(max(0.05, min(2.0, 2.0 * w1 / denom)), 4)
+
+
 class GlobalRatesPCAAdapter(Strategy):
     def __init__(self, p, *, data_access=dao, unified_access=unified_dao):
         super().__init__("GlobalRatesPCA", p)
@@ -165,12 +173,15 @@ class GlobalRatesPCAAdapter(Strategy):
         )
         signals = pd.DataFrame(index=df.index)
         signals['signal'] = 0
+        weight_scale = _leg_weight_scale(self.leg1_weight, self.leg2_weight)
         if 'target_position' in df_sig.columns:
-            pos = _bounded_ffill(pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(df.index)).fillna(0.0)
+            pos = _bounded_ffill(pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(df.index)).fillna(0.0) * weight_scale
             signals['target_position'] = pos
             pos_change = pos.diff().fillna(0.0)
             signals.loc[pos_change > 0, 'signal'] = 1
             signals.loc[pos_change < 0, 'signal'] = -1
+        signals.attrs['dv01_ratio'] = self.dv01_ratio
+        signals.attrs['leg_weight_scale'] = weight_scale
         self.signals = signals
         return signals
 
@@ -208,12 +219,15 @@ class CrossFXVECMAdapter(Strategy):
         
         signals = pd.DataFrame(index=df_leg1.index)
         signals['signal'] = 0
+        weight_scale = _leg_weight_scale(self.leg1_weight, self.leg2_weight)
         if 'target_position' in df_sig.columns:
-            pos = _bounded_ffill(pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(signals.index)).fillna(0.0)
+            pos = _bounded_ffill(pd.to_numeric(df_sig['target_position'], errors='coerce').reindex(signals.index)).fillna(0.0) * weight_scale
             signals['target_position'] = pos
             pos_change = pos.diff().fillna(0.0)
             signals.loc[pos_change > 0, 'signal'] = 1
             signals.loc[pos_change < 0, 'signal'] = -1
+        signals.attrs['dv01_ratio'] = self.dv01_ratio
+        signals.attrs['leg_weight_scale'] = weight_scale
         self.signals = signals
         return signals
 

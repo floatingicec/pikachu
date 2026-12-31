@@ -18,18 +18,47 @@ from src.dash_app.components.win_rate_odds_view import (
     register_win_rate_odds_callbacks,
 )
 
+_RV_PRESETS = {
+    "gold_real10y": ("XAU Curncy", "US10Y_REAL", True),
+    "eur_gbp": ("EURUSD Curncy", "GBPUSD Curncy", False),
+    "eur_jpy": ("EURUSD Curncy", "USDJPY Curncy", False),
+    "cl_hg": ("CL1 Comdty", "HG1 Comdty", False),
+}
+
+
 def _create_rv_pair_layout():
     return html.Div([
         html.H5("Stat Arb & Relative Value Pair Trading"),
-        html.P("Computes Engle-Granger Cointegration, Hedge Ratios, Spread Z-Scores, and Multi-Pair Johansen VECM Screening.", className="text-muted"),
+        html.P("Computes causal Engle-Granger Cointegration, Rolling Hedge Ratios, Spread Z-Scores, Real-Yield Overlays, and Multi-Pair Johansen VECM Screening.", className="text-muted"),
         
+        dbc.Row([
+            dbc.Col([
+                html.Label("Macro RV Preset"),
+                dcc.Dropdown(
+                    id="rv-preset",
+                    options=[
+                        {"label": "Gold vs 10Y US Real Yield (Inverted)", "value": "gold_real10y"},
+                        {"label": "EURUSD vs GBPUSD", "value": "eur_gbp"},
+                        {"label": "EURUSD vs USDJPY", "value": "eur_jpy"},
+                        {"label": "WTI Crude vs Copper", "value": "cl_hg"},
+                    ],
+                    placeholder="Choose a Macro RV Preset...",
+                    clearable=True,
+                    className="text-dark mb-2",
+                ),
+            ], md=4, xs=12),
+            dbc.Col([
+                dbc.Switch(id="rv-invert-rhs", label="Invert Right Axis (Real-Yield Overlay)", value=False, className="mt-4"),
+            ], md=4, xs=12),
+        ], className="mb-2"),
+
         dbc.Row([
             dbc.Col([
                 html.Label("Asset 1 (Y)"),
                 dcc.Input(id="rv-asset1", value="EURUSD Curncy", type="text", className="form-control mb-3")
             ], md=3, xs=12),
             dbc.Col([
-                html.Label("Asset 2 (X)"),
+                html.Label("Asset 2 (X) — alias e.g. US10Y_REAL"),
                 dcc.Input(id="rv-asset2", value="GBPUSD Curncy", type="text", className="form-control mb-3")
             ], md=3, xs=12),
             dbc.Col([
@@ -617,23 +646,46 @@ def refresh_johansen_screener(n_clicks):
 
 
 @callback(
+    [Output("rv-asset1", "value"), Output("rv-asset2", "value"), Output("rv-invert-rhs", "value")],
+    Input("rv-preset", "value"),
+    prevent_initial_call=True,
+)
+def apply_rv_preset(preset_key):
+    """Populate Asset 1, Asset 2, and axis inversion when selecting a Macro RV preset."""
+    if not preset_key or preset_key not in _RV_PRESETS:
+        return no_update, no_update, no_update
+    return _RV_PRESETS[preset_key]
+
+
+@callback(
     Output("rv-output-container", "children"),
-    Input("compute-rv-btn", "n_clicks"),
-    [State("rv-asset1", "value"), State("rv-asset2", "value"), State("rv-lookback", "value")],
+    [Input("compute-rv-btn", "n_clicks"), Input("rv-preset", "value")],
+    [State("rv-asset1", "value"), State("rv-asset2", "value"), State("rv-lookback", "value"), State("rv-invert-rhs", "value")],
     prevent_initial_call=False,
 )
-def compute_rv_pair(n_clicks, asset1="EURUSD Curncy", asset2="GBPUSD Curncy", lookback=500):
-    asset1 = asset1 or "EURUSD Curncy"
-    asset2 = asset2 or "GBPUSD Curncy"
+def compute_rv_pair(n_clicks, preset_key=None, asset1="EURUSD Curncy", asset2="GBPUSD Curncy", lookback=500, invert_rhs=False):
+    try:
+        ctx = dash.callback_context
+        trig = ctx.triggered[0]["prop_id"].split(".")[0] if (ctx and ctx.triggered) else ""
+    except Exception:
+        trig = ""
+    if trig == "rv-preset" and preset_key in _RV_PRESETS:
+        asset1, asset2, invert_rhs = _RV_PRESETS[preset_key]
+    asset1 = str(asset1 or "").strip()
+    asset2 = str(asset2 or "").strip()
+    if not asset1 or not asset2:
+        return dbc.Alert("Please enter both Asset 1 and Asset 2 tickers (e.g. XAU Curncy and US10Y_REAL).", color="warning")
+    from src.analytics.engines.relative_value_engine import resolve_rv_symbol
+    eff_invert = bool(invert_rhs) or (resolve_rv_symbol(asset2) == "US10Y_REAL")
     lookback = int(lookback or 500)
     try:
         engine = RelativeValueEngine()
         if not engine.statsmodels_available:
             return dbc.Alert("Statsmodels is required for RV analysis, but it's missing from the environment.", color="danger")
         
-        res = engine.analyze_pair(asset1, asset2, lookback_days=lookback)
+        res = engine.analyze_pair(asset1, asset2, lookback_days=lookback, invert_rhs=eff_invert)
         if not res.get("success"):
-            return dbc.Alert(f"Failed to compute: {res.get('error', 'Unknown error')}", color="warning")
+            return dbc.Alert(f"Failed to compute ({asset1} vs {asset2}): {res.get('error', 'Unknown error')}", color="warning")
             
         m = res['metrics']
         
@@ -641,13 +693,16 @@ def compute_rv_pair(n_clicks, asset1="EURUSD Curncy", asset2="GBPUSD Curncy", lo
             dbc.Col(dbc.Card(dbc.CardBody([html.Small("COINTEGRATION"), html.H4(m['coint'])])), xs=6, sm=4, lg=2),
             dbc.Col(dbc.Card(dbc.CardBody([html.Small("HEDGE RATIO"), html.H4(m['hedge_ratio'])])), xs=6, sm=4, lg=2),
             dbc.Col(dbc.Card(dbc.CardBody([html.Small("ADF P-VALUE"), html.H4(m['adf_pval'])])), xs=6, sm=4, lg=2),
-            dbc.Col(dbc.Card(dbc.CardBody([html.Small("SPREAD Z-SCORE"), html.H4(m['zscore'])])), xs=6, sm=4, lg=2),
+            dbc.Col(dbc.Card(dbc.CardBody([html.Small("CAUSAL Z-SCORE"), html.H4(m['zscore'])])), xs=6, sm=4, lg=2),
             dbc.Col(dbc.Card(dbc.CardBody([html.Small("HALF-LIFE (D)"), html.H4(m['half_life'])])), xs=6, sm=4, lg=2),
             dbc.Col(dbc.Card(dbc.CardBody([html.Small("TRADE DIR"), html.H5(m['trade_dir'], className="text-success")])), xs=6, sm=4, lg=2),
         ], className="g-2 mb-4")
+
+        overlay_children = [dcc.Graph(id="rv-overlay-graph", figure=res['fig_overlay'], className="mb-4")] if (eff_invert and res.get('fig_overlay') is not None) else []
         
         return html.Div([
             stats_row,
+            *overlay_children,
             dcc.Graph(figure=res['fig_spread'], className="mb-4"),
             dbc.Row([
                 dbc.Col(dcc.Graph(figure=res['fig_hr']), md=6, xs=12),
@@ -655,4 +710,4 @@ def compute_rv_pair(n_clicks, asset1="EURUSD Curncy", asset2="GBPUSD Curncy", lo
             ])
         ])
     except Exception as e:
-        return dbc.Alert(f"Error analyzing pair: {e}", color="danger")
+        return dbc.Alert(f"Error analyzing pair ({asset1} vs {asset2}): {e}", color="danger")

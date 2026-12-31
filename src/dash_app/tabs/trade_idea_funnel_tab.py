@@ -320,6 +320,20 @@ def layout():
 
 layout = layout
 
+def _filter_enriched_candidates(
+    enriched: pd.DataFrame, asset_filter="All", priority_filter="All", min_z=0.0
+) -> pd.DataFrame:
+    """Apply active Asset Class, Priority, and |Z-Score| filters to enriched funnel rows."""
+    out = enriched
+    if asset_filter and asset_filter != "All" and not out.empty:
+        out = out[out["Asset Class"].astype(str).str.lower() == str(asset_filter).lower()]
+    if priority_filter and priority_filter != "All" and not out.empty:
+        out = out[out["Priority"].astype(str).str.lower() == str(priority_filter).lower()]
+    if min_z and float(min_z) > 0 and "|Z-Score|" in out.columns and not out.empty:
+        out = out[pd.to_numeric(out["|Z-Score|"], errors="coerce").fillna(0.0) >= float(min_z)]
+    return out
+
+
 @callback(
     Output("tif-table-container", "children"),
     [
@@ -348,13 +362,12 @@ def update_funnel(n_clicks, asset_filter="All", priority_filter="All", min_z=0.0
     if df.empty:
         df = pd.DataFrame(columns=TradeIdeaFunnelEngine.CANDIDATE_COLUMNS)
         
-    enriched = TradeIdeaFunnelEngine.enrich_candidates_for_review(df)
-    if asset_filter and asset_filter != "All" and not enriched.empty:
-        enriched = enriched[enriched["Asset Class"].astype(str).str.lower() == str(asset_filter).lower()]
-    if priority_filter and priority_filter != "All" and not enriched.empty:
-        enriched = enriched[enriched["Priority"].astype(str).str.lower() == str(priority_filter).lower()]
-    if min_z and float(min_z) > 0 and "|Z-Score|" in enriched.columns and not enriched.empty:
-        enriched = enriched[pd.to_numeric(enriched["|Z-Score|"], errors="coerce").fillna(0.0) >= float(min_z)]
+    enriched = _filter_enriched_candidates(
+        TradeIdeaFunnelEngine.enrich_candidates_for_review(df),
+        asset_filter=asset_filter,
+        priority_filter=priority_filter,
+        min_z=min_z,
+    )
 
     packs = TradeIdeaFunnelEngine.top_action_packs(enriched[TradeIdeaFunnelEngine.CANDIDATE_COLUMNS] if not enriched.empty else df, limit=3)
     if trig == "tif-generate-btn" and packs and HAS_DB:
@@ -405,18 +418,32 @@ def update_audit_status(n_clicks, selected_rows, table_data, status, status_filt
     Output("global-state", "data", allow_duplicate=True),
     Output("tif-stage-ticket-msg", "children"),
     Input("tif-stage-ticket-btn", "n_clicks"),
-    State("global-state", "data"),
+    [
+        State("global-state", "data"),
+        State("tif-filter-asset", "value"),
+        State("tif-filter-priority", "value"),
+        State("tif-filter-min-z", "value"),
+    ],
     prevent_initial_call=True,
 )
-def stage_funnel_top_candidate(n_clicks, current_global_state):
-    """Stage the highest-priority funnel candidate into canonical dcc.Store('global-state')."""
+def stage_funnel_top_candidate(n_clicks, current_global_state, asset_filter="All", priority_filter="All", min_z=0.0):
+    """Stage the highest Decision Score (filtered) funnel candidate into canonical dcc.Store('global-state')."""
     if not n_clicks:
         return dash.no_update, dash.no_update
     df = TradeIdeaFunnelEngine.load_candidates() if HAS_DB else pd.DataFrame()
     if df is None or df.empty:
         return dash.no_update, "DataStatus.UNAVAILABLE: No active funnel candidates available to stage."
-    row = df.iloc[0].to_dict()
+    enriched = _filter_enriched_candidates(
+        TradeIdeaFunnelEngine.enrich_candidates_for_review(df),
+        asset_filter=asset_filter,
+        priority_filter=priority_filter,
+        min_z=min_z,
+    )
+    if enriched.empty:
+        return dash.no_update, "DataStatus.UNAVAILABLE: No active funnel candidates match current filters."
+    row = enriched.iloc[0].to_dict()
     cand_name = str(row.get("Candidate") or row.get("symbol") or "").strip()
+    score_val = float(row.get("Decision Score") or 0.0)
     direction = "SHORT" if any(k in cand_name.upper() for k in ("SHORT", "SELL", "PAY")) else "LONG"
     ticket = TradeTicket(
         symbol=cand_name,
@@ -430,5 +457,5 @@ def stage_funnel_top_candidate(n_clicks, current_global_state):
     )
     return (
         merge_ticket_into_global_state(current_global_state, ticket),
-        f"Staged [{ticket.ticket_id}]: {ticket.direction} {ticket.symbol} → Global State.",
+        f"Staged [{ticket.ticket_id}]: {ticket.direction} {ticket.symbol} (Score {score_val:.1f}) → Global State.",
     )

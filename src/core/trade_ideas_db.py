@@ -199,7 +199,11 @@ def save_candidates(df: pd.DataFrame) -> None:
         final_cols = ["id", "created_at", "candidate", "asset_class", "source", "expression", "priority", "evidence", "status"]
         insert_df = insert_df[final_cols]
         
-        # Insert using ON CONFLICT DO UPDATE (deterministic close via context manager)
+        # Insert using ON CONFLICT DO UPDATE and expire superseded rows per refreshed source
+        refreshed_sources: dict[str, list[str]] = {}
+        for src, grp in insert_df.groupby("source"):
+            refreshed_sources[str(src)] = [str(x) for x in grp["id"].dropna().unique().tolist()]
+
         with _managed_duckdb(read_only=False) as con:
             con.register('df_view', insert_df)
             con.execute("""
@@ -211,6 +215,18 @@ def save_candidates(df: pd.DataFrame) -> None:
                     evidence = EXCLUDED.evidence,
                     status = 'Active'
             """)
+            for src, active_ids in refreshed_sources.items():
+                if not active_ids:
+                    continue
+                placeholders = ", ".join(["?"] * len(active_ids))
+                con.execute(
+                    f"""
+                    UPDATE trade_idea_candidates
+                    SET status = 'Expired'
+                    WHERE source = ? AND status = 'Active' AND id NOT IN ({placeholders})
+                    """,
+                    [src, *active_ids],
+                )
     except Exception as e:
         logger.error(f"Failed to save candidates to DB: {e}")
 

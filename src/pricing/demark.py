@@ -811,24 +811,26 @@ def get_signal_summary(close: Union[List, np.ndarray, pd.Series],
         'sell_signal_active': bool(sell_signals[current_idx]),
         'setup_complete_bullish': bool(setup[current_idx] == 9),
         'setup_complete_bearish': bool(setup[current_idx] == -9),
+        'td_sell_setup_complete': bool(setup[current_idx] == 9),
+        'td_buy_setup_complete': bool(setup[current_idx] == -9),
         'td_setup_perfection': int(perfection[current_idx]),
         'setup_perfected': bool(perfection[current_idx] != 0),
         'signal_description': ''
     }
     
-    # Add description
+    # Add description (TD +9 = upside exhaustion / Sell Setup; TD -9 = downside exhaustion / Buy Setup)
     if buy_signals[current_idx]:
-        summary['signal_description'] = 'BUY SIGNAL'
+        summary['signal_description'] = 'TD BUY SIGNAL (-9 Exhaustion)'
     elif sell_signals[current_idx]:
-        summary['signal_description'] = 'SELL SIGNAL'
+        summary['signal_description'] = 'TD SELL SIGNAL (+9 Exhaustion)'
     elif setup[current_idx] == 9:
-        summary['signal_description'] = f'Bullish Setup {abs(setup[current_idx])}'
+        summary['signal_description'] = 'TD Sell Setup 9 (Upside Exhaustion)'
     elif setup[current_idx] == -9:
-        summary['signal_description'] = f'Bearish Setup {abs(setup[current_idx])}'
+        summary['signal_description'] = 'TD Buy Setup -9 (Downside Exhaustion)'
     elif setup[current_idx] > 0:
-        summary['signal_description'] = f'Bullish Setup {abs(setup[current_idx])}'
+        summary['signal_description'] = f'TD Sell Setup {abs(setup[current_idx])}/9 (Uptrend)'
     elif setup[current_idx] < 0:
-        summary['signal_description'] = f'Bearish Setup {abs(setup[current_idx])}'
+        summary['signal_description'] = f'TD Buy Setup {abs(setup[current_idx])}/9 (Downtrend)'
     else:
         summary['signal_description'] = 'Neutral'
     
